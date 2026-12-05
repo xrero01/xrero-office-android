@@ -184,24 +184,24 @@ class AccountWallUiTest {
     }
 
     @Test
-    fun theSheetsDeleteOpensTheDialogAndCancelGoesBackToTheSheet() {
-        val account = signedInAccount()
+    fun theSheetsDeleteClosesTheSheetAndDeletesNothingYet() {
+        val api = FakeApi()
+        val account = signedInAccount(api)
         wallUp(account)
         compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
         compose.onNode(hasText(Fixed.account.name)).assertExists()
-        // In Robolectric the dialog's own window has the focus, its password field takes it and the field's cursor
-        // blinks for ever, so the test never sees an idle app: from here the clock moves by hand (frames below).
+        // The password dialog opens in a window of its own. Under Robolectric that window takes the focus, its
+        // field's cursor blinks for ever and its nodes never reach the test, so from here the clock moves by hand
+        // and this test stops at "the sheet closed, nothing was sent". The dialog itself (shown, Delete disabled until
+        // a password is typed, Cancel back to the sheet) is checked on the emulators in AccountWallDeviceTest, and
+        // its form (403 / 401 / 200) by the DeleteAccountForm tests above.
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag(SheetTags.DELETE).performClick()
         frames()
-        compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertExists()
         compose.onNodeWithTag(SheetTags.SHEET).assertDoesNotExist() // one window at a time
-        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsNotEnabled()
-        compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
-        frames()
-        compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertDoesNotExist()
-        compose.onNodeWithTag(SheetTags.SHEET).assertExists()
+        compose.onNodeWithTag(HomeTags.HOME).assertExists()
         assertTrue(account.signedIn.value)
+        assertTrue(api.called(AccountApi.DELETE).isEmpty())
     }
 
     /** [n] frames by hand: Compose's clock and the main looper's (where the dialog window is attached and laid out). */

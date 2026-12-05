@@ -2,12 +2,14 @@ package com.xrero.office.ui
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,7 +32,9 @@ import java.io.File
 /**
  * On a real emulator (API 36 + 29): the installed debug app starts on the account wall with no way past it; the
  * debug-only test session (--ez XR_TEST_SESSION true) opens Home; a New tile makes a real blank in "Xrero Office"
- * and hands it to the editor; signing out brings the wall back. No xrero.com account is used.
+ * and hands it to the editor; signing out brings the wall back; the sheet's Delete opens the password dialog (Delete
+ * stays off until a password is typed) and Cancel goes back to the sheet. No xrero.com account is used and nothing is
+ * ever sent to the delete endpoint.
  */
 @RunWith(AndroidJUnit4::class)
 class AccountWallDeviceTest {
@@ -85,6 +89,29 @@ class AccountWallDeviceTest {
         compose.onNodeWithTag(SheetTags.SIGNOUT).performClick()
         waitFor(WallTags.WALL)
         compose.onNodeWithTag(HomeTags.HOME).assertDoesNotExist()
+        scenario.close()
+    }
+
+    @Test
+    fun theSheetsDeleteOpensThePasswordDialogAndCancelGoesBackToTheSheet() {
+        val intent = Intent(context, MainActivity::class.java).putExtra("XR_TEST_SESSION", true)
+        val scenario = ActivityScenario.launch<MainActivity>(intent)
+        waitFor(HomeTags.HOME)
+        compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
+        waitFor(SheetTags.DELETE)
+        compose.onNodeWithTag(SheetTags.DELETE).performScrollTo().performClick()
+
+        waitFor(SheetTags.DELETE_DIALOG)
+        compose.onNodeWithTag(SheetTags.SHEET).assertDoesNotExist() // one window at a time
+        compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).assertExists()
+        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsNotEnabled()
+
+        compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
+        waitFor(SheetTags.SHEET)
+        compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertDoesNotExist()
+        assertTrue(MainActivity.services(context).account.signedIn.value)
+        compose.onNodeWithTag(SheetTags.SIGNOUT).performScrollTo().performClick()
+        waitFor(WallTags.WALL)
         scenario.close()
     }
 }
