@@ -4,7 +4,7 @@ Arabic-first documents, spreadsheets, presentations and PDF forms on Android pho
 
 The app is a native Android host (Kotlin, Jetpack Compose, Material 3) around the same Xrero 21.0 web editors
 (ONLYOFFICE `web-apps` + `sdkjs`) and the same x2t WebAssembly converter as Xrero Office for iPhone and iPad. Documents
-are opened, edited and saved on the device; there is no document server and no native library.
+are opened, edited and saved on the device; there is no document server and no native code of Xrero's own.
 
 - Package: `com.xrero.office` · `minSdk 29` (Android 10) · `targetSdk 36` / `compileSdk 36`
 - Version: `versionName 21.0`, `versionCode 2100001` (scheme `2100001`, `2100002`, ...)

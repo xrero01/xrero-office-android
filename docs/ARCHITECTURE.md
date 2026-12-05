@@ -2,7 +2,9 @@
 
 Xrero Office for Android is a native Android host (Kotlin, Jetpack Compose, Material 3) around **the same**
 ONLYOFFICE 21.0 web editors and **the same** x2t WebAssembly converter that the iPhone/iPad app ships. Everything
-runs on the device in one Android System WebView: no document server, no native `.so` libraries.
+runs on the device in one Android System WebView: no document server and no native code of Xrero's own. The only
+`.so` in the APK is Compose's small `androidx.graphics:graphics-path` helper, which the APK gate allows by name and
+checks for 16 KB page-size readiness.
 
 ```
 Android app (Kotlin, Compose, Material 3)
@@ -147,8 +149,8 @@ Runs on pushes to `main`, on pull requests and on demand. Two jobs, no secrets, 
    template gallery and reading fixtures re-generated and compared, `./gradlew testDebugUnitTest lint`.
 2. **apk**: download the pinned editors package from the iOS release and check its size and SHA-256, assemble the
    web folder, the engine-contract gate (`check_contract.py`), `./gradlew assembleDebug`, then
-   `scripts/gates/apk_report.py`: every assembled file is in the APK, no native libraries, the launcher activity is in
-   the code, and the APK stays within the 190 MB download budget (size report in the job summary). The debug APK
+   `scripts/gates/apk_report.py`: every assembled file is in the APK, native libraries only from the allow-list and
+   16 KB-ready on 64-bit ABIs, the launcher activity is in the code, and the APK stays within the 190 MB download budget (size report in the job summary). The debug APK
    is uploaded as an artifact.
 
 Gates still to come with their milestones: G-size on the release bundle (bundletool), G-perms, G-native on the AAB,
