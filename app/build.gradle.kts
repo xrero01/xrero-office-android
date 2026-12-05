@@ -1,3 +1,6 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose) // Kotlin itself is built into AGP 9
@@ -5,8 +8,8 @@ plugins {
 
 // App version: ONE place = version.properties at the repo root (also read by .github/workflows/release.yml).
 // A CI release run may raise versionCode for one build with -Pxrero.versionCode=<n> (release.yml refuses to lower it).
-val xrVersion = java.util.Properties().apply {
-    load(java.io.StringReader(providers.fileContents(layout.projectDirectory.file("../version.properties")).asText.get()))
+val xrVersion = Properties().apply {
+    load(StringReader(providers.fileContents(rootProject.layout.projectDirectory.file("version.properties")).asText.get()))
 }
 val xrVersionName: String = xrVersion.getProperty("versionName").trim()
 val xrVersionCode: Int =
