@@ -159,8 +159,9 @@ jobs:
           AAB="out/${{ steps.ver.outputs.aab_name }}"
           printf '{"supportedAbis":["arm64-v8a"],"supportedLocales":["en-US","ar"],"screenDensity":420,"sdkVersion":35}' > "$RUNNER_TEMP/phone.json"
           java -jar "$BT" build-apks --bundle="$AAB" --output="$RUNNER_TEMP/set.apks" --overwrite > /dev/null
-          java -jar "$BT" get-size total --apks="$RUNNER_TEMP/set.apks" --device-spec="$RUNNER_TEMP/phone.json" | tee out/size.csv
-          MAX=$(tail -1 out/size.csv | cut -d, -f2)
+          java -jar "$BT" get-size total --apks="$RUNNER_TEMP/set.apks" --device-spec="$RUNNER_TEMP/phone.json" | tr -d '\r' | tee out/size.csv
+          MAX=$(tail -1 out/size.csv | cut -d, -f2 | tr -dc '0-9')
+          echo "$MAX" > out/download-size.txt
           echo "download size (max) = $MAX bytes"
           [ "$MAX" -le 190000000 ] || { echo "::error::download size $MAX > 190 MB"; exit 1; }
 
@@ -238,7 +239,7 @@ jobs:
             echo
             echo "Gates:"
             python3 -c "import json;d=json.load(open('out/aab-gates-minimal.json'));[print('- %s %s: %s'%('PASS' if g['ok'] else 'FAIL',g['gate'],g['detail'])) for g in d['gates']]"
-            echo "- download size (arm64 phone, max): $(tail -1 out/size.csv | cut -d, -f2) bytes"
+            echo "- download size (bundletool get-size, arm64 phone): $(cat out/download-size.txt) bytes"
           } > notes.md
           gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Android ${VN} (${VC}) - unsigned AAB" \
             --notes-file notes.md -R "$GITHUB_REPOSITORY" \
