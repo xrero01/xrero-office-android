@@ -31,7 +31,7 @@ adb shell svc power stayon true || true
   echo "ram: $(adb shell cat /proc/meminfo | head -1 | tr -d '\r')"
   echo "ro.config.low_ram: $(adb shell getprop ro.config.low_ram | tr -d '\r')"
   echo "cpus: $(adb shell nproc | tr -d '\r')"
-  echo "webview provider: $(adb shell cmd webviewupdate getCurrentWebViewPackage 2>/dev/null | tr -d '\r')"
+  echo "webview provider: $(adb shell dumpsys webviewupdate 2>/dev/null | tr -d '\r' | grep -m1 'Current WebView package' | sed 's/^ *//')"
   adb shell dumpsys package com.google.android.webview 2>/dev/null | grep -m1 versionName | sed 's/^ */com.google.android.webview /'
   echo "su: $(adb shell su root id 2>&1 | tr -d '\r' | head -1)"
   echo "screen: $(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r')"
@@ -80,8 +80,24 @@ else
   run memory -e class $TPKG.MemoryOpenTest
 fi
 
-adb pull $DEV_OUT "$OUT/device-out" >/dev/null 2>&1 || echo "nothing to pull from $DEV_OUT"
-adb logcat -d -v time > "$OUT/logcat.txt" 2>/dev/null || true
+# results, one run folder at a time, retried, with adb's own error printed (CI run 47565819843, 2gb row: the single
+# whole-folder pull failed silently, lost the startup + editor results, and the logcat dump came back empty)
+adb wait-for-device
+mkdir -p "$OUT/device-out"
+RUNS=$(adb shell ls $DEV_OUT 2>/dev/null | tr -d '\r')
+[ -n "$RUNS" ] || { echo "nothing to pull from $DEV_OUT"; adb shell ls -la /sdcard/Android/media/$TPKG 2>&1 | head -5; }
+for d in $RUNS; do
+  ok=0
+  for try in 1 2 3; do
+    if adb pull "$DEV_OUT/$d" "$OUT/device-out/" > "$OUT/pull-$d.log" 2>&1; then ok=1; break; fi
+    echo "pull $DEV_OUT/$d failed (try $try): $(tail -2 "$OUT/pull-$d.log" | tr '\n' ' ')"
+    adb shell df -h /sdcard 2>&1 | tail -1
+    adb wait-for-device; sleep 5
+  done
+  [ $ok = 1 ] || { echo "results of '$d' NOT pulled"; BAD=1; }
+done
+adb logcat -d -v time > "$OUT/logcat.txt" 2> "$OUT/logcat.err" || echo "logcat dump failed: $(head -2 "$OUT/logcat.err")"
+[ -s "$OUT/logcat.txt" ] || echo "logcat dump is empty: $(head -2 "$OUT/logcat.err" 2>/dev/null)"
 grep -E "XrPerf|ActivityTaskManager: (Displayed|Fully drawn)|Benchmark|lowmemorykiller|lmkd|AndroidRuntime|chromium" \
   "$OUT/logcat.txt" > "$OUT/logcat-perf.txt" || true
 adb shell dumpsys activity exit-info $PKG > "$OUT/exit-info.txt" 2>/dev/null || true

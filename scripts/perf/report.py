@@ -37,12 +37,16 @@ def instrument_failures(out):
         text = open(p, encoding="utf-8", errors="replace").read()
         if "Process crashed" in text or "INSTRUMENTATION_FAILED" in text or "shortMsg=" in text:
             crashed.append(os.path.basename(p))
-        # am instrument -r: each test ends with a status block; -1 error, -2 failure, -4 assumption (= skipped)
+        # am instrument -r: a test starts with status code 1, may print code 2 blocks (output), and ends with a status
+        # block: 0 ok, -1 error, -2 failure, -3 ignored, -4 assumption (= skipped). Split on the starts, then look at
+        # EVERY code of the test (CI run 47565819843: a code 2 block came before the -2, and the first-code-only parse
+        # reported the failure as "no result").
+        text = text.replace("\r\n", "\n")
         for block in re.split(r"INSTRUMENTATION_STATUS_CODE: 1\n", text):
             t = re.search(r"INSTRUMENTATION_STATUS: test=(\w+)", block)
             st = re.search(r"INSTRUMENTATION_STATUS: stack=([^\n]*)", block)
-            code = re.search(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", block)
-            if t and code and code.group(1) in ("-1", "-2"):
+            codes = re.findall(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", block)
+            if t and ("-1" in codes or "-2" in codes):
                 fails[t.group(1)] = (st.group(1) if st else "failed")[:300]
         if not re.search(r"(?m)^OK \(|^Tests run:", text):
             crashed.append(os.path.basename(p) + " (no test result line)")
