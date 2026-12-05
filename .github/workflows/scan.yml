@@ -125,6 +125,14 @@ jobs:
             mkdir -p results/mlkit && cp -r scan/build/outputs/androidTest-results results/mlkit/ && cp -r scan/build/reports/androidTests results/mlkit/
             adb logcat -d -s XrScan:* TestRunner:* System.out:* > results/logcat-xrscan.txt || true
 
+      - name: Every test case and its result (fails if a build ran no test)
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          python3 scan/ci/junit_summary.py results | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "ML Kit scanner start on this emulator:"
+          grep -h "XR scan smoke\|scan saved\|scan unavailable\|scanner unavailable" results/logcat-xrscan.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       - name: Reports
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
