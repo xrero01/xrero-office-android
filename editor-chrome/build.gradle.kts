@@ -22,9 +22,11 @@ android {
 
     // The fake bridge, the chrome harness, the accessibility checks and the state walk serve both the JVM tests
     // (src/test, Robolectric) and the device suite (src/androidTest); none of it is in the library or its AAR.
+    // kotlin, not java: AGP 9's built-in Kotlin compiles a source set's kotlin directories (an extra java directory
+    // alone left them out: CI run 47579731625)
     sourceSets {
-        getByName("test").java.srcDir("src/sharedTest/java")
-        getByName("androidTest").java.srcDir("src/sharedTest/java")
+        getByName("test").kotlin.srcDir("src/sharedTest/java")
+        getByName("androidTest").kotlin.srcDir("src/sharedTest/java")
     }
 
     compileOptions {
