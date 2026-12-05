@@ -58,9 +58,7 @@ jobs:
       - name: Unit tests + lint (all modules) + the benchmark APK
         run: |
           set -euo pipefail
-          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
-          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
-          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # 3 attempts: dependency resolution flakes (see the script)
           gw testDebugUnitTest lint :benchmark:assembleBenchmarkRelease
 
       - name: Reports
@@ -114,9 +112,7 @@ jobs:
       - name: nonMinifiedRelease app + benchmark APKs
         run: |
           set -euo pipefail
-          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
-          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
-          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # 3 attempts: dependency resolution flakes (see the script)
           gw :app:assembleNonMinifiedRelease :benchmark:assembleNonMinifiedRelease
           find app/build/outputs/apk benchmark/build/outputs/apk -name '*.apk' -exec ls -l {} \;
 
@@ -249,9 +245,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -f app/src/release/generated/baselineProfiles/startup-prof.txt   # dex layout is not enabled (PERF.md)
-          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
-          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
-          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # 3 attempts: dependency resolution flakes (see the script)
           gw :app:assembleBenchmarkRelease :benchmark:assembleBenchmarkRelease
           APP=$(find app/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)
           ls -l "$APP" $(find benchmark/build/outputs/apk -name '*.apk')
