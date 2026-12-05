@@ -20,26 +20,32 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
 
-/** The save path on a real Android: decode, scale, JPEG, PDF, name, move into the documents folder. */
+/**
+ * The save path on a real Android: decode, scale, JPEG, PDF, name, move into the documents folder, and tell the
+ * files layer (DocumentsSink) - which also names the file once it is wired.
+ */
 @RunWith(AndroidJUnit4::class)
 class ScanSaverTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var docs: File
+    private lateinit var sink: RecordingSink
     private val now = ZonedDateTime.of(2026, 12, 5, 9, 15, 0, 0, ZoneOffset.ofHours(4))
 
     @Before
     fun setUp() {
         docs = File(context.filesDir, "scan-test-${System.nanoTime()}/Documents")
+        sink = RecordingSink(docs)
     }
 
     @After
     fun tearDown() {
         docs.parentFile?.deleteRecursively()
         File(context.cacheDir, "fake_scanner_pages").deleteRecursively()
+        ScanStorage.install(null)
     }
 
-    private fun saver() = ScanSaver(context, docs) { now }
+    private fun saver(documents: DocumentsSink = sink) = ScanSaver(context, documents) { now }
 
     @Test
     fun twoPagesBecomeScanDatePdfWithTwoA4WidthPages() {
@@ -78,6 +84,50 @@ class ScanSaverTest {
         assertEquals("Scan 2026-12-05.pdf", s.save(TestPages.make(context, 1), "Scan").name)
         assertEquals("Scan 2026-12-05 2.pdf", s.save(TestPages.make(context, 1), "Scan").name)
         assertEquals(2, docs.listFiles()!!.size)
+        assertEquals(listOf("Scan 2026-12-05.pdf", "Scan 2026-12-05 2.pdf"), sink.announced.map { it.name })
+    }
+
+    @Test
+    fun everySavedScanIsAnnouncedOnceToTheFilesLayer() {
+        val pdf = saver().save(TestPages.make(context, 1), "Scan")
+        assertEquals(listOf(pdf), sink.announced.toList())
+    }
+
+    @Test
+    fun theFilesLayerNamesTheFile() {
+        // wired: freeFile is XreroDocuments.freeFile (FileNames.free); the scan takes the name it is given
+        val asked = ArrayList<String>()
+        val wired = RecordingSink(docs) { name -> asked += name; "Named by files layer.pdf" }
+        val pdf = saver(wired).save(TestPages.make(context, 1), "مسح")
+        assertEquals(listOf("مسح 2026-12-05.pdf"), asked)
+        assertEquals(File(docs, "Named by files layer.pdf"), pdf)
+        assertEquals(1, readPdf(pdf).pages)
+        assertEquals(listOf(pdf), wired.announced.toList())
+    }
+
+    @Test
+    fun aFailingAnnouncementDoesNotLoseTheScan() {
+        val loud = object : DocumentsSink {
+            override fun root() = docs
+            override fun changed(file: File) {
+                throw IllegalStateException("provider gone")
+            }
+        }
+        val pdf = saver(loud).save(TestPages.make(context, 1), "Scan")
+        assertTrue(pdf.isFile)
+        assertEquals(1, readPdf(pdf).pages)
+    }
+
+    @Test
+    fun theDefaultFolderIsTheFilesLayersOnceInstalled() {
+        assertEquals(File(context.filesDir, "Documents"), ScanStorage.documentsDir(context))
+        ScanStorage.install(sink)
+        assertEquals(docs, ScanStorage.documentsDir(context))
+        val pdf = ScanSaver(context) { now }.save(TestPages.make(context, 1), "Scan")
+        assertEquals(docs, pdf.parentFile)
+        assertEquals(listOf(pdf), sink.announced.toList())
+        ScanStorage.install(null)
+        assertEquals(File(context.filesDir, "Documents"), ScanStorage.documentsDir(context))
     }
 
     @Test
@@ -99,6 +149,7 @@ class ScanSaverTest {
         assertThrows(IOException::class.java) { saver().save(good + missing, "Scan") }
         assertFalse("no PDF may be left in the documents folder", docs.listFiles().orEmpty().any { it.name.endsWith(".pdf") })
         assertFalse(context.cacheDir.listFiles().orEmpty().any { it.name.endsWith(".pdf.part") })
+        assertTrue("nothing to announce", sink.announced.isEmpty())
     }
 
     @Test

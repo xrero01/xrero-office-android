@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +26,8 @@ import java.util.Locale
 
 /**
  * Home's Scan entry end to end with an injected scanner result (plan M7 done-test 1): account wall -> scanner ->
- * "Scan <date>.pdf" in the documents folder -> the PDF editor. Plus the honest alerts and the wall queue.
+ * "Scan <date>.pdf" in the documents folder (announced to the files layer) -> the PDF editor. Plus the honest alerts,
+ * the wall queue on the files layer's signed-in flag, and sign-out while a scan is still running.
  */
 @RunWith(AndroidJUnit4::class)
 class ScanFlowTest {
@@ -35,11 +37,13 @@ class ScanFlowTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var docs: File
+    private lateinit var sink: RecordingSink
     private val today = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT).format(LocalDate.now())
 
     @Before
     fun setUp() {
         docs = File(context.filesDir, "scan-flow-${System.nanoTime()}/Documents")
+        sink = RecordingSink(docs)
     }
 
     @After
@@ -51,7 +55,7 @@ class ScanFlowTest {
     private fun home(engine: ScanEngine, gate: AccountGate, editor: EditorLauncher) {
         compose.setContent {
             MaterialTheme {
-                val scan = rememberScanController(gate, editor, engine, docs)
+                val scan = rememberScanController(gate, editor, engine, sink)
                 Column {
                     ScanHomeEntry(scan)
                     ScanAlerts(scan)
@@ -78,6 +82,8 @@ class ScanFlowTest {
         assertEquals(docs, pdf.parentFile)
         assertEquals("Scan $today.pdf", pdf.name)
         assertEquals(2, readPdf(pdf).pages)
+        // the files layer hears of it once (XreroDocuments.notifyChanged: the Files app and open pickers refresh)
+        assertEquals(listOf(pdf), sink.announced.toList())
         // the scanner's page images do not stay in the cache
         pages.forEach { assertFalse("left behind: $it", File(it.path!!).exists()) }
         compose.onNodeWithTag(ScanTags.ALERT_FAILED).assertDoesNotExist()
@@ -102,6 +108,80 @@ class ScanFlowTest {
         compose.waitUntil(20_000) { editor.opened != null }
         assertEquals(1, engine.starts.get())
         assertEquals("Scan $today.pdf", editor.opened!!.name)
+    }
+
+    /** Home with [rememberScanWall] over a signed-in flag, as the app wires it to the files layer's AccountGate. */
+    private fun homeOnTheFlag(signedIn: MutableStateFlow<Boolean>, engine: ScanEngine, editor: EditorLauncher): () -> ScanWall {
+        var wall: ScanWall? = null
+        compose.setContent {
+            MaterialTheme {
+                val w = rememberScanWall(signedIn)
+                wall = w
+                val scan = rememberScanController(w, editor, engine, sink)
+                Column {
+                    ScanHomeEntry(scan)
+                    ScanAlerts(scan)
+                }
+            }
+        }
+        compose.waitForIdle()
+        return { checkNotNull(wall) }
+    }
+
+    @Test
+    fun behindTheWallOnTheFilesLayersFlagTheScanWaitsForSignIn() {
+        val pages = TestPages.make(context, 1)
+        val engine = FakeScanEngine { ScanOutcome.Pages(pages) }
+        val editor = RecordingEditor()
+        val signedIn = MutableStateFlow(false)
+        val wall = homeOnTheFlag(signedIn, engine, editor)
+
+        compose.onNodeWithTag(ScanTags.HOME_ENTRY).performClick()
+        compose.waitForIdle()
+        assertEquals("no scanner before sign-in", 0, engine.starts.get())
+        assertTrue(wall().hasWaiting)
+
+        signedIn.value = true
+        compose.waitUntil(20_000) { editor.opened != null }
+        assertEquals(1, engine.starts.get())
+        assertEquals("Scan $today.pdf", editor.opened!!.name)
+    }
+
+    @Test
+    fun aScanStillRunningAtSignOutIsSavedButNotOpenedForTheNextPerson() {
+        val engine = DeferredScanEngine()
+        val editor = RecordingEditor()
+        val signedIn = MutableStateFlow(true)
+        val wall = homeOnTheFlag(signedIn, engine, editor)
+
+        // person A starts a scan; the scanner screen is still open when A signs out
+        compose.onNodeWithTag(ScanTags.HOME_ENTRY).performClick()
+        compose.waitUntil(5_000) { engine.starts.get() == 1 }
+        val sessionA = wall().session()
+        signedIn.value = false
+        compose.waitUntil(5_000) { wall().session() != sessionA }
+
+        // A's pages come back after the sign-out: saved in the folder (nothing lost), opened for nobody
+        val pagesA = TestPages.make(context, 1)
+        compose.runOnUiThread { engine.finish(ScanOutcome.Pages(pagesA)) }
+        compose.waitUntil(20_000) { sink.announced.size == 1 }
+        compose.waitForIdle()
+        assertEquals("Scan $today.pdf", sink.announced.single().name)
+        assertTrue(sink.announced.single().isFile)
+        assertNull("A's scan must not open while signed out", editor.opened)
+        compose.onNodeWithTag(ScanTags.ALERT_FAILED).assertDoesNotExist()
+
+        // person B signs in: A's scan still does not open; B's own scan works as usual
+        signedIn.value = true
+        compose.waitForIdle()
+        assertNull("A's scan must not open for B", editor.opened)
+        compose.onNodeWithTag(ScanTags.HOME_ENTRY).performClick()
+        compose.waitUntil(5_000) { engine.starts.get() == 2 }
+        val pagesB = TestPages.make(context, 1)
+        compose.runOnUiThread { engine.finish(ScanOutcome.Pages(pagesB)) }
+        compose.waitUntil(20_000) { editor.opened != null }
+        assertEquals("Scan $today 2.pdf", editor.opened!!.name)
+        assertEquals(1, editor.count.get())
     }
 
     @Test
