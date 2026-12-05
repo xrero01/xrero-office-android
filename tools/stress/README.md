@@ -24,6 +24,11 @@ How the harness drives the app:
 - Typing: `adb shell input text` (key events through the input system) after a real tap on the page. Closing with
   Back: with the soft keyboard up, Android's first Back only takes the keyboard down; the harness sends a second Back
   when the editor did not log its save request.
+- Don't keep activities is switched through Developer options on the Settings screen (the switch calls
+  `ActivityManager.setAlwaysFinish`; `settings put global always_finish_activities` alone is only read at boot -
+  the first run's DKA checks never destroyed the activity); the scenario records a FAIL of the harness when no
+  `EditorActivity.onDestroy` follows Home. Recents: the card swipe is retried until the task is gone.
+- Scenario 2 types through one switch kind at a time (rotation, window size, dark mode) to attribute a loss.
 - The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they
   submit with the keyboard's Go key and record the app's own log line of the answer next to the message shown.
 - Checks read the editor through its DevTools page (debug WebView): the document's paragraphs, the input focus,

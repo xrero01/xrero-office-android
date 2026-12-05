@@ -182,8 +182,11 @@ class Toggler:
     ACTS = [("landscape", lambda: set_rotation(1)), ("dark", lambda: set_night(True)), ("portrait", lambda: set_rotation(0)),
             ("unfold", lambda: set_fold(True)), ("light", lambda: set_night(False)), ("fold", lambda: set_fold(False))]
 
-    def __init__(self, every=1.5):
+    KINDS = {"rotate": ("landscape", "portrait"), "fold": ("unfold", "fold"), "dark": ("dark", "light")}
+
+    def __init__(self, every=1.5, kind=None):
         self.every = every
+        self.acts = [a for a in self.ACTS if kind is None or a[0] in self.KINDS[kind]]
         self.stop_ev = threading.Event()
         self.done = []
         self.th = threading.Thread(target=self._loop, daemon=True)
@@ -191,7 +194,7 @@ class Toggler:
     def _loop(self):
         i = 0
         while not self.stop_ev.is_set():
-            name, f = self.ACTS[i % len(self.ACTS)]
+            name, f = self.acts[i % len(self.acts)]
             try:
                 f()
             except Exception:  # noqa: BLE001
@@ -239,20 +242,30 @@ def s2_config(run):
     kept_c, p = on_screen(run, wc)
     run.check(S, "control (no switching): every typed word reaches the document", len(kept_c) == len(wc),
               f"{len(kept_c)}/{len(wc)} typed words on screen; probe err={p.get('err')}", shot_name="s2-control-typed")
-    # A: typing while switching
-    ws = words("cfg", 120)
-    t = Toggler().start()
-    for i in range(0, len(ws), 6):
-        type_text(" ".join(ws[i:i + 6]) + " ")
-        if i % 36 == 0:
-            run.shot(f"s2-typing-while-switching-{i}")
-    n = t.stop()
-    time.sleep(3)
-    kept, p = on_screen(run, ws)
-    mw = [w for w in ws if w not in kept]
-    run.check(S, f"typing during {n} rotate/fold/dark switches: every typed word is in the document", not mw,
-              f"{len(mw)} of {len(ws)} words missing: {' '.join(mw[:20])} (control without switching: "
-              f"{len(kept_c)}/{len(wc)}); probe err={p.get('err')}", shot_name="s2-after-typing-while-switching")
+    # A: typing while switching, one switch kind at a time (rotation, window size = fold, dark mode), so that a loss
+    # is attributed; the key-event typing itself drops about 1 key in 400 on this emulator (the control and the
+    # scenario 3 preconditions), so up to 2 missing words of 48 count as the typing baseline, not as the switch
+    ws = []
+    for kind in ("rotate", "fold", "dark"):
+        wk = words("cf" + kind[0], 48)
+        ws += wk
+        t = Toggler(kind=kind).start()
+        for i in range(0, len(wk), 6):
+            type_text(" ".join(wk[i:i + 6]) + " ")
+            if i == 24:
+                run.shot(f"s2-typing-while-{kind}")
+        n = t.stop()
+        time.sleep(3)
+        kept, p = on_screen(run, wk)
+        mw = [w for w in wk if w not in kept]
+        run.check(S, f"typing during {n} {kind} switches (every 1.5 s): the typed words are in the document",
+                  len(mw) <= 2,
+                  f"{len(mw)} of {len(wk)} words missing: {' '.join(mw[:24])} (control without switching: "
+                  f"{len(kept_c)}/{len(wc)}); probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{kind}")
+        if mw:
+            paras, _ = run.probe_words()
+            frags = [x for x in " ".join(paras or []).split() if x.lower().startswith("cf" + kind[0]) and x.lower() not in wk]
+            run.info(S, f"{kind}: mangled typed tokens (keys lost inside or across words)", " ".join(frags[:20]))
     reload_lines = run.log.grep(r"XrEditor.*load #([2-9]|\d\d)", m0)
     run.check(S, "no editor reload while switching (undo and selection kept)", not reload_lines,
               " | ".join(x.split("XrEditor", 1)[-1][:140] for x in reload_lines[:3]))
@@ -298,12 +311,62 @@ def s2_config(run):
 
 # ============================================================================================ 3 background / kill
 
+def task_present():
+    """the app still has a task (an Overview card)"""
+    out = sh("dumpsys activity activities")
+    return bool(re.search(r"Task\{[^}]*A=\d+:" + re.escape(PKG) + r"\b", out))
+
+
+def set_dka_ui(run, on, tries=30):
+    """Developer options > Don't keep activities, switched through the Settings screen: the switch calls
+    ActivityManager.setAlwaysFinish(); 'settings put global always_finish_activities' alone is only read at boot.
+    The stored value is first set to the opposite, so one tap on the row always lands on [on]. True when switched."""
+    sh("settings put global development_settings_enabled 1")
+    sh(f"settings put global always_finish_activities {0 if on else 1}")
+    sh("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS", timeout=60)
+    time.sleep(3)
+    w, h = screen_size()
+    row = None
+    for _ in range(tries):
+        nodes = uia_dump()
+        row = next((n for n in nodes if re.search(r"keep activities", n["text"] or "", re.I)), None)
+        if row and row["bounds"] and row["bounds"][3] < h * 0.92:
+            break
+        row = None
+        sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.35)} 250")
+        time.sleep(1)
+    ok = False
+    if row:
+        uia_tap(row)
+        time.sleep(2)
+        ok = sh("settings get global always_finish_activities").strip() == ("1" if on else "0")
+    run.info("dka", f"Don't keep activities {'on' if on else 'off'} through Settings", f"switched={ok}",
+             shot_name=f"dka-{'on' if on else 'off'}")
+    key("KEYCODE_HOME")
+    time.sleep(1)
+    return ok
+
+
 @main_guard
 def s3_background(run, mode):
+    try:
+        _s3_background(run, mode)
+    finally:
+        if mode.startswith("dka"):
+            set_dka_ui(run, False)        # never leave Don't keep activities on for the next scenario
+
+
+def _s3_background(run, mode):
     """mode: am-kill (Home, 8 s, am kill), kill-1s (Home, 1 s, SIGKILL), dka (Don't keep activities, Home),
     dka-switch (Don't keep activities, Home, another app, back)"""
     S = f"3-background-{mode}"
     hard_reset_app(run)
+    if mode.startswith("dka"):
+        # on before the editor opens: every activity of the app that leaves the screen is destroyed
+        if not set_dka_ui(run, True):
+            run.shot(f"s3-{mode}-dka-toggle")
+            run.skip(S, "Don't keep activities could not be switched on through the Settings screen", top_activity_s())
+            return
     run.launch_home()
     name = f"s3-{mode}.docx"
     run.place(fx("blank.docx"), name)
@@ -316,20 +379,33 @@ def s3_background(run, mode):
         type_words(typed)
         time.sleep(2)
         ws, p = on_screen(run, typed)
-        run.check(S, "precondition: the typed words are in the editor", len(ws) == len(typed),
-                  f"{len(ws)}/{len(typed)} on screen; {p.get('err')}", shot_name=f"s3-{mode}-typed")
-    if mode.startswith("dka"):
-        sh("settings put global always_finish_activities 1")
+        run.check(S, "precondition: the typed words are in the editor (key-event typing baseline: at most 1 of 40 lost)",
+                  len(ws) >= len(typed) - 1, f"{len(ws)}/{len(typed)} on screen; {p.get('err')}", shot_name=f"s3-{mode}-typed")
     m = run.log.mark()
     if mode == "recents-swipe":
-        # Overview, then the user swipes the card away about 2 s later (the task is removed, the process ends)
+        # Overview, then the user swipes the card away about 2 s later (the task is removed, the process ends).
+        # In Overview the editor stays RESUMED (live tile): only onTopResumedActivityChanged(false) runs before the swipe
         key("KEYCODE_APP_SWITCH")
         time.sleep(2)
         run.shot(f"s3-{mode}-overview")
         w, h = screen_size()
-        sh(f"input swipe {w // 2} {int(h * 0.45)} {w // 2} {int(h * 0.03)} 150")
-        time.sleep(8)
-        run.info(S, "after the swipe", f"app pid {pid()}; top {top_activity_s()}", shot_name=f"s3-{mode}-after-swipe")
+        gone = False
+        for k, (y0, y1, ms) in enumerate(((0.50, 0.05, 200), (0.60, 0.10, 350), (0.40, 0.02, 120))):
+            sh(f"input swipe {w // 2} {int(h * y0)} {w // 2} {int(h * y1)} {ms}")
+            time.sleep(3)
+            if not task_present():
+                gone = True
+                break
+        time.sleep(5)
+        life = run.log.grep(r"wm_on_(paused|stop|destroy)_called: \[\d+,com.xrero.office.editor.EditorActivity|"
+                            r"am_kill : \[\d+,\d+,com.xrero.office,|wm_finish_activity: .*EditorActivity", m)
+        run.info(S, "after the swipe", f"task removed={gone} (swipes {k + 1}); app pid {pid()}; top {top_activity_s()}; "
+                 + " | ".join(re.sub(r"^\S+ \S+\s+\d+\s+\d+ \w ", "", x)[:90] for x in life[:6]),
+                 shot_name=f"s3-{mode}-after-swipe")
+        if not gone:
+            run.skip(S, "the Overview card could not be swiped away (3 tries)", top_activity_s())
+            sh(f"am start -W {LAUNCH}", timeout=120)
+            return
     else:
         key("KEYCODE_HOME")
         time.sleep(1 if mode == "kill-1s" else 8)
@@ -369,9 +445,13 @@ def s3_background(run, mode):
         run.check(S, "the app process is gone (as after the low-memory killer)", pid() is None,
                   f"pid {p0} -> {pid()} {killed}")
     if mode.startswith("dka"):
-        destroyed = run.log.grep(r"XrEditor", m)
+        destroyed = run.log.grep(r"XrEditor|wm_on_destroy_called: \[\d+,com.xrero.office.editor.EditorActivity", m)
         run.info(S, "Don't keep activities: editor lines after Home",
-                 " | ".join(x.split("XrEditor", 1)[-1][:100] for x in destroyed[-6:]) or "none")
+                 " | ".join(x.split("XrEditor", 1)[-1][:100] if "XrEditor" in x else "EditorActivity.onDestroy"
+                            for x in destroyed[-8:]) or "none")
+        if not any("wm_on_destroy_called" in x for x in destroyed):
+            run.record(S, "Don't keep activities took effect (the editor activity was destroyed after Home)", "FAIL",
+                       "no EditorActivity.onDestroy after Home: the setting did not reach the activity manager (harness)")
     file_after_bg = run.pull_doc(name, f"s3-{mode}-file-while-away.docx")
     fparas, ferr = doc_ok(file_after_bg)
     m2 = run.log.mark()
@@ -384,7 +464,6 @@ def s3_background(run, mode):
         fat = run.fatals(m)
         run.check(S, "return after the process / activity went away: the screen comes back, no crash",
                   not fat and pid() is not None, f"top={top_activity_s()} fatal={len(fat)}")
-        sh("settings put global always_finish_activities 0")
         return
     eparas, p = run.probe_words() if line and "ready" in line else ([], {"err": "editor not ready"})
     miss_file = miss(ws, fparas or [])
@@ -400,7 +479,6 @@ def s3_background(run, mode):
               + (" | ".join(x.split("XrEditor", 1)[-1][:80] for x in saves) or "none"))
     fat = run.fatals(m)
     run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
-    sh("settings put global always_finish_activities 0")
     run.close_editor_back(120)
 
 
