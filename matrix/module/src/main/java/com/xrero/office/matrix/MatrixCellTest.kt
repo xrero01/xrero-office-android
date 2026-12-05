@@ -264,14 +264,33 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         }, "caret ${caret ?: "not found"}, keyboard top y=$top; $why")
 
         if (kind == "cell") {
-            // Enter commits the cell (Gboard's enter key) and moves down; the typed cell is selected again by its name
-            // (a tap at the same point can hit another cell: the sheet moves when the keyboard goes down)
-            val name = ed.jsText(Js.CELL_NAME)
-            if (!Gboard.press("enter")) d.pressEnter()
+            // Gboard's Enter must commit the cell and move to the cell below (as Excel and the iOS app do). Then the
+            // typed cell is selected again by its name: a tap at the same point can hit another cell (the sheet
+            // moves when the keyboard goes down), and the Name box's Go to does nothing while a cell is being edited.
+            val before = ed.jsObj(Js.CELL_STATE)
+            val name = before.optString("name", "?")
+            val validName = Regex("^[A-Z]{1,3}[0-9]{1,7}$").matches(name)
+            val pressed = Gboard.press("enter")
+            if (!pressed) d.pressEnter()
             Kit.sleep(900)
-            val go = if (Regex("^[A-Z]{1,3}[0-9]{1,7}$").matches(name)) ed.jsText(Js.cellGo(name)) else "no cell name ($name)"
-            if (go != "ok") tapPoints(kind, ed).firstOrNull()?.let { (x, y) -> d.click(x, y) }
-            rec.info("cell-select", "typed in $name, selected again: $go")
+            val after = ed.jsObj(Js.CELL_STATE)
+            val committed = after.opt("edit") == false
+            val moved = validName && after.optString("name") != name
+            rec.step(kind, "enter", when {
+                !validName -> INFO
+                pressed && committed && moved -> PASS
+                else -> FAIL
+            }, "Gboard's Enter" + (if (pressed) "" else " (no Enter key found on Gboard: a key event instead)") +
+                " in $name (editing=${before.opt("edit")}): after it the active cell is ${after.optString("name")}, editing=${after.opt("edit")}" +
+                (if (validName && !(committed && moved)) "; want the edit committed and the cell below selected: Enter did nothing" else "") +
+                (if (!validName) "; the active cell's name could not be read (${before})" else ""))
+            val closed = if (after.opt("edit") == true) ed.jsText(Js.CELL_CLOSE_EDITOR) else "-"
+            Kit.sleep(400)
+            val go = if (validName) ed.jsText(Js.cellGo(name)) else "no cell name ($name)"
+            Kit.sleep(500)
+            val now = ed.jsObj(Js.CELL_STATE).optString("name")
+            if (!validName || now != name) tapPoints(kind, ed).firstOrNull()?.let { (x, y) -> d.click(x, y) }
+            rec.info("cell-select", "typed in $name; cell editor closed by the harness: $closed; selected again: $go -> $now")
             Kit.sleep(900)
         } else {
             val sel = ed.jsText(Js.END_COMPOSITION) + " / select all: " + ed.jsText(Js.SELECT_ALL)

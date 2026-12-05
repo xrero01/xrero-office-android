@@ -63,6 +63,9 @@ The real app on real Android system images, typed on with the real system keyboa
      - Every character is a touch on Gboard's key. Composition, autocorrect and the language switch are Gboard's own.
      - Word's text is read live from the document (runs, code points) and compared.
    - **Caret.** The editor's caret element is mapped to screen pixels and must lie above Gboard's top edge.
+   - **Enter (Excel).** Gboard's Enter key must commit the cell and select the cell below (the Name box is read
+     before and after). The typed cell is then selected again by name for Bold; if the cell is still being
+     edited the harness closes the cell editor first (the Name box's Go to does nothing during an edit).
    - **Bold.** Select all (Word, PowerPoint) or the cell (Excel), then Bold.
      - It uses the editor's own Bold button if one is on screen.
      - Otherwise it uses the editor's bold command, which the native chrome calls; the step says which.
@@ -103,8 +106,53 @@ The real Gboard confirms or refutes the model.
 | k-mixed-line | hello, then AR: مرحبا, then EN: world | `hello مرحبا world` |
 | k-switch-mid-word | ab, then AR: مر, then EN: cd (no spaces) | `abمرcd` |
 | k-enter-lines-caret | one, 5 x Enter, two | 6 paragraphs, caret above the keyboard |
+| k-enter-events | a, Gboard Enter, b (the page's key / input / composition events recorded) | `a` + new paragraph + `b`; `enter-events.json` shows what Gboard's Enter delivered |
+| k-enter-keyevent | a, `input keyevent KEYCODE_ENTER` (a hardware-style Enter), b | `a` + new paragraph + `b`: separates the editor's Enter handling from Gboard's |
 
 A letter-case-only difference is accepted as the editor's sentence capital, and the step says so.
+
+Three **control** cases follow, on fields that are not the editor's. They say where a lost Enter or correction is
+lost: in Gboard, in the WebView, or in the editor's own text field.
+
+| Control | Field | Keys | Want |
+|---|---|---|---|
+| ctl-native-field-enter | a native `EditText` laid over the editor with the editor field's EditorInfo (`TEXT` + `WEB_EDIT_TEXT` + `MULTI_LINE`, `NO_EXTRACT_UI` + `NO_FULLSCREEN` + `ACTION_NONE`); its input connection is logged | a, Enter, b | `a⏎b`, and the exact calls Gboard makes for its Enter key (`*-calls.txt`) |
+| ctl-web-textarea-enter | a plain `<textarea>` in the app's WebView (top page, outside the editor frame) | a, Enter, b | `a⏎b` (page events in `*-events.json`) |
+| ctl-web-textarea-autocorrect | the same plain `<textarea>` | teh, space | `the ` (its EditorInfo is recorded) |
+
+The keyboard-up step of both suites also records the focused field's `EditorInfo` (`inputType`, `imeOptions`)
+from `dumpsys input_method`; MatrixSetup records the native wall field's for comparison.
+
+## How the harness reads the screen
+
+- **The keyboard** is read from its own window only (`UiAutomation.getWindows()`, the `TYPE_INPUT_METHOD` window),
+  not through UiAutomator `By` queries: those walk the editor WebView's whole accessibility tree and wait for idle,
+  which made one scan take minutes. Gboard's keys are `key_pos_<row>_<col>` (letter in the content description),
+  `key_pos_space`, `key_pos_del`, `key_pos_ime_action`, `key_pos_switch_to_next_language`.
+- **The keyboard's top edge** is the top of its key rows. The input-method window root spans the whole screen, so
+  nodes taller than half the screen are ignored.
+- **Native views** (wall, Home, Bold button, system dialogs) are read from the app's own windows with WebView
+  subtrees skipped. UiAutomator's idle wait is 300 ms.
+- **Focus taps:** each editor has a few tap points (Word page, Excel cell, PowerPoint title box). Per point: one tap,
+  a second tap, then a real double tap (two injected touch-screen down/up pairs, 80 ms apart). Needing the double
+  tap in Word, or needing `showSoftInput` anywhere, is a FAIL of keyboard-up.
+- **Excel:** after Gboard's Enter moves the cursor, the typed cell is selected again by name (`asc_findCell`), so Bold
+  lands on the cell that was typed.
+- **Bold** is set ON (`put_TextPrBold(true)`), not toggled, so an already bold placeholder is not un-bolded.
+- **Saved files** are copied into the cell folder (`<editor>-saved.docx|xlsx|pptx`) for anyone to open.
+
+## Run-time safeguards
+
+- **Settle:** 150 s after boot before the first cell. Play services and the Play Store update and restart themselves
+  on a fresh image, and the system kills the apps bound to a dying Play services process.
+- **One retry on an environment kill:** if a suite ends in `Process crashed` and logcat shows the system killed the
+  app because a Play services process died (`depends on provider` / `in dying proc`), the log is kept as
+  `instrument-<suite>-envkill-<try>.txt` (INFO in the report) and the suite runs once more.
+- **Time caps:** setup 15 min, editors 45 min, keyboard cases 30 min. A suite that runs out stops the app and is a
+  FAIL (`TIMEOUT after`). Results are pulled after every suite.
+- **Build check:** the test APK's classes come first in the app's process. The build job lists classes present in
+  both APKs (`classes-in-both.txt`) and fails if `androidx.lifecycle` is among them (the probe run crashed at
+  start-up that way).
 
 ## Results
 

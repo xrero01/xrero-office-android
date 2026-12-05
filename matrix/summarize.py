@@ -16,7 +16,7 @@ import pathlib
 import re
 import sys
 
-EDITOR_STEPS = ["new", "open", "editor-ui-direction", "keyboard-up", "type", "caret", "bold", "save", "saved-text",
+EDITOR_STEPS = ["new", "open", "editor-ui-direction", "keyboard-up", "type", "caret", "enter", "bold", "save", "saved-text",
                 "saved-bold", "saved-bold-cs", "saved-direction", "reopen"]
 APP_STEPS = ["locale", "theme", "font", "gboard", "gboard-layouts", "wall", "wall-rtl", "home", "home-rtl", "crash-anr"]
 EDITOR_NAMES = {"word": "Word", "cell": "Excel", "slide": "PowerPoint"}

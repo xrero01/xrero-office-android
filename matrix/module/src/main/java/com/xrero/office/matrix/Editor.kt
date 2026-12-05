@@ -69,17 +69,34 @@ layer:!!window.__xrAndroidInput,toggle:typeof window.__xrToggle,api:!!window.__x
     const val BOLD_ON = "var a=window.__xrApi;if(a&&a.put_TextPrBold){a.put_TextPrBold(true);return 'put_TextPrBold(true)';}" +
         "return window.__xrToggle?('__xrToggle: '+window.__xrToggle('bold')):'no bold command';"
 
-    /** Excel: the active cell's name (C10) */
-    const val CELL_NAME = "var a=window.__xrApi;try{var i=a.asc_getCellInfo();return i&&i.asc_getName?String(i.asc_getName()):'?';}catch(e){return '?';}"
+    /** Excel: the active cell's name (the Name box, e.g. C10) and whether a cell is being edited */
+    const val CELL_STATE = """
+var a=window.__xrApi,n=document.getElementById('ce-cell-name'),name=n?n.value:null,edit=null;
+try{edit=a&&a.asc_getCellEditMode?!!a.asc_getCellEditMode():null;}catch(e){}
+if(!name){try{var i=a.asc_getCellInfo();name=i&&i.asc_getName?String(i.asc_getName()):null;}catch(e){}}
+return JSON.stringify({name:name||'?',edit:edit});
+"""
+
+    /** Excel: ends the cell edit (keeps the text), as a tap elsewhere would */
+    const val CELL_CLOSE_EDITOR = "var a=window.__xrApi;try{if(a.asc_getCellEditMode&&a.asc_getCellEditMode()){a.asc_closeCellEditor(false);return 'closed';}return 'not editing';}catch(e){return 'error '+e;}"
 
     /** Excel: select a cell by name (the Name box's Go to) */
     fun cellGo(name: String) =
         "var a=window.__xrApi;if(a&&a.asc_findCell){a.asc_findCell('" + name.filter { it.isLetterOrDigit() } + "');return 'ok';}return 'no asc_findCell';"
 
-    /** every keyboard / input event the editor frame sees (capture phase), for the Enter key probe */
+    /** top document: a plain <textarea> over the page (control field outside the editor); its rect in page px */
+    const val TA_ADD = """
+var d=document,t=d.getElementById('xrmx-ta');if(!t){t=d.createElement('textarea');t.id='xrmx-ta';d.body.appendChild(t);}
+t.setAttribute('style','position:fixed;left:5%;top:12%;width:90%;height:16%;z-index:2147483647;font-size:22px;background:#fff6c0;color:#000;border:3px solid #c00;');
+t.value='';var r=t.getBoundingClientRect();return JSON.stringify({x:r.left,y:r.top,w:r.width,h:r.height,dpr:window.devicePixelRatio});
+"""
+    const val TA_READ = "var t=document.getElementById('xrmx-ta');return JSON.stringify({v:t?t.value:null,focus:document.activeElement?(document.activeElement.id||document.activeElement.tagName):null});"
+    const val TA_REMOVE = "var t=document.getElementById('xrmx-ta');if(t)t.remove();return 'ok';"
+
+    /** every keyboard / input event this document sees (window, capture phase: before any page handler), for the Enter probes */
     const val EVENTS_ON = """
 var w=window;if(!w.__xrMxEv){w.__xrMxEv=[];['keydown','keypress','keyup','beforeinput','input','compositionstart','compositionupdate','compositionend','textInput'].forEach(function(n){
-document.addEventListener(n,function(e){if(w.__xrMxEv.length>200)return;var t=e.target||{};w.__xrMxEv.push({t:n,key:e.key===undefined?null:e.key,code:e.keyCode===undefined?null:e.keyCode,
+w.addEventListener(n,function(e){if(w.__xrMxEv.length>200)return;var t=e.target||{};w.__xrMxEv.push({t:n,key:e.key===undefined?null:e.key,code:e.keyCode===undefined?null:e.keyCode,
 it:e.inputType||null,d:e.data===undefined?null:e.data,id:t.id||t.tagName||'',v:('value' in t)?String(t.value).slice(-16):null});},true);});}
 w.__xrMxEv.length=0;return 'ok';
 """
@@ -132,9 +149,10 @@ class EditorSession(val activity: Activity) {
     }
 
     /** runs a function body in the editor frame; {v: value} or {e: error} */
-    fun js(body: String, timeoutMs: Long = 20_000): JSONObject {
+    fun js(body: String, timeoutMs: Long = 20_000, top: Boolean = false): JSONObject {
         val src = JSONArray().put(body).toString()
-        val code = "(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;" +
+        val frame = if (top) "var w=window;" else "var f=document.querySelector('iframe');var w=f&&f.contentWindow;"
+        val code = "(function(){" + frame +
             "if(!w||!w.Function)return JSON.stringify({e:'no editor frame'});" +
             "try{var v=(new w.Function(" + src + "[0])).call(w);return JSON.stringify({v:(v===undefined?null:v)});}" +
             "catch(e){return JSON.stringify({e:'error: '+(e&&e.message||e)});}})()"
@@ -161,8 +179,8 @@ class EditorSession(val activity: Activity) {
     }
 
     /** a body that returns JSON.stringify({...}): the object, or {err: ...} */
-    fun jsObj(body: String): JSONObject {
-        val o = js(body)
+    fun jsObj(body: String, top: Boolean = false): JSONObject {
+        val o = js(body, top = top)
         if (o.has("e")) return JSONObject().put("err", o.optString("e"))
         val v = o.opt("v")
         return try {
@@ -172,8 +190,8 @@ class EditorSession(val activity: Activity) {
         }
     }
 
-    fun jsText(body: String): String {
-        val o = js(body)
+    fun jsText(body: String, top: Boolean = false): String {
+        val o = js(body, top = top)
         return if (o.has("e")) "error: " + o.optString("e") else o.opt("v").toString()
     }
 

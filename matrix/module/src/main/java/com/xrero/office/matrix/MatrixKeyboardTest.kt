@@ -168,8 +168,92 @@ class MatrixKeyboardTest {
             note.append("caret $caret, keyboard top $top; ")
             if (caret == null || top == null || caret.bottom > top) forceFail = "caret not visible above the keyboard after 5 x Enter ($why)"
         }
+        // controls: the same keys on fields that are not the editor's. They say where an Enter or a correction is
+        // lost: in Gboard, in the WebView, or in the editor's own text field.
+        ctlNative()
+        ctlTextarea("ctl-web-textarea-enter", "a\nb") { t("en", "a"); t("en", "\n"); t("en", "b") }
+        ctlTextarea("ctl-web-textarea-autocorrect", "the ") { t("en", "teh ") }
+        tap?.let { (x, y) -> Kit.device.click(x, y) }
+        Kit.sleep(700)
         Editors.closeWithBack(ed, 60_000)
         rec.done()
+    }
+
+    /**
+     * A native field with the editor field's EditorInfo, its input connection logged: 'a', Gboard's Enter, 'b'.
+     * The log is exactly what Gboard calls for its Enter key in such a field.
+     */
+    private fun ctlNative() {
+        val id = "ctl-native-field-enter"
+        problems.clear()
+        val probe = ImeProbe(ed.activity)
+        try {
+            val r = probe.add()
+            Kit.device.click(r.centerX(), r.centerY())
+            Kit.sleep(800)
+            if (!Gboard.shown()) Gboard.waitShown(4000)
+            val info = Kit.editorInfo()
+            t("en", "a")
+            Kit.sleep(300)
+            val mark = synchronized(probe.calls) { probe.calls.size }
+            t("en", "\n")
+            Kit.sleep(600)
+            val onEnter = synchronized(probe.calls) { ArrayList(probe.calls.drop(mark)) }
+            t("en", "b")
+            Kit.sleep(500)
+            val text = probe.text()
+            val all = synchronized(probe.calls) { ArrayList(probe.calls) }
+            rec.attach("$id-calls.txt", all.joinToString("\n"))
+            val (v, extra) = Txt.verdict(text, "a\nb")
+            rec.step("kb", id, if (problems.isNotEmpty()) FAIL else v,
+                "control: a native field with the editor field's EditorInfo (focus=${probe.focused()}); Gboard typed -> " +
+                    "'${Txt.show(text)}', want 'a⏎b'$extra; Gboard's calls for its Enter key: $onEnter; " +
+                    "EditorInfo: $info" + (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
+                    "| IME track (control) Gboard model baseline / with layer: -")
+        } catch (e: Throwable) {
+            rec.step("kb", id, FAIL, "harness error: $e")
+        } finally {
+            probe.remove()
+            Kit.sleep(300)
+        }
+    }
+
+    /** a plain <textarea> in the app's WebView (top page, outside the editor frame), tapped and typed on with Gboard */
+    private fun ctlTextarea(id: String, want: String, body: () -> Unit) {
+        problems.clear()
+        try {
+            val o = ed.jsObj(Js.TA_ADD, top = true)
+            val web = ed.webRect()
+            if (o.has("err") || web == null) {
+                rec.step("kb", id, FAIL, "harness: the control textarea could not be added (${o.optString("err")}, webview $web)")
+                return
+            }
+            val dpr = o.optDouble("dpr", 1.0)
+            val x = web.left + ((o.optDouble("x") + o.optDouble("w") / 2) * dpr).toInt()
+            val y = web.top + ((o.optDouble("y") + o.optDouble("h") / 2) * dpr).toInt()
+            Kit.device.click(x, y)
+            Kit.sleep(800)
+            if (!Gboard.shown()) Gboard.waitShown(4000)
+            if (Gboard.language() != "en") Gboard.switchTo("en")
+            val info = Kit.editorInfo()
+            ed.jsText(Js.EVENTS_ON, top = true)
+            body()
+            Kit.sleep(800)
+            val r = ed.jsObj(Js.TA_READ, top = true)
+            val ev = ed.jsText(Js.EVENTS_READ, top = true)
+            rec.attach("$id-events.json", ev)
+            val text = r.optString("v")
+            val (v, extra) = Txt.verdict(text, want)
+            rec.step("kb", id, if (problems.isNotEmpty()) FAIL else v,
+                "control: a plain <textarea> in the app's WebView, outside the editor (focus=${r.optString("focus")}); " +
+                    "Gboard typed -> '${Txt.show(text)}', want '${Txt.show(want)}'$extra; EditorInfo: $info; " +
+                    "page events: ${ev.take(900)}" + (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
+                    "| IME track (control) Gboard model baseline / with layer: -")
+        } catch (e: Throwable) {
+            rec.step("kb", id, FAIL, "harness error: $e")
+        } finally {
+            ed.jsText(Js.TA_REMOVE, top = true)
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ case runner
