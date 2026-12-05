@@ -371,9 +371,13 @@ def pptx_facts(path):
         def walk(shapes):
             nonlocal pics
             for sh in shapes:
-                if sh.shape_type == 13 or sh._element.find(".//" + A + "blip") is not None and not sh.has_text_frame:
+                try:
+                    kind = sh.shape_type
+                except Exception:
+                    kind = None
+                if kind == 13 or (sh._element.find(".//" + A + "blip") is not None and not sh.has_text_frame):
                     pics += 1
-                if getattr(sh, "shape_type", None) == 6:                 # group
+                if kind == 6:                                           # group
                     walk(sh.shapes)
                 frames = []
                 if sh.has_text_frame:
@@ -520,6 +524,10 @@ def ms(v):
 
 def main():
     corpus, run = sys.argv[1], sys.argv[2]
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # Arabic names on a non-UTF-8 console
+    except Exception:
+        pass
     manifest = json.load(open(os.path.join(corpus, "manifest.json"), encoding="utf-8"))
     results = {}
     rp = os.path.join(run, "results.json")
@@ -539,7 +547,19 @@ def main():
                 import traceback
                 ch.add("validator", False, "validator crashed: %s" % traceback.format_exc(limit=3)[-400:])
         else:
-            ch.add("saved-file", False, "no saved file (the save never reached the app's save hook)")
+            ch.add("saved-file", False, "no saved file (the user's Save never reached the bridge)")
+        # the file written by the shell's save hook (Back / ON_STOP), before the user's Save: same checks, "hook:"
+        hook = os.path.join(run, "saved-hook", e["name"])
+        if os.path.exists(hook):
+            hc = Checks()
+            try:
+                CHECKERS[e["doctype"]](e, os.path.join(corpus, e["name"]), hook, hc)
+            except Exception as ex:
+                import traceback
+                hc.add("validator", False, "validator crashed: %s" % traceback.format_exc(limit=3)[-400:])
+            ch.items += [dict(c, check="hook:" + c["check"]) for c in hc.items]
+        else:
+            ch.add("hook-saved-file", False, "no file from the shell's save hook (Back / ON_STOP path)")
         t = (r or {}).get("timings", {})
         out.append({"name": e["name"], "doctype": e["doctype"], "lang": e["lang"], "transport": e["transport"],
                     "source": e["source"], "note": e["note"], "result": "PASS" if ch.ok else "FAIL",
@@ -554,14 +574,14 @@ def main():
     for k in ("chromium", "playwright", "device", "user_agent", "bridge", "editors", "commit"):
         if meta.get(k):
             L.append("- %s: `%s`" % (k, meta[k]))
-    L += ["", "| file | editor | UI | transport | result | open | x2t open | type | save | reopen | saved bytes | failed checks |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "| file | editor | UI | transport | result | open | x2t open | type | save (hook) | save (user) | reopen | saved bytes | failed checks |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for x in out:
         t, sz = x["timings"], x["sizes"]
         failed = ", ".join(c["check"] for c in x["checks"] if c["status"] == "FAIL")
-        L.append("| %s | %s | %s | %s | **%s** | %s | %s | %s | %s | %s | %s | %s |" % (
+        L.append("| %s | %s | %s | %s | **%s** | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             x["name"], x["doctype"], x["lang"], x["transport"], x["result"], ms(t.get("open_ms")),
-            ms(t.get("x2t_open_ms")), ms(t.get("type_ms")), ms(t.get("save_ms")), ms(t.get("reopen_ms")),
+            ms(t.get("x2t_open_ms")), ms(t.get("type_ms")), ms(t.get("save_ms")), ms(t.get("user_save_ms")), ms(t.get("reopen_ms")),
             sz.get("saved", "-"), failed or "-"))
     L.append("")
     for x in out:
