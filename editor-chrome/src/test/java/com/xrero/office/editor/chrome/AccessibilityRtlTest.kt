@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -93,7 +92,7 @@ class AccessibilityRtlTest {
         tag("xr-bar-more").performClick()
         rule.onNodeWithText("معلومات المستند").assertIsDisplayed()
         tag("xr-menu-export").performClick()
-        rule.onNodeWithText("مستند (⁦.docx⁩)").assertIsDisplayed()
+        rule.onNodeWithText("مستند (\u2066.docx\u2069)").assertIsDisplayed()
     }
 
     @Test fun english_is_left_to_right() {

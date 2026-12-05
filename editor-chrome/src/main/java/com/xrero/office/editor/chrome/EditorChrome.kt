@@ -61,6 +61,7 @@ import com.xrero.office.editor.chrome.ui.SheetKeyBar
 import com.xrero.office.editor.chrome.ui.SlideStrip
 import com.xrero.office.editor.chrome.ui.SumCapsule
 import com.xrero.office.editor.chrome.ui.SumSheet
+import com.xrero.office.editor.chrome.ui.TooLargeScreen
 
 /**
  * The native editor screen around the web editor (plan §9.5 E / E2): one top bar, the editor page, the kind's bottom
@@ -121,7 +122,10 @@ fun EditorChrome(
         val imeVisible = WindowInsets.isImeVisible
         val stripVisible = kind == DocKind.SLIDE && !wide && !shortHeight && !presenting && !imeVisible
         LaunchedEffect(kind, wide) { if (kind == DocKind.SLIDE) session.slides.stripOn = !wide }
-        LaunchedEffect(imeVisible) { session.slides.keyboardUp = imeVisible }
+        LaunchedEffect(imeVisible) {
+            session.imeVisible = imeVisible
+            session.slides.keyboardUp = imeVisible
+        }
 
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (!presenting) {
@@ -187,6 +191,7 @@ fun EditorChrome(
             }
         }
 
+        if (session.tooLarge) TooLargeScreen(onShare = { host.shareDocument() }, onBack = { host.leave() })
         if (presenting) PresentOverlay(session, state)
         FormatSheetHost(session, state, wide)
         if (session.menu.infoShown) DocumentInfoSheet(session.menu, kind, host.fileInfo(), session.fileName, session.ar)

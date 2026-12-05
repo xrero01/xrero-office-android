@@ -142,12 +142,21 @@ class FormatSheetTest {
         assertEquals(listOf("a.put_AddPageBreak()"), c.sent())
     }
 
-    @Test fun done_gives_the_keyboard_back() {
-        val c = open()
+    @Test fun done_gives_the_keyboard_back_when_it_was_up() {
+        val c = rule.chrome(DocKind.WORD, state = EditorState(fontSize = 11.0))
+        c.session.imeVisible = true                          // typing when Aa was tapped
+        tag("xr-bar-format").performClick()
         tag("xr-fmt-done").performClick()
         rule.waitForIdle()
         assertEquals(1, c.bridge.editorFocused)
         assertEquals(0, rule.onAllNodesWithTag("xr-fmt").fetchSemanticsNodes().size)
+    }
+
+    @Test fun done_leaves_the_keyboard_down_when_it_was_down() {
+        val c = open()
+        tag("xr-fmt-done").performClick()
+        rule.waitForIdle()
+        assertEquals(0, c.bridge.editorFocused)
     }
 
     @Test fun all_tools_opens_the_backstage() {

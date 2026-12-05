@@ -62,6 +62,8 @@ class EditorChromeSession(
     var notice by mutableStateOf<String?>(null)
     /** An alert with an OK button (rename failed ...). */
     var alert by mutableStateOf<String?>(null)
+    /** The page ended twice within a minute (engine "too-large"): Share / Back instead of a reload loop. */
+    var tooLarge by mutableStateOf(false)
 
     /** A rename / move waiting for the save being written (the file is never moved from under a write). */
     private var afterSaveOp: (() -> Unit)? = null
@@ -77,10 +79,16 @@ class EditorChromeSession(
             main.post { waiting() }                      // not inside this event's handling
         }
         when (e.cmd) {
-            "ready" -> reading.apply(controller)        // the page (also a reloaded one) takes the current mode
+            "ready" -> {
+                tooLarge = false                        // the editor came back after all (e.g. reopened in the other language)
+                reading.apply(controller)               // the page (also a reloaded one) takes the current mode
+            }
             "saveas" -> saveAsFormats = e.param.split(',').map { it.trim() }.filter { it.isNotEmpty() }
             "export-failed" -> notice = strings(R.string.xrc_export_failed)
+            "paste-failed" -> notice = strings(R.string.xrc_cannot_paste)
             "pdf-placed" -> pdfModel.placing = null
+            "recovered" -> notice = strings(if (e.param == "edited") R.string.xrc_recovered_edited else R.string.xrc_recovered)
+            "too-large" -> tooLarge = true
         }
     }
 
@@ -89,21 +97,33 @@ class EditorChromeSession(
         if (barStatus.saving) afterSaveOp = op else op()
     }
 
+    /** The software keyboard is on screen (kept by EditorChrome from WindowInsets.ime). */
+    var imeVisible = false
+    /** The keyboard was up when the Aa sheet opened: closing it gives the keyboard back (iOS M14 rule). */
+    private var formatHadKeyboard = false
+
     /** Aa: commits a word still being composed, THEN opens the sheet with the keyboard down (iOS showFormat). */
     fun showFormat() {
         if (formatShown) return
+        val keyboard = imeVisible
         controller.endComposition { r ->
-            controller.log("format sheet: open (engine composition: ${r.text})")
+            controller.log("format sheet: open (keyboard ${if (keyboard) "up" else "down"}, engine composition: ${r.text})")
+            formatHadKeyboard = keyboard
             bridge.hideKeyboard()
             formatShown = true
         }
     }
 
-    /** The sheet closed: `restore` gives the keyboard and caret back (Done / swipe), false keeps it down. */
+    /**
+     * The sheet closed. `restore` (Done / swipe / tap outside) gives the keyboard and caret back when they were up
+     * at opening; false (table, page break, photo, All tools) keeps it down - the next thing takes the screen.
+     */
     fun closeFormat(restore: Boolean) {
         if (!formatShown) return
         formatShown = false
-        if (restore) bridge.focusEditor()
+        if (restore && formatHadKeyboard) bridge.focusEditor()
+        controller.log("format sheet: closed (keyboard ${if (restore && formatHadKeyboard) "back" else "stays down"})")
+        formatHadKeyboard = false
     }
 
     /** Back: save when something changed, then leave - after 10 s at the latest (a stuck save never traps the user). */
@@ -122,6 +142,23 @@ class EditorChromeSession(
     fun fileRenamed(newFileName: String) {
         fileName = newFileName
         controller.rename(newFileName) { r -> controller.log("rename in the editor: " + r.text) }
+    }
+
+    /**
+     * Plan C1, for the IME layer (feat/ime): the keyboard language changed while the editor holds the keyboard. Only
+     * in Word, only once the page is ready, never while a word is being composed; then ONE bridge call, which changes
+     * the paragraph at the caret only when it is empty (__xrKbDirection). [setting] = "Match paragraph direction to
+     * keyboard" (null = unset: on in Arabic, off in English).
+     */
+    fun keyboardLanguageChanged(languageTag: String?, composing: Boolean, setting: Boolean? = null) {
+        if (kind != DocKind.WORD || !barStatus.ready || reading.reading) return
+        if (!KeyboardDirection.enabled(lang, setting)) return
+        if (composing) { controller.log("keyboard direction: skip (composing)"); return }
+        val rtl = KeyboardDirection.rightToLeft(languageTag)
+        if (rtl == null) { controller.log("keyboard direction ${languageTag ?: "none"}: no text language"); return }
+        controller.keyboardDirection(rtl) { r ->
+            controller.log("keyboard direction $languageTag -> ${if (rtl) "rtl" else "ltr"}: " + r.text)
+        }
     }
 
     /** Document info: opens the sheet and stops a count that never ends after 15 s. */
@@ -146,7 +183,8 @@ fun rememberEditorChromeSession(
     formulaKeyRow: Boolean = false,
 ): EditorChromeSession {
     val context = LocalContext.current
-    val session = remember(bridge) {
+    // a new session for another bridge, kind or language (a language switch reloads the editor page)
+    val session = remember(bridge, kind, lang) {
         EditorChromeSession(
             bridge = bridge, kind = kind, fileName = fileName, lang = lang, reading = reading,
             readingMemory = ReadingMemory(context), fileId = fileId,
