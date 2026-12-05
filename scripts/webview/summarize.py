@@ -20,8 +20,11 @@ Gate (--expect): the committed minimum (docs/webview/webview-minimum.json "min_m
 test keeps the two equal) must not be BELOW the required minimum measured now - else the app would open editors on
 WebViews this run saw fail or lose Xrero's layout on. A committed minimum ABOVE it must carry its reason
 ("above_floor_reason").
-The run also fails when the current Chrome (the control) does not pass: then the harness, not the WebView, is broken."""
-import argparse, glob, json, os, sys
+The run also fails when the current Chrome (the control) does not pass: then the harness, not the WebView, is broken.
+
+Doc (--doc docs/webview/WEBVIEW-MINIMUM.md): the document must say what this run measured - no unfilled RESULT_...
+placeholder, the floors in its first table equal the measured ones, and its headline minimum equals the committed one."""
+import argparse, glob, json, os, re, sys
 
 
 def load_runs(d):
@@ -70,12 +73,46 @@ def design_check(run, control):
             "written": max(c["written"] for c in mine.values())}
 
 
+# first-table row of WEBVIEW-MINIMUM.md (first cell starts with) -> the verdict value its bold number must equal
+DOC_ROWS = [("Editors open", "dynamic_floor"), ("JavaScript syntax", "syntax_floor"), ("WebAssembly", "wasm_floor"),
+            ("Xrero's own stylesheets", "design_floor"), ("**Required minimum**", "required_minimum")]
+
+
+def doc_check(path, verdict):
+    """problems when the document does not say what this run measured"""
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        return ["%s: not found" % path]
+    text = open(path, encoding="utf-8").read()
+    out = ["%s: unfilled placeholder %s" % (name, p) for p in sorted(set(re.findall(r"\bRESULT_[A-Z_]+\b", text)))]
+    table = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        if line.startswith("|"):
+            table.append([c.strip() for c in line.strip().strip("|").split("|")])
+    for label, key in DOC_ROWS:
+        row = next((r for r in table if r[0].startswith(label)), None)
+        m = re.search(r"\*\*(\d+)\*\*", row[1]) if row and len(row) > 1 else None
+        want = verdict.get(key)
+        if not m:
+            out.append("%s: first table has no bold floor in a row '%s...'" % (name, label))
+        elif want is None or int(m.group(1)) != int(want):
+            out.append("%s: '%s' says %s, this run measured %s" % (name, label, m.group(1), want))
+    head = re.search(r"\*\*Minimum: WebView / Chromium (\d+)\*\*", text)
+    if "committed_min_major" in verdict and (not head or int(head.group(1)) != verdict["committed_min_major"]):
+        out.append("%s: headline minimum %s is not the committed minimum %d" %
+                   (name, head.group(1) if head else "missing", verdict["committed_min_major"]))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scan", required=True)
     ap.add_argument("--wasm", required=True)
     ap.add_argument("--runs", required=True)
     ap.add_argument("--expect")
+    ap.add_argument("--doc")
     ap.add_argument("--out", required=True)
     ap.add_argument("--md", required=True)
     a = ap.parse_args()
@@ -163,6 +200,8 @@ def main():
             if m >= want and not design[m]["keeps"]:
                 problems.append("Chromium %d is at or above the committed minimum %d and drops Xrero style rules: %s" %
                                 (m, want, design[m].get("unparsableBeyondControl") or design[m].get("note")))
+    if a.doc:
+        problems += doc_check(a.doc, verdict)
     verdict["problems"] = problems
     json.dump(verdict, open(a.out, "w", encoding="utf-8"), indent=1)
 

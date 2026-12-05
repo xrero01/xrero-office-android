@@ -118,7 +118,11 @@ exactly where expected:
 
 On API 33 the disable test passed even without the re-check. Turning the WebView back on made Android relaunch the
 activity by itself (the app's asset paths change), so on that image the test cannot tell the re-check from the
-relaunch. On 29, 30 and 36 it can. The next commit restores the re-check: GREEN.
+relaunch. On 29, 30 and 36 it can. The next commit restores the re-check: GREEN. Its run,
+[47576365046](https://github.com/xrero01/xrero-office-android/actions/runs/47576365046), passed every test on API 29,
+30 and 33, but on API 36 Android killed the process during the disable test (step 4 of "What it does, step by step"). With the settle fix
+(`a45fead`), run [47577628580](https://github.com/xrero01/xrero-office-android/actions/runs/47577628580) passed on all
+four images: `OK (5 tests)` for the device tests and `OK (1 test)` for the disable test on each.
 
 API 30 and 33 images run the same tests with `expect: measure`. They record what each image's stock WebView decides,
 as evidence for the minSdk question.

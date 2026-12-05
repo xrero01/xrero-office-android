@@ -6,7 +6,9 @@ editor ([WEBVIEW-GATE.md](WEBVIEW-GATE.md)).
 
 How it was found, and how it stays true: `.github/workflows/webview-gate.yml` re-measures it on every push to
 `fix/webview-gate`. `scripts/webview/summarize.py` fails the run when the committed minimum is below what it
-measured, or when any tested Chromium at or above the minimum fails.
+measured, or when any tested Chromium at or above the minimum fails. It also fails the run when this document does
+not say what the run measured: a floor in the table below that differs from the measured one, a headline minimum that
+is not the committed one, or a result placeholder left unfilled.
 
 | Part | Floor | How | Hard or design |
 |---|---|---|---|
@@ -37,7 +39,9 @@ also needs the typed words in the saved file. The runner's current Google Chrome
 harness is broken and no verdict is given.
 
 Run [47572299049](https://github.com/xrero01/xrero-office-android/actions/runs/47572299049) on commit `75d4f6c`. Its
-verdict job FAILED, as it should: the minimum committed then (93) was below the editor floor it measured (94).
+verdict job FAILED, as it should: the minimum committed then (93) was below the editor floor it measured (94). Run
+[47577628580](https://github.com/xrero01/xrero-office-android/actions/runs/47577628580) on commit `a45fead` (all
+green, minimum 105) gives the same pass / fail table and the same first error.
 
 | Chromium | Word type+save | reopen | Arabic | sheet | slides | PDF | first error |
 |---|---|---|---|---|---|---|---|
@@ -55,7 +59,8 @@ Some errors appear in the control as well, so they do not depend on the version:
 
 ## 2. Static scan (hard where marked)
 
-Run 47572299049, job "Static scan": 739 files, 158.5 MB, acorn 8.19, browser-compat-data 8.1.12.
+Run 47572299049, job "Static scan": 739 files, 158.5 MB, acorn 8.19, browser-compat-data 8.1.12. Run 47577628580
+scans the same 739 files with the same tools and finds the same syntax (94) and WebAssembly (85) floors.
 
 - **Syntax floor 94**: class `static { }` blocks, only in the Monaco code editor (`web-apps/vendor/monaco`:
   `editor.main.js`, `workerMain.js`, `tsMode.js`). Monaco is loaded only by the macro / plugin editor, and the app
@@ -75,12 +80,15 @@ Run 47572299049, job "Static scan": 739 files, 158.5 MB, acorn 8.19, browser-com
 ## 3. Xrero's own stylesheets (dynamic, design floor)
 
 `xr-host.js` is Xrero's layer over the editors (shared with iOS, where Safari supports `:has()`). It writes
-`<style id="xr-...">` sheets. Three of its rules use `:has()`:
+`<style id="xr-...">` sheets. It writes `:has()` in three places:
 
-- `#panel-saveas .format-item:not(:has(...))`: Save As shows only the formats the app writes (docx, dotx, odt, ott,
-  rtf / xlsx, xltx / pptx, potx, ppsx, odp, otp);
+- `#panel-saveas .format-item:not(:has(...))`, one rule per editor: Save As shows only the formats the app writes
+  (docx, dotx, odt, ott, rtf / xlsx, xltx / pptx, potx, ppsx, odp, otp);
 - `@media not all and (any-pointer:fine) { .toolbar .tabs .ribtab:has(>a[data-tab="file"]) }`: on touch screens
-  the File tab is hidden, because its entries are in the app's own menu.
+  the File tab is hidden, because its entries are in the app's own menu;
+- `#panel-settings :is(tr.appearance, ..., tr.divider-group:has(+tr.appearance))`: the editors' own theme picker is
+  hidden, because the app sets the theme. Here `:has()` is inside `:is()`, and the run below shows Chromium 88 to 104
+  keeping this rule.
 
 A browser that cannot parse a selector drops the whole rule. Below Chromium 105, Save As would offer formats the app
 does not offer, and phones would show a File tab whose entries the app's own menu already has. That is a visible
@@ -91,7 +99,37 @@ difference from iOS 21.0.1, so the app needs 105 to look and behave as designed.
 `querySelectorAll` rejects. `summarize.py` compares each Chromium with the control. The design floor is the lowest
 tested major from which no tested major drops more than the control does.
 
-RESULT_DESIGN
+Run [47577628580](https://github.com/xrero01/xrero-office-android/actions/runs/47577628580) on commit `a45fead`
+(every job green; the verdict passed with the committed minimum 105 and listed no problems). Its `verdict.md`:
+
+| | WebView major |
+|---|---|
+| dynamic floor (lowest tested major from which every tested major passes) | **93** (exact: 92 fails) |
+| syntax floor (static, hard) | 94 |
+| WebAssembly floor (static, hard) | 85 |
+| **editor floor** = max of the three (opens, types, saves) | **94** |
+| design floor (dynamic: every Xrero style rule the control keeps is kept) | **105** (exact: 104 drops rules) |
+| **required minimum** = max(editor floor, design floor) | **105** |
+| xr-host.js CSS candidates (static, BCD; a property alone is ignored, not the rule) | 121 (scrollbar-width 121, :has() 105, :is() 88, gap in flex layout 84) |
+| committed minimum (docs/webview/webview-minimum.json = WebViewGate.MIN_MAJOR) | 105 |
+
+Xrero's own style rules (xr-host.js) kept by each Chromium. The verdict prints one row per build; rows with the same
+result are merged here. "Rules written" is the most written in one case. "Dropped beyond the control" is added up
+over every case that opened, compared with the control in the same case. Below 93 only the PDF case opens
+(section 1), so only the PDF viewer's rules are counted there.
+
+| Chromium | rules written | dropped beyond the control | selectors it cannot parse |
+|---|---|---|---|
+| 74, 79, 80, 84, 85, 86, 87 | 141 | 20 | `.toolbar .tabs .ribtab:has(>a[data-tab="file"])`, and 9 selectors starting `:root body:is(.theme-white,.theme-night)` (`:is()` needs Chromium 88), one of them the Settings-panel rule |
+| 88, 90, 91, 92 | 141 | 2 | `.toolbar .tabs .ribtab:has(>a[data-tab="file"])` |
+| 93, 94, 96, 97, 98, 100, 103, 104 | 148 | 17 | `.toolbar .tabs .ribtab:has(>a[data-tab="file"])`, and the three Save As rules `#panel-saveas .format-item:not(:has(.btn-doc-format[format="..."], ...))` (Word 65, 76, 67, 79, ...; spreadsheet 257, 262; presentation 129, 135, 132, 131, ...; the verdict cuts long selectors) |
+| 105, 106, 109 | 148 | 0 | - |
+| Google Chrome 158.0.8127.88 (control) | 148 | the control drops none: word-edit 0, word-reopen 0, word-ar 0, cell 0, slide 0, pdf 0 | - |
+
+From 93 to 104, each Word, spreadsheet and presentation case drops 3 of its 140 to 148 rules and the PDF case drops 2
+(the per-case `results.json` of every build from 93 to 104: 3, 3, 3, 3, 3, 2 = 17). Chromium 104, the major just
+below 105, was tested and drops rules, so the design floor is exactly 105. The run's artifacts expire after 30 days;
+the tables above are copied from it.
 
 ## 4. Who is affected: share of Android 10+ devices
 
@@ -150,7 +188,8 @@ Recommendation: **keep minSdk 29 (Android 10)**.
 - Raising minSdk does not remove old WebViews. WebView is updated through Google Play on every Android version since
   5, and a device that is never updated keeps the WebView it shipped with. The stock WebView of the CI emulator
   images, measured by `thisDevicesWebViewDecides` (run
-  [47575037823](https://github.com/xrero01/xrero-office-android/actions/runs/47575037823), `results-api<N>.json`):
+  [47577628580](https://github.com/xrero01/xrero-office-android/actions/runs/47577628580), all green, artifacts
+  `gate-api<N>`: `device.txt` and `results-api<N>.json`):
 
   | Image | Stock WebView | Gate |
   |---|---|---|

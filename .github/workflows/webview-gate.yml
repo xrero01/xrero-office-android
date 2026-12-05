@@ -7,7 +7,8 @@ name: webview-gate
 #                 Word type + save + reopen, Arabic letter, spreadsheet, presentation, PDF
 #  3. verdict   - editor floor = max(dynamic, syntax, wasm), design floor = Xrero's own style rules kept (xr-host.js),
 #                 required = max of the two; fails when the committed minimum (docs/webview/webview-minimum.json =
-#                 WebViewGate.MIN_MAJOR) is below it. Also: the share of old WebViews in Wikimedia's public pageview
+#                 WebViewGate.MIN_MAJOR) is below it, or when docs/webview/WEBVIEW-MINIMUM.md does not state the
+#                 measured floors. Also: the share of old WebViews in Wikimedia's public pageview
 #                 data (webview_share.py, evidence only)
 #  4. android   - unit tests (decision, links, re-check, EN/AR copy, MIN_MAJOR == measured), lint, APKs
 #  5. emulator  - API 29 stock image (WebView 74: the update screen, no editor) and API 36 (the editor opens);
@@ -172,7 +173,8 @@ jobs:
         run: |
           set -uo pipefail
           python3 scripts/webview/summarize.py --scan evidence/webview-scan/scan.json --wasm evidence/webview-scan/wasm.json \
-            --runs evidence --expect docs/webview/webview-minimum.json --out verdict.json --md verdict.md; RC=$?
+            --runs evidence --expect docs/webview/webview-minimum.json --doc docs/webview/WEBVIEW-MINIMUM.md \
+            --out verdict.json --md verdict.md; RC=$?
           cat verdict.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
