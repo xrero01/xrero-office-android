@@ -52,6 +52,27 @@ python3 tools/release/check_aab.py app-release.aab \
 
 ## 3. Behaviour gates (emulator matrix: Pixel 8 API 36, Pixel Tablet API 36, Pixel Fold API 36, Pixel 4a-class API 29)
 
+**What API 29 covers: the native screens and the Update-WebView path only, never the editor.** The API 29
+emulator image ships Android System WebView 74 (feat/ime run 47563811934, api29 report: `Object.hasOwn is not a
+function`, x2t `SyntaxError`). The editors need Chromium 105 or later (`webview_min_major` in `controls.json` =
+feat/engine `WebViewSupport.MIN_MAJOR`), so on that image the app shows the "Update Android System WebView" screen
+instead of any editor, which is the intended behaviour. `controls.json` therefore marks `pixel4a-api29` as
+`editor: false` (`webview_major: 74`):
+
+- controls that need a running editor (an editor screen, doc types, a result checked in the saved file, or
+  `needs_editor: true`) are not required there; the 72 native controls (account wall, account sheet and delete,
+  Home menus, Settings, About, template filters, the forbidden list) are;
+- `editor_lifecycle.webview_update` is required there and must PASS on the real old WebView, with no debug flag
+  (on the API 36 profiles the debug flag forces the same screen);
+- the dynamic groups (engine ribbon, status bar) are enumerated on the three API 36 profiles.
+
+**Gap, not covered by any profile:** the editor on Android 10-12 with an updated System WebView, which is what most
+real Android 10 phones have (Play updates the WebView). The feat/ime run above also ran the editor on API 33
+(WebView 109): evidence for an older Android with a new-enough WebView, but API 33 is not one of the four gate
+profiles. The plan's M1 and M4 done-tests ask for typing on API 29; with the stock image that cannot run. Closing the
+gap is a lead decision: for example a fifth profile (API 29 image plus a WebView of version 105 or later installed by
+`adb install` from a pinned, checksummed APK), or a real-device check in the owner's M4 / M9 steps.
+
 | Gate | Command / source | Proves | Before |
 |---|---|---|---|
 | G-typing (typing-safety) | composition replay suite + `check_saved.py` on the pulled file | ASCII sentence + «مرحبا بالعالم» + 5× Enter + Bold + Select All: zero lost or doubled characters, saved file correct (Arabic order, `w:bidi`) | I |

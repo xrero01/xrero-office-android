@@ -16,8 +16,8 @@ Runs after CI. Inputs:
                          forbidden labels. Every profile a control in scope needs must have a dump, or NOT READY.
 
 Rules (owner mandate): a control is PASS only if its generated test passed on every profile it needs
-(controls_lib.required_profiles: the profiles of its layouts; the test itself checks the visible result, save + reopen
-and the regression probes, EN and AR) AND, for "document" persistence, a passing host check (check_saved.py) is in
+(controls_lib.required_profiles: the profiles of its layouts, minus profiles whose WebView cannot run the editor when the
+control needs the editor; the test itself checks the visible result, save + reopen and the regression probes, EN and AR) AND, for "document" persistence, a passing host check (check_saved.py) is in
 the evidence AND no evidence line failed. A failed run or failed evidence = FAIL. Anything else (ignored, skipped, not
 run, no host evidence) = UNTESTED. Conditional controls not ported and absent from every UI dump count as N/A. READY
 only when nothing in scope is FAIL or UNTESTED, every dynamic group PASSES on every editor profile, every needed

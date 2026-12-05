@@ -17,26 +17,33 @@
   "REG-FILES": "Files: no stray untouched \"Document N\" files in Xrero Office; the original of a read-only open-in is unchanged (SHA-256); DocumentsProvider listing matches the files on disk.",
   "REG-RTL": "Arabic UI: layout mirrored, Western digits, email / file names / extensions LTR-isolated, no clipped Arabic at font scale 1.0 / 1.3 / 2.0."
  },
+ "webview_min_major": 105,
+ "webview_min_major_source": "feat/engine app/.../bridge/WebViewSupport.kt MIN_MAJOR = 105 (CSS :has() in xr-host.js; Object.hasOwn in web-apps needs 93; optional chaining in x2t.js needs 80). Below it, or without WEB_MESSAGE_LISTENER / DOCUMENT_START_SCRIPT, the app shows the Update-WebView screen instead of an editor.",
  "profiles": {
   "pixel8-api36": {
    "layout": "phone",
    "api": 36,
-   "note": "main target"
+   "note": "main target",
+   "editor": true
   },
   "pixel-tablet-api36": {
    "layout": "tablet",
    "api": 36,
-   "note": "regular layout"
+   "note": "regular layout",
+   "editor": true
   },
   "pixel-fold-api36": {
    "layout": "foldable",
    "api": 36,
-   "note": "fold / unfold without reload"
+   "note": "fold / unfold without reload",
+   "editor": true
   },
   "pixel4a-api29": {
    "layout": "phone",
    "api": 29,
-   "note": "minSdk"
+   "editor": false,
+   "webview_major": 74,
+   "note": "minSdk. The API 29 emulator image ships System WebView 74 (feat/ime run 47563811934: 'Object.hasOwn is not a function', x2t SyntaxError), below webview_min_major 105, so the app shows the Update-WebView screen instead of the editor: this profile covers the native screens and the Update-WebView path only, never the editor."
   }
  },
  "screens": {
@@ -1552,7 +1559,8 @@
     "foldable"
    ],
    "plan_ref": "§9.5 B",
-   "milestone": "M3"
+   "milestone": "M3",
+   "needs_editor": true
   },
   {
    "key": "home_menu.settings",
@@ -1835,7 +1843,8 @@
     "foldable"
    ],
    "plan_ref": "§9.5 B",
-   "milestone": "M3"
+   "milestone": "M3",
+   "needs_editor": true
   },
   {
    "key": "recent.share",
@@ -3174,7 +3183,8 @@
     "foldable"
    ],
    "plan_ref": "§9.5 G, §2.3",
-   "milestone": "M4"
+   "milestone": "M4",
+   "needs_editor": true
   },
   {
    "key": "editor_bar.back",
@@ -5463,20 +5473,21 @@
     "ar": "تحديث Android System WebView"
    },
    "status": "required",
-   "expected": "On a WebView older than the tested minimum (or missing a required feature) a native screen explains it and the button opens the Play listing of Android System WebView.",
+   "expected": "When the System WebView is older than the editors' minimum (Chromium 105, webview_min_major) or lacks WEB_MESSAGE_LISTENER / DOCUMENT_START_SCRIPT, opening any document shows a native screen that says so, with the installed WebView version, instead of the editor; its button opens the Play listing of Android System WebView and Back returns to Home. With a supported WebView this screen never appears.",
    "verify": {
     "tool": "intents",
-    "how": "force the feature check to fail (debug flag) → screen shown → click → Intents.intended(hasData(market://details?id=com.google.android.webview))."
+    "how": "pixel4a-api29 (real stock WebView 74, NO debug flag): Home › New document → xr-webview-update displayed, no editor (xr-editor absent) → click → Intents.intended(hasData(\"market://details?id=com.google.android.webview\")). API 36 profiles (WebView >= 105): the same document opens the editor and the screen is absent; then the debug flag forces the check to fail → the same assertions."
    },
    "persistence": {
     "type": "control_still_works",
-    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+    "check": "pixel4a-api29: am force-stop → relaunch → open the document again → the screen is shown again (nothing cached as 'supported'); the document file is unchanged (SHA-256)."
    },
    "regression": {
     "probes": [
-     "REG-SCREEN"
+     "REG-SCREEN",
+     "REG-FILES"
     ],
-    "check": "Other controls on the screen keep their state."
+    "check": "Home and the account are unchanged after Back; no crash or ANR when the editor cannot start."
    },
    "layouts": [
     "phone",
@@ -5490,7 +5501,8 @@
     "cell",
     "slide",
     "pdf"
-   ]
+   ],
+   "needs_editor": false
   },
   {
    "key": "editor_lifecycle.file_alert_ok",

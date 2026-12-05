@@ -78,13 +78,15 @@ class EditorLifecycleControlsTest {
     /**
      * editor_lifecycle.webview_update - tag xr-webview-update - button - required (word, cell, slide, pdf)
      * Visible:
-     *   On a WebView older than the tested minimum (or missing a required feature) a native screen explains it and the
-     *   button opens the Play listing of Android System WebView.
+     *   When the System WebView is older than the editors' minimum (Chromium 105, webview_min_major) or lacks
+     *   WEB_MESSAGE_LISTENER / DOCUMENT_START_SCRIPT, opening any document shows a native screen that says so, with
+     *   the installed WebView version, instead of the editor; its button opens the Play listing of Android System
+     *   WebView and Back returns to Home. With a supported WebView this screen never appears.
      * Save + reopen (control_still_works):
-     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
-     *   is still shown and a second tap gives the same visible result.
-     * Regression (REG-SCREEN):
-     *   Other controls on the screen keep their state.
+     *   pixel4a-api29: am force-stop → relaunch → open the document again → the screen is shown again (nothing cached
+     *   as 'supported'); the document file is unchanged (SHA-256).
+     * Regression (REG-SCREEN, REG-FILES):
+     *   Home and the account are unchanged after Back; no crash or ANR when the editor cannot start.
      */
     @Test
     @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")

@@ -48,11 +48,20 @@ def render(doc):
     out.append('')
     out.append('### Emulator profiles')
     out.append('')
-    out.append('| Profile | Layout | API | Why |')
-    out.append('|---|---|---|---|')
+    out.append('| Profile | Layout | API | Runs the editor | Why |')
+    out.append('|---|---|---|---|---|')
     for k, v in doc['profiles'].items():
-        out.append('| `%s` | %s | %s | %s |' % (k, v['layout'], v['api'], cell(v.get('note', ''))))
+        wv = (' (System WebView %s)' % v['webview_major']) if 'webview_major' in v else ''
+        out.append('| `%s` | %s | %s | %s%s | %s |' % (k, v['layout'], v['api'],
+                                                     'yes' if cl.profile_runs_editor(v) else 'no', wv,
+                                                     cell(v.get('note', ''))))
     out.append('')
+    if doc.get('webview_min_major'):
+        out.append('Editor minimum: System WebView (Chromium) **%d**. %s A profile that does not run the editor is '
+                   'not needed by controls that need one (an editor screen, doc types, a result checked in the saved '
+                   'file, or `needs_editor: true`); there the Update-WebView screen (`needs_editor: false`) must PASS '
+                   'instead.' % (doc['webview_min_major'], cell(doc.get('webview_min_major_source', ''))))
+        out.append('')
     for sid, s in doc['screens'].items():
         rows = [c for c in ctl if c['screen'] == sid]
         out.append('<a id="%s"></a>' % sid.replace('_', '-'))
@@ -81,6 +90,8 @@ def render(doc):
                 extras.append(', '.join(c['layouts']) + ' only')
             if c['milestone'] != s['milestone']:
                 extras.append(c['milestone'])
+            if 'needs_editor' in c:
+                extras.append('needs the editor' if c['needs_editor'] else 'shown without the editor (old WebView)')
             if extras:
                 status += ' (' + '; '.join(extras) + ')'
             out.append('| `%s`<br>`%s` | %s<br>%s | %s | %s: %s | %s | %s: %s | %s |' % (

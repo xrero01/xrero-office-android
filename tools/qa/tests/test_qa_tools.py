@@ -123,6 +123,77 @@ class ValidateTest(unittest.TestCase):
         for c in DOC['controls']:
             self.assertEqual(cl.key_from_method(cl.method_name(c['key'])), c['key'])
 
+    # ---- profiles: the API 29 image's WebView 74 cannot run the editor (webview_min_major 105)
+
+    def test_profile_editor_false_needs_webview_major(self):
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel4a-api29'].pop('webview_major')
+        self.assertTrue(any('editor false needs webview_major' in e for e in cl.validate(d)))
+
+    def test_profile_old_webview_cannot_claim_the_editor(self):
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel4a-api29']['editor'] = True
+        self.assertTrue(any('webview_major 74 vs webview_min_major 105 means editor false' in e for e in cl.validate(d)))
+
+    def test_profile_new_webview_cannot_skip_the_editor(self):
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel4a-api29']['webview_major'] = 120
+        self.assertTrue(any('means editor true' in e for e in cl.validate(d)))
+
+    def test_webview_min_major_required_with_editor_flags(self):
+        d = copy.deepcopy(DOC)
+        d.pop('webview_min_major')
+        self.assertTrue(any('webview_min_major is required' in e for e in cl.validate(d)))
+
+    def test_needs_editor_must_be_bool(self):
+        d = copy.deepcopy(DOC)
+        next(c for c in d['controls'] if c['key'] == 'recent.open')['needs_editor'] = 'yes'
+        self.assertTrue(any('needs_editor must be true or false' in e for e in cl.validate(d)))
+
+    def test_control_with_no_profile_is_invalid(self):
+        """A phone-only editor control with no editor-capable phone profile could never PASS: reject the matrix."""
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel8-api36'].update(editor=False, webview_major=74)
+        errs = cl.validate(d)
+        self.assertTrue(any('editor_menu.redo: no emulator profile covers this control' in e for e in errs), errs)
+
+
+class RequiredProfilesTest(unittest.TestCase):
+    BY = {c['key']: c for c in DOC['controls']}
+    ALL = ['pixel-fold-api36', 'pixel-tablet-api36', 'pixel4a-api29', 'pixel8-api36']
+    API36 = ['pixel-fold-api36', 'pixel-tablet-api36', 'pixel8-api36']
+
+    def need(self, key):
+        return cl.required_profiles(DOC, self.BY[key])
+
+    def test_api29_is_the_minsdk_phone_without_the_editor(self):
+        p = DOC['profiles']['pixel4a-api29']
+        self.assertEqual((p['api'], p['layout'], p['editor']), (29, 'phone', False))
+        self.assertLess(p['webview_major'], DOC['webview_min_major'])
+        self.assertEqual(DOC['webview_min_major'], 105)   # feat/engine WebViewSupport.MIN_MAJOR
+
+    def test_native_screens_are_required_on_api29(self):
+        for key in ('account_wall.submit', 'account_wall.lang', 'home_menu.settings', 'about.version',
+                    'templates.cat_cv', 'forbidden.print'):
+            self.assertEqual(self.need(key), self.ALL, key)
+
+    def test_editor_controls_are_not_required_on_api29(self):
+        for key in ('word_format.bold', 'editor_bar.undo', 'editor_lifecycle.system_back', 'home.new_word',
+                    'home.browse', 'templates.tpl_cv', 'recent.open', 'home_menu.reading', 'language_confirm.cancel'):
+            self.assertEqual(self.need(key), self.API36, key)
+
+    def test_update_webview_screen_is_required_on_api29(self):
+        """The real old WebView on API 29 is what proves the Update-WebView path (not only the debug flag)."""
+        self.assertEqual(self.need('editor_lifecycle.webview_update'), self.ALL)
+        self.assertIn('pixel4a-api29', self.BY['editor_lifecycle.webview_update']['verify']['how'])
+
+    def test_dynamic_groups_need_every_editor_profile(self):
+        for g in DOC['dynamic_groups']:
+            self.assertEqual(cl.group_profiles(DOC, g), self.API36, g['key'])
+
+    def test_every_control_has_a_profile(self):
+        self.assertEqual([c['key'] for c in DOC['controls'] if not cl.required_profiles(DOC, c)], [])
+
 
 class GeneratorsTest(unittest.TestCase):
     def setUp(self):
@@ -466,6 +537,39 @@ class MatrixReportTest(unittest.TestCase):
     def test_mislabelled_ui_dump_not_ready(self):
         args = self.full_pass_inputs() + ['--ui-dump', 'pixel-8=' + self.ui_dump(CLEAN_DUMP, 'dumps/typo.xml')]
         self.assert_not_ready(args, '--ui-dump label(s) not in controls.json profiles: pixel-8')
+
+    def test_api29_skipping_editor_controls_is_ready(self):
+        """API 29 (WebView 74) shows the Update-WebView screen, so editor controls are skipped there and still READY."""
+        def cases(prof):
+            cs = all_cases('passed')
+            if prof == 'pixel4a-api29':
+                need = {cl.method_name(c['key']) for c in DOC['controls'] if 'pixel4a-api29' in cl.required_profiles(DOC, c)}
+                cs = [(c, n, o if n in need else 'skipped', m) for c, n, o, m in cs]
+            return cs
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual((data['verdict'], code), ('READY', 0), data['reasons'])
+        self.assertEqual(by['word_format.bold']['status'], 'PASS')
+        self.assertNotIn('pixel4a-api29', by['word_format.bold']['detail'])
+
+    def test_api29_update_webview_screen_not_run_is_not_ready(self):
+        """Negative: the Update-WebView screen must PASS on the real old WebView, skipping it there is UNTESTED."""
+        def cases(prof):
+            cs = all_cases('passed')
+            if prof == 'pixel4a-api29':
+                cs = [(c, n, 'skipped' if n == 'editor_lifecycle__webview_update' else o, m) for c, n, o, m in cs]
+            return cs
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual(by['editor_lifecycle.webview_update']['status'], 'UNTESTED')
+        self.assertIn('pixel4a-api29', by['editor_lifecycle.webview_update']['detail'])
+        self.assertEqual((data['verdict'], code), ('NOT READY', 1))
+
+    def test_api29_native_control_not_run_is_not_ready(self):
+        def cases(prof):
+            cs = all_cases('passed')
+            return [x for x in cs if not (prof == 'pixel4a-api29' and x[1] == 'account_wall__submit')]
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual(by['account_wall.submit']['status'], 'UNTESTED')
+        self.assertEqual(data['verdict'], 'NOT READY')
 
     def test_gate_flag_only_sets_the_exit_code(self):
         args = self.full_pass_inputs(labels={p: None for p in self.PROFILES})

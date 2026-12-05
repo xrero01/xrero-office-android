@@ -75,9 +75,20 @@ def profile_runs_editor(prof):
     return prof.get('editor', True) is not False
 
 
+def needs_editor(ctl):
+    """A control whose visible result needs a running editor: an editor screen, doc types, or a result that is checked
+    in the saved file. "needs_editor" in the row overrides this (true for a native control that opens a document,
+    false for the Update-WebView screen, which is what an old WebView shows instead of the editor)."""
+    if isinstance(ctl.get('needs_editor'), bool):
+        return ctl['needs_editor']
+    return is_editor(ctl['screen']) or bool(ctl.get('doc_types')) or ctl['persistence'].get('type') == 'document'
+
+
 def required_profiles(doc, ctl):
-    """Emulator profiles a control must PASS on (profiles whose layout is in the control's layouts)."""
-    return sorted(p for p, v in doc.get('profiles', {}).items() if v['layout'] in ctl.get('layouts', LAYOUTS))
+    """Emulator profiles a control must PASS on: profiles whose layout is in the control's layouts, minus the profiles
+    that cannot run the editor (old WebView) when the control needs the editor."""
+    return sorted(p for p, v in doc.get('profiles', {}).items()
+                  if v['layout'] in ctl.get('layouts', LAYOUTS) and (profile_runs_editor(v) or not needs_editor(ctl)))
 
 
 def group_profiles(doc, group):
@@ -116,9 +127,27 @@ def validate(doc):
     classes = [s.get('test_class') for s in screens.values()]
     for dup in {c for c in classes if classes.count(c) > 1}:
         errs.append('test_class %s used by more than one screen' % dup)
+    wv_min = doc.get('webview_min_major')
+    if wv_min is not None and not isinstance(wv_min, int):
+        errs.append('webview_min_major must be an integer (the app\'s WebViewSupport.MIN_MAJOR)')
+    elif wv_min is None and any('webview_major' in v or 'editor' in v for v in profiles.values()):
+        errs.append('webview_min_major is required when a profile states its WebView or editor flag')
     for p, v in profiles.items():
         if v.get('layout') not in LAYOUTS:
             errs.append('profile %s: layout %r' % (p, v.get('layout')))
+        if not isinstance(v.get('api'), int):
+            errs.append('profile %s: api must be an integer' % p)
+        if 'editor' in v and not isinstance(v['editor'], bool):
+            errs.append('profile %s: editor must be true or false' % p)
+        wv = v.get('webview_major')
+        if wv is not None and not isinstance(wv, int):
+            errs.append('profile %s: webview_major must be an integer' % p)
+        elif not profile_runs_editor(v) and wv is None:
+            errs.append('profile %s: editor false needs webview_major (the System WebView that keeps the editor out)'
+                        % p)
+        elif wv is not None and isinstance(wv_min, int) and (wv >= wv_min) != profile_runs_editor(v):
+            errs.append('profile %s: webview_major %d vs webview_min_major %d means editor %s'
+                        % (p, wv, wv_min, 'true' if wv >= wv_min else 'false'))
     seen_keys, seen_tags, seen_methods = set(), set(), set()
     for i, c in enumerate(doc['controls']):
         where = 'controls[%d] %s' % (i, c.get('key'))
@@ -157,6 +186,10 @@ def validate(doc):
         if (scr, tag) in seen_tags:
             errs.append('%s: tag %s used twice on screen %s' % (where, tag, scr))
         seen_tags.add((scr, tag))
+        if 'needs_editor' in c and not isinstance(c['needs_editor'], bool):
+            errs.append('%s: needs_editor must be true or false' % where)
+        elif profiles and c.get('persistence') and not required_profiles(doc, c):
+            errs.append('%s: no emulator profile covers this control (layouts %s)' % (where, c.get('layouts')))
         if scr not in screens:
             errs.append('%s: unknown screen %s' % (where, scr))
         st = c['status']
