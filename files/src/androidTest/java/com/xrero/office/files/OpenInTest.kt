@@ -1,5 +1,7 @@
 package com.xrero.office.files
 
+import android.content.Intent
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xrero.office.files.Support.CapturingLauncher
 import com.xrero.office.files.Support.TestGate
@@ -12,6 +14,7 @@ import com.xrero.office.files.Support.waitHandOverFinished
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -82,7 +85,8 @@ class OpenInTest {
 
     @Test
     fun sendMultiple_opensTheFirst_listsTheOtherDocumentsInRecent_andSkipsOtherTypes() {
-        handOver("SEND_MULTIPLE", "ro", "First.docx", more = "ro/Second.xlsx,ro/photo.png,ro/Third.pptx")
+        // Letter.odt: a document, but not one Xrero Office opens (iOS 21.0.1: docx, xlsx, pptx, pdf only)
+        handOver("SEND_MULTIPLE", "ro", "First.docx", more = "ro/Second.xlsx,ro/photo.png,ro/Letter.odt,ro/Third.pptx")
         val r = launcher.next()
         waitHandOverFinished()
         assertEquals(OpenRequest.Source.SEND_MULTIPLE, r.source)
@@ -91,6 +95,34 @@ class OpenInTest {
         val keys = RecentFiles.get(context).items.value.map { it.key }
         assertTrue(keys.contains(fixtureUri("ro", "Second.xlsx").toString()))
         assertTrue(keys.contains(fixtureUri("ro", "Third.pptx").toString()))
+        assertFalse(keys.contains(fixtureUri("ro", "Letter.odt").toString()))
+    }
+
+    /**
+     * "Open with" and "Share" offer Xrero Office for the formats iOS 21.0.1 opens (Info.plist CFBundleDocumentTypes:
+     * docx, xlsx, pptx, pdf) and for no other: asked of the package manager, as the system chooser asks it.
+     */
+    @Test
+    fun openWithAndShareListXreroOffice_forTheIosFormatsOnly() {
+        val pm = context.packageManager
+        val me = IncomingFileActivity::class.java.name
+        fun takes(action: String, mime: String): Boolean {
+            val i = Intent(action).setPackage(context.packageName)
+            if (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) {
+                i.setDataAndType(Uri.parse("content://com.example.files/document/1"), mime)
+            } else {
+                i.type = mime
+            }
+            return pm.queryIntentActivities(i, 0).any { it.activityInfo.name == me }
+        }
+        val actions = listOf(Intent.ACTION_VIEW, Intent.ACTION_EDIT, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
+        val ios = listOf(OfficeFormats.DOCX, OfficeFormats.XLSX, OfficeFormats.PPTX, OfficeFormats.PDF).flatMap { it.mimeTypes }
+        for (a in actions) for (m in ios) assertTrue("$a $m not offered", takes(a, m))
+        val others = listOf(
+            OfficeFormats.DOTX, OfficeFormats.ODT, OfficeFormats.OTT, OfficeFormats.RTF, OfficeFormats.XLTX,
+            OfficeFormats.POTX, OfficeFormats.PPSX, OfficeFormats.ODP, OfficeFormats.OTP,
+        ).flatMap { it.mimeTypes }
+        for (a in actions) for (m in others) assertFalse("$a $m offered", takes(a, m))
     }
 
     @Test

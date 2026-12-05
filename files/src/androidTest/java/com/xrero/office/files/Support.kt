@@ -144,6 +144,35 @@ object Support {
         return out.toByteArray()
     }
 
+    /**
+     * A .docx-shaped zip whose picture (docProps/thumbnail.jpeg) is a real JPEG followed by `padding` zero bytes, while
+     * the zip's central directory says the entry holds 1 KB: a file from anywhere may lie about an entry's size.
+     */
+    fun docxWithLyingPicture(padding: Int): ByteArray {
+        val name = "docProps/thumbnail.jpeg"
+        val bmp = Bitmap.createBitmap(90, 120, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(Color.rgb(0xD9, 0x6B, 0x3B))
+        val jpeg = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            z.putNextEntry(ZipEntry("[Content_Types].xml")); z.write("<Types/>".toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry(name)); z.write(jpeg); z.write(ByteArray(padding)); z.closeEntry()
+        }
+        val b = out.toByteArray()
+        // central directory record: signature 50 4B 01 02, uncompressed size at +24, name length at +28, name at +46
+        val nameBytes = name.toByteArray(Charsets.UTF_8)
+        var patched = 0
+        for (i in 0..b.size - 46) {
+            if (b[i] != 0x50.toByte() || b[i + 1] != 0x4B.toByte() || b[i + 2] != 1.toByte() || b[i + 3] != 2.toByte()) continue
+            val n = (b[i + 28].toInt() and 0xFF) or ((b[i + 29].toInt() and 0xFF) shl 8)
+            if (n != nameBytes.size || !b.copyOfRange(i + 46, i + 46 + n).contentEquals(nameBytes)) continue
+            for (k in 0 until 4) b[i + 24 + k] = (1024 ushr (8 * k)).toByte()
+            patched++
+        }
+        if (patched != 1) fail("central directory record of $name not found ($patched)")
+        return b
+    }
+
     /** A real one-page PDF. */
     fun pdf(text: String): ByteArray {
         val doc = PdfDocument()
