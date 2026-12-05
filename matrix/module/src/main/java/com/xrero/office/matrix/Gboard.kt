@@ -105,12 +105,15 @@ object Gboard {
     /** a function key: space, delete, enter, language, shift, symbols */
     fun special(keys: List<Key>, kind: String): Key? {
         val width = Kit.device.displayWidth
-        val cand = keys.filter { it.r.width() < width * 0.85 && it.label.length != 1 }
+        // the keyboard's own keys only: the input-method window also holds the system's navigation bar for the
+        // keyboard (android:id/input_method_nav_*), and "input_method_nav_center_group" CONTAINS "enter" - matching
+        // it sent every Enter of runs 47580379106 / 47582674069 to the empty middle of the navigation bar
+        val cand = keys.filter { it.r.width() < width * 0.85 && it.label.length != 1 && !it.res.startsWith("android:") }
         val resPats = when (kind) {
             "space" -> listOf("space")
-            "delete" -> listOf("delete", "_del", "backspace")
-            "enter" -> listOf("enter", "ime_action", "_action")
-            "language" -> listOf("language", "globe", "lang", "switch_input", "next_keyboard")
+            "delete" -> listOf("delete", "del", "backspace")
+            "enter" -> listOf("enter", "ime_action", "action")
+            "language" -> listOf("language", "globe", "switch_input", "next_keyboard")
             "shift" -> listOf("shift")
             "symbols" -> listOf("symbol", "switch_to_symbol")
             else -> emptyList()
@@ -124,7 +127,9 @@ object Gboard {
             "symbols" -> listOf("symbols", "?123", "؟١٢٣", "رموز", "الرموز")
             else -> emptyList()
         }
-        val byRes = cand.filter { k -> resPats.any { k.res.lowercase().substringAfterLast('/').contains(it) } }
+        // a whole part of the id: key_pos_ime_action, key_pos_del, key_pos_switch_to_next_language, key_pos_bottom_symbol_1
+        fun idHas(id: String, p: String) = id == p || id.endsWith("_$p") || id.startsWith("${p}_") || id.contains("_${p}_")
+        val byRes = cand.filter { k -> resPats.any { idHas(k.res.lowercase().substringAfterLast('/'), it) } }
         val byDesc = cand.filter { matches(it.label, descPats) }
         // the smallest node that matches: a key, not the row or the keyboard around it
         return (byRes.ifEmpty { byDesc }).minByOrNull { it.r.width() * it.r.height() }
