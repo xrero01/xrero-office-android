@@ -56,7 +56,12 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests + lint (all modules) + the benchmark APK
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint :benchmark:assembleBenchmarkRelease
+        run: |
+          set -euo pipefail
+          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
+          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
+          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw testDebugUnitTest lint :benchmark:assembleBenchmarkRelease
 
       - name: Reports
         if: ${{ always() }}
@@ -109,7 +114,10 @@ jobs:
       - name: nonMinifiedRelease app + benchmark APKs
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --stacktrace :app:assembleNonMinifiedRelease :benchmark:assembleNonMinifiedRelease
+          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
+          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
+          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw :app:assembleNonMinifiedRelease :benchmark:assembleNonMinifiedRelease
           find app/build/outputs/apk benchmark/build/outputs/apk -name '*.apk' -exec ls -l {} \;
 
       - name: Enable KVM
@@ -241,7 +249,10 @@ jobs:
         run: |
           set -euo pipefail
           rm -f app/src/release/generated/baselineProfiles/startup-prof.txt   # dex layout is not enabled (PERF.md)
-          ./gradlew --no-daemon --stacktrace :app:assembleBenchmarkRelease :benchmark:assembleBenchmarkRelease
+          # one retry with --refresh-dependencies: Maven Central / plugin-portal resolution flaked twice (runs 47565819843
+          # "compose-group-mapping:2.4.21", 47569582631 "kotlin.plugin.compose 2.4.21"); a real build error fails twice
+          gw() { ./gradlew --no-daemon --stacktrace "$@" || { echo "::warning::Gradle failed, retrying once"; sleep 30; ./gradlew --no-daemon --stacktrace --refresh-dependencies "$@"; }; }
+          gw :app:assembleBenchmarkRelease :benchmark:assembleBenchmarkRelease
           APP=$(find app/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)
           ls -l "$APP" $(find benchmark/build/outputs/apk -name '*.apk')
           unzip -l "$APP" | grep -E 'assets/dexopt/baseline\.prof$' || { echo "no baseline profile in $APP"; exit 1; }

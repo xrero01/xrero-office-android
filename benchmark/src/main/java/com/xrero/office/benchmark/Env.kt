@@ -120,13 +120,39 @@ object Env {
     fun waitFullyDrawn(timeoutMs: Long): Long? {
         val start = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() - start < timeoutMs) {
-            val log = sh("logcat -d -b main,system -s ActivityTaskManager:I ActivityManager:I")
-            if (log.contains("Fully drawn ${Target.PACKAGE}/")) {
+            if (launchLog().contains("Fully drawn ${Target.PACKAGE}/")) {
                 return SystemClock.uptimeMillis() - start
             }
             Thread.sleep(200)
         }
         return null
+    }
+
+    private fun launchLog(): String = sh("logcat -d -b main,system -s ActivityTaskManager:I ActivityManager:I")
+
+    /**
+     * Android's own times for the last [launchEditor], in ms from the launch intent (ActivityTaskManager log lines):
+     * "Displayed com.xrero.office/...: +780ms" = first frame, "Fully drawn com.xrero.office/...: +6s617ms" = the
+     * reportFullyDrawn at ready. Taken from the log, not from StartupTimingMetric: its full-display query needs a
+     * RenderThread frame AFTER reportFullyDrawn, which a document that is already still on screen does not draw (CI run
+     * 47569582631, new document: "No RT frame slice associated with UI thread frame slice ends after
+     * reportFullyDrawn" failed the whole test).
+     */
+    fun systemLaunchTimes(): JSONObject {
+        val log = launchLog()
+        fun ms(kind: String): Long? {
+            val m = Regex(kind + " " + Regex.escape(Target.PACKAGE) + """/\S+?(?: for user \d+)?: \+(\w+)""")
+                .findAll(log).lastOrNull() ?: return null
+            val parts = Regex("""(\d+)(ms|s|m|h)""").findAll(m.groupValues[1]).toList()
+            if (parts.isEmpty()) return null
+            return parts.sumOf { p ->
+                val n = p.groupValues[1].toLong()
+                when (p.groupValues[2]) { "h" -> n * 3_600_000; "m" -> n * 60_000; "s" -> n * 1_000; else -> n }
+            }
+        }
+        return JSONObject()
+            .put("displayedMs", ms("Displayed") ?: JSONObject.NULL)
+            .put("fullyDrawnMs", ms("Fully drawn") ?: JSONObject.NULL)
     }
 
     fun pidOf(name: String): Int? = sh("pidof $name").trim().split(" ").firstOrNull()?.toIntOrNull()

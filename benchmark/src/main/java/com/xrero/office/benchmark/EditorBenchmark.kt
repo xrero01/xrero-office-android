@@ -4,10 +4,11 @@ import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.StartupMode
-import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +21,9 @@ import org.junit.runner.RunWith
  *  - editorReadyFirstMs   = XR.editor.ready   (EditorActivity.onCreate -> ready)          target <= 5000 ms
  *  - editorLoadFirstMs    = XR.editor.load    (loadUrl -> ready: page + engine + x2t + layout)
  *  - editorWebViewFirstMs = XR.editor.webview (WebView construction; Chromium load in a fresh process)
- *  - timeToInitialDisplayMs / timeToFullDisplayMs (launch -> first frame / launch -> reportFullyDrawn at ready)
+ *  - launch-<test>.json: Android's own "Displayed" (launch -> first frame) and "Fully drawn" (launch -> ready, the
+ *    reportFullyDrawn at ready, process start included) per iteration, from the log (Env.systemLaunchTimes; not
+ *    StartupTimingMetric, which fails the test when no frame follows reportFullyDrawn)
  *
  * Two documents: a new document (the app's Arabic blank, as "New" copies it) and a 50-page right-to-left Arabic
  * reading document with tables. Compiled with the baseline profile (= a Play install).
@@ -45,13 +48,13 @@ class EditorBenchmark {
         Env.requireEditor(test)
         var iteration = 0
         var path = ""
+        val launches = JSONArray()
         rule.measureRepeated(
             packageName = Target.PACKAGE,
             metrics = listOf(
                 TraceSectionMetric(Target.EDITOR_READY, TraceSectionMetric.Mode.First, "editorReady"),
                 TraceSectionMetric(Target.EDITOR_LOAD, TraceSectionMetric.Mode.First, "editorLoad"),
                 TraceSectionMetric(Target.EDITOR_WEBVIEW, TraceSectionMetric.Mode.First, "editorWebView"),
-                StartupTimingMetric(),
             ),
             compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
             startupMode = StartupMode.COLD,
@@ -64,7 +67,9 @@ class EditorBenchmark {
             checkNotNull(Env.waitFullyDrawn(READY_TIMEOUT_MS)) {
                 "$test: the editor did not report ready (reportFullyDrawn) within $READY_TIMEOUT_MS ms on $path"
             }
+            launches.put(Env.systemLaunchTimes().put("document", path))
         }
+        Env.write("launch-$test.json", JSONObject().put("test", test).put("runs", launches))
     }
 
     companion object {
