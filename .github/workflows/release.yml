@@ -7,7 +7,7 @@ name: release
 #   bundle        assemble the editors web assets -> :app:bundleRelease (R8, shrunk, NOT debuggable, UNSIGNED)
 #                 -> release gates -> bundletool validate -> throw-away-key proof (sign + verify + universal APK)
 #                 -> :app:bundleCiRelease (the same release code + R8 with the test session compiled in, application id
-#                    com.xrero.office.ci, debug key, NEVER uploaded) -> its universal APK for the smoke
+#                    com.xrero.office.ci, NEVER uploaded) -> its universal APK for the smoke (throw-away key)
 #   smoke         (emulator) the release build: install + launch; the ciRelease build: launch with the test session,
 #                 open a blank document, wait until the editor has it on screen (needs the editor, feat/engine)
 #   publish       MAIN ONLY, after controls + bundle + smoke: GitHub pre-release "android-aab-<vn>-b<vc>-r<run>" with
@@ -89,10 +89,12 @@ jobs:
 
       - name: "G-testsession positive control: the DEBUG bundle (test session compiled in) must FAIL it"
         run: |
-          # the gate reads only the dex, so a one-file stub stands in for the 380 MB web folder here
+          # the gate reads only the dex, so a one-file stub stands in for the 380 MB web folder here.
+          # -Pxrero.noDebugWebAssets=true: the web folder only in the editors pack, not in base as well (the debug APK
+          # hook in app/build.gradle.kts); bundletool rejects one asset in two modules (run 47569344575)
           mkdir -p editors/src/main/assets/web out
           echo "controls job: stub asset" > editors/src/main/assets/web/controls-stub.txt
-          ./gradlew --no-daemon --stacktrace :app:bundleDebug
+          ./gradlew --no-daemon --stacktrace :app:bundleDebug -Pxrero.noDebugWebAssets=true
           AAB=app/build/outputs/bundle/debug/app-debug.aab
           set +e
           python3 scripts/release/check_aab_minimal.py "$AAB" --bundletool "$BT" --json out/debug-aab-gates.json \
@@ -290,7 +292,8 @@ jobs:
           echo "THROW-AWAY PROOF: PASS (keystore deleted at step end)"
 
       # ciRelease = the release build type exactly (initWith(release): R8, shrinking, keep rules, not debuggable) plus the
-      # test session and the CI smoke entry (src/ciRelease), application id com.xrero.office.ci, the SDK's debug key.
+      # test session and the CI smoke entry (src/ciRelease), application id com.xrero.office.ci; AGP signs
+      # the bundle with its debug key, the smoke APK gets a throw-away key made in the step.
       # NEVER uploaded: Play only ever gets the bundleRelease .aab above, whose gates forbid both markers.
       - name: ciRelease build (release code + R8 + test session, com.xrero.office.ci) and its universal APK
         run: |
@@ -323,10 +326,19 @@ jobs:
           else:
               print('::warning::TEST SESSION: no app code uses TestSession in this tree (R8 drops it from ciRelease too), so the release bundle G-testsession PASS is vacuous until the account wall (feat/ui) uses it')
           PY
-          KS="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
-          test -f "$KS" || { echo "::error::no SDK debug keystore at $KS"; exit 1; }
+          # the universal APK for the smoke: signed with a throw-away key made here (masked random password, deleted at
+          # step end). No hard-coded SDK debug keystore path: run 47569344575 found none at ~/.android/debug.keystore
+          # although AGP 9 had signed the ciRelease bundle with its debug key (META-INF/ANDROIDD.RSA)
+          set -u
+          umask 077
+          CK="$RUNNER_TEMP/ci-throwaway"; mkdir -p "$CK"
+          trap 'rm -rf "$CK"' EXIT
+          XR_CI_PW="$(openssl rand -hex 24)"; echo "::add-mask::$XR_CI_PW"; export XR_CI_PW
+          printf '%s' "$XR_CI_PW" > "$CK/pw"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$CK/ks.p12" -storepass:env XR_CI_PW \
+            -alias cismoke -keyalg RSA -keysize 2048 -validity 2 -dname "CN=THROWAWAY CI SMOKE KEY - DO NOT UPLOAD" 2>&1 | tail -2
           java -jar "$BT" build-apks --bundle="$CI_AAB" --output="$RUNNER_TEMP/ci.apks" --mode=universal --overwrite \
-            --ks="$KS" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android > /dev/null
+            --ks="$CK/ks.p12" --ks-pass="file:$CK/pw" --ks-key-alias=cismoke --key-pass="file:$CK/pw" > /dev/null
           mkdir -p "$RUNNER_TEMP/ci" && unzip -o -q "$RUNNER_TEMP/ci.apks" -d "$RUNNER_TEMP/ci"
           "$ANDROID_HOME/build-tools/${BUILD_TOOLS}/aapt2" dump badging "$RUNNER_TEMP/ci/universal.apk" > out/ci-release-badging.txt
           grep -E "^package:|^application-debuggable|^launchable-activity" out/ci-release-badging.txt || true
@@ -345,7 +357,7 @@ jobs:
           path: out/
           retention-days: 30
 
-      - name: Upload smoke APKs (throw-away / debug-key signed, DO NOT UPLOAD to Play)
+      - name: Upload smoke APKs (throw-away-key signed, DO NOT UPLOAD to Play)
         uses: actions/upload-artifact@v7
         with:
           name: DO-NOT-UPLOAD-smoke-apk

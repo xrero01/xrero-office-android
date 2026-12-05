@@ -13,6 +13,10 @@ Each test pins one rule that an independent check found missing (5 Dec 2026), so
   - sign-aab.ps1: refuses placeholders and commits that are not on main (compare API), prints the source commit
   - the ciRelease build type and its TestSession copy (same code as the debug one)
   - check_aab_minimal.py's dex scan: FAIL with the marker, PASS without it (synthetic bundles)
+Two more pin the failures of run 47569344575 (both build jobs):
+  - the controls job's debug bundle is built with -Pxrero.noDebugWebAssets=true, and app/build.gradle.kts honours it
+    (else the web folder is in base AND in the editors pack: bundletool InvalidBundleException)
+  - the ciRelease smoke APK is signed with a throw-away key made in the step, not a hard-coded SDK debug keystore path
 """
 import json
 import os
@@ -158,6 +162,31 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn(':app:bundleDebug', s)
         self.assertIn("g['ok'] or 'XR_TEST_SESSION' not in g['detail']", s)
 
+    def test_debug_bundle_keeps_the_web_folder_out_of_base(self):
+        # run 47569344575: with a file in the web folder, :app:bundleDebug failed ("Both modules 'base' and 'editors'
+        # contain asset entry 'assets/web/controls-stub.txt'") because the debug APK hook also put the folder in base.
+        # The control must build its debug bundle with that hook turned off.
+        s = step_named(self.j['controls'], 'G-testsession positive control')
+        self.assertRegex(s, r'(?m)^\s*\./gradlew [^\n]*:app:bundleDebug[^\n]*-Pxrero\.noDebugWebAssets=true')
+
+    def test_ci_release_apk_is_signed_with_a_key_made_in_the_step(self):
+        # run 47569344575: "no SDK debug keystore at /home/runner/.android/debug.keystore" although AGP had signed the
+        # ciRelease bundle with its debug key (META-INF/ANDROIDD.RSA). The smoke APK is signed with a
+        # throw-away key made in $RUNNER_TEMP of this step (masked random password, deleted at step end).
+        b = step_named(self.j['bundle'], 'ciRelease build')
+        code = '\n'.join(l for l in b.splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotIn('debug.keystore', code)
+        self.assertNotIn('androiddebugkey', code)
+        self.assertNotIn('pass:android', code)
+        self.assertIn('CK="$RUNNER_TEMP/', b)
+        self.assertIn("trap 'rm -rf \"$CK\"' EXIT", b)
+        self.assertIn('::add-mask::$XR_CI_PW', b)
+        self.assertIn('keytool -genkeypair', b)
+        ba = b[b.index('build-apks --bundle="$CI_AAB"'):]
+        ba = ba[:ba.index('> /dev/null')]
+        self.assertIn('--ks="$CK/ks.p12"', ba)
+        self.assertIn('--ks-pass="file:$CK/pw"', ba)
+
     def test_owner_script_refusals(self):
         s = self.j['owner-script']
         self.assertIn('android-aab-21.0-b2100001-r13', s)
@@ -245,6 +274,16 @@ class CiReleaseBuildType(unittest.TestCase):
             return s[s.index('object TestSession'):]
         self.assertEqual(code('app/src/debug/java/com/xrero/office/testsession/TestSession.kt'),
                          code('app/src/ciRelease/java/com/xrero/office/testsession/TestSession.kt'))
+
+    def test_debug_web_hook_can_be_turned_off(self):
+        # the debug APK hook (web folder in base) is skipped with -Pxrero.noDebugWebAssets=true, so a debug BUNDLE
+        # keeps the web folder in the editors pack only (bundletool rejects one asset in two modules)
+        g = read('app/build.gradle.kts')
+        i = g.index('\nandroidComponents {')
+        hook = g[i:g.index('\n}\n', i) + 3]
+        self.assertIn('addStaticSourceDirectory', hook)
+        self.assertRegex(hook, r'if \(debugWebAssetsInBase\) \{\s*variant\.sources\.assets\?\.addStaticSourceDirectory')
+        self.assertRegex(g, r'val debugWebAssetsInBase\b[^\n]*\n?[^\n]*gradleProperty\("xrero\.noDebugWebAssets"\)')
 
     def test_ci_entry_only_in_ci_release(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'app/src/ciRelease/java/com/xrero/office/cismoke/CiSmokeActivity.kt')))

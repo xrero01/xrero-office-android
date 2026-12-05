@@ -32,7 +32,7 @@ GitHub Actions: release.yml (workflow_dispatch)                    Owner PC (Win
 |---|---|
 | `version.properties` | The one place for `versionName` / `versionCode`. Raise `versionCode` before every Play upload (or pass a higher `version_code` to the workflow for one run; it can never be lowered). |
 | `app/build.gradle.kts` (release build type) | R8 full mode, resource shrinking, `isDebuggable = false`, `signingConfig = null`, `proguard-release.pro`, `BuildConfig.TEST_SESSION_ENABLED = false`; no language splits in the bundle (in-app EN/AR switch). |
-| `app/build.gradle.kts` (ciRelease build type) | CI only, never uploaded: `initWith(release)` (same R8, shrinking, keep rules, not debuggable) + `applicationIdSuffix ".ci"` (installs next to the real app, can never replace it) + the SDK debug key + `TEST_SESSION_ENABLED = true`; `matchingFallbacks = release` for library modules. |
+| `app/build.gradle.kts` (ciRelease build type) | CI only, never uploaded: `initWith(release)` (same R8, shrinking, keep rules, not debuggable) + `applicationIdSuffix ".ci"` (installs next to the real app, can never replace it) + AGP's debug signing config for its bundle (the smoke APK made from it is signed with a throw-away key in `$RUNNER_TEMP`, run 47569344575 found no SDK debug keystore at `~/.android` with AGP 9) + `TEST_SESSION_ENABLED = true`; `matchingFallbacks = release` for library modules. |
 | `app/proguard-release.pro` | Keep rules: `@JavascriptInterface` methods + runtime annotations, readable bridge class names, line numbers for Play crash reports (de-obfuscated with `mapping.txt`). |
 | `app/src/{debug,ciRelease,release}/.../testsession/TestSession.kt` | Debug and ciRelease: the CI test session (`--ez XR_TEST_SESSION true`, local token, never sent to xrero.com; the two copies are the same code, checked by the self-test). Release: same API, always off. |
 | `app/src/ciRelease/.../cismoke/CiSmokeActivity.kt` | ciRelease only: copies `web/templates/<lang>/new.docx` from the asset pack and starts `com.xrero.office.editor.EditorActivity` by class name; turns on WebView remote debugging in this build type so the smoke can ask the page. Logs `XR_CI_SMOKE editor-started / no-editor / error`. The release bundle's gates forbid `XR_CI_SMOKE` in its dex and `CiSmokeActivity` in its manifest. |
@@ -59,7 +59,7 @@ GitHub Actions: release.yml (workflow_dispatch)                    Owner PC (Win
   upload key; Google holds the app-signing key (Play App Signing).
 - The throw-away keys of the CI proof live only in `$RUNNER_TEMP` of one step, with a random masked password, and are
   deleted at the end of that step. Nothing signed with them is published; the smoke APK artifact (`DO-NOT-UPLOAD`,
-  throw-away and debug-key signed) and the debug APK of `build.yml` expire after 3 days.
+  throw-away-key signed) and the debug APK of `build.yml` expire after 3 days.
 - The unsigned `.aab` on the pre-release is rejected by Play as is; only the owner's `-signed.aab` is uploaded.
 - Each pre-release tag points at the exact source commit of that build (AGPL source availability).
 - A stale pre-release is never deleted: its title and notes are changed to `PLACEHOLDER - DO NOT UPLOAD`, which

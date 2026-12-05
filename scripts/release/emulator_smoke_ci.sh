@@ -1,7 +1,7 @@
 #!/bin/bash
 # emulator_smoke_ci.sh <ciRelease universal.apk> [log dir] - run inside android-emulator-runner, after emulator_smoke.sh.
-# The R8-shrunk RELEASE code with the test session compiled in (build type ciRelease, com.xrero.office.ci, debug key,
-# never uploaded):
+# The R8-shrunk RELEASE code with the test session compiled in (build type ciRelease, com.xrero.office.ci, signed
+# with release.yml's throw-away key, never uploaded):
 #   1. install; launch MainActivity with --ez XR_TEST_SESSION true (the account wall's local test session);
 #      no crash, process alive, MainActivity resumed
 #   2. CiSmokeActivity copies the packaged blank document (web/templates/ar/new.docx, install-time asset pack) and

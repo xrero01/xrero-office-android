@@ -53,7 +53,8 @@ android {
         // CI ONLY, never uploaded: the release build exactly (R8 full mode, resource shrinking, the same keep rules,
         // not debuggable) with the test session compiled IN, so an emulator can get past the account wall and open
         // the editor through the R8-processed bridge (release.yml "smoke"). Its own application id (.ci) installs next
-        // to the real app and can never replace it; signed with the SDK's debug key. src/ciRelease/ holds the test
+        // to the real app and can never replace it; AGP signs its bundle with the debug key (release.yml re-signs the
+        // smoke APK with a throw-away key). src/ciRelease/ holds the test
         // session (same code as src/debug/) and the CI smoke entry. The Play bundle stays :app:bundleRelease, and the
         // G-testsession gate stays on that bundle.
         create("ciRelease") {
@@ -94,11 +95,18 @@ android {
 
 // Debug APKs (installed with adb, no Play delivery) carry the same assets/web folder directly, so the AssetManager
 // paths are identical in both cases. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// A debug BUNDLE must not get it in base as well: the editors pack already holds it, and bundletool rejects one asset
+// in two modules ("Both modules 'base' and 'editors' contain asset entry", release.yml run 47569344575). Build a debug
+// bundle with -Pxrero.noDebugWebAssets=true (release.yml, job controls).
+val debugWebAssetsInBase: Boolean =
+    providers.gradleProperty("xrero.noDebugWebAssets").orNull.let { it == null || it.trim() == "false" }
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.sources.assets?.addStaticSourceDirectory(
-            rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
-        )
+        if (debugWebAssetsInBase) {
+            variant.sources.assets?.addStaticSourceDirectory(
+                rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
+            )
+        }
     }
 }
 
