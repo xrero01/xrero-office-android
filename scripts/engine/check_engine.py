@@ -92,13 +92,16 @@ def js_trace(eo):
         t0 = t.get("t0", 0)
         starts = [s - t0 for s in t.get("partStarts", [])]
         ro = [e for e in ev if e[1] == "readOnly"]
-        fb = [e for e in ev if e[1] in ("focus", "blur")]
+        fb = [e for e in ev if e[1] in ("focus", "blur", "windowBlur", "windowFocus")]
         act = [e for e in ev if e[1] in ("startAction", "endAction")]
         notes.append("%s: keyboard parts started at %s ms; read-only %s; focus/blur %s; actions %s" % (
             os.path.basename(path), starts,
             ", ".join("%s@%s" % (e[2], e[0]) for e in ro[:8]) or "none",
             ", ".join("%s@%s" % (e[1], e[0]) for e in fb[:8]) or "none",
             ", ".join("%s %s@%s" % (e[1], e[2], e[0]) for e in act[:8]) or "none"))
+        # where the focus went and which code moved it (the first blur and the focus after it)
+        for e in [x for x in fb if x[1] in ("blur", "focus") and x[2]][:2]:
+            notes.append("   %s@%s %s" % (e[1], e[0], e[2][:700]))
 
 
 def paragraphs(path):
@@ -209,14 +212,6 @@ def main():
         line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % LBL)
     ime_trace(eo)
     js_trace(eo)
-    # diagnosis rounds (input held editable while the engine is busy): reported, not part of the verdict
-    for lang, (expect, _bold) in TYPING.items():
-        for f in sorted(glob.glob(os.path.join(eo, "xr-typing-%s-x*.docx" % lang))):
-            got = paragraphs(f)
-            same = got[:len(expect)] == expect and all(not q for q in got[len(expect):])
-            notes.append("diagnosis %s (editor input held editable): %s%s" % (
-                os.path.basename(f), "typed text exact" if same else "DIFFERS",
-                "" if same else " - got %r" % got[:2]))
 
     # ---- transports, ON_STOP, recovery
     a, b = os.path.join(eo, "saved-arraybuffer-reading_6p.docx"), os.path.join(eo, "saved-base64-reading_6p.docx")

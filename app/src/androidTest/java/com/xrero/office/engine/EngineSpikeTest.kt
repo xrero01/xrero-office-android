@@ -112,22 +112,13 @@ class EngineSpikeTest {
             }
         }
         Results.put("typing.$lang.failedRounds", JSONArray(failures))
-        // diagnosis only (not part of the GO verdict): the same typing with the editor's input kept editable while
-        // the engine is busy (sdkjs CTextInput.setReadOnlyWrapper(true) not applied) - tells whether the input
-        // restarts that split a composition come from that read-only switch
-        val experiment = JSONArray()
-        for (round in 1..EXPERIMENT_ROUNDS) {
-            val r = runCatching { typingRound(lang, round, holdEditable = true) }
-            experiment.put(r.exceptionOrNull()?.message?.take(400) ?: "PASS")
-        }
-        Results.put("typing.$lang.experimentHoldEditable", experiment)
         assertTrue("typing-safety ($lang) failed in ${failures.size} of $ROUNDS rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
-    private fun typingRound(lang: String, round: Int, holdEditable: Boolean = false) {
+    private fun typingRound(lang: String, round: Int) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val tag = if (holdEditable) "$lang-x$round" else if (round == 1) lang else "$lang-r$round"
+        val tag = if (round == 1) lang else "$lang-r$round"
         val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
@@ -135,7 +126,7 @@ class EngineSpikeTest {
             d.waitReady()
             focusEditor(d)
             // what the editor's input does while the keyboard types (focus, composition, clear, read-only, actions)
-            Results.put("typing.$tag.trace", d.js("var HOLD=$holdEditable;" + TRACE_JS))
+            Results.put("typing.$tag.trace", d.js(TRACE_JS))
             val parts = seq.getJSONArray("parts")
             val reports = JSONArray()
             val partStarts = JSONArray()
@@ -369,14 +360,12 @@ class EngineSpikeTest {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
 
-        /** diagnostic rounds per language with the editor's input held editable (see typingSafety) */
-        const val EXPERIMENT_ROUNDS = 2
-
         /**
          * Records into window.__xrTrace (ms since install, event, value) what sdkjs's hidden input does while the
-         * keyboard types: focus / blur / composition start + end of the input element, CTextInput.clear (with the
-         * text it drops), CTextInput.setReadOnlyWrapper (the read-only switch while the engine is busy) and the
-         * engine's start / end actions. Needs `var HOLD=true|false;` first: true = read-only is not applied.
+         * keyboard types: focus / blur of the input element (with where the focus went and the JavaScript stack that
+         * moved it), composition start + end, CTextInput.clear (with the text it drops), CTextInput.setReadOnlyWrapper
+         * (the read-only switch while the engine is busy), the frame window's own blur / focus, and the engine's
+         * start / end actions.
          */
         const val TRACE_JS = "var a=window.__xrApi,c=window.AscCommon&&AscCommon.g_inputContext;" +
             "if(!a||!c)return 'no input context';" +
@@ -384,12 +373,16 @@ class EngineSpikeTest {
             "function r(k,v){T.push([Date.now()-t0,k,v===undefined?'':String(v)]);}" +
             "try{a.asc_registerCallback('asc_onStartAction',function(t,i){r('startAction',t+':'+i);});" +
             "a.asc_registerCallback('asc_onEndAction',function(t,i){r('endAction',t+':'+i);});}catch(e){r('noActionCallbacks',e);}" +
-            "var w=c.setReadOnlyWrapper;c.setReadOnlyWrapper=function(v){r('readOnly',String(v)+(HOLD&&v?' (not applied)':''));" +
-            "if(HOLD&&v)return;return w.apply(this,arguments);};" +
+            "var w=c.setReadOnlyWrapper;c.setReadOnlyWrapper=function(v){r('readOnly',v);return w.apply(this,arguments);};" +
             "var cl=c.clear;c.clear=function(){r('clear',(c.IsComposition?'composing ':'')+JSON.stringify(c.HtmlArea?c.HtmlArea.value:''));" +
             "return cl.apply(this,arguments);};" +
             "var A=c.HtmlArea;if(A){['focus','blur','compositionstart','compositionend'].forEach(function(e){" +
-            "A.addEventListener(e,function(ev){r(e,ev.data||'');},true);});}" +
+            "A.addEventListener(e,function(ev){var x=ev.data||'';if(e==='focus'||e==='blur'){var rt=ev.relatedTarget;" +
+            "x='related='+(rt?(rt.id||rt.tagName):'-')+' docFocus='+document.hasFocus()+' stack='+" +
+            "String(new Error().stack||'').split('\\n').slice(1,10).join(' < ').split('https://appassets.androidplatform.net/app/').join('');}" +
+            "r(e,x);},true);});}" +
+            "window.addEventListener('blur',function(ev){if(ev.target===window)r('windowBlur','');},true);" +
+            "window.addEventListener('focus',function(ev){if(ev.target===window)r('windowFocus','');},true);" +
             "return 'ok';"
 
         /** the iOS repo's test documents (tests/, synced byte for byte) */
