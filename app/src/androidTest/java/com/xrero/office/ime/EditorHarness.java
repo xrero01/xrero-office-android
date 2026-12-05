@@ -48,6 +48,8 @@ final class EditorHarness {
     static final String TAG = "XrImeHarness";
     static final String HOST = "appassets.androidplatform.net";
     static final String ORIGIN = "https://" + HOST;
+    /** privateImeOptions of the control field: how the test keyboard tells it from the editor's (same inputType). */
+    static final String CONTROL_TAG = "com.xrero.office.ime.control";
     private static final Pattern HEAD = Pattern.compile("<head[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> MIME = new HashMap<>();
     static {
@@ -92,7 +94,11 @@ final class EditorHarness {
         root.setBackgroundColor(Color.WHITE);
 
         control = new EditText(activity);
-        control.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // the editor field's own inputType (Chromium's contenteditable / textarea: TEXT | WEB_EDIT_TEXT | MULTI_LINE,
+        // measured 0x200a1), so a keyboard that reads EditorInfo (autocorrect, suggestions, Enter) treats both alike
+        control.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        control.setPrivateImeOptions(CONTROL_TAG);
         control.setGravity(Gravity.TOP | Gravity.START);
         control.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         control.setHint("control (native EditText)");

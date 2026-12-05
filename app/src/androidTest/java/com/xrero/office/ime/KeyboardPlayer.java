@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -26,6 +27,16 @@ import java.util.List;
  *
  * Each user action runs inside beginBatchEdit / endBatchEdit (LatinIME wraps every key the same way). Every call is
  * logged with its time, arguments and return value: the log is the "recorded" InputConnection sequence.
+ *
+ * Like a real keyboard, the player reads the focused field's EditorInfo (inputType, imeOptions, initial selection) and
+ * applies LatinIME's rules for it (InputAttributes / InputTypeUtils, corpus sources S11 / S12): no autocorrection (and so
+ * no "undo autocorrection" on Backspace) in a WEB_EDIT_TEXT field without TYPE_TEXT_FLAG_AUTO_CORRECT - the editor's
+ * textarea is exactly that (inputType 0x200a1) - no composing without suggestions, the Enter key's editor action. A
+ * model whose keyboard is closed source says whether it is ASSUMED to honour the autocorrect flag (corpus "models").
+ *
+ * "host" steps are user actions outside the keyboard (a toolbar Undo, Paste, Select All, Bold, a screenshot): the player
+ * finishes its word, asks the test (ImeInstrumentation) to do them in the field being typed into, and goes on once
+ * they are done - the field's selection updates in between reach it as on a phone.
  */
 final class KeyboardPlayer {
     interface Done { void done(JSONObject result); }
@@ -41,26 +52,32 @@ final class KeyboardPlayer {
     private final List<JSONObject> steps = new ArrayList<>();
     private final List<Integer> expected = new ArrayList<>();
     private long t0;
-    private boolean cancelled, finished;
-    private int index, keyDelay, unexpected;
+    private boolean cancelled, finished, hostPending;
+    private int index, keyDelay, unexpected, autoApplied, autoSkipped;
     private String error;
+
+    // the field (its EditorInfo, as the keyboard reads it) and what the keyboard does in it
+    private final Field field;
+    private final boolean fAutoCorrect, fCompose, fDoubleSpacePeriod, fAutoSpace;
 
     // model (keyboard rules)
     private final String modelName;
     private final boolean mCompose, mDigitsAsKeys, mEmptyBackspaceKey, mPickImmediateSpace, mFinishStyle,
-            mRecompose, mDoubleSpacePeriod, mRevert, mSmartPunct, mJoinSpace;
+            mRecompose, mDoubleSpacePeriod, mRevert, mSmartPunct, mJoinSpace, mHonorsAutoCorrectFlag;
 
     // keyboard state (what LatinIME's WordComposer / RichInputConnection / SpaceState track)
     private String composing;          // the word being composed (null = none)
     private boolean batchWord;         // composing came from a swipe (gesture) word
     private int compStart = -1;        // field offset where the composing region starts
     private int cursor;                // expected cursor (selection end) in the field
+    private int selA;                  // expected selection start (== cursor when nothing is selected)
     private String pendingAuto;        // autocorrection the keyboard will commit for the current word
     private String revTyped, revCommitted, revSep;   // last autocorrection (undo with backspace)
     private int space = NONE;
     private long lastSpaceAt;
 
-    KeyboardPlayer(ReplayIme ime, Handler handler, JSONObject seq, JSONObject model, int delayOverride, Done done) {
+    KeyboardPlayer(ReplayIme ime, Handler handler, JSONObject seq, JSONObject model, int delayOverride, EditorInfo info,
+                   Done done) {
         this.ime = ime;
         this.handler = handler;
         this.seq = seq;
@@ -76,17 +93,30 @@ final class KeyboardPlayer {
         mRevert = model.optBoolean("revert", true);
         mSmartPunct = model.optBoolean("smartPunct", true);
         mJoinSpace = model.optBoolean("joinSpace", false);
+        mHonorsAutoCorrectFlag = model.optBoolean("honorsAutoCorrectFlag", true);
+        field = new Field(info);
+        // LatinIME SettingsValues: autocorrection = the user's setting (on) && !InputAttributes.mInputTypeNoAutoCorrect;
+        // a model ASSUMED to ignore the flag (closed-source keyboards, until the M1 recording) autocorrects anyway
+        fAutoCorrect = !field.known || !mHonorsAutoCorrectFlag || !field.noAutoCorrect;
+        // needsToLookupSuggestions: no word is composed in a field that shows no suggestions
+        fCompose = mCompose && (!field.known || field.showSuggestions);
+        fDoubleSpacePeriod = mDoubleSpacePeriod && (!field.known || field.generalText);
+        fAutoSpace = !field.known || field.autoSpace;
         keyDelay = delayOverride >= 0 ? delayOverride : seq.optInt("keyDelayMs", model.optInt("keyDelayMs", 90));
         expand(seq.optJSONArray("keys"));
     }
 
     // ------------------------------------------------------------------------------------------------ sequencing
 
-    void start() {
+    /** selStart / selEnd: the field's selection as the keyboard knows it (EditorInfo.initialSelStart / End at
+     *  onStartInput, then onUpdateSelection) - LatinIME starts from these, it does not ask the field. */
+    void start(int selStart, int selEnd) {
         t0 = SystemClock.uptimeMillis();
         InputConnection ic = ime.connection();
         if (ic == null) { fail("no input connection"); return; }
-        cursor = absCursor(ic);
+        if (selStart >= 0 && selEnd >= 0) { selA = selStart; cursor = selEnd; }
+        else { cursor = absCursor(ic); selA = cursor; }
+        log("start", field.toString(), selA, cursor);
         expected.add(cursor);
         handler.post(this::next);
     }
@@ -108,8 +138,11 @@ final class KeyboardPlayer {
                 keyDelay = s.getInt("ms");
                 wait = 0;
             } else if ("auto".equals(k)) {
-                pendingAuto = s.getString("text");           // the keyboard's choice for the word being typed
+                auto(s.getString("text"));                   // the keyboard's choice for the word being typed
                 wait = 0;
+            } else if ("host".equals(k)) {
+                host(ic, s.getJSONObject("step"));
+                return;                                      // next() runs again when the test has done it
             } else {
                 boolean batch = !("ic".equals(k) && s.optBoolean("noBatch", false));
                 if (batch) call(ic, "beginBatchEdit");
@@ -155,6 +188,10 @@ final class KeyboardPlayer {
             if (err != null) r.put("error", err);
             r.put("calls", calls);
             r.put("unexpectedSelectionMoves", unexpected);
+            r.put("field", field.json());
+            r.put("autoCorrect", fAutoCorrect);
+            r.put("autoApplied", autoApplied);
+            r.put("autoSkipped", autoSkipped);
             r.put("durationMs", SystemClock.uptimeMillis() - t0);
         } catch (Exception ignored) { }
         done.done(r);
@@ -192,6 +229,8 @@ final class KeyboardPlayer {
                 } else if (a.has("ic")) {
                     steps.add(new JSONObject().put("k", "ic").put("calls", a.getJSONArray("ic"))
                             .put("noBatch", a.optBoolean("noBatch", false)));
+                } else if (a.has("host")) {
+                    steps.add(new JSONObject().put("k", "host").put("step", a));
                 } else if (a.has("wait")) {
                     steps.add(new JSONObject().put("k", "wait").put("ms", a.getLong("wait")));
                 } else if (a.has("delay")) {
@@ -202,6 +241,34 @@ final class KeyboardPlayer {
     }
 
     // ------------------------------------------------------------------------------------------------ the rules
+
+    /** The keyboard's autocorrection for the word being typed - only where it autocorrects at all (the field). */
+    private void auto(String word) {
+        if (fAutoCorrect) { pendingAuto = word; autoApplied++; }
+        else { autoSkipped++; log("auto(skipped: field has no AUTO_CORRECT)", null, word); }
+    }
+
+    /** A user action outside the keyboard: the word being typed is finished first (the tap ends it, as LatinIME's
+     *  resetEntireInputState does on the selection update that follows), then the test does it. */
+    private void host(InputConnection ic, JSONObject step) {
+        if (composing != null) finishComposing(ic);
+        composing = null; batchWord = false; compStart = -1; revTyped = null; pendingAuto = null; space = NONE;
+        hostPending = true;
+        log("host", null, step.toString());
+        final int at = index;
+        ime.requestHost(step);
+        handler.postDelayed(() -> {
+            if (hostPending && index == at && !finished) fail("host step not done in 90 s: " + step);
+        }, 90_000);
+    }
+
+    /** The test has done the host step (ReplayIme, on the main thread). */
+    void hostDone(String result) {
+        if (finished || !hostPending) return;
+        hostPending = false;
+        log("hostDone", result);
+        handler.postDelayed(this::next, 300);
+    }
 
     private void run(InputConnection ic, String k, JSONObject s) throws Exception {
         switch (k) {
@@ -216,7 +283,7 @@ final class KeyboardPlayer {
                 else symbol(ic, t);
                 break;
             }
-            case "auto": pendingAuto = s.getString("text"); break;
+            case "auto": auto(s.getString("text")); break;
             case "pick": pick(ic, s.getString("text")); break;
             case "swipeStart": swipeStart(ic); break;
             case "swipeEnd": swipeEnd(ic, s.getString("text")); break;
@@ -230,7 +297,7 @@ final class KeyboardPlayer {
 
     private void letter(InputConnection ic, String t) {
         revTyped = null;
-        if (!mCompose) {                                    // predictive text off: every key is committed at once
+        if (!fCompose) {                                    // predictive text off: every key is committed at once
             phantomSpace(ic);
             commit(ic, t);
             space = NONE;
@@ -295,7 +362,7 @@ final class KeyboardPlayer {
             return;
         }
         revTyped = null;
-        if (mDoubleSpacePeriod && space == DOUBLE && now - lastSpaceAt < DOUBLE_SPACE_TIMEOUT_MS) {
+        if (fDoubleSpacePeriod && space == DOUBLE && now - lastSpaceAt < DOUBLE_SPACE_TIMEOUT_MS) {
             // LatinIME tryPerformDoubleSpacePeriod: "<letter> " before the cursor -> ". "
             CharSequence t = before(ic, 3);
             int n = t == null ? 0 : t.length();
@@ -357,8 +424,14 @@ final class KeyboardPlayer {
     private void enter(InputConnection ic) {
         if (composing != null) commitWord(ic, "\n");
         revTyped = null;
-        commit(ic, "\n");                                    // Chromium turns exactly "\n" into an Enter key press
         space = NONE;
+        int action = field.enterAction;
+        if (action != EditorInfo.IME_ACTION_NONE) {         // LatinIME CODE_ENTER: the field's editor action, no text
+            boolean r = ic.performEditorAction(action == Field.ACTION_CUSTOM_LABEL ? field.actionId : action);
+            log("performEditorAction", r, action);
+            return;
+        }
+        commit(ic, "\n");                                    // Chromium turns exactly "\n" into an Enter key press
     }
 
     private void pick(InputConnection ic, String word) {
@@ -368,7 +441,8 @@ final class KeyboardPlayer {
         batchWord = false;
         pendingAuto = null;
         revTyped = null;                                     // a manual pick cannot be undone with backspace
-        if (mPickImmediateSpace) { commit(ic, " "); space = AUTO; }
+        if (!fAutoSpace) space = NONE;                       // InputTypeUtils.isAutoSpaceFriendlyType
+        else if (mPickImmediateSpace) { commit(ic, " "); space = AUTO; }
         else space = PHANTOM;
     }
 
@@ -405,6 +479,16 @@ final class KeyboardPlayer {
             return;
         }
         space = NONE;
+        if (selA != cursor) {                                // LatinIME handleBackspaceEvent, hasSelection():
+            int a = Math.min(selA, cursor), b = Math.max(selA, cursor);    // caret to its end, delete the selection
+            boolean r = ic.setSelection(b, b);
+            log("setSelection", r, b, b);
+            selA = cursor = b;
+            expected.add(b);
+            delete(ic, b - a, 0);
+            revTyped = null;
+            return;
+        }
         if (mRevert && revTyped != null) {                   // LatinIME revertCommit: undo the autocorrection
             delete(ic, revCommitted.length() + revSep.length(), 0);
             commit(ic, revTyped);
@@ -420,7 +504,7 @@ final class KeyboardPlayer {
         }
         int n = (t.length() == 2 && Character.isSurrogatePair(t.charAt(0), t.charAt(1))) ? 2 : 1;
         delete(ic, n, 0);
-        if (mRecompose && mCompose) recompose(ic);
+        if (mRecompose && fCompose) recompose(ic);
     }
 
     /** LatinIME restartSuggestionsOnWordTouchedByCursor: the word the cursor now touches becomes the composition. */
@@ -467,7 +551,7 @@ final class KeyboardPlayer {
                     int cur = absCursor(ic) + c.getInt(1);
                     boolean r = ic.setSelection(cur, cur);
                     log("setSelection", r, cur, cur);
-                    cursor = cur;
+                    cursor = selA = cur;
                     expected.add(cur);
                     break;
                 }
@@ -485,7 +569,7 @@ final class KeyboardPlayer {
     // ------------------------------------------------------------------------------------------------ IC calls
 
     private void compose(InputConnection ic, String text) {
-        if (compStart < 0) compStart = cursor;
+        if (compStart < 0) compStart = Math.min(selA, cursor);   // a new composition replaces the selection
         boolean r = ic.setComposingText(text, 1);
         log("setComposingText", r, text, 1);
         moved(compStart + text.length());
@@ -494,7 +578,7 @@ final class KeyboardPlayer {
     private void commit(InputConnection ic, String text) {
         boolean r = ic.commitText(text, 1);
         log("commitText", r, text, 1);
-        int base = compStart >= 0 ? compStart : cursor;
+        int base = compStart >= 0 ? compStart : Math.min(selA, cursor);
         compStart = -1;
         moved(base + text.length());
     }
@@ -508,7 +592,7 @@ final class KeyboardPlayer {
     private void delete(InputConnection ic, int b, int a) {
         boolean r = ic.deleteSurroundingText(b, a);
         log("deleteSurroundingText", r, b, a);
-        moved(Math.max(0, cursor - b));
+        moved(Math.max(0, Math.min(selA, cursor) - b));
     }
 
     private void region(InputConnection ic, int s, int e) {
@@ -526,8 +610,10 @@ final class KeyboardPlayer {
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags));
         log("sendKeyEvent", d && u, KeyEvent.keyCodeToString(code));
         compStart = -1;
-        if (code == KeyEvent.KEYCODE_DEL) moved(Math.max(0, cursor - 1));
-        else if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) moved(cursor + 1);
+        if (code == KeyEvent.KEYCODE_DEL) moved(selA != cursor ? Math.min(selA, cursor) : Math.max(0, cursor - 1));
+        else if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) moved(Math.min(selA, cursor) + 1);
+        else if (code == KeyEvent.KEYCODE_DPAD_LEFT) moved(selA != cursor ? Math.min(selA, cursor) : Math.max(0, cursor - 1));
+        else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) moved(selA != cursor ? Math.max(selA, cursor) : cursor + 1);
     }
 
     private CharSequence before(InputConnection ic, int n) {
@@ -555,7 +641,7 @@ final class KeyboardPlayer {
     }
 
     private void moved(int to) {
-        cursor = to;
+        cursor = selA = to;
         expected.add(to);
         if (expected.size() > 64) expected.remove(0);
     }
@@ -593,19 +679,21 @@ final class KeyboardPlayer {
         pendingAuto = null;
         space = NONE;
         cursor = newEnd;
+        selA = newStart;
         expected.clear();
         expected.add(newEnd);
     }
 
-    void onStartInput(int selStart, boolean restarting) {
+    void onStartInput(int selStart, int selEnd, boolean restarting) {
         if (finished) return;
-        log("onStartInput", restarting, selStart);
+        log("onStartInput", restarting, selStart, selEnd);
         composing = null;
         batchWord = false;
         compStart = -1;
         revTyped = null;
         space = NONE;
-        cursor = Math.max(0, selStart);
+        cursor = Math.max(0, selEnd >= 0 ? selEnd : selStart);
+        selA = Math.max(0, selStart >= 0 ? selStart : cursor);
         expected.clear();
         expected.add(cursor);
     }
@@ -620,5 +708,85 @@ final class KeyboardPlayer {
 
     static boolean isPunct(int cp) {
         return ".,!?;:'\"()-،؛؟".indexOf(cp) >= 0;
+    }
+
+    // ------------------------------------------------------------------------------------------------ the field
+
+    /**
+     * What a LatinIME-family keyboard reads from the focused field's EditorInfo, with LatinIME's own rules:
+     * InputAttributes (S11: mShouldShowSuggestions, mInputTypeNoAutoCorrect, mIsGeneralTextInput) and InputTypeUtils
+     * (S12: isAutoSpaceFriendlyType, getImeOptionsActionIdFromEditorInfo). No EditorInfo = nothing is restricted.
+     */
+    static final class Field {
+        static final int ACTION_CUSTOM_LABEL = EditorInfo.IME_MASK_ACTION + 1;   // InputTypeUtils.IME_ACTION_CUSTOM_LABEL
+        final boolean known;
+        final int inputType, imeOptions, actionId, variation;
+        final boolean textClass, multiLine, autoCorrectFlag, noSuggestions, autoComplete;
+        final boolean showSuggestions, noAutoCorrect, generalText, autoSpace;
+        final int enterAction;
+        final int initialSelStart, initialSelEnd;
+
+        Field(EditorInfo e) {
+            known = e != null;
+            inputType = known ? e.inputType : 0;
+            imeOptions = known ? e.imeOptions : 0;
+            actionId = known ? e.actionId : 0;
+            initialSelStart = known ? e.initialSelStart : -1;
+            initialSelEnd = known ? e.initialSelEnd : -1;
+            textClass = (inputType & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT;
+            variation = inputType & EditorInfo.TYPE_MASK_VARIATION;
+            multiLine = (inputType & EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+            autoCorrectFlag = (inputType & EditorInfo.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0;
+            noSuggestions = (inputType & EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
+            autoComplete = (inputType & EditorInfo.TYPE_TEXT_FLAG_AUTO_COMPLETE) != 0;
+            boolean password = textClass && (variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+                    || variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                    || variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            boolean email = variation == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                    || variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+            // InputAttributes: a non-text class shows no suggestions and is not general text input
+            showSuggestions = textClass && !(password || email || variation == EditorInfo.TYPE_TEXT_VARIATION_URI
+                    || variation == EditorInfo.TYPE_TEXT_VARIATION_FILTER || noSuggestions || autoComplete);
+            // "If it's a browser edit field and auto correct is not ON explicitly, then disable auto correction, but
+            // keep suggestions on. If NO_SUGGESTIONS is set, don't do prediction. If it's not multiline and the
+            // autoCorrect flag is not set, then don't correct" (InputAttributes)
+            noAutoCorrect = !textClass || (variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT && !autoCorrectFlag)
+                    || noSuggestions || (!autoCorrectFlag && !multiLine);
+            generalText = textClass && variation != EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_PHONETIC
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_URI
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+            autoSpace = textClass && variation != EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    && variation != EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+            if (!known || (imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) enterAction = EditorInfo.IME_ACTION_NONE;
+            else if (e.actionLabel != null) enterAction = ACTION_CUSTOM_LABEL;
+            else enterAction = imeOptions & EditorInfo.IME_MASK_ACTION;
+        }
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("known", known);
+                o.put("inputTypeHex", Integer.toHexString(inputType));
+                o.put("imeOptionsHex", Integer.toHexString(imeOptions));
+                o.put("webEditText", variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT);
+                o.put("autoCorrectFlag", autoCorrectFlag);
+                o.put("noSuggestions", noSuggestions);
+                o.put("multiLine", multiLine);
+                o.put("showSuggestions", showSuggestions);
+                o.put("noAutoCorrect", noAutoCorrect);
+                o.put("enterAction", enterAction);
+                o.put("initialSel", initialSelStart + "," + initialSelEnd);
+            } catch (Exception ignored) { }
+            return o;
+        }
+
+        @Override
+        public String toString() { return json().toString(); }
     }
 }

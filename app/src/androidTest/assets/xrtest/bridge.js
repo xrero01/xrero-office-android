@@ -26,11 +26,20 @@
     editMenu: '1',
     read: '0',
     openFile: function () {
-      var src = q.src || ('/app/templates/' + lang + '/new.docx');
-      return fetch(src).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + src);
-        return r.arrayBuffer();
-      }).then(function (b) { return { name: q.title || 'ime-test.docx', data: b }; });
+      // the blank of the editor being opened: Word .docx, spreadsheet .xlsx, presentation .pptx (the launcher's doctype)
+      var ext = q.doctype === 'cell' ? 'xlsx' : q.doctype === 'slide' ? 'pptx' : 'docx';
+      var srcs = q.src ? [q.src] : ['/app/templates/' + lang + '/new.' + ext, '/app/templates/ar/new.' + ext];
+      var get = function (i) {
+        return fetch(srcs[i]).then(function (r) {
+          if (!r.ok) {
+            if (i + 1 < srcs.length) return get(i + 1);
+            throw new Error('HTTP ' + r.status + ' ' + srcs[i]);
+          }
+          push('__xrLog', 'open ' + srcs[i]);
+          return r.arrayBuffer();
+        });
+      };
+      return get(0).then(function (b) { return { name: q.title || ('ime-test.' + ext), data: b }; });
     },
     saveFile: function (name, bytes) {
       top_.__xrSaved = { name: name, size: bytes.byteLength, b64: b64(bytes), at: Date.now() };

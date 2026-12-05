@@ -31,6 +31,9 @@ import org.json.JSONObject;
  * Commands (explicit broadcasts to this package), answers (explicit broadcasts to com.xrero.office):
  *   REPLAY {token, seq: JSON sequence, model: JSON keyboard model, delay: ms} -> DONE {token, result: JSON}
  *   PING   {token}                                                         -> PONG {token, info: JSON}
+ * During a replay, a "host" step (Undo, Paste, Select All ... done by the test, not the keyboard):
+ *   HOST {token, step: JSON} to com.xrero.office            <- HOST_DONE {token, result} back to this package
+ * The player is given the field's EditorInfo and the selection the keyboard knows (initialSel*, onUpdateSelection).
  */
 public final class ReplayIme extends InputMethodService {
     static final String TAG = "XrReplayIme";
@@ -38,10 +41,13 @@ public final class ReplayIme extends InputMethodService {
     static final String ACTION_PING = "com.xrero.office.ime.PING";
     static final String ACTION_DONE = "com.xrero.office.ime.DONE";
     static final String ACTION_PONG = "com.xrero.office.ime.PONG";
+    static final String ACTION_HOST = "com.xrero.office.ime.HOST";
+    static final String ACTION_HOST_DONE = "com.xrero.office.ime.HOST_DONE";
     static final String APP_PACKAGE = "com.xrero.office";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private KeyboardPlayer player;
+    private String playerToken;
     private EditorInfo editorInfo;
     private boolean inputStarted;
     private int selStart = -1, selEnd = -1, candStart = -1, candEnd = -1;
@@ -55,17 +61,25 @@ public final class ReplayIme extends InputMethodService {
                 reply(ACTION_PONG, token, "info", info().toString());
                 return;
             }
+            if (ACTION_HOST_DONE.equals(intent.getAction())) {
+                if (player != null && token != null && token.equals(playerToken)) {
+                    player.hostDone(String.valueOf(intent.getStringExtra("result")));
+                }
+                return;
+            }
             if (!ACTION_REPLAY.equals(intent.getAction())) return;
             try {
                 JSONObject seq = new JSONObject(intent.getStringExtra("seq"));
                 JSONObject model = new JSONObject(intent.getStringExtra("model"));
                 int delay = intent.getIntExtra("delay", -1);
                 if (player != null) player.cancel();
-                player = new KeyboardPlayer(ReplayIme.this, main, seq, model, delay, result -> {
+                playerToken = token;
+                player = new KeyboardPlayer(ReplayIme.this, main, seq, model, delay, editorInfo, result -> {
                     player = null;
+                    playerToken = null;
                     reply(ACTION_DONE, token, "result", result.toString());
                 });
-                player.start();
+                player.start(selStart, selEnd);
             } catch (Exception e) {
                 Log.e(TAG, "replay failed to start", e);
                 JSONObject r = new JSONObject();
@@ -81,6 +95,7 @@ public final class ReplayIme extends InputMethodService {
         IntentFilter f = new IntentFilter();
         f.addAction(ACTION_REPLAY);
         f.addAction(ACTION_PING);
+        f.addAction(ACTION_HOST_DONE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(receiver, f);
         Log.i(TAG, "created");
@@ -117,7 +132,7 @@ public final class ReplayIme extends InputMethodService {
         selStart = attribute != null ? attribute.initialSelStart : -1;
         selEnd = attribute != null ? attribute.initialSelEnd : -1;
         candStart = candEnd = -1;
-        if (player != null) player.onStartInput(selStart, restarting);
+        if (player != null) player.onStartInput(selStart, selEnd, restarting);
     }
 
     @Override
@@ -136,6 +151,11 @@ public final class ReplayIme extends InputMethodService {
 
     InputConnection connection() { return getCurrentInputConnection(); }
 
+    /** The player asks the test to do a host step (see the class comment). */
+    void requestHost(JSONObject step) {
+        reply(ACTION_HOST, playerToken, "step", step.toString());
+    }
+
     private JSONObject info() {
         JSONObject o = new JSONObject();
         try {
@@ -147,13 +167,21 @@ public final class ReplayIme extends InputMethodService {
                 o.put("inputType", editorInfo.inputType);
                 o.put("inputTypeHex", Integer.toHexString(editorInfo.inputType));
                 o.put("variation", editorInfo.inputType & EditorInfo.TYPE_MASK_VARIATION);
-                o.put("web", (editorInfo.inputType & EditorInfo.TYPE_MASK_VARIATION)
+                // the control EditText has the editor field's inputType (a fair comparison); it is told apart by
+                // its privateImeOptions (EditorHarness.CONTROL_TAG)
+                boolean control = EditorHarness.CONTROL_TAG.equals(editorInfo.privateImeOptions);
+                o.put("control", control);
+                o.put("web", !control && (editorInfo.inputType & EditorInfo.TYPE_MASK_VARIATION)
                         == EditorInfo.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT);
                 o.put("noSuggestions", (editorInfo.inputType & EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
                 o.put("autoCorrect", (editorInfo.inputType & EditorInfo.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0);
                 o.put("multiLine", (editorInfo.inputType & EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0);
                 o.put("capSentences", (editorInfo.inputType & EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0);
                 o.put("imeOptionsHex", Integer.toHexString(editorInfo.imeOptions));
+                KeyboardPlayer.Field f = new KeyboardPlayer.Field(editorInfo);
+                o.put("enterAction", f.enterAction);              // LatinIME: what Enter does in this field
+                o.put("keyboardAutoCorrects", !f.noAutoCorrect);  // LatinIME InputAttributes
+                o.put("keyboardShowsSuggestions", f.showSuggestions);
                 o.put("fieldId", editorInfo.fieldId);
             }
             o.put("selStart", selStart);

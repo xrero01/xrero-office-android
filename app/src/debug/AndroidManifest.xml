@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEBUG builds only (never in a release APK / bundle): the empty screen the keyboard corpus replay
+     (androidTest ImeInstrumentation) takes over, so the test does not depend on what the launcher activity shows
+     (account wall, Home). Not exported: only the app's own process (the instrumentation runs in it) can start it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.xrero.office.ime.ImeHarnessActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+
+</manifest>

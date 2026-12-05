@@ -12,11 +12,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /** Reads a saved .docx the simple way scripts/check_saved.py does: word/document.xml, one line per w:p, the text of
- *  its w:t runs (w:tab -> tab, w:br -> line break). Framework + JDK only. */
+ *  its w:t runs (w:tab -> tab, w:br -> line break). Framework + JDK only. Paragraph direction, Bold and the rest are
+ *  checked on the saved file by scripts/ime/docx_check.py (effective direction: paragraph, style chain, then the
+ *  document default - a right-to-left blank sets it once in pPrDefault, not on each paragraph). */
 final class DocxText {
     final String xml;
     final List<String> paragraphs = new ArrayList<>();
-    int bidiParagraphs;
 
     private static final Pattern P = Pattern.compile("<w:p[ >].*?</w:p>|<w:p/>", Pattern.DOTALL);
     private static final Pattern RUNPART = Pattern.compile("<w:t(?: [^>]*)?>(.*?)</w:t>|<w:tab/>|<w:br/>|<w:t/>",
@@ -45,8 +46,6 @@ final class DocxText {
         Matcher m = P.matcher(body);
         while (m.find()) {
             String p = m.group();
-            if (p.contains("<w:bidi/>") || p.contains("<w:bidi ") || p.contains("<w:bidi w:val=\"1\"")
-                    || p.contains("<w:bidi w:val=\"true\"")) bidiParagraphs++;
             StringBuilder sb = new StringBuilder();
             Matcher r = RUNPART.matcher(p);
             while (r.find()) {
