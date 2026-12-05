@@ -9,7 +9,9 @@
 
   What it does, in order:
     1. finds jarsigner.exe / keytool.exe (the portable JDK under %USERPROFILE%\tools, or JAVA_HOME)
-    2. finds the newest GitHub pre-release whose tag starts with "android-aab-" (or the -Tag you give)
+    2. finds the GitHub pre-release -Tag (the tag Claude gives you; without -Tag: the newest "android-aab-" one)
+       and REFUSES it unless it was built from main: its title / notes must not say PLACEHOLDER, and its source
+       commit must be on main (GitHub compare main...<commit>: identical or behind). The source commit is printed.
     3. downloads its unsigned .aab and the .aab.sha256 file, and stops if the hash does not match
     4. runs jarsigner: jarsigner ASKS YOU for the keystore password itself. This script never reads,
        stores, prints or logs the password, and never puts it on a command line.
@@ -20,18 +22,17 @@
   Run make-upload-key.ps1 once before the first use.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1
-
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1 -Tag android-aab-21.0-b2100001-r7
+  powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1 -Tag android-aab-21.0-b2100002-r20
 #>
 [CmdletBinding()]
 param(
     # GitHub repository that holds the release pre-releases
     [string]$Repo = 'xrero01/xrero-office-android',
-    # A specific pre-release tag. Empty = the newest pre-release whose tag starts with "android-aab-"
+    # The pre-release tag to sign (Claude gives it to you). Empty = the newest pre-release whose tag starts with
+    # "android-aab-". Either way it is refused unless it was built from main and is not marked PLACEHOLDER.
     [string]$Tag = '',
-    # Sign a local unsigned .aab instead of downloading one. Its "<file>.sha256" must sit next to it.
+    # CI / developer only: sign a local unsigned .aab instead of downloading one ("<file>.sha256" must sit next to
+    # it). A local file has no source commit, so it CANNOT be checked against main: never upload such a file.
     [string]$AabPath = '',
     # Where downloads and the signed .aab go
     [string]$OutDir = (Join-Path $env:USERPROFILE 'Desktop\XreroOffice-Android-upload'),
@@ -43,7 +44,10 @@ param(
     # CI SELF-TEST ONLY (release.yml signs with a throw-away key generated inside the CI job).
     # The NAME of an environment variable that holds the throw-away keystore password; jarsigner reads it
     # through -storepass:env, so the value is never on a command line. The owner never uses this.
-    [string]$CiStorePassEnv = ''
+    [string]$CiStorePassEnv = '',
+    # CI SELF-TEST ONLY: run just the "built from main" check on this commit SHA and exit (0 = on main,
+    # 1 = refused). Signs nothing, needs no keystore. The owner never uses this.
+    [string]$CiCheckCommit = ''
 )
 
 Set-StrictMode -Version 2
@@ -68,6 +72,59 @@ function Invoke-Captured([string]$exe, [string[]]$arguments) {
     return $out
 }
 $script:capturedExit = 0
+
+# GitHub REST API GET: without login first; the gh command line (logged in) when that fails (no access to
+# api.github.com, or the anonymous limit of a shared IP is used up).
+# (PowerShell 5.1 writes a JSON array as ONE object; storing it first and returning it unrolls it)
+function Invoke-GitHubGet([string]$path) {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $headers = @{ 'User-Agent' = 'xrero-sign-aab'; 'Accept' = 'application/vnd.github+json' }
+        $result = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "https://api.github.com/$path"
+        return $result
+    } catch {
+        Write-Host "    GitHub API without login failed ($($_.Exception.Message)); trying the gh command line." -ForegroundColor Yellow
+        $gh = Get-Command gh -ErrorAction SilentlyContinue
+        if (-not $gh) { throw "Cannot reach the GitHub API ($path): no internet access to api.github.com and no gh command." }
+        $json = Invoke-Captured $gh.Source @('api', $path)
+        if ($script:capturedExit -ne 0) { throw "gh api $path failed: $json" }
+        $result = $json | ConvertFrom-Json
+        return $result
+    }
+}
+
+# Only a build from main may reach Play. GitHub's compare main...<commit> must say "identical" (the commit IS main's
+# head) or "behind" (an older main commit). "ahead" / "diverged" = built from another branch: refused.
+function Assert-FromMain([string]$repo, [string]$sha) {
+    if ($sha -notmatch '^[0-9a-fA-F]{40}$') {
+        Stop-WithError "The release does not name its source commit (target '$sha' is not a commit SHA), so it cannot be checked against main.`n         Do not upload it. Ask Claude for the tag of a build from main."
+    }
+    try {
+        $cmp = Invoke-GitHubGet "repos/$repo/compare/main...$sha"
+    } catch {
+        Stop-WithError "Could not check the source commit $sha against main: $($_.Exception.Message)"
+    }
+    $status = "$($cmp.status)"
+    Write-Host "    source commit: $sha"
+    Write-Host "    compared with main: $status (ahead by $($cmp.ahead_by), behind by $($cmp.behind_by))"
+    if (($status -ne 'identical' -and $status -ne 'behind') -or [int]$cmp.ahead_by -ne 0) {
+        Stop-WithError "This build was NOT made from main (commit $sha is '$status' compared with main).`n         Do not upload it. Ask Claude for the tag of a build from main."
+    }
+    Write-Host '    OK: built from main.' -ForegroundColor Green
+}
+
+# A neutralised release (title or notes say PLACEHOLDER, e.g. the M0 placeholder app) is never signed.
+function Assert-NotPlaceholder($rel) {
+    if ("$($rel.name)`n$($rel.body)" -cmatch 'PLACEHOLDER') {
+        Stop-WithError "Release $($rel.tag_name) is marked PLACEHOLDER - DO NOT UPLOAD.`n         Ask Claude for the tag of a build from main."
+    }
+}
+
+if ($CiCheckCommit) {
+    Write-Step "CI self-test: is $CiCheckCommit on main of $($Repo)?"
+    Assert-FromMain $Repo $CiCheckCommit
+    exit 0
+}
 
 # ---------------------------------------------------------------------------------------------- 1. JDK tools
 function Find-JdkBin([string]$preferred) {
@@ -99,22 +156,8 @@ if (-not (Test-Path $Keystore)) {
 
 # ---------------------------------------------------------------------------------- 2. which release to sign
 function Get-ReleaseList([string]$repo) {
-    $uri = "https://api.github.com/repos/$repo/releases?per_page=50"
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $headers = @{ 'User-Agent' = 'xrero-sign-aab'; 'Accept' = 'application/vnd.github+json' }
-        # (PowerShell 5.1 writes a JSON array as ONE object; storing it first and returning it unrolls it)
-        $list = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri $uri
-        return $list
-    } catch {
-        Write-Host "    GitHub API without login failed ($($_.Exception.Message)); trying the gh command line." -ForegroundColor Yellow
-        $gh = Get-Command gh -ErrorAction SilentlyContinue
-        if (-not $gh) { throw 'Cannot list releases: no internet access to api.github.com and no gh command.' }
-        $json = Invoke-Captured $gh.Source @('api', "repos/$repo/releases?per_page=50")
-        if ($script:capturedExit -ne 0) { throw "gh api failed: $json" }
-        $list = $json | ConvertFrom-Json
-        return $list
-    }
+    $list = Invoke-GitHubGet "repos/$repo/releases?per_page=50"
+    return $list
 }
 
 function Save-Asset($asset, [string]$dest) {
@@ -134,14 +177,17 @@ function Save-Asset($asset, [string]$dest) {
 
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 
+$script:sourceNote = ''
 if ($AabPath) {
     Write-Step "Using the local file $AabPath"
+    Write-Host '    WARNING: a local file has no source commit, so it is NOT checked against main. Never upload it to Play.' -ForegroundColor Yellow
+    $script:sourceNote = 'LOCAL FILE - source NOT checked against main: do not upload'
     if (-not (Test-Path $AabPath)) { Stop-WithError "File not found: $AabPath" }
     $aab = (Resolve-Path $AabPath).Path
     $shaFile = "$aab.sha256"
     if (-not (Test-Path $shaFile)) { Stop-WithError "The hash file is missing: $shaFile" }
 } else {
-    Write-Step "Looking for the newest release AAB in $Repo"
+    if ($Tag) { Write-Step "Looking for the release $Tag in $Repo" } else { Write-Step "Looking for the newest release AAB in $Repo" }
     $releases = @(Get-ReleaseList $Repo)
     if ($Tag) {
         $rel = $releases | Where-Object { $_.tag_name -eq $Tag } | Select-Object -First 1
@@ -149,13 +195,20 @@ if ($AabPath) {
         $rel = $releases | Where-Object { $_.tag_name -like 'android-aab-*' -and -not $_.draft } |
             Sort-Object { [datetime]$_.created_at } -Descending | Select-Object -First 1
     }
-    if (-not $rel) { Stop-WithError 'No release with tag android-aab-* was found. Run the "release" workflow in GitHub Actions first.' }
+    if (-not $rel) {
+        if ($Tag) { Stop-WithError "No release with the tag $Tag was found. Check the tag Claude gave you." }
+        Stop-WithError 'No release with tag android-aab-* was found. Run the "release" workflow in GitHub Actions first.'
+    }
     $script:releaseTag = $rel.tag_name
+    Write-Host "    release : $($rel.tag_name)  ($($rel.created_at))"
+    # only a build from main, never a neutralised placeholder (before anything is downloaded or signed)
+    Assert-NotPlaceholder $rel
+    Assert-FromMain $Repo "$($rel.target_commitish)"
+    $script:sourceNote = "$($rel.target_commitish) (main)"
     $aabAsset = @($rel.assets | Where-Object { $_.name -like '*-unsigned.aab' }) | Select-Object -First 1
     if (-not $aabAsset) { Stop-WithError "Release $($rel.tag_name) has no *-unsigned.aab file." }
     $shaAsset = @($rel.assets | Where-Object { $_.name -eq ($aabAsset.name + '.sha256') }) | Select-Object -First 1
     if (-not $shaAsset) { Stop-WithError "Release $($rel.tag_name) has no $($aabAsset.name).sha256 file." }
-    Write-Host "    release : $($rel.tag_name)  ($($rel.created_at))"
     Write-Host "    file    : $($aabAsset.name)  ($([math]::Round($aabAsset.size / 1MB, 1)) MB)"
 
     $aab = Join-Path $OutDir $aabAsset.name
@@ -242,6 +295,7 @@ Write-Host ' READY FOR PLAY CONSOLE' -ForegroundColor Green
 Write-Host "   file   : $signed"
 Write-Host "   size   : $([math]::Round((Get-Item $signed).Length / 1MB, 1)) MB"
 Write-Host "   SHA-256: $signedHash"
+Write-Host "   source : $($script:sourceNote)"
 Write-Host "   upload certificate SHA-256: $fingerprint"
 Write-Host ' Drag this file into Play Console > Test and release > Closed testing > Create new release.'
 Write-Host '============================================================================' -ForegroundColor Green

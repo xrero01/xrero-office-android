@@ -1,5 +1,7 @@
 <div dir="rtl">
 
+> **ما تبدأش الخطوات دي غير لما Claude يبعتلك اسم الـ tag (زي `android-aab-21.0-b2100002-r20`) ويقولك إنه متبني من main.** قبل كده الـ scripts والإجابات مش موجودين على main. النسخة اللي اسمها **PLACEHOLDER - DO NOT UPLOAD** ماتترفعش أبداً، والـ script بيرفضها.
+
 # رفع «إكسريرو أوفيس» على جوجل بلاي النهارده (اختبار مغلق)
 
 كل سطر = خطوة واحدة. بعد السهم ← اللي المفروض تشوفه.
@@ -19,10 +21,11 @@
 
 ## ب. كل نسخة جديدة: توقيع الملف (حوالي دقيقتين)
 
-10. في نفس النافذة اكتب: `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1` ← بينزّل ملف حوالي 130 ميجا (دقيقة أو اتنين)، وبعدين `OK: the file is exactly the one CI built.` وبعدين `Enter Passphrase for keystore:`
-11. اكتب كلمة سر مفتاح الرفع + Enter. ← مربع أخضر **READY FOR PLAY CONSOLE** وفيه مسار الملف: `Desktop\XreroOffice-Android-upload\XreroOffice-21.0-<رقم>-signed.aab`
+10. في نفس النافذة اكتب (حط مكان `<TAG>` الاسم اللي Claude بعتهولك بالظبط): `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1 -Tag <TAG>` ← الأول `OK: built from main.` وبعدين بينزّل ملف حوالي 130 ميجا (دقيقة أو اتنين)، وبعدين `OK: the file is exactly the one CI built.` وبعدين `Enter Passphrase for keystore:`
+11. اكتب كلمة سر مفتاح الرفع + Enter. ← مربع أخضر **READY FOR PLAY CONSOLE** وفيه مسار الملف: `Desktop\XreroOffice-Android-upload\XreroOffice-21.0-<رقم>-signed.aab` وسطر `source : ... (main)`.
 
 لو ظهر **STOPPED** بالأحمر: الرسالة بتقول السبب (كلمة سر غلط، أو الملف اتغير في التحميل). شغّل السطر 10 تاني.
+لو الرسالة فيها **NOT made from main** أو **PLACEHOLDER**: ماترفعش حاجة، واطلب من Claude tag جديد متبني من main.
 
 ## ج. Play Console: إنشاء التطبيق (مرة واحدة)
 
