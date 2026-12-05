@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.editor.Blanks
@@ -86,9 +87,24 @@ object Kit {
         }
     }
 
-    /** visible text anywhere on screen (accessibility tree), e.g. the title of a screen that replaced the editor */
-    fun onScreen(text: String): Boolean =
-        inst.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true
+    /**
+     * visible text anywhere on screen (accessibility tree), e.g. the title of a screen that replaced the editor.
+     * Walks the tree: Compose's node provider does not answer findAccessibilityNodeInfosByText (seen on CI).
+     */
+    fun onScreen(text: String): Boolean = screenTexts().any { it.contains(text) }
+
+    /** every text and content description of the active window's accessibility tree */
+    fun screenTexts(): List<String> {
+        val out = ArrayList<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 80) return
+            n.text?.toString()?.takeIf { it.isNotBlank() }?.let { out += it }
+            n.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { out += it }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(inst.uiAutomation.rootInActiveWindow, 0)
+        return out
+    }
 
     /**
      * PSS in KB of the app process and of the WebView renderer(s) (sandboxed_process), from `dumpsys meminfo`'s

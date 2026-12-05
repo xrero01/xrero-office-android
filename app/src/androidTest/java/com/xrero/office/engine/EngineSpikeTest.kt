@@ -98,10 +98,28 @@ class EngineSpikeTest {
     @Test
     fun c_typingSafetyArabicBlank() = typingSafety("ar")
 
+    /**
+     * [ROUNDS] rounds, each in a new blank document (round 1 = xr-typing-<lang>.docx, then -r2, -r3): one run shows
+     * whether a lost or doubled character is systematic or timing-dependent. Every round must pass.
+     */
     private fun typingSafety(lang: String) {
+        val failures = ArrayList<String>()
+        for (round in 1..ROUNDS) {
+            try {
+                typingRound(lang, round)
+            } catch (e: AssertionError) {
+                failures += "round $round: ${e.message}"
+            }
+        }
+        Results.put("typing.$lang.failedRounds", JSONArray(failures))
+        assertTrue("typing-safety ($lang) failed in ${failures.size} of $ROUNDS rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun typingRound(lang: String, round: Int) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val name = "xr-typing-$lang"
+        val tag = if (round == 1) lang else "$lang-r$round"
+        val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
         Kit.open(f, lang).use { d ->
@@ -115,12 +133,12 @@ class EngineSpikeTest {
                     val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
                     assertEquals("Bold toggle", "ok", r)
                 }
-                val rep = Ime.run(parts.getJSONObject(i).getJSONArray("steps"), delay)
+                val rep = imeRun("typing-$tag-part$i", parts.getJSONObject(i).getJSONArray("steps"), delay)
                 reports.put(JSONObject().put("ok", rep.optBoolean("ok")).put("steps", rep.optInt("steps"))
                     .put("ms", rep.optLong("ms")).put("failedCalls", failedCalls(rep)))
                 assertTrue("keyboard replay failed: $rep".take(800), rep.optBoolean("ok"))
             }
-            Results.put("typing.$lang.keyboard", reports)
+            Results.put("typing.$tag.keyboard", reports)
             val expect = (0 until seq.getJSONArray("expect").length()).map { seq.getJSONArray("expect").getString(it) }
             // the document settles (the engine types the last calls asynchronously)
             runCatching {
@@ -130,19 +148,19 @@ class EngineSpikeTest {
             }
             val probe = d.jsJson(Doc.WORD_PROBE)
             val got = paras(probe)
-            Results.put("typing.$lang.paragraphs", JSONArray(got))
-            Results.put("typing.$lang.boldAtCaret", probe.opt("bold"))
-            Kit.screenshot("typing-$lang-typed")
+            Results.put("typing.$tag.paragraphs", JSONArray(got))
+            Results.put("typing.$tag.boldAtCaret", probe.opt("bold"))
+            Kit.screenshot("typing-$tag-typed")
             // Select All through the bridge (the edit menu / M4 selection toolbar call the same hook)
             assertEquals("Select All", "ok", d.js("return window.__xrEditMenu ? __xrEditMenu('selectall') : 'no edit menu';"))
             val sel = d.jsJson(Doc.WORD_PROBE).optString("sel")
-            Results.put("typing.$lang.selectAll", sel)
-            Kit.screenshot("typing-$lang-select-all")
+            Results.put("typing.$tag.selectAll", sel)
+            Kit.screenshot("typing-$tag-select-all")
             d.save()
             d.keepFile("$name.docx")
             d.keepLog("$name.docx")
             // GO criterion: every paragraph exactly as typed (no lost, no doubled characters), nothing after them
-            assertEquals("typed paragraphs ($lang)", expect, got.take(expect.size))
+            assertEquals("typed paragraphs ($tag)", expect, got.take(expect.size))
             assertTrue("extra text after the typed paragraphs: $got", got.drop(expect.size).all { it.isEmpty() })
             assertEquals("Bold on at the caret after the bold word", true, probe.opt("bold"))
             val flat = sel.filterNot { it.isWhitespace() }
@@ -173,6 +191,26 @@ class EngineSpikeTest {
         assertTrue("the editor's input never got the keyboard: ${Ime.ping()} / ${d.jsJson(Doc.WORD_PROBE)}", ok)
     }
 
+    /** replays [steps] through the test keyboard; keeps its full report (calls + editor callbacks) as ime-<tag>.json */
+    private fun imeRun(tag: String, steps: JSONArray, delay: Int): JSONObject {
+        val rep = Ime.run(steps, delay)
+        File(Kit.out, "ime-$tag.json").writeText(rep.toString(1))
+        return rep
+    }
+
+    /** waits until the document's first paragraph is [text]; the failure names what the document holds instead */
+    private fun waitFirstParagraph(d: Doc, text: String, timeoutMs: Long = 20_000) {
+        var last: List<String> = emptyList()
+        try {
+            Kit.waitFor("first paragraph '$text'", timeoutMs, 500) {
+                last = paras(d.jsJson(Doc.WORD_PROBE))
+                last.firstOrNull() == text
+            }
+        } catch (e: AssertionError) {
+            throw AssertionError("${e.message}; the document holds $last; keyboard ${Ime.ping()}")
+        }
+    }
+
     private fun paras(probe: JSONObject): List<String> {
         val a = probe.optJSONArray("paras") ?: return emptyList()
         return (0 until a.length()).map { a.optString(it).trimEnd('\r', '\n') }
@@ -183,8 +221,10 @@ class EngineSpikeTest {
         var n = 0
         for (i in 0 until calls.length()) {
             val c = calls.optJSONArray(i) ?: continue
-            if (c.optString(0) == "endBatchEdit") continue      // false = "no batch edit open any more": normal
-            if (c.opt(c.length() - 1) != true) n++
+            val op = c.optString(0)
+            if (op.startsWith("@")) continue                      // a framework callback, not a call
+            if (op == "endBatchEdit") continue                    // false = "no batch edit open any more": normal
+            if (c.opt(c.length() - 2) != true) n++                // [op, args..., result, ms]
         }
         return n
     }
@@ -220,11 +260,12 @@ class EngineSpikeTest {
         Kit.open(f, "en").use { d ->
             d.waitReady()
             focusEditor(d)
-            Ime.run(c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
-            Kit.waitFor("'Saved text' typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text" }
+            imeRun("recovery-saved", c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
+            waitFirstParagraph(d, "Saved text")
             d.save()
-            Ime.run(c.getJSONObject("unsaved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
-            Kit.waitFor("unsaved words typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text plus unsaved" }
+            Results.put("recovery.afterSave", JSONObject().put("probe", d.jsJson(Doc.WORD_PROBE)).put("ime", Ime.ping()))
+            imeRun("recovery-unsaved", c.getJSONObject("unsaved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
+            waitFirstParagraph(d, "Saved text plus unsaved")
             Kit.waitFor("engine reports the edit", 10_000, 300) { d.main { it.engine!!.state.value["modified"] == true } }
 
             // first kill: the editor comes back with the last saved version, a notice says so
@@ -258,8 +299,12 @@ class EngineSpikeTest {
                 Kit.waitFor("new WebView after kill $kill", 30_000) { d.main { it.engine!!.web != null } }
             }
             assertTrue("too large after two losses within a minute", tooLarge)
-            Kit.waitFor("too-large screen", 10_000) { Kit.onScreen("This file is too large to edit on this device") || Kit.onScreen("هذا الملف كبير جدًا لتحريره على هذا الجهاز") }
-            Kit.screenshot("recovery-too-large")
+            try {
+                Kit.waitFor("too-large screen", 10_000) { Kit.onScreen("This file is too large to edit on this device") }
+            } finally {
+                Kit.screenshot("recovery-too-large")
+                Results.put("recovery.screenTexts", JSONArray(Kit.screenTexts()))
+            }
             Results.put("recovery.tooLarge", true)
             d.keepLog("xr-recovery.docx")
         }
@@ -280,8 +325,8 @@ class EngineSpikeTest {
         Kit.open(f, "en").use { d ->
             d.waitReady()
             focusEditor(d)
-            Ime.run(c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
-            Kit.waitFor("typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text" }
+            imeRun("onstop", c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
+            waitFirstParagraph(d, "Saved text")
             val from = d.log().size
             Kit.shell("input keyevent KEYCODE_HOME")                     // the app leaves the screen: onStop
             Kit.waitFor("activity stopped", 20_000, 200) { !d.main { it.engine!!.visible } }
@@ -303,6 +348,9 @@ class EngineSpikeTest {
     }
 
     companion object {
+        /** typing-safety rounds per language */
+        const val ROUNDS = 3
+
         /** the iOS repo's test documents (tests/, synced byte for byte) */
         val FIXTURES = listOf(
             "ar_letter.docx", "reading_6p.docx",

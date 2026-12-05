@@ -50,6 +50,8 @@ public final class ScriptIme extends InputMethodService {
     private EditorInfo info;
     private int startInputs;
     private int run;                         // the running replay (a new RUN cancels the old one)
+    private JSONArray events;                // the running replay's call log: framework callbacks go in too
+    private long eventsT0;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -113,6 +115,37 @@ public final class ScriptIme extends InputMethodService {
         super.onStartInput(attribute, restarting);
         info = attribute;
         startInputs++;
+        event("@startInput", restarting, attribute != null ? attribute.initialSelStart : -1,
+              attribute != null ? attribute.initialSelEnd : -1);
+    }
+
+    @Override
+    public void onFinishInput() {
+        event("@finishInput");
+        super.onFinishInput();
+    }
+
+    /**
+     * What the editor reports back after each call (Chromium's ImeAdapter -> InputMethodManager.updateSelection):
+     * the selection and the composing span. A real keyboard (LatinIME / Gboard) watches these to notice when the
+     * editor ended its composition; recorded here next to the calls, so a lost or doubled character can be traced.
+     */
+    @Override
+    public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
+                                  int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        event("@sel", newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+    }
+
+    /** a framework callback into the running replay's log: [name, values..., ms since the replay started] */
+    private void event(String name, Object... values) {
+        JSONArray log = events;
+        if (log == null) return;
+        JSONArray e = new JSONArray();
+        e.put(name);
+        for (Object v : values) e.put(v);
+        e.put(SystemClock.uptimeMillis() - eventsT0);
+        log.put(e);
     }
 
     private JSONObject info() {
@@ -132,6 +165,8 @@ public final class ScriptIme extends InputMethodService {
         final int me = ++run;
         final JSONArray calls = new JSONArray();
         final long t0 = SystemClock.uptimeMillis();
+        events = calls;
+        eventsT0 = t0;
         final int[] at = {0};
         final int[] depth = {0};
         final Runnable[] next = new Runnable[1];
@@ -140,12 +175,20 @@ public final class ScriptIme extends InputMethodService {
             public void run() {
                 if (me != run) return;                                   // replaced by a newer RUN
                 if (at[0] >= steps.length()) {
-                    JSONObject r = new JSONObject();
-                    try {
-                        r.put("ok", true).put("steps", steps.length()).put("ms", SystemClock.uptimeMillis() - t0)
-                            .put("calls", calls).put("info", info());
-                    } catch (Exception ignored) { }
-                    done(token, r);
+                    final long ms = SystemClock.uptimeMillis() - t0;
+                    // the editor's last selection updates arrive after the last call: keep recording for a moment
+                    main.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (events == calls) events = null;
+                            JSONObject r = new JSONObject();
+                            try {
+                                r.put("ok", true).put("steps", steps.length()).put("ms", ms)
+                                    .put("calls", calls).put("info", info());
+                            } catch (Exception ignored) { }
+                            done(token, r);
+                        }
+                    }, 300);
                     return;
                 }
                 JSONArray s = steps.optJSONArray(at[0]++);
@@ -185,6 +228,7 @@ public final class ScriptIme extends InputMethodService {
                 c.put(op);
                 for (int i = 1; s != null && i < s.length(); i++) c.put(s.opt(i));
                 c.put(res);
+                c.put(SystemClock.uptimeMillis() - t0);
                 calls.put(c);
                 main.postDelayed(this, wait);
             }

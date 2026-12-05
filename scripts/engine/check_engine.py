@@ -48,6 +48,35 @@ def line(ok, what, detail=""):
         failures.append(what)
 
 
+def ime_trace(eo):
+    """The test keyboard's log (ime-*.json: its calls + the editor's answers through the framework). Notes, per run,
+    where the editor reported NO composing span while the keyboard was in the middle of a word (the editor ended the
+    composition on its own: a keyboard that does not notice re-sends the word -> doubled letters), and input restarts
+    during typing. Informational: the pass / fail is the saved text above."""
+    for path in sorted(glob.glob(os.path.join(eo, "ime-*.json"))):
+        try:
+            calls = json.load(open(path, encoding="utf-8")).get("calls", [])
+        except Exception as e:  # noqa: BLE001
+            notes.append("%s unreadable: %s" % (os.path.basename(path), e))
+            continue
+        composing, since, dropped, restarts = None, 0, [], 0
+        for c in calls:
+            if not c:
+                continue
+            op, t = c[0], c[-1]
+            if op == "setComposingText":
+                composing, since = c[1], t
+            elif op in ("commitText", "finishComposingText"):
+                composing = None
+            elif op == "@startInput" and c[1] is True:
+                restarts += 1
+            elif op == "@sel" and composing and c[3] == -1 and t - since > 40:
+                dropped.append("'%s' at %s ms" % (composing, t))
+        if dropped or restarts:
+            notes.append("%s: editor reported no composition mid-word %d x (%s); input restarted %d x" % (
+                os.path.basename(path), len(dropped), ", ".join(dropped[:6]), restarts))
+
+
 def paragraphs(path):
     import xml.etree.ElementTree as ET
     doc = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml"))
@@ -130,27 +159,31 @@ def main():
         else:
             line(False, "saved-ar-xr-blank-ar.%s present" % ext)
 
-    # ---- typing-safety (GO criterion: zero lost or doubled characters)
+    # ---- typing-safety (GO criterion: zero lost or doubled characters), every round (xr-typing-<lang>[-rN].docx)
     for lang, (expect, bold_word) in TYPING.items():
-        f = os.path.join(eo, "xr-typing-%s.docx" % lang)
-        if not os.path.exists(f):
-            line(False, "typing-safety %s: xr-typing-%s.docx saved" % (lang.upper(), lang))
-            continue
+      rounds = sorted(glob.glob(os.path.join(eo, "xr-typing-%s.docx" % lang)) +
+                      glob.glob(os.path.join(eo, "xr-typing-%s-r*.docx" % lang)))
+      if not rounds:
+          line(False, "typing-safety %s: xr-typing-%s.docx saved" % (lang.upper(), lang))
+      for f in rounds:
+        tag = os.path.basename(f)[len("xr-typing-"):-len(".docx")]
+        LBL = tag.upper()
         paras = paragraphs(f)
         head, tail = paras[:len(expect)], paras[len(expect):]
-        line(head == expect and all(not p for p in tail), "typing-safety %s: saved paragraphs exactly as typed" % lang.upper(),
+        line(head == expect and all(not p for p in tail), "typing-safety %s: saved paragraphs exactly as typed" % LBL,
              "got %r" % paras[:9])
         typed = "".join(expect)
         got = "".join(paras)
-        line(len(got) == len(typed), "typing-safety %s: character count %d (typed %d)" % (lang.upper(), len(got), len(typed)))
+        line(len(got) == len(typed), "typing-safety %s: character count %d (typed %d)" % (LBL, len(got), len(typed)))
         b = bold_runs(f, bold_word)
-        line(bool(b) and all(b), "typing-safety %s: '%s' typed after Bold is bold" % (lang.upper(), bold_word), "runs %s" % b)
+        line(bool(b) and all(b), "typing-safety %s: '%s' typed after Bold is bold" % (LBL, bold_word), "runs %s" % b)
         if lang == "ar":
             good, why = CS["arabic_blank_docx"](f, "مرحبا")
-            line(good, "typing-safety AR: Arabic paragraph right-to-left, Cairo, ar-AE (check_saved.arabic_blank_docx)", why)
-        sel = sp.get("typing", {}).get(lang, {}).get("selectAll", "")
+            line(good, "typing-safety %s: Arabic paragraph right-to-left, Cairo, ar-AE (check_saved.arabic_blank_docx)" % LBL, why)
+        sel = sp.get("typing", {}).get(tag, {}).get("selectAll", "")
         flat = re.sub(r"\s+", "", sel)
-        line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % lang.upper())
+        line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % LBL)
+    ime_trace(eo)
 
     # ---- transports, ON_STOP, recovery
     a, b = os.path.join(eo, "saved-arraybuffer-reading_6p.docx"), os.path.join(eo, "saved-base64-reading_6p.docx")
