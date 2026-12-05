@@ -111,6 +111,14 @@ layout.
 `web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps three
 `CTextInput2` methods, Word documents only.
 
+It reads the document only through what the engine exports: `AscWord.ParaRun`, `AscWord.ParaMath`,
+`AscWord.Paragraph` and the run elements' own `IsText` / `IsSpace` / `IsTab` / `IsBreak` / `GetCodePoint`. The
+`para_*` type constants and `CParagraphRunElements` are private to the engine bundle (they are not on `window`; a
+first version that used them never installed). `window.__xrAndroidInput.installed` says whether it is active, and it
+logs through `XreroHost.log` when it gives up.
+
 ## 6. Measured on emulators
 
-See section 6 of `docs/ime/KEYBOARD-CORPUS.md` (filled from the CI reports).
+API 36 (WebView 133) and API 33 (WebView 109): without the layer 56 of 75 runs pass and 19 lose an edit; with it 75
+of 75 pass. API 29's stock WebView 74 cannot open documents at all. Details, per sequence: section 6 of
+`docs/ime/KEYBOARD-CORPUS.md`. The event traces in the reports confirm the table in section 3.

@@ -11,7 +11,7 @@ first into the editor and then into a native field. The two results are compared
 | Keyboard rules | `.../ime/KeyboardPlayer.java` |
 | Harness | `.../ime/ImeInstrumentation.java`, `EditorHarness.java`, `DocxText.java`, `assets/xrtest/{bridge,trace}.js` |
 | Fix under test | `web-android/xr-android-input.js` (see `docs/ime/ANDROID-INPUT-PATHS.md`) |
-| CI | `.github/workflows/ime.yml`: API 36 and API 29 emulators; `scripts/ime/run-ime-replay.sh`, `scripts/ime/summarize.py` |
+| CI | `.github/workflows/ime.yml`: API 36, API 33 and API 29 emulators; `scripts/ime/run-ime-replay.sh`, `scripts/ime/summarize.py` |
 
 ## 1. How a run works
 
@@ -205,5 +205,83 @@ There are 34 sequences, giving 75 sequence × keyboard runs per mode, plus the s
 
 ## 6. Results
 
-Filled from the CI runs of `feat/ime` (see the branch's latest `ime` run; artifacts `ime-report-api36`,
-`ime-report-api29`).
+GitHub Actions run 47563811934 (workflow `ime`, commit 4a6b3b3, 6 Dec 2026). The full per-sequence tables are in
+the job summaries and in the artifacts `ime-report-api36`, `ime-report-api33` and `ime-report-api29`
+(report JSON with every InputConnection call and every textarea event, logcat, saved .docx files).
+
+| Emulator | System WebView | Editor | baseline (layer off) | fix (layer on) |
+|---|---|---|---|---|
+| API 36, x86_64 google_apis | Chrome 133.0.6943.137 | ran | 56 PASS / 19 FAIL of 75 | **75 / 75 PASS** (5 of them PASS*) |
+| API 33, x86_64 google_apis | Chrome 109.0.5414.123 | ran | 56 PASS / 19 FAIL of 75 | **75 / 75 PASS** (5 of them PASS*) |
+| API 29, x86_64 google_apis | Chrome 74.0.3729.185 | **did not run** | - | - |
+
+PASS = the editor holds exactly what the native EditText made of the same keyboard calls. PASS* = the same
+characters, and the only difference is a capital letter that the editor's own AutoCorrect gave to the first word of
+a sentence (Word does this for typed text on every platform; the native field has no AutoCorrect).
+
+API 33 and API 36 gave the same verdict for every row.
+
+### Rows that FAIL without the layer and PASS with it (API 36 and API 33)
+
+| Sequence | Keyboard | Without the layer | With it | Control |
+|---|---|---|---|---|
+| en-backspace-after-space | samsung, aosp | `good s` | `goods` | `goods` |
+| en-backspace-after-space | samsung-nopredict | `Good s` | `Goods` (PASS*) | `goods` |
+| en-backspace-run | samsung, samsung-nopredict | `ab cd x` | `x` | `x` |
+| en-paragraph-join | samsung | `one` / `!` (2 paragraphs) | `one!` | `one!` |
+| en-revert-autocorrect | gboard, swiftkey | `the x` | `Teh x` (PASS*) | `teh x` |
+| en-revert-autocorrect | aosp | `the  x` | `Teh x` (PASS*) | `teh x` |
+| en-double-space-period | gboard, samsung, swiftkey | `Hi  ok` | `Hi. ok` | `Hi. ok` |
+| en-punct-after-pick | gboard | `hello ,there` | `hello, there` | `hello, there` |
+| ar-backspace-after-space | samsung, samsung-nopredict | `قلم م` | `قلم` | `قلم` |
+| raw-recompose-region | gboard | `hello` | `help` | `help` |
+| raw-delete-run | gboard | `abZ` | `aZ` | `aZ` |
+| raw-empty-delete | gboard | `ab !` | `a!` | `a!` |
+| en-backspace-hold | samsung | `hello ok` | `ok` | `ok` |
+
+That is 19 rows: a lost backspace, a lost paragraph join, and keyboard features that read the text before the
+caret (double-space period, undo autocorrect with Backspace, smart punctuation). None of them doubles or reorders
+characters; every failure is a lost edit.
+
+### Rows that PASS in both modes
+
+All the others: English and Arabic word-by-word typing, autocorrect, suggestion tap, swipe (English and mixed
+Arabic/English), backspace inside the word being composed, Arabic lam-alef, Arabic comma and question mark, Arabic
+and Western digits, Arabic autocorrect, Arabic backspace, the mixed Arabic/English line, Enter between lines,
+emoji (with and without a space before), a 136-character word, raw composition replace / finish-then-commit /
+cursor move, and the English and Arabic bursts. `en-backspace-composing` with samsung-nopredict is PASS* in both
+modes (sentence capital).
+
+### Save test (.docx)
+
+`save-mixed` (Gboard model, Arabic template): `مرحبا Hello` + Enter + `العدد ١٢ و 34 تمام`, saved through the
+app's own save path (asc_Save -> x2t -> XreroHost.saveFile) and read back from word/document.xml:
+
+| Emulator | Mode | Editor text = control | .docx text = editor text |
+|---|---|---|---|
+| API 36 | baseline / fix | yes / yes | PASS / PASS |
+| API 33 | baseline / fix | yes / yes | PASS / PASS |
+
+The saved files are in the artifacts (`save-fix-36.docx` ...). Their paragraphs carry no `w:bidi` of their own: the
+right-to-left direction comes from the template's document defaults (`<w:bidi w:val="true"/>` in `pPrDefault`,
+`ar-AE` language), and the Arabic runs are marked complex script (`<w:cs/>`, Cairo). The report column "RTL
+paragraphs" counts only explicit `w:bidi` in document.xml, so it shows 0.
+
+### API 29
+
+The stock WebView of the API 29 image is Chrome 74. The editor page loads (the layer logs that it installed), but the
+document never opens: `x2t.js` fails to parse (`Uncaught SyntaxError: Unexpected token .`, optional chaining), and the
+UI scripts use `Object.hasOwn` (Chrome 93+). The keyboard replay into the native field ran: 75 of 75 control runs
+match the corpus expectation. Phones on Android 10 that have updated Android System WebView from Google Play (93 or
+later) are not affected; a phone whose WebView is older cannot open documents at all, keyboard or not. This is an
+engine/minimum-WebView matter, not an input one (see the risks in the branch notes).
+
+### What the layer did (API 36, fix mode, all 75 runs)
+
+Counters from `window.__xrAndroidInput.stats`: 911 corrections accepted by the engine itself, 561 deletions and 494
+recompositions done by the layer, 585 context refills and 5697 kept field values, **0 refused, 0 forced backspaces,
+0 errors**.
+
+Unexpected caret moves seen by the keyboard model (each one makes a real keyboard restart its word): 119 without the
+layer, 16 with it. The 16 left are at Enter (the field then shows the paragraph break), in the 136-character word
+(sdkjs empties its field every 100 characters) and in three raw sequences. They cost no characters.
