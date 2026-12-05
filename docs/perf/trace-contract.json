@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "doc": "Performance trace contract between the app (app/.../perf/PerfTrace.kt) and the Macrobenchmark tests (benchmark/.../Target.kt). docs/perf/PERF.md explains each point. scripts/perf/check_trace_contract.py fails CI when either side drifts from this file.",
+  "manifest_marker": {
+    "name": "com.xrero.office.perf.TRACE_CONTRACT",
+    "value": 1,
+    "where": "<meta-data> inside <application> of app/src/main/AndroidManifest.xml, added in the same change that adds the PerfTrace calls"
+  },
+  "sections": [
+    {
+      "name": "XR.editor.ready",
+      "kind": "async",
+      "begin": "EditorActivity.onCreate, right after super.onCreate (PerfTrace.editorCreated)",
+      "end": "the first 'ready' from xr-host.js for that editor screen (PerfTrace.editorReady)",
+      "metric": "editorReadyFirstMs",
+      "target_ms": 5000
+    },
+    {
+      "name": "XR.editor.load",
+      "kind": "async",
+      "begin": "right before WebView.loadUrl(xr-editor.html ...) (PerfTrace.pageLoad)",
+      "end": "the next 'ready' (PerfTrace.editorReady)",
+      "metric": "editorLoadFirstMs"
+    },
+    {
+      "name": "XR.editor.webview",
+      "kind": "sync",
+      "begin": "before the WebView constructor (PerfTrace.webView { ... })",
+      "end": "after it returns",
+      "metric": "editorWebViewFirstMs"
+    }
+  ],
+  "fully_drawn": "PerfTrace.editorReady calls Activity.reportFullyDrawn() on the first ready: Android logs 'Fully drawn com.xrero.office/.editor.EditorActivity' (the benchmark's wait signal) and StartupTimingMetric reports it as timeToFullDisplayMs"
+}

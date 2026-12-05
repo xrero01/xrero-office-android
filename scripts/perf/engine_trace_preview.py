@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""engine_trace_preview.py [root] - CI only: put the perf trace contract into a feat/engine tree (docs/perf/PERF.md).
+
+The "engine-contract" rows of .github/workflows/perf.yml measure feat/engine AS IT STANDS plus exactly the five
+lines the contract asks the engine to add (docs/perf/PERF.md, "Integration"), so the editor numbers are real numbers
+of the real editor - nothing else in the engine changes, and nothing is committed or pushed (the runner's checkout
+only). The "engine" rows measure feat/engine without them: the editor benchmarks skip there, by design.
+
+Each insertion is anchored on one exact line of the engine's code; when an anchor is missing or not unique (the
+engine moved on), the script stops with exit 2 and says which one, and the CI row reports the editor as not measured.
+Exit 0 = applied, 1 = already applied (the engine adopted the contract itself: nothing to do), 2 = cannot apply."""
+import os
+import sys
+
+ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", ".."))
+EDITOR = os.path.join(ROOT, "app", "src", "main", "java", "com", "xrero", "office", "editor")
+MANIFEST = os.path.join(ROOT, "app", "src", "main", "AndroidManifest.xml")
+P = "com.xrero.office.perf.PerfTrace"
+MARKER = '<meta-data android:name="com.xrero.office.perf.TRACE_CONTRACT" android:value="1" />'
+
+# (file, anchor line (stripped), how: "after" | "before" | "replace", text)
+EDITS = [
+    ("EditorActivity.kt", "super.onCreate(savedInstanceState)", "after", P + ".editorCreated(this)"),
+    ("EditorEngine.kt", "val w = WebView(activity)", "replace", "val w = " + P + ".webView { WebView(activity) }"),
+    ("EditorEngine.kt", "w.loadUrl(url.toString())", "before", P + ".pageLoad()"),
+    ("EditorEngine.kt", 'log("ready in $openMs ms (load #$loads)")', "after", P + ".editorReady()"),
+]
+
+
+def fail(msg):
+    print("engine-contract preview NOT applied: " + msg)
+    sys.exit(2)
+
+
+def main():
+    if not os.path.isdir(EDITOR):
+        fail("no app/src/main/java/com/xrero/office/editor in %s (not an engine tree)" % ROOT)
+    texts = {}
+    for f, _, _, _ in EDITS:
+        p = os.path.join(EDITOR, f)
+        if not os.path.isfile(p):
+            fail("%s is missing" % f)
+        texts.setdefault(f, open(p, encoding="utf-8").read())
+    manifest = open(MANIFEST, encoding="utf-8").read()
+    if all(P.split(".")[-1] + "." in t for t in texts.values()) and MARKER.split(" android:value")[0] in manifest:
+        print("the engine already implements the perf trace contract: nothing to apply")
+        return 1
+    for f, anchor, how, text in EDITS:
+        lines = texts[f].split("\n")
+        hits = [i for i, line in enumerate(lines) if line.strip() == anchor]
+        if len(hits) != 1:
+            fail("anchor %r found %d times in %s (expected once; feat/engine changed - update scripts/perf/"
+                 "engine_trace_preview.py and docs/perf/PERF.md)" % (anchor, len(hits), f))
+        i = hits[0]
+        indent = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
+        if how == "after":
+            lines.insert(i + 1, indent + text)
+        elif how == "before":
+            lines.insert(i, indent + text)
+        else:
+            lines[i] = indent + text
+        texts[f] = "\n".join(lines)
+        print("%s: %s %r -> %s" % (f, how, anchor, text))
+    anchor = 'android:theme="@style/Theme.XreroOffice">'
+    if manifest.count(anchor) != 1:
+        fail("manifest anchor %r found %d times" % (anchor, manifest.count(anchor)))
+    manifest = manifest.replace(anchor, anchor + "\n\n        " + MARKER + "\n", 1)
+    print("AndroidManifest.xml: + " + MARKER)
+    for f, t in texts.items():
+        with open(os.path.join(EDITOR, f), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(t)
+    with open(MANIFEST, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(manifest)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

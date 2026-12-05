@@ -1,6 +1,9 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose) // Kotlin itself is built into AGP 9
+    // Baseline Profile (plan M6, docs/perf/PERF.md): adds the nonMinifiedRelease (profile generation) and
+    // benchmarkRelease (Macrobenchmark) build types and packs src/release/generated/baselineProfiles into release builds
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -42,13 +45,24 @@ android {
     }
 }
 
-// Debug APKs (installed with adb, no Play delivery) carry the same assets/web folder directly, so the AssetManager
-// paths are identical in both cases. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// The profile is generated on a CI emulator (.github/workflows/perf.yml, :benchmark BaselineProfileGenerator) and
+// committed under src/release/generated/baselineProfiles; a normal build never starts a device.
+baselineProfile {
+    automaticGenerationDuringBuild = false
+    saveInSrc = true
+}
+
+// APKs installed with adb (no Play delivery) carry the same assets/web folder directly, so the AssetManager paths are
+// identical to the install-time asset pack of a Play install: debug, and the two Baseline Profile build types
+// (nonMinifiedRelease, benchmarkRelease), whose editor measurements need the editors. Release bundles keep them in the
+// "editors" pack only. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
 androidComponents {
-    onVariants(selector().withBuildType("debug")) { variant ->
-        variant.sources.assets?.addStaticSourceDirectory(
-            rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
-        )
+    onVariants(selector().all()) { variant ->
+        if (variant.buildType != "release") {
+            variant.sources.assets?.addStaticSourceDirectory(
+                rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
+            )
+        }
     }
 }
 
@@ -61,6 +75,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.webkit)
+    // installs the baseline profile on non-Play installs (adb, CI); Play installs apply it from the bundle
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":benchmark"))
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
 }
