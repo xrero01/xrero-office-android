@@ -1,0 +1,165 @@
+name: engine
+# M1 engine spike (plan section 10): the editor WebView hosted natively (WebViewAssetLoader routes, the
+# addWebMessageListener bridge, xr-bridge-android.js + the shared xr-host.js at document start), open + save through
+# x2t WebAssembly, renderer-loss recovery, ON_STOP save - tested on CI emulators (API 36 and 29) with the typing-safety
+# sequence typed through the real keyboard path (test keyboard ScriptIme replaying recorded InputConnection calls).
+# Runs on pushes to feat/engine (a workflow_dispatch-only file cannot be started from a branch that is not the
+# default one) and on demand. No secrets, debug builds only (+ an unsigned release bundle for its size).
+on:
+  push:
+    branches: [feat/engine]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Bridge checks, unit tests, lint, debug + test APKs, bundle size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: JS half of the bridge (node, no browser) + the recorded keyboard calls match their generator
+        run: |
+          set -euo pipefail
+          node --check web-android/xr-bridge-android.js
+          node scripts/engine/bridge_js_test.js
+          python3 scripts/engine/make_typing_corpus.py --verify
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package from the iOS release and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder (with web-android/xr-bridge-android.js) + engine contract
+        run: |
+          set -euo pipefail
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          cmp web-android/xr-bridge-android.js editors/src/main/assets/web/xr-bridge-android.js
+          cmp web/xr-host.js editors/src/main/assets/web/xr-host.js
+          test -f editors/src/main/assets/web/x2t/x2t.wasm && test ! -f editors/src/main/assets/web/x2t/x2t.wasm.br
+          python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit tests, lint, debug APK, androidTest APK
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
+
+      - name: APK gate and size report (debug APK)
+        run: |
+          set +e
+          python3 scripts/gates/apk_report.py app/build/outputs/apk/debug/app-debug.apk editors/src/main/assets/web \
+            --limit-mb 190 --out size-report.md
+          RC=$?
+          [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - name: Release bundle size (unsigned, R8; measurement only)
+        id: aab
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace bundleRelease
+          AAB=$(find app/build/outputs/bundle/release -name '*.aab' | head -1)
+          python3 scripts/engine/aab_size.py "$AAB" --md aab-size.md
+          cat aab-size.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: APKs + reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            size-report.md
+            aab-size.md
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+  emulator:
+    name: Engine spike API ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 29]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: engine-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Engine spike on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/engine/run-engine-tests.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+
+      - name: Independent check of the saved files (scripts/engine/check_engine.py)
+        if: ${{ always() }}
+        run: |
+          set +e
+          pip install --quiet pypdf
+          python3 scripts/engine/check_engine.py out/api${{ matrix.api }} --md out/api${{ matrix.api }}/check.md; RC=$?
+          [ -f out/api${{ matrix.api }}/check.md ] && cat out/api${{ matrix.api }}/check.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: engine-out-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
+          retention-days: 14

@@ -1,0 +1,313 @@
+package com.xrero.office.engine
+
+import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.xrero.office.bridge.WebViewSupport
+import com.xrero.office.editor.EditorDocument
+import com.xrero.office.editor.OfficeKind
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+import java.io.File
+
+/**
+ * M1 engine spike (plan section 10, M1 done-test), on a CI emulator:
+ *  (1) every test fixture of the iOS repo (tests/) and the blanks open in the editor and save through x2t;
+ *  (2) typing-safety through the real keyboard path (ScriptIme replays recorded Gboard-model calls): an English and
+ *      an Arabic sentence, 5x Enter, Bold, a word, Select All - in an English and an Arabic blank, zero lost or doubled
+ *      characters; saved and kept for scripts/engine/check_engine.py;
+ *  (3) ArrayBuffer vs base64 save transport (both measured);
+ *  (4) renderer killed -> the last saved version reopens; a second kill within a minute -> the "too large" screen;
+ *  (5) ON_STOP saves a changed document.
+ * Numbers (open time, PSS, save time) go to engine-out/engine-results-spike.json.
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class EngineSpikeTest {
+
+    private val support by lazy { WebViewSupport.check(Kit.app) }
+
+    @Before
+    fun webViewCanRunTheEditor() {
+        Results.name = "spike"
+        Results.put("webview", support.describe())
+        // the API 29 emulator image ships WebView 74: the editor cannot run there (WebViewGateTest covers that screen)
+        assumeTrue("editor needs ${WebViewSupport.MIN_MAJOR}+: ${support.describe()}", support.usable)
+    }
+
+    private fun corpus(): JSONObject {
+        val ctx = InstrumentationRegistry.getInstrumentation().context      // the test APK's own assets
+        return JSONObject(ctx.assets.open("engine/typing-gboard.json").use { it.readBytes().toString(Charsets.UTF_8) })
+    }
+
+    // ---------------------------------------------------------------------------------------- (1) open + save
+
+    @Test
+    fun a_everyFixtureAndBlankOpensAndSaves() {
+        val docs = ArrayList<Pair<File, String>>()
+        for (n in FIXTURES) docs += Kit.fixture(n) to "en"
+        for (lang in listOf("en", "ar")) for (k in OfficeKind.creatable) docs += Kit.blank(k, lang, "xr-blank-$lang") to lang
+        val failures = ArrayList<String>()
+        for ((f, lang) in docs) {
+            val key = "open.${f.name.replace('.', '_')}"
+            val before = EditorDocument.sha256(f.readBytes())
+            Kit.open(f, lang).use { d ->
+                try {
+                    val ms = d.waitReady()
+                    val content = d.jsJson(Doc.CONTENT_PROBE)
+                    Results.put("$key.openMs", ms)
+                    Results.put("$key.memory", Kit.memory())
+                    Results.put("$key.content", content.toString().take(300))
+                    val kind = OfficeKind.ofName(f.name)!!
+                    val holds = when (kind) {
+                        OfficeKind.CELL -> content.optInt("sheets", 0) > 0
+                        else -> content.optInt("pages", 0) > 0
+                    }
+                    if (!holds) failures += "${f.name}: the editor holds no content ($content)"
+                    if (f.name == "ar_letter.docx" && !content.optString("text").contains("السادة أولياء الأمور الكرام")) {
+                        failures += "ar_letter.docx: the Arabic letter is not in the editor"
+                    }
+                    Kit.screenshot("open-${f.name}")
+                    val saveMs = d.save()
+                    Results.put("$key.saveMs", saveMs)
+                    val after = EditorDocument.sha256(f.readBytes())
+                    Results.put("$key.rewritten", !before.contentEquals(after))
+                    d.keepFile("saved-$lang-${f.name}")
+                } catch (e: Throwable) {
+                    failures += "${f.name}: ${e.message?.take(600)}"
+                }
+            }
+        }
+        Results.put("open.failures", JSONArray(failures))
+        assertTrue("open + save failed:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    // ---------------------------------------------------------------------------------------- (2) typing-safety
+
+    @Test
+    fun b_typingSafetyEnglishBlank() = typingSafety("en")
+
+    @Test
+    fun c_typingSafetyArabicBlank() = typingSafety("ar")
+
+    private fun typingSafety(lang: String) {
+        val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
+        val delay = corpus().optInt("keyDelayMs", 60)
+        val name = "xr-typing-$lang"
+        val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
+        Ime.select()
+        Kit.open(f, lang).use { d ->
+            d.waitReady()
+            focusEditor(d)
+            val parts = seq.getJSONArray("parts")
+            val reports = JSONArray()
+            for (i in 0 until parts.length()) {
+                if (i == parts.length() - 1) {
+                    // Bold through the bridge (the native Bold of M4/M5 calls the same hook), then the last word
+                    val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
+                    assertEquals("Bold toggle", "ok", r)
+                }
+                val rep = Ime.run(parts.getJSONObject(i).getJSONArray("steps"), delay)
+                reports.put(JSONObject().put("ok", rep.optBoolean("ok")).put("steps", rep.optInt("steps"))
+                    .put("ms", rep.optLong("ms")).put("failedCalls", failedCalls(rep)))
+                assertTrue("keyboard replay failed: $rep".take(800), rep.optBoolean("ok"))
+            }
+            Results.put("typing.$lang.keyboard", reports)
+            val expect = (0 until seq.getJSONArray("expect").length()).map { seq.getJSONArray("expect").getString(it) }
+            // the document settles (the engine types the last calls asynchronously)
+            runCatching {
+                Kit.waitFor("typed text in the document", 20_000, 500) {
+                    paras(d.jsJson(Doc.WORD_PROBE)).take(expect.size) == expect
+                }
+            }
+            val probe = d.jsJson(Doc.WORD_PROBE)
+            val got = paras(probe)
+            Results.put("typing.$lang.paragraphs", JSONArray(got))
+            Results.put("typing.$lang.boldAtCaret", probe.opt("bold"))
+            Kit.screenshot("typing-$lang-typed")
+            // Select All through the bridge (the edit menu / M4 selection toolbar call the same hook)
+            assertEquals("Select All", "ok", d.js("return window.__xrEditMenu ? __xrEditMenu('selectall') : 'no edit menu';"))
+            val sel = d.jsJson(Doc.WORD_PROBE).optString("sel")
+            Results.put("typing.$lang.selectAll", sel)
+            Kit.screenshot("typing-$lang-select-all")
+            d.save()
+            d.keepFile("$name.docx")
+            d.keepLog("$name.docx")
+            // GO criterion: every paragraph exactly as typed (no lost, no doubled characters), nothing after them
+            assertEquals("typed paragraphs ($lang)", expect, got.take(expect.size))
+            assertTrue("extra text after the typed paragraphs: $got", got.drop(expect.size).all { it.isEmpty() })
+            assertEquals("Bold on at the caret after the bold word", true, probe.opt("bold"))
+            val flat = sel.filterNot { it.isWhitespace() }
+            for (p in expect) assertTrue("Select All misses '$p': '$sel'", flat.contains(p.filterNot { it.isWhitespace() }))
+        }
+    }
+
+    /** taps the page and waits until the editor's own input has the focus and the test keyboard is connected */
+    private fun focusEditor(d: Doc) {
+        var ok = false
+        for (attempt in 1..3) {
+            d.tap(0.5f, 0.35f)
+            try {
+                Kit.waitFor("editor input focused + keyboard connected", 15_000, 300) {
+                    val p = d.jsJson(Doc.WORD_PROBE)
+                    val ime = Ime.ping()
+                    p.optBoolean("focus") && ime.optBoolean("connection") && ime.optString("package") == "com.xrero.office" &&
+                        ime.optInt("inputType", 0) != 0
+                }
+                ok = true
+                break
+            } catch (e: AssertionError) {
+                // a second tap (the first may only have scrolled / placed the caret before the keyboard came)
+                Results.put("focus.retry$attempt", Ime.ping().toString())
+            }
+        }
+        Results.put("focus.ime", Ime.ping())
+        assertTrue("the editor's input never got the keyboard: ${Ime.ping()} / ${d.jsJson(Doc.WORD_PROBE)}", ok)
+    }
+
+    private fun paras(probe: JSONObject): List<String> {
+        val a = probe.optJSONArray("paras") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it).trimEnd('\r', '\n') }
+    }
+
+    private fun failedCalls(rep: JSONObject): Int {
+        val calls = rep.optJSONArray("calls") ?: return -1
+        var n = 0
+        for (i in 0 until calls.length()) {
+            val c = calls.optJSONArray(i) ?: continue
+            if (c.optString(0) == "endBatchEdit") continue      // false = "no batch edit open any more": normal
+            if (c.opt(c.length() - 1) != true) n++
+        }
+        return n
+    }
+
+    // ---------------------------------------------------------------------------------------- (3) transports
+
+    @Test
+    fun d_saveTransportsArrayBufferAndBase64() {
+        for (force in listOf(false, true)) {
+            val f = Kit.fixture("reading_6p.docx")
+            Kit.open(f, "en", forceBase64 = force).use { d ->
+                d.waitReady()
+                val transport = d.main { it.engine!!.transport }
+                val ms = d.save()
+                val line = d.log().lastOrNull { it.startsWith("saved reading_6p.docx") }.orEmpty()
+                Results.put("transport.$transport.saveMs", ms)
+                Results.put("transport.$transport.engineLine", line)
+                Results.put("transport.$transport.bytes", f.length())
+                assertEquals(if (force) "base64" else "arraybuffer", transport)
+                d.keepFile("saved-$transport-reading_6p.docx")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------- (4) renderer loss
+
+    @Test
+    fun e_rendererKillReopensTheLastSavedVersion() {
+        val c = corpus().getJSONObject("sequences")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-recovery")
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            focusEditor(d)
+            Ime.run(c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
+            Kit.waitFor("'Saved text' typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text" }
+            d.save()
+            Ime.run(c.getJSONObject("unsaved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), delay)
+            Kit.waitFor("unsaved words typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text plus unsaved" }
+            Kit.waitFor("engine reports the edit", 10_000, 300) { d.main { it.engine!!.state.value["modified"] == true } }
+
+            // first kill: the editor comes back with the last saved version, a notice says so
+            val from = d.log().size
+            val loadsBefore = d.main { it.engine!!.loads }
+            assertTrue("debug kill hook", d.main { it.engine!!.debugKillRenderer() })
+            d.waitLog(Regex("^web renderer ended"), from, 30_000)
+            val back = d.waitLog(Regex("^recovered: last saved version back on screen in \\d+ ms"), from, 240_000)
+            Results.put("recovery.line", back)
+            Results.put("recovery.ms", Regex("in (\\d+) ms").find(back)?.groupValues?.get(1)?.toLong() ?: -1L)
+            Kit.screenshot("recovery-reopened")
+            val text = paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull()
+            Results.put("recovery.text", text)
+            assertEquals("the last saved version is back", "Saved text", text)
+            assertEquals("one reload", loadsBefore + 1, d.main { it.engine!!.loads })
+            assertFalse("not too large after one loss", d.main { it.engine!!.tooLarge.value })
+
+            // a second loss within a minute: the document is "too large" - Share / Back, no reload loop. (When the
+            // emulator's first recovery took most of that minute, the next loss is outside it and reopens again; the
+            // loss after that one is then the second within a minute.)
+            var tooLarge = false
+            for (kill in 2..3) {
+                val from2 = d.log().size
+                assertTrue(d.main { it.engine!!.debugKillRenderer() })
+                val ended = d.waitLog(Regex("^web renderer ended"), from2, 30_000)
+                Results.put("recovery.kill$kill", ended)
+                if (ended.contains("not reopening (too large)")) {
+                    tooLarge = true
+                    break
+                }
+                Kit.waitFor("new WebView after kill $kill", 30_000) { d.main { it.engine!!.web != null } }
+            }
+            assertTrue("too large after two losses within a minute", tooLarge)
+            Kit.waitFor("too-large screen", 10_000) { Kit.onScreen("This file is too large to edit on this device") || Kit.onScreen("هذا الملف كبير جدًا لتحريره على هذا الجهاز") }
+            Kit.screenshot("recovery-too-large")
+            Results.put("recovery.tooLarge", true)
+            d.keepLog("xr-recovery.docx")
+        }
+        // the file on disk is still the last save
+        val words = docxText(f)
+        Results.put("recovery.fileText", words)
+        assertEquals("Saved text", words)
+    }
+
+    // ---------------------------------------------------------------------------------------- (5) ON_STOP
+
+    @Test
+    fun f_onStopSavesAChangedDocument() {
+        val c = corpus().getJSONObject("sequences")
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-onstop")
+        val before = EditorDocument.sha256(f.readBytes())
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            focusEditor(d)
+            Ime.run(c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
+            Kit.waitFor("typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text" }
+            val from = d.log().size
+            d.scenario.moveToState(Lifecycle.State.CREATED)              // onStop
+            val line = d.waitLog(Regex("^saved to the document:"), from, 120_000)
+            Results.put("onStop.line", line)
+            d.scenario.moveToState(Lifecycle.State.RESUMED)
+            d.keepFile("xr-onstop.docx")
+        }
+        assertFalse("the file changed on ON_STOP", before.contentEquals(EditorDocument.sha256(f.readBytes())))
+        assertEquals("Saved text", docxText(f))
+    }
+
+    /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
+    private fun docxText(f: File): String {
+        val z = java.util.zip.ZipFile(f)
+        val xml = z.use { it.getInputStream(it.getEntry("word/document.xml")).readBytes().toString(Charsets.UTF_8) }
+        return Regex("<w:p[ >].*?</w:p>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { p ->
+            Regex("<w:t(?: [^>]*)?>([^<]*)</w:t>").findAll(p.value).joinToString("") { it.groupValues[1] }
+        }.filter { it.isNotEmpty() }.joinToString("|")
+    }
+
+    companion object {
+        /** the iOS repo's test documents (tests/, synced byte for byte) */
+        val FIXTURES = listOf(
+            "ar_letter.docx", "reading_6p.docx",
+            "ar_letter.pdf", "reading_6p.pdf", "report_en.pdf", "ar_form_embedded.pdf", "ar_booking_form.pdf",
+        )
+    }
+}

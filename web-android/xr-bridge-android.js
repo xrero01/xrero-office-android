@@ -1,0 +1,124 @@
+/* xr-bridge-android.js - Xrero Office for Android: the JavaScript half of window.XreroHost.
+ *
+ * The Android form of the iOS app's bridgeScript() (app/XreroOffice/Editor/EditorWebView.swift). The app injects it
+ * at document start into EVERY frame of the editor page (WebViewCompat.addDocumentStartJavaScript, origin rule = the
+ * app's own asset host https://appassets.androidplatform.net), right after a one-line config
+ * (window.__xrHostConfig = {...}), and before web/xr-host.js (shared with iOS, unchanged), which then finds
+ * window.XreroHost exactly as it does on iOS.
+ *
+ * Transport: the object WebViewCompat.addWebMessageListener puts into those frames (window.xrNative).
+ *   - text messages = JSON {cmd, id?, ...}; the app answers a message that carries an id with {id, ok, value|error}
+ *     (the reply goes to the frame that asked: one reply proxy per frame);
+ *   - bytes the page hands to the app (save, export, document pictures): ONE ArrayBuffer message
+ *     "XRB1" + u32 (big-endian) header length + JSON header {cmd, id, size, name} + the bytes, when the app reported
+ *     WEB_MESSAGE_ARRAY_BUFFER (cfg.binary); otherwise base64 chunks of 4 MB of bytes ({cmd:'chunk', id, i, n, data})
+ *     followed by the header as a text message;
+ *   - bytes the app hands to the page (the open document, a picked picture) are FETCHED from the app's asset host
+ *     (/xr-io/open/<token>, /xr-io/pick/<token>): streamed, never base64.
+ * Nothing here runs per keystroke except command('state'|'modified', ...) from xr-host.js's coalesced state channel:
+ * one small JSON string per frame at most.
+ */
+(function () {
+  'use strict';
+  var cfg = window.__xrHostConfig || {};
+  try { delete window.__xrHostConfig; } catch (e) { window.__xrHostConfig = undefined; }
+  if (window.XreroHost) return;
+  var port = window.xrNative;
+  if (!port || typeof port.postMessage !== 'function') return;     // not one of the app's own frames
+
+  var ORIGIN = cfg.origin || location.origin;
+  var BIN = cfg.binary === true;
+  var CHUNK = 4 * 1024 * 1024;                  // base64 fallback: 4 MB of bytes per message
+  var seq = 0, waiting = {};
+
+  function onMessage(e) {
+    var d = e && e.data;
+    if (typeof d !== 'string') return;
+    var o;
+    try { o = JSON.parse(d); } catch (x) { return; }
+    var w = o && waiting[o.id];
+    if (!w) return;
+    delete waiting[o.id];
+    if (o.ok) w.ok(o.value === undefined ? null : o.value); else w.fail(new Error(String(o.error || 'failed')));
+  }
+  if (typeof port.addEventListener === 'function') port.addEventListener('message', onMessage);
+  else port.onmessage = onMessage;
+
+  function post(o) { try { port.postMessage(JSON.stringify(o)); } catch (e) {} }
+  // a command the app answers (by id)
+  function call(o) {
+    return new Promise(function (ok, fail) {
+      var id = ++seq;
+      waiting[id] = { ok: ok, fail: fail };
+      o.id = id;
+      try { port.postMessage(JSON.stringify(o)); } catch (e) { delete waiting[id]; fail(e); }
+    });
+  }
+  function u8(b) { return b instanceof Uint8Array ? b : new Uint8Array(b); }
+  function b64(u) {
+    var s = '', CH = 0x8000;
+    for (var i = 0; i < u.length; i += CH) s += String.fromCharCode.apply(null, u.subarray(i, i + CH));
+    return btoa(s);
+  }
+  // a command with bytes (save / export / media), answered by id
+  function sendBytes(cmd, name, bytes) {
+    var data = u8(bytes);
+    return new Promise(function (ok, fail) {
+      var id = ++seq;
+      waiting[id] = { ok: ok, fail: fail };
+      var head = { cmd: cmd, id: id, size: data.length, name: String(name) };
+      try {
+        if (BIN) {
+          var h = new TextEncoder().encode(JSON.stringify(head));
+          var buf = new Uint8Array(8 + h.length + data.length);
+          buf[0] = 0x58; buf[1] = 0x52; buf[2] = 0x42; buf[3] = 0x31;            // "XRB1"
+          new DataView(buf.buffer).setUint32(4, h.length, false);
+          buf.set(h, 8);
+          buf.set(data, 8 + h.length);
+          port.postMessage(buf.buffer);
+        } else {
+          var n = Math.max(1, Math.ceil(data.length / CHUNK));
+          for (var i = 0; i < n; i++) {
+            port.postMessage(JSON.stringify({ cmd: 'chunk', id: id, i: i, n: n,
+              data: b64(data.subarray(i * CHUNK, Math.min(data.length, (i + 1) * CHUNK))) }));
+          }
+          head.chunks = n;
+          port.postMessage(JSON.stringify(head));
+        }
+      } catch (e) { delete waiting[id]; fail(e); }
+    });
+  }
+  function fetchBytes(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + url.replace(/[?#].*$/, ''));
+      return r.arrayBuffer();
+    });
+  }
+
+  window.XreroHost = {
+    platform: 'android',
+    lang: cfg.lang === 'ar' ? 'ar' : 'en',
+    theme: cfg.theme === 'dark' ? 'dark' : 'light',
+    title: String(cfg.title || ''),
+    editMenu: cfg.editMenu === '1' ? '1' : '0',
+    read: cfg.read === '1' ? '1' : '0',
+    openFile: function () {
+      return fetchBytes(cfg.open).then(function (b) { return { name: String(cfg.title || ''), data: b }; });
+    },
+    saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
+    exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },
+    putMedia: function (name, bytes) { return sendBytes('media', name, bytes); },
+    mediaUrl: function (name) { return ORIGIN + '/media/' + encodeURIComponent(name); },
+    x2tBase: ORIGIN + '/app/x2t/',
+    fontUrl: function (id) { return ORIGIN + '/app/fonts/' + encodeURIComponent(id); },
+    fontsSprite: function (s) { return ORIGIN + '/app/__fontsprite?s=' + encodeURIComponent(s || ''); },
+    pickFile: function (filter) {
+      return call({ cmd: 'pick', filter: String(filter || '') }).then(function (r) {
+        if (!r || !r.url) return null;
+        return fetchBytes(r.url).then(function (b) { return { name: String(r.name || 'image.jpg'), data: b }; });
+      });
+    },
+    command: function (c, p) { post({ cmd: 'ui', c: String(c), p: String(p || '') }); },
+    log: function (m) { post({ cmd: 'log', m: String(m) }); }
+  };
+})();

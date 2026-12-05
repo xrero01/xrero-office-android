@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xr_editor_cannot_open">لا يمكن فتح هذا الملف.</string>
+    <string name="xr_editor_back">العودة إلى المستندات</string>
+    <string name="xr_editor_share">مشاركة</string>
+    <string name="xr_editor_webview_title">حدِّث Android System WebView</string>
+    <string name="xr_editor_webview_body">يعرض إكسريرو أوفيس المستندات باستخدام Android System WebView. الإصدار الموجود على هذا الجهاز (%1$s) قديم ولا يكفي للمحرِّر. حدِّثه من Google Play، ثم افتح المستند مرة أخرى.</string>
+    <string name="xr_editor_webview_update">تحديث</string>
+    <string name="xr_editor_too_large_title">هذا الملف كبير جدًا لتحريره على هذا الجهاز</string>
+    <string name="xr_editor_too_large_body">آخر نسخة محفوظة لم تتغيّر. يمكنك مشاركتها أو العودة إلى المستندات.</string>
+    <string name="xr_editor_recovered">تم استرداد مستندك.</string>
+    <string name="xr_editor_recovered_edited">قد تكون التعديلات بعد آخر حفظ مفقودة.</string>
+</resources>

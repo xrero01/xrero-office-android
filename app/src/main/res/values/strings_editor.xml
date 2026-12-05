@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The editor screen (M1 engine spike): copy ported from the iOS app (EditorRecovery.swift) where it exists. -->
+<resources>
+    <string name="xr_editor_cannot_open">This file cannot be opened.</string>
+    <string name="xr_editor_back">Back to Documents</string>
+    <string name="xr_editor_share">Share</string>
+    <!-- Android System WebView is the product name of the system component, shown as on Google Play -->
+    <string name="xr_editor_webview_title">Update Android System WebView</string>
+    <!-- %1$s = the WebView version on the device, e.g. 74.0.3729.185 -->
+    <string name="xr_editor_webview_body">Xrero Office shows documents with Android System WebView. The version on this device (%1$s) is too old for the editor. Update it from Google Play, then open the document again.</string>
+    <string name="xr_editor_webview_update">Update</string>
+    <string name="xr_editor_too_large_title">This file is too large to edit on this device</string>
+    <string name="xr_editor_too_large_body">Your last saved version is unchanged. You can share it or go back to your documents.</string>
+    <string name="xr_editor_recovered">Recovered your document.</string>
+    <string name="xr_editor_recovered_edited">Changes since the last save may be missing.</string>
+</resources>
