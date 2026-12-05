@@ -15,6 +15,10 @@ concurrency:
   group: editor-chrome-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Maven Central answers 429 when many builds start at once: let Gradle retry downloads with a longer back-off.
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
 jobs:
   chrome:
     name: Editor chrome - unit + UI tests, screenshots, lint
@@ -33,11 +37,11 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Compile, unit + UI tests, screenshots
-        run: ./gradlew --no-daemon --stacktrace :editor-chrome:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:testDebugUnitTest
 
       - name: Lint + release build of the module
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace :editor-chrome:lintDebug :editor-chrome:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:lintDebug :editor-chrome:assembleRelease
 
       - name: Test summary
         if: ${{ always() }}
