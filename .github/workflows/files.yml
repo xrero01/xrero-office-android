@@ -1,0 +1,133 @@
+name: files
+# The files layer (module :files). Unit tests + lint + the app's merged manifest, then the instrumented tests on
+# emulators (API 36 = target, API 29 = minSdk) with a second app handing documents over and a real reboot between the
+# two phases of the persisted-permission test. No secrets, no signing, nothing published.
+# Runs on pushes to main that touch the files layer or the build, and on demand for any branch:
+#   gh workflow run files.yml --ref <branch>
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "files/**"
+      - "files-fixtures/**"
+      - "scripts/files/**"
+      - ".github/workflows/files.yml"
+      - "app/src/main/AndroidManifest.xml"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: files-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests, lint, merged manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit tests + lint (:files) and the app with :files merged in
+        run: ./gradlew --no-daemon --stacktrace :files:testDebugUnitTest :files:lintDebug :app:assembleDebug :app:lintDebug
+
+      - name: Merged manifest - no new permission, the files components with the app's authorities
+        run: |
+          set -euo pipefail
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$AAPT2" dump permissions "$APK" | tee permissions.txt
+          # plan G-perms: nothing beyond INTERNET and ACCESS_NETWORK_STATE
+          if grep -E "uses-permission" permissions.txt | grep -vE "android.permission.(INTERNET|ACCESS_NETWORK_STATE)|DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"; then
+            echo "::error::a permission outside the allow-list"; exit 1
+          fi
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          for want in com.xrero.office.files.IncomingFileActivity com.xrero.office.files.XreroDocumentsProvider \
+                      com.xrero.office.files.XreroFileProvider '"com.xrero.office.documents"' '"com.xrero.office.fileprovider"' \
+                      android.content.action.DOCUMENTS_PROVIDER android.permission.MANAGE_DOCUMENTS \
+                      android.intent.action.SEND_MULTIPLE android.intent.action.EDIT; do
+            grep -q -- "$want" manifest.txt || { echo "::error::merged manifest lacks $want"; exit 1; }
+          done
+          if grep -q 'scheme.*"file"' manifest.txt; then echo "::error::a file:// intent filter"; exit 1; fi
+          echo "merged manifest OK"
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: files-unit-reports
+          path: |
+            files/build/reports/
+            files/build/test-results/
+            app/build/reports/
+            permissions.txt
+            manifest.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  device:
+    name: Instrumented (API ${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 29]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Test APK + the fixtures app
+        run: ./gradlew --no-daemon --stacktrace -PxrFilesFixtures=true :files:assembleDebugAndroidTest :files-fixtures:assembleDebug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator - open-in, wall queue, copy-on-first-edit, provider, Recent, Save As, share, reboot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/files/device-tests.sh
+
+      - name: Results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: files-device-api${{ matrix.api }}
+          path: out/files-device/
+          if-no-files-found: ignore
+          retention-days: 14

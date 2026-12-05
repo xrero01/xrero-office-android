@@ -34,3 +34,9 @@ include(":ui")
 
 // editor-chrome: the native editor chrome (Compose top bar, menus, sheets, bars), driven through EditorBridge
 include(":editor-chrome")
+
+// files: the files layer (open-in, "Xrero Office" in the system Files app, Recent, Save As / Export, share), merged
+//        into :app. files-fixtures: a TEST-ONLY second app that hands documents over (feat/files CI passes
+//        -PxrFilesFixtures=true); never part of the product build.
+include(":files")
+if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":files-fixtures")

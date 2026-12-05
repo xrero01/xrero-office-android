@@ -80,6 +80,7 @@ dependencies {
     implementation(project(":ui"))
     // the stub editor's back arrow (version from the Compose BOM)
     implementation("androidx.compose.material:material-icons-core")
+    implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses

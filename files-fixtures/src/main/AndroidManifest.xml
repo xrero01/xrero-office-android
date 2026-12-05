@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test-only app (see build.gradle.kts). Its provider is NOT exported: Xrero Office reads it only through the grants
+     SenderActivity gives, exactly like a document from WhatsApp, Gmail or a file manager. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the apps it hands documents to: the product and the :files instrumented-test APK -->
+    <queries>
+        <package android:name="com.xrero.office" />
+        <package android:name="com.xrero.office.files.test" />
+    </queries>
+
+    <application android:label="Xrero fixtures" android:allowBackup="false">
+        <provider
+            android:name="com.xrero.office.fixtures.FixtureProvider"
+            android:authorities="com.xrero.office.fixtures.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <activity
+            android:name="com.xrero.office.fixtures.SenderActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

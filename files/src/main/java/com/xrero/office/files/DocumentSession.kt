@@ -1,0 +1,262 @@
+package com.xrero.office.files
+
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.util.Log
+import androidx.annotation.WorkerThread
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.util.Collections
+
+/** The one-time notice of plan S11 (iOS ImportedCopyNotice): edits now go to a copy in the Xrero Office folder. */
+data class CopyNotice(val copy: FileRef, val reason: Reason) {
+    enum class Reason {
+        /** The source can only be read (WhatsApp, Gmail, a read grant): the first edit made a copy. */
+        READ_ONLY_SOURCE,
+
+        /** Writing the original failed or did not read back the same: the edits were saved in a copy instead. */
+        SAVE_FAILED,
+    }
+
+    fun title(context: Context): String = context.getString(
+        if (reason == Reason.READ_ONLY_SOURCE) R.string.files_copy_notice_title else R.string.files_save_fallback_title,
+    )
+
+    fun detail(context: Context): String = context.getString(
+        if (reason == Reason.READ_ONLY_SOURCE) R.string.files_copy_notice_detail else R.string.files_save_fallback_detail,
+    )
+
+    fun actionLabel(context: Context): String = context.getString(R.string.files_show_in_files)
+
+    /** Opens the system Files app at the Xrero Office folder. false when no app can show it. */
+    fun showInFiles(context: Context): Boolean = XreroFiles.showInFiles(context)
+}
+
+sealed class SaveResult {
+    /** Written where the document lives, read back and compared. */
+    data class Saved(val ref: FileRef) : SaveResult()
+
+    /** Written to a new copy in the Xrero Office folder; [notice] is set the first time the user must be told. */
+    data class SavedAsCopy(val ref: FileRef, val notice: CopyNotice?) : SaveResult()
+
+    /** Nothing was written (the editor still holds the document: it can be shared or saved again). */
+    data class Failed(val error: Throwable) : SaveResult()
+}
+
+/**
+ * One document open in the editor: where its bytes come from and where every save goes (iOS OpenDocumentModel +
+ * IncomingFiles, plan S11).
+ *
+ * - OWN: saved in place (temp file + rename, read back).
+ * - ORIGINAL: saved in place through the provider ("rwt", else "wt"), then read back and compared; when that fails the
+ *   bytes are saved as a copy in the Xrero Office folder and the user is told ([CopyNotice.Reason.SAVE_FAILED]).
+ * - READ_ONLY: never written. On the first edit ([noteEdited], or the first save) the source is copied into the Xrero
+ *   Office folder ("Report.docx", "Report 2.docx"... never replacing a file) and every later save goes to the copy;
+ *   the notice is returned once.
+ *
+ * The editor calls [openInput] to load, [noteEdited] on the engine's first "modified", [save] with the bytes the
+ * converter wrote, and [close] when it leaves. All file work must run off the main thread. Thread-safe.
+ */
+class DocumentSession(context: Context, initial: FileRef) {
+    private val app = context.applicationContext
+
+    @Volatile
+    var ref: FileRef = initial
+        private set
+
+    private var noticeGiven = false
+    private var closed = false
+
+    init {
+        openKeys.add(initial.key)
+        RecentFiles.get(app).add(initial)
+        Log.i(TAG, "session open ${initial.origin} ${initial.format.ext} place=${initial.place}")
+    }
+
+    val name: String get() = ref.name
+    val format: OfficeFormat get() = ref.format
+    val origin: Origin get() = ref.origin
+
+    /** The document's bytes, to load into the editor (the caller closes the stream). */
+    @WorkerThread
+    fun openInput(): InputStream {
+        val r = ref
+        r.file?.let { return FileInputStream(it) }
+        r.staged?.let { return FileInputStream(it) }
+        val uri = r.uri ?: throw FileNotFoundException("no source")
+        return app.contentResolver.openInputStream(uri) ?: throw FileNotFoundException("no stream for ${uri.authority}")
+    }
+
+    /**
+     * The engine reported the first edit. A READ_ONLY source is copied into the Xrero Office folder now, so the user's
+     * work has a home before the first save; the notice comes back the first time (null afterwards, and for files
+     * that are saved in place). Never throws: a failed copy is retried by the next save.
+     */
+    @WorkerThread
+    @Synchronized
+    fun noteEdited(): CopyNotice? {
+        if (ref.origin != Origin.READ_ONLY) return null
+        return try {
+            val bytes = openInput().use { it.readBytes() }
+            promote(bytes)
+            takeNotice(CopyNotice.Reason.READ_ONLY_SOURCE)
+        } catch (e: Exception) {
+            Log.w(TAG, "copy on first edit failed: $e")
+            null
+        }
+    }
+
+    /** Saves what the editor wrote (the document's own format). */
+    @WorkerThread
+    @Synchronized
+    fun save(bytes: ByteArray): SaveResult {
+        val r = ref
+        return try {
+            when (r.origin) {
+                Origin.OWN -> {
+                    XreroDocuments.writeAtomically(r.file ?: throw IOException("no file"), bytes)
+                    XreroDocuments.notifyChanged(app)
+                    SaveResult.Saved(r)
+                }
+                Origin.ORIGINAL -> try {
+                    writeVerified(app, r.uri ?: throw IOException("no uri"), bytes)
+                    SaveResult.Saved(r)
+                } catch (e: Exception) {
+                    Log.w(TAG, "save in place failed (${r.place}): $e")
+                    promote(bytes)
+                    SaveResult.SavedAsCopy(ref, takeNotice(CopyNotice.Reason.SAVE_FAILED))
+                }
+                Origin.READ_ONLY -> {
+                    promote(bytes)
+                    SaveResult.SavedAsCopy(ref, takeNotice(CopyNotice.Reason.READ_ONLY_SOURCE))
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "save failed: $e")
+            SaveResult.Failed(e)
+        }
+    }
+
+    /** The editor left: the document is no longer open here (its Recent row keeps it). */
+    @Synchronized
+    fun close() {
+        if (closed) return
+        closed = true
+        openKeys.remove(ref.key)
+        ref.staged?.parentFile?.let { if (Inbox.isInbox(app, it)) it.deleteRecursively() }
+        RecentFiles.get(app).releaseUnused()
+    }
+
+    /** Writes `bytes` as a new file in the Xrero Office folder and makes it the document from now on. */
+    private fun promote(bytes: ByteArray) {
+        val old = ref
+        val file = XreroDocuments.create(app, old.name, old.format, bytes, XreroFiles.defaultBase(app, old.kind))
+        val key = XreroDocuments.keyFor(app, file) ?: throw IOException("copy outside the folder")
+        val copy = FileRef(key = key, name = file.name, format = old.format, origin = Origin.OWN, file = file)
+        ref = copy
+        openKeys.remove(old.key)
+        openKeys.add(key)
+        Thumbnails.moveCaptured(app, old.key, key)
+        RecentFiles.get(app).replace(old.key, copy)
+        old.staged?.parentFile?.let { if (Inbox.isInbox(app, it)) it.deleteRecursively() }
+        Log.i(TAG, "copy in Xrero Office: ${file.name} (${bytes.size} B), was ${old.origin}")
+    }
+
+    private fun takeNotice(reason: CopyNotice.Reason): CopyNotice? {
+        if (noticeGiven) return null
+        noticeGiven = true
+        return CopyNotice(ref, reason)
+    }
+
+    companion object {
+        private const val TAG = "XR files"
+
+        /** Keys of documents open in an editor now: their grants are never released. */
+        private val openKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
+
+        fun isOpen(key: String) = openKeys.contains(key)
+
+        /**
+         * Writes `bytes` into another app's file and reads them back ("rwt", else "wt": a plain "w" never truncates,
+         * so a shorter document would keep the old tail). Throws when the provider refuses or the bytes differ.
+         */
+        @WorkerThread
+        fun writeVerified(context: Context, uri: Uri, bytes: ByteArray) {
+            val cr = context.contentResolver
+            var opened: ParcelFileDescriptor? = null
+            var lastError: Exception? = null
+            for (mode in arrayOf("rwt", "wt")) {
+                try {
+                    opened = cr.openFileDescriptor(uri, mode)
+                    if (opened != null) break
+                } catch (e: FileNotFoundException) {
+                    lastError = e
+                } catch (e: IllegalArgumentException) {
+                    lastError = e
+                } catch (e: UnsupportedOperationException) {
+                    lastError = e
+                }
+            }
+            val pfd = opened ?: throw IOException("provider refused writing", lastError)
+            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
+                out.write(bytes)
+                out.flush()
+                try { pfd.fileDescriptor.sync() } catch (_: Exception) { /* a pipe: the read-back decides */ }
+            }
+            VerifiedWrite.verify(bytes) { cr.openInputStream(uri) }
+        }
+    }
+}
+
+/** Save As / Export through the system "save to" screen (ACTION_CREATE_DOCUMENT): see [CreateOfficeDocument]. */
+object SafSave {
+    private const val TAG = "XR files"
+
+    /**
+     * Writes a copy the editor converted (`bytes`, in `format`) to the place the user picked, keeps access to it and
+     * lists it in Recent right after the open document. The open document itself is unchanged (iOS "Save a copy as").
+     * A copy in a format the app does not open (.odt, .rtf, templates...: [OfficeFormats.openable]) is written but not
+     * listed: a tap on its row could not open it.
+     */
+    @WorkerThread
+    fun writeCopy(context: Context, picked: PickedDocument, format: OfficeFormat, bytes: ByteArray): SaveResult {
+        val app = context.applicationContext
+        return try {
+            val uri = picked.uri
+            val own = XreroDocumentsProvider.fileForUri(app, uri)
+            val ref = if (own != null) {
+                XreroDocuments.writeAtomically(own, bytes)
+                XreroDocuments.notifyChanged(app)
+                val key = XreroDocuments.keyFor(app, own) ?: throw IOException("not in the folder")
+                FileRef(key = key, name = own.name, format = format, origin = Origin.OWN, file = own.canonicalFile)
+            } else {
+                val kept = UriAccess.persist(app, uri, picked.flags)
+                if (kept == null) UriAccess.selfGrant(app, uri, write = true)
+                DocumentSession.writeVerified(app, uri, bytes)
+                val info = UriAccess.info(app, uri)
+                val name = FileNames.withExtension(
+                    FileNames.clean(info.name ?: uri.lastPathSegment.orEmpty(), XreroFiles.defaultBase(app, format.kind)),
+                    format,
+                )
+                FileRef(
+                    key = uri.toString(), name = name, format = format, origin = Origin.ORIGINAL, uri = uri,
+                    persisted = kept?.first == true, place = uri.authority.orEmpty(),
+                )
+            }
+            if (format in OfficeFormats.openable) RecentFiles.get(app).add(ref, behindFirst = true)
+            Log.i(TAG, "saved a copy as .${format.ext} at ${ref.place}")
+            SaveResult.Saved(ref)
+        } catch (e: Exception) {
+            Log.e(TAG, "save a copy failed: $e")
+            SaveResult.Failed(e)
+        }
+    }
+
+    /** The folder the "save to" screen opens in: Xrero Office. */
+    fun initialLocation(context: Context): Uri =
+        DocumentsContract.buildDocumentUri(XreroDocumentsProvider.authority(context), XreroDocumentsProvider.ROOT_DOC_ID)
+}

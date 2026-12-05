@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What XreroFileProvider may hand out (share sheet only): the Xrero Office folder and the share cache. -->
+<paths>
+    <files-path name="documents" path="Documents/" />
+    <cache-path name="share" path="xr-share/" />
+</paths>
