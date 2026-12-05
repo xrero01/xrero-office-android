@@ -144,14 +144,6 @@ jobs:
             --package com.xrero.office --min-sdk 29 --target-sdk 36 \
             --version-code "${{ steps.ver.outputs.version_code }}" --version-name "${{ steps.ver.outputs.version_name }}" \
             --expect-signing unsigned --json out/aab-gates-minimal.json
-          # the QA track's full gate script (tools/release/check_aab.py, feat/qa) once it is merged into this tree
-          if [ -f tools/release/check_aab.py ]; then
-            export BUNDLETOOL_JAR="$BT"
-            python3 tools/release/check_aab.py "$AAB" 2>&1 | tee out/aab-gates-qa.txt
-            exit "${PIPESTATUS[0]}"
-          else
-            echo "tools/release/check_aab.py is not in this tree yet: minimal gates only"
-          fi
 
       - name: Download size (bundletool get-size, arm64 phone) <= 190 MB
         run: |
@@ -164,6 +156,24 @@ jobs:
           echo "$MAX" > out/download-size.txt
           echo "download size (max) = $MAX bytes"
           [ "$MAX" -le 190000000 ] || { echo "::error::download size $MAX > 190 MB"; exit 1; }
+
+      - name: QA track gates (tools/release/check_aab.py; read-only from feat/qa until it is merged)
+        run: |
+          set -euo pipefail
+          AAB="out/${{ steps.ver.outputs.aab_name }}"
+          if [ -f tools/release/check_aab.py ]; then
+            QA=tools/release/check_aab.py; echo "using tools/release/check_aab.py of this tree"
+          elif git fetch -q --depth=1 origin feat/qa 2>/dev/null && git cat-file -e FETCH_HEAD:tools/release/check_aab.py 2>/dev/null; then
+            QA="$RUNNER_TEMP/check_aab.py"; git show FETCH_HEAD:tools/release/check_aab.py > "$QA"
+            echo "using tools/release/check_aab.py from feat/qa $(git rev-parse --short FETCH_HEAD) (read-only copy)"
+          else
+            echo "::warning::tools/release/check_aab.py is neither in this tree nor on feat/qa: minimal gates only"; exit 0
+          fi
+          java -jar "$BT" dump manifest --bundle="$AAB" > out/base-manifest.xml
+          python3 "$QA" "$AAB" --version-name "${{ steps.ver.outputs.version_name }}" \
+            --version-code "${{ steps.ver.outputs.version_code }}" --size-csv out/size.csv \
+            --expect-asset-pack editors=install-time --bundletool-manifest out/base-manifest.xml \
+            --expect-signing unsigned --json out/aab-gates-qa.json
 
       - name: Throw-away key proof (sign a copy -> jarsigner -verify -> universal APK -> apksigner + aapt2)
         run: |
@@ -193,13 +203,15 @@ jobs:
           BTOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS}"
           "$BTOOLS/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)" | sed 's/^/THROW-AWAY /'
           "$BTOOLS/aapt2" dump badging "$APK" > out/universal-badging.txt
-          grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-debuggable|^uses-permission|^native-code" out/universal-badging.txt || true
+          grep -E "^package:|^sdkVersion|^minSdkVersion|^targetSdkVersion|^application-debuggable|^uses-permission|^native-code" out/universal-badging.txt || true
           if grep -q "^application-debuggable" out/universal-badging.txt; then echo "::error::release APK is debuggable"; exit 1; fi
-          # the foundation's APK gate on the release APK: every web file present, size <= 190 MB, native libraries only
-          # from the allow-list and 16 KB-aligned (ELF LOAD segments + zip data) on 64-bit ABIs, MainActivity kept by R8
-          python3 scripts/gates/apk_report.py "$APK" editors/src/main/assets/web --limit-mb 190 --out out/universal-apk-report.md
+          # the foundation's APK gate on the release APK: every web file present, native libraries only from the
+          # allow-list and 16 KB-aligned (ELF LOAD + zip data) on 64-bit ABIs, MainActivity kept by R8. Size: bundletool
+          # stores the install-time asset pack UNCOMPRESSED in APKs (381 MB in run 47558671123), so this file is the
+          # on-device proxy (plan: warn above 450 MB); the download size is the get-size step above (130.8 MB).
+          python3 scripts/gates/apk_report.py "$APK" editors/src/main/assets/web --limit-mb 450 --out out/universal-apk-report.md
           cat out/universal-apk-report.md >> "$GITHUB_STEP_SUMMARY"
-          grep -q "^sdkVersion:'29'" out/universal-badging.txt || { echo "::error::minSdk is not 29"; exit 1; }
+          grep -qE "^(sdkVersion|minSdkVersion):'29'" out/universal-badging.txt || { echo "::error::minSdk is not 29"; exit 1; }
           grep -q "^targetSdkVersion:'36'" out/universal-badging.txt || { echo "::error::targetSdk is not 36"; exit 1; }
           mkdir -p smoke && cp "$APK" "smoke/DO-NOT-UPLOAD-throwaway-universal.apk"
           echo "THROW-AWAY PROOF: PASS (keystore deleted at step end)"
@@ -240,6 +252,10 @@ jobs:
             echo "Gates:"
             python3 -c "import json;d=json.load(open('out/aab-gates-minimal.json'));[print('- %s %s: %s'%('PASS' if g['ok'] else 'FAIL',g['gate'],g['detail'])) for g in d['gates']]"
             echo "- download size (bundletool get-size, arm64 phone): $(cat out/download-size.txt) bytes"
+            if [ -f out/aab-gates-qa.json ]; then
+              echo; echo "QA track gates (tools/release/check_aab.py):"
+              python3 -c "import json;d=json.load(open('out/aab-gates-qa.json'));[print('- %s %s: %s'%(i['level'],i['id'],i['msg'])) for i in d['items']]"
+            fi
           } > notes.md
           gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Android ${VN} (${VC}) - unsigned AAB" \
             --notes-file notes.md -R "$GITHUB_REPOSITORY" \
@@ -345,6 +361,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
+          disk-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash scripts/release/emulator_smoke.sh smoke/DO-NOT-UPLOAD-throwaway-universal.apk smoke
 
