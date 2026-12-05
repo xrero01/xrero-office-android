@@ -69,9 +69,22 @@ def tag_known(tag, known):
     return tag in exact or any(tag.startswith(f) for f in families)
 
 
+def profile_runs_editor(prof):
+    """False for a profile whose System WebView is below the editors' minimum (controls.json "webview_min_major",
+    the app's WebViewSupport.MIN_MAJOR): there the app shows the Update-WebView screen instead of any editor."""
+    return prof.get('editor', True) is not False
+
+
 def required_profiles(doc, ctl):
     """Emulator profiles a control must PASS on (profiles whose layout is in the control's layouts)."""
     return sorted(p for p, v in doc.get('profiles', {}).items() if v['layout'] in ctl.get('layouts', LAYOUTS))
+
+
+def group_profiles(doc, group):
+    """Profiles a dynamic group (an engine ribbon / status bar, enumerated at test time) must be enumerated on: every
+    profile that runs the editor and whose layout the group covers."""
+    return sorted(p for p, v in doc.get('profiles', {}).items()
+                  if v['layout'] in group.get('layouts', LAYOUTS) and profile_runs_editor(v))
 
 
 def st_forbidden(ctl):

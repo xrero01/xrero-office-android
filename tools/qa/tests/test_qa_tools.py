@@ -183,8 +183,12 @@ class GeneratorsTest(unittest.TestCase):
         self.assertIn('stale OldControlsTest.kt', out)
 
 
+CLEAN_DUMP = [('xr-home-browse', 'Browse files', '', True, 'com.xrero.office', 'android.view.View')]
+
+
 class MatrixReportTest(unittest.TestCase):
     PROFILES = ('pixel8-api36', 'pixel-tablet-api36', 'pixel-fold-api36', 'pixel4a-api29')
+    EDITOR_PROFILES = tuple(p for p in PROFILES if cl.profile_runs_editor(DOC['profiles'][p]))
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -200,19 +204,27 @@ class MatrixReportTest(unittest.TestCase):
             fh.write(text)
         return p
 
-    def full_pass_inputs(self, cases_fn=None, extra_cases=()):
+    def full_pass_inputs(self, cases_fn=None, extra_cases=(), dump_nodes=None, labels=None, dumps=True):
+        """Everything a READY verdict needs: one labelled JUnit run and one labelled UI dump per profile, host
+        evidence for every document row, every dynamic group enumerated on every editor profile.
+        labels: profile -> label written on the command line (None = no label, a bare path)."""
         args = []
+        labels = labels or {}
         for prof in self.PROFILES:
             cases = cases_fn(prof) if cases_fn else all_cases('passed')
             cases = list(cases) + list(extra_cases)
             self.write('%s/TEST-%s.xml' % (prof, prof), junit_xml(cases))
-            args += ['--junit', '%s=%s' % (prof, os.path.join(self.d, prof))]
+            lab = labels.get(prof, prof)
+            path = os.path.join(self.d, prof)
+            args += ['--junit', path if lab is None else '%s=%s' % (lab, path)]
+        if dumps:
+            args += self.ui_dumps(dump_nodes or CLEAN_DUMP)
         ev = [{'key': c['key'], 'aspect': 'host', 'status': 'pass', 'detail': 'check_saved PASS'}
               for c in DOC['controls'] if c['persistence']['type'] == 'document']
         args += ['--evidence', self.write('evidence.jsonl', '\n'.join(json.dumps(e) for e in ev))]
-        dyn = [{'group': g['key'], 'profile': 'pixel8-api36',
+        dyn = [{'group': g['key'], 'profile': prof,
                 'controls': [{'id': 'btn-bold', 'status': 'pass'}, {'id': 'btn-italic', 'status': 'pass'}]}
-               for g in DOC['dynamic_groups']]
+               for g in DOC['dynamic_groups'] for prof in self.EDITOR_PROFILES]
         args += ['--dynamic', self.write('dynamic.json', json.dumps(dyn))]
         return args
 
@@ -251,12 +263,12 @@ class MatrixReportTest(unittest.TestCase):
     def test_one_failure_fails_control(self):
         def cases(prof):
             cs = all_cases('passed')
-            if prof == 'pixel4a-api29':
+            if prof == 'pixel-tablet-api36':
                 cs = [(c, n, 'failed' if n == 'word_format__bold' else o, 'bold not applied') for c, n, o, _m in cs]
             return cs
         code, out, data, by = self.report(self.full_pass_inputs(cases))
         self.assertEqual(by['word_format.bold']['status'], 'FAIL')
-        self.assertIn('pixel4a-api29', by['word_format.bold']['detail'])
+        self.assertIn('pixel-tablet-api36', by['word_format.bold']['detail'])
         self.assertEqual(data['verdict'], 'NOT READY')
         self.assertEqual(code, 1)
 
@@ -292,6 +304,26 @@ class MatrixReportTest(unittest.TestCase):
         code, out, data, by = self.report(args)
         self.assertEqual(by['home.search']['status'], 'FAIL')
 
+    def test_dynamic_group_enumerated_on_one_profile_only_is_untested(self):
+        """Negative: one phone enumeration used to PASS a group for every device (fail-open)."""
+        args = self.full_pass_inputs()
+        dyn = [{'group': g['key'], 'profile': 'pixel8-api36', 'controls': [{'id': 'btn-bold', 'status': 'pass'}]}
+               for g in DOC['dynamic_groups']]
+        args[args.index('--dynamic') + 1] = self.write('dyn1.json', json.dumps(dyn))
+        code, out, data, by = self.report(args)
+        st = {g['key']: g for g in data['dynamic_groups']}
+        self.assertEqual(st['web_ribbon.word']['status'], 'UNTESTED')
+        self.assertIn('pixel-tablet-api36', st['web_ribbon.word']['detail'])
+        self.assertEqual((data['verdict'], code), ('NOT READY', 1))
+
+    def test_dynamic_group_unlabelled_entry_counts_for_no_profile(self):
+        args = self.full_pass_inputs()
+        dyn = [{'group': g['key'], 'controls': [{'id': 'btn-bold', 'status': 'pass'}]} for g in DOC['dynamic_groups']]
+        args[args.index('--dynamic') + 1] = self.write('dyn0.json', json.dumps(dyn))
+        code, out, data, by = self.report(args)
+        self.assertTrue(all(g['status'] == 'UNTESTED' for g in data['dynamic_groups']), data['dynamic_groups'])
+        self.assertEqual((data['verdict'], code), ('NOT READY', 1))
+
     def test_dynamic_group_missing_or_failing(self):
         args = self.full_pass_inputs()
         i = args.index('--dynamic')
@@ -303,55 +335,63 @@ class MatrixReportTest(unittest.TestCase):
         self.assertEqual(st['web_ribbon.cell'], 'UNTESTED')
         self.assertEqual(data['verdict'], 'NOT READY')
 
-    def ui_dump(self, nodes):
+    def ui_dump(self, nodes, name='dumps/menu.xml'):
         rows = ''.join('<node index="%d" text=%s resource-id=%s class="%s" package="%s" content-desc=%s '
                        'clickable="%s" visible-to-user="true" bounds="[0,0][10,10]" />'
                        % (i, quoteattr(t), quoteattr(r), cls, pkg, quoteattr(desc), 'true' if clk else 'false')
                        for i, (r, t, desc, clk, pkg, cls) in enumerate(nodes))
-        return self.write('dumps/menu.xml', '<?xml version="1.0"?><hierarchy rotation="0"><node index="0" '
-                                             'class="android.widget.FrameLayout" package="com.xrero.office" '
-                                             'resource-id="" text="" content-desc="" clickable="false" '
-                                             'visible-to-user="true" bounds="[0,0][1,1]">%s</node></hierarchy>' % rows)
+        return self.write(name, '<?xml version="1.0"?><hierarchy rotation="0"><node index="0" '
+                                'class="android.widget.FrameLayout" package="com.xrero.office" '
+                                'resource-id="" text="" content-desc="" clickable="false" '
+                                'visible-to-user="true" bounds="[0,0][1,1]">%s</node></hierarchy>' % rows)
+
+    def ui_dumps(self, nodes, profiles=None):
+        """One labelled dump per profile (the same nodes on each): ['--ui-dump', 'PROFILE=PATH', ...]."""
+        args = []
+        for prof in profiles or self.PROFILES:
+            args += ['--ui-dump', '%s=%s' % (prof, self.ui_dump(nodes, 'dumps/%s/screen.xml' % prof))]
+        return args
 
     def test_unknown_visible_tag_not_ready(self):
-        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+        args = self.full_pass_inputs(dump_nodes=[
             ('xr-home-browse', 'Browse files', '', True, 'com.xrero.office', 'android.view.View'),
-            ('xr-home-magic', 'Magic', '', True, 'com.xrero.office', 'android.view.View')])]
+            ('xr-home-magic', 'Magic', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(data['unknown_tags'], ['xr-home-magic'])
         self.assertEqual(data['verdict'], 'NOT READY')
 
     def test_family_tag_is_known(self):
-        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
-            ('xr-fmt-color-1F7A8C', '', 'Teal', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(dump_nodes=[
+            ('xr-fmt-color-1F7A8C', '', 'Teal', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(data['unknown_tags'], [])
+        self.assertEqual(data['verdict'], 'READY', data['reasons'])
 
     def test_untagged_clickable_not_ready_but_webview_content_ignored(self):
-        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
-            ('', 'Mystery', '', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(dump_nodes=[
+            ('', 'Mystery', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(data['untagged_controls'], ['Mystery'])
         self.assertEqual(data['verdict'], 'NOT READY')
 
     def test_forbidden_label_visible_fails(self):
-        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
-            ('xr-menu-save', 'Print', '', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(dump_nodes=[
+            ('xr-menu-save', 'Print', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(by['forbidden.print']['status'], 'FAIL')
         self.assertIn('Print', by['forbidden.print']['detail'])
 
     def test_forbidden_arabic_label_visible_fails(self):
-        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
-            ('xr-export-docx', 'تصدير إلى PDF', '', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(dump_nodes=[
+            ('xr-export-docx', 'تصدير إلى PDF', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(by['forbidden.export_pdf']['status'], 'FAIL')
 
     def test_conditional_not_ported_is_na(self):
         def cases(prof):
             return [x if x[1] != 'word_format__highlight' else (x[0], x[1], 'skipped', '') for x in all_cases('passed')]
-        args = self.full_pass_inputs(cases) + ['--ui-dump', self.ui_dump([
-            ('xr-fmt-bold', 'Bold', '', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(cases, dump_nodes=[
+            ('xr-fmt-bold', 'Bold', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(by['word_format.highlight']['status'], 'N/A')
         self.assertEqual(data['verdict'], 'READY', data['reasons'])
@@ -359,10 +399,78 @@ class MatrixReportTest(unittest.TestCase):
     def test_conditional_shown_but_untested_is_untested(self):
         def cases(prof):
             return [x if x[1] != 'word_format__highlight' else (x[0], x[1], 'skipped', '') for x in all_cases('passed')]
-        args = self.full_pass_inputs(cases) + ['--ui-dump', self.ui_dump([
-            ('xr-fmt-highlight', 'Highlight', '', True, 'com.xrero.office', 'android.view.View')])]
+        args = self.full_pass_inputs(cases, dump_nodes=[
+            ('xr-fmt-highlight', 'Highlight', '', True, 'com.xrero.office', 'android.view.View')])
         code, out, data, by = self.report(args)
         self.assertEqual(by['word_format.highlight']['status'], 'UNTESTED')
+
+    # ---- fail-closed inputs (G-matrix must not pass on unlabelled / mislabelled / missing runs or dumps)
+
+    def assert_not_ready(self, args, *reason_parts):
+        code, out, data, by = self.report(args)
+        self.assertEqual((data['verdict'], code), ('NOT READY', 1), data['reasons'])
+        joined = ' | '.join(data['reasons'])
+        for part in reason_parts:
+            self.assertIn(part, joined)
+        return data, by
+
+    def test_label_parsing(self):
+        self.assertEqual(matrix_report.split_label('pixel8-api36=out/x'), ('pixel8-api36', 'out/x'))
+        self.assertEqual(matrix_report.split_label('out/x'), ('default', 'out/x'))
+        self.assertEqual(matrix_report.split_label('C:/out/a=b'), ('default', 'C:/out/a=b'))
+        self.assertEqual(matrix_report.split_label('out/a=b'), ('default', 'out/a=b'))
+
+    def test_unlabelled_runs_count_for_no_profile(self):
+        """Negative: --junit PATH (no PROFILE=) on every device used to PASS every control (need = [])."""
+        data, by = self.assert_not_ready(self.full_pass_inputs(labels={p: None for p in self.PROFILES}),
+                                         'without PROFILE=', 'no test run for required profile(s)')
+        self.assertEqual(data['counts']['PASS'], 0)
+        self.assertEqual(by['home.browse']['status'], 'UNTESTED')
+
+    def test_one_unlabelled_run_on_one_device_cannot_pass(self):
+        """Negative, the original fail-open: ONE unlabelled passing run (one device) marked all 4 profiles PASS."""
+        p = self.write('one/TEST-one.xml', junit_xml(all_cases('passed')))
+        args = ['--junit', p] + self.ui_dumps(CLEAN_DUMP) + self.full_pass_inputs()[-4:]   # evidence + dynamic
+        data, by = self.assert_not_ready(args, 'without PROFILE=', 'pixel-tablet-api36')
+        self.assertEqual(data['counts']['PASS'], 0)
+
+    def test_mislabelled_run_counts_for_no_profile(self):
+        """Negative: a typo in the label (pixel8-api-36) is not the phone profile."""
+        data, by = self.assert_not_ready(self.full_pass_inputs(labels={'pixel8-api36': 'pixel8-api-36'}),
+                                         'not in controls.json profiles: pixel8-api-36',
+                                         'no test run for required profile(s): pixel8-api36')
+        self.assertEqual(by['home.browse']['status'], 'UNTESTED')
+        self.assertIn('pixel8-api36', by['home.browse']['detail'])
+
+    def test_missing_profile_run_not_ready(self):
+        """Negative: a required profile (here the tablet) has no JUnit input at all."""
+        args = self.full_pass_inputs()
+        i = args.index('--junit', args.index('pixel-tablet-api36=' + os.path.join(self.d, 'pixel-tablet-api36')) - 1)
+        del args[i:i + 2]
+        data, by = self.assert_not_ready(args, 'no test run for required profile(s): pixel-tablet-api36')
+        self.assertEqual(by['home.browse']['status'], 'UNTESTED')
+        self.assertIn('pixel-tablet-api36', by['home.browse']['detail'])
+
+    def test_no_ui_dump_not_ready(self):
+        """Negative: without --ui-dump the unknown-tag, untagged and forbidden-label checks never ran."""
+        self.assert_not_ready(self.full_pass_inputs(dumps=False), 'no UI dump for required profile(s)')
+
+    def test_ui_dump_missing_for_one_profile_not_ready(self):
+        args = self.full_pass_inputs(dumps=False) + self.ui_dumps(CLEAN_DUMP, self.PROFILES[:-1])
+        self.assert_not_ready(args, 'no UI dump for required profile(s): ' + self.PROFILES[-1])
+
+    def test_unlabelled_ui_dump_not_ready(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump(CLEAN_DUMP, 'dumps/bare.xml')]
+        self.assert_not_ready(args, 'UI-dump node(s) from --ui-dump without PROFILE=')
+
+    def test_mislabelled_ui_dump_not_ready(self):
+        args = self.full_pass_inputs() + ['--ui-dump', 'pixel-8=' + self.ui_dump(CLEAN_DUMP, 'dumps/typo.xml')]
+        self.assert_not_ready(args, '--ui-dump label(s) not in controls.json profiles: pixel-8')
+
+    def test_gate_flag_only_sets_the_exit_code(self):
+        args = self.full_pass_inputs(labels={p: None for p in self.PROFILES})
+        code, out, data, by = self.report(args, gate=False)
+        self.assertEqual((data['verdict'], code), ('NOT READY', 0))
 
     def test_other_test_failure_not_ready(self):
         args = self.full_pass_inputs(extra_cases=[('com.xrero.office.qa.TypingSafetyTest', 'arabicSentence',
@@ -390,6 +498,7 @@ class MatrixReportTest(unittest.TestCase):
             md = fh.read()
         self.assertIn('**READY**', md)
         self.assertIn('## Account wall (M2)', md)
+        self.assertIn('## Inputs per profile', md)
 
 
 class CheckTagsTest(unittest.TestCase):

@@ -4,21 +4,26 @@
 Runs after CI. Inputs:
   --junit PROFILE=PATH   JUnit XML of a connected test run (a TEST-*.xml file or a folder searched recursively), one per
                          emulator profile (names from controls.json "profiles": pixel8-api36, pixel-tablet-api36,
-                         pixel-fold-api36, pixel4a-api29). Without "PROFILE=" the run is unlabelled.
+                         pixel-fold-api36, pixel4a-api29). A run without "PROFILE=" or with a name that is not a
+                         profile counts for no profile, and the verdict is NOT READY.
   --evidence FILE        JSON lines (or a JSON list) written by host-side checks, e.g. check_saved.py after adb pull:
                          {"key": "home.new_word", "aspect": "host", "status": "pass"|"fail", "detail": "...",
                           "profile": "pixel8-api36", "artifact": "out/..."}. aspect: visible | persist | regression | host
   --dynamic FILE         enumerated dynamic group result: {"group": "web_ribbon.word", "profile": "...",
                           "controls": [{"id": "...", "label": "...", "status": "pass"|"fail"|"untested", "detail": ""}]}
-  --ui-dump PATH         uiautomator dump XML (file or folder): finds visible xr-/sys- tags that are not in the matrix,
-                         untagged clickable app controls, conditional controls that are shown, and forbidden labels.
+  --ui-dump PROFILE=PATH uiautomator dump XML (file or folder), one per profile: finds visible xr-/sys- tags that are
+                         not in the matrix, untagged clickable app controls, conditional controls that are shown, and
+                         forbidden labels. Every profile a control in scope needs must have a dump, or NOT READY.
 
-Rules (owner mandate): a control is PASS only if its generated test passed on every profile its layouts cover (the
-test itself checks the visible result, save + reopen and the regression probes, EN and AR) AND, for "document"
-persistence, a passing host check (check_saved.py) is in the evidence AND no evidence line failed. A failed run or
-failed evidence = FAIL. Anything else (ignored, skipped, not run, no host evidence) = UNTESTED. Conditional controls
-not ported and absent from every UI dump count as N/A. READY only when nothing in scope is FAIL or UNTESTED, every
-dynamic group PASSES, no unknown / untagged control is visible, no forbidden label is visible and no other test failed.
+Rules (owner mandate): a control is PASS only if its generated test passed on every profile it needs
+(controls_lib.required_profiles: the profiles of its layouts; the test itself checks the visible result, save + reopen
+and the regression probes, EN and AR) AND, for "document" persistence, a passing host check (check_saved.py) is in
+the evidence AND no evidence line failed. A failed run or failed evidence = FAIL. Anything else (ignored, skipped, not
+run, no host evidence) = UNTESTED. Conditional controls not ported and absent from every UI dump count as N/A. READY
+only when nothing in scope is FAIL or UNTESTED, every dynamic group PASSES on every editor profile, every needed
+profile has a labelled test run AND a labelled UI dump, no run or dump is unlabelled or mislabelled, no unknown /
+untagged control is visible, no forbidden label is visible and no other test failed. The verdict does not depend on
+--gate; --gate only sets the exit code.
 
 Writes Markdown + JSON (default out/qa/matrix-report.md / .json). --gate exits 1 when NOT READY.
 """
@@ -36,6 +41,15 @@ import controls_lib as cl  # noqa: E402
 GEN_PREFIX = cl.TEST_PACKAGE + '.'
 APP_PACKAGE = 'com.xrero.office'
 STATUS_ORDER = ('FAIL', 'UNTESTED', 'PASS', 'N/A')
+UNLABELLED = 'default'
+LABEL_RX = re.compile(r'^([A-Za-z0-9][A-Za-z0-9._-]*)=(.+)$')
+
+
+def split_label(spec):
+    """'pixel8-api36=out/junit' -> ('pixel8-api36', 'out/junit'). Anything else is a bare path and unlabelled:
+    the part before '=' must be a plain name, so 'C:/out/x=y' or 'out/a=b' stay paths -> (UNLABELLED, path)."""
+    m = LABEL_RX.match(spec)
+    return (m.group(1), m.group(2)) if m else (UNLABELLED, spec)
 
 
 # ------------------------------------------------------------------ inputs
@@ -81,13 +95,16 @@ def load_json_lines(path):
         return [json.loads(text)]
 
 
-def parse_ui_dumps(paths):
-    """Visible nodes of uiautomator dumps: [(resource_id, text, content_desc, clickable, package, in_webview, file)]."""
+def parse_ui_dumps(specs):
+    """Visible nodes of uiautomator dumps, specs = ['PROFILE=PATH', ...]:
+    [(resource_id, text, content_desc, clickable, package, in_webview, file, profile)]."""
     nodes = []
     files = []
-    for p in paths:
-        files += sorted(glob.glob(os.path.join(p, '**', '*.xml'), recursive=True)) if os.path.isdir(p) else [p]
-    for f in files:
+    for spec in specs:
+        lab, p = split_label(spec)
+        found = sorted(glob.glob(os.path.join(p, '**', '*.xml'), recursive=True)) if os.path.isdir(p) else [p]
+        files += [(f, lab) for f in found]
+    for f, lab in files:
         root = ET.parse(f).getroot()
 
         def walk(n, in_web):
@@ -95,7 +112,7 @@ def parse_ui_dumps(paths):
                 web = in_web or n.get('class', '') == 'android.webkit.WebView'
                 if n.get('visible-to-user', 'true') == 'true':
                     nodes.append((n.get('resource-id', ''), n.get('text', ''), n.get('content-desc', ''),
-                                  n.get('clickable') == 'true', n.get('package', ''), in_web, f))
+                                  n.get('clickable') == 'true', n.get('package', ''), in_web, f, lab))
                 for c in n:
                     walk(c, web)
             else:
@@ -107,10 +124,39 @@ def parse_ui_dumps(paths):
 
 # ------------------------------------------------------------------ evaluation
 
+def within_scope(milestone, scope):
+    return int(milestone[1:]) <= int(scope[1:])
+
+
+def coverage(doc, runs, ui_nodes, scope):
+    """Which inputs the verdict can trust. Every profile that an in-scope control (or dynamic group) needs must have a
+    labelled JUnit run with test cases AND a labelled UI dump; unlabelled or unknown labels count for nothing."""
+    profiles = doc.get('profiles', {})
+    need = set()
+    for c in doc['controls']:
+        if within_scope(c['milestone'], scope):
+            need.update(cl.required_profiles(doc, c))
+    for g in doc.get('dynamic_groups', []):
+        if within_scope(g['milestone'], scope):
+            need.update(cl.group_profiles(doc, g))
+    dump_nodes = {}
+    for n in ui_nodes:
+        dump_nodes[n[7]] = dump_nodes.get(n[7], 0) + 1
+    return {
+        'required_profiles': sorted(need),
+        'run_cases': {lab: len(cases) for lab, cases in runs.items()},
+        'dump_nodes': dump_nodes,
+        'unlabelled_runs': len(runs.get(UNLABELLED, [])),
+        'unknown_run_labels': sorted(lab for lab in runs if lab != UNLABELLED and lab not in profiles),
+        'missing_runs': sorted(p for p in need if not runs.get(p)),
+        'unlabelled_dumps': dump_nodes.get(UNLABELLED, 0),
+        'unknown_dump_labels': sorted(lab for lab in dump_nodes if lab != UNLABELLED and lab not in profiles),
+        'missing_dumps': sorted(p for p in need if not dump_nodes.get(p)),
+    }
+
+
 def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
     profiles = doc.get('profiles', {})
-    labelled = [lab for lab in runs if lab in profiles]
-    unknown_labels = [lab for lab in runs if lab not in profiles and lab != 'default']
     by_method = {}
     other_tests = []
     for lab, cases in runs.items():
@@ -140,7 +186,7 @@ def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
         if c['status'] == 'forbidden':
             pats = [re.compile(p) for p in c.get('absent_match', [])]
             bad_tags = set(c.get('absent_tags', []))
-            for rid, text, desc, _clk, pkg, _web, f in ui_nodes:
+            for rid, text, desc, _clk, pkg, _web, f, _lab in ui_nodes:
                 if rid in bad_tags:
                     forbidden_hits.append('tag %s in %s' % (rid, os.path.basename(f)))
                     continue
@@ -161,13 +207,9 @@ def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
             r['detail'] = 'conditional control not shown in any UI dump (not ported): absent as required'
             results.append(r)
             continue
-        need = cl.required_profiles(doc, c) if labelled else []
-        passed = {lab for lab, outcome, _m in cases if outcome == 'passed'}
-        missing = []
-        if need:
-            missing = [p for p in need if p not in passed]
-        elif not passed:
-            missing = ['any run']
+        need = cl.required_profiles(doc, c)   # only real profiles count: an unlabelled run passes nothing
+        passed = {lab for lab, outcome, _m in cases if outcome == 'passed' and lab in profiles}
+        missing = [p for p in need if p not in passed] if need else ['(no emulator profile covers this control)']
         if missing:
             r['status'] = 'UNTESTED'
             skipped = sorted({lab for lab, outcome, _m in cases if outcome == 'skipped'})
@@ -194,29 +236,37 @@ def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
     dyn = []
     for g in doc.get('dynamic_groups', []):
         entries = [d for d in dynamic if d.get('group') == g['key']]
-        ctrls = [x for d in entries for x in d.get('controls', [])]
+        by_prof = {}
+        for d in entries:
+            by_prof.setdefault(d.get('profile') or UNLABELLED, []).extend(d.get('controls', []))
+        ctrls = [x for v in by_prof.values() for x in v]
+        need = cl.group_profiles(doc, g)
         st = 'UNTESTED'
         detail = 'not enumerated'
         if ctrls:
             fails = [x for x in ctrls if str(x.get('status')).lower() == 'fail']
             unt = [x for x in ctrls if str(x.get('status')).lower() not in ('pass', 'fail')]
+            missing = [p for p in need if not by_prof.get(p)]
             if fails:
                 st, detail = 'FAIL', '%d of %d failed: %s' % (len(fails), len(ctrls), ', '.join(
                     str(x.get('id')) for x in fails[:5]))
             elif unt:
                 st, detail = 'UNTESTED', '%d of %d untested' % (len(unt), len(ctrls))
+            elif missing:
+                st, detail = 'UNTESTED', 'not enumerated on required profile(s): ' + ', '.join(missing)
             else:
-                st, detail = 'PASS', '%d controls passed' % len(ctrls)
+                st, detail = 'PASS', '%d controls passed on %s' % (len(ctrls), ', '.join(need))
         elif entries:
             detail = 'enumeration found 0 controls'
         dyn.append({'key': g['key'], 'name': g['name'], 'status': st, 'detail': detail,
-                    'in_scope': int(g['milestone'][1:]) <= int(scope[1:])})
+                    'in_scope': within_scope(g['milestone'], scope)})
 
     unknown = sorted({(n[0], os.path.basename(n[6])) for n in ui_nodes
                       if re.match(r'^(xr|sys)-', n[0] or '') and not cl.tag_known(n[0], known)})
     untagged = sorted({('%s|%s' % (n[1], n[2])).strip('|') or '(no text)' for n in ui_nodes
                        if n[3] and not n[0] and n[4] == APP_PACKAGE and not n[5]})
-    return results, dyn, other_tests, unknown, untagged, unknown_labels
+    cov = coverage(doc, runs, ui_nodes, scope)
+    return results, dyn, other_tests, unknown, untagged, cov
 
 
 def tag_shown(tag, shown):
@@ -224,8 +274,21 @@ def tag_shown(tag, shown):
     return tag in shown or any(s.startswith(tag + '-') for s in shown)
 
 
-def verdict(results, dyn, other_tests, unknown, untagged):
+def verdict(results, dyn, other_tests, unknown, untagged, cov):
     reasons = []
+    if cov['unlabelled_runs']:
+        reasons.append('%d test case(s) from --junit without PROFILE= count for no profile' % cov['unlabelled_runs'])
+    if cov['unknown_run_labels']:
+        reasons.append('--junit label(s) not in controls.json profiles: ' + ', '.join(cov['unknown_run_labels']))
+    if cov['missing_runs']:
+        reasons.append('no test run for required profile(s): ' + ', '.join(cov['missing_runs']))
+    if cov['unlabelled_dumps']:
+        reasons.append('%d UI-dump node(s) from --ui-dump without PROFILE=' % cov['unlabelled_dumps'])
+    if cov['unknown_dump_labels']:
+        reasons.append('--ui-dump label(s) not in controls.json profiles: ' + ', '.join(cov['unknown_dump_labels']))
+    if cov['missing_dumps']:
+        reasons.append('no UI dump for required profile(s): %s (the unknown-tag, untagged-control and forbidden-label '
+                       'checks need one per profile)' % ', '.join(cov['missing_dumps']))
     in_scope = [r for r in results if r['in_scope']]
     for st in ('FAIL', 'UNTESTED'):
         n = sum(1 for r in in_scope if r['status'] == st)
@@ -246,7 +309,7 @@ def verdict(results, dyn, other_tests, unknown, untagged):
 
 # ------------------------------------------------------------------ output
 
-def render_md(doc, results, dyn, other_tests, unknown, untagged, unknown_labels, verdict_s, reasons, scope, inputs):
+def render_md(doc, results, dyn, other_tests, unknown, untagged, cov, verdict_s, reasons, scope, inputs):
     count = {s: sum(1 for r in results if r['status'] == s) for s in STATUS_ORDER}
     out = ['# Control-matrix report', '',
            '**%s** (scope: milestones up to %s)' % (verdict_s, scope), '']
@@ -255,8 +318,16 @@ def render_md(doc, results, dyn, other_tests, unknown, untagged, unknown_labels,
     out += ['', '| PASS | FAIL | UNTESTED | N/A | Total |', '|---|---|---|---|---|',
             '| %d | %d | %d | %d | %d |' % (count['PASS'], count['FAIL'], count['UNTESTED'], count['N/A'], len(results)),
             '', 'Rule: %s' % doc['rule'], '', 'Inputs: ' + '; '.join(inputs or ['none']), '']
-    if unknown_labels:
-        out += ['Warning: run labels not in controls.json profiles: ' + ', '.join(unknown_labels), '']
+    out += ['## Inputs per profile', '', '| Profile | Needed in scope | JUnit test cases | UI-dump nodes |',
+            '|---|---|---|---|']
+    labels = list(doc.get('profiles', {})) + sorted((set(cov['run_cases']) | set(cov['dump_nodes']))
+                                                     - set(doc.get('profiles', {})))
+    for lab in labels:
+        known_p = lab in doc.get('profiles', {})
+        out.append('| `%s`%s | %s | %d | %d |' % (lab, '' if known_p else ' (not a profile: counts for nothing)',
+                                                  'yes' if lab in cov['required_profiles'] else 'no',
+                                                  cov['run_cases'].get(lab, 0), cov['dump_nodes'].get(lab, 0)))
+    out.append('')
     for sid, s in doc['screens'].items():
         rows = [r for r in results if r['screen'] == sid]
         if not rows:
@@ -293,7 +364,7 @@ def main(argv=None):
     ap.add_argument('--junit', action='append', default=[], metavar='PROFILE=PATH')
     ap.add_argument('--evidence', action='append', default=[])
     ap.add_argument('--dynamic', action='append', default=[])
-    ap.add_argument('--ui-dump', action='append', default=[])
+    ap.add_argument('--ui-dump', action='append', default=[], metavar='PROFILE=PATH')
     ap.add_argument('--scope', default='M9', help='count controls of milestones up to this one (default M9 = all)')
     ap.add_argument('--out-md', default=os.path.join('out', 'qa', 'matrix-report.md'))
     ap.add_argument('--out-json', default=os.path.join('out', 'qa', 'matrix-report.json'))
@@ -309,9 +380,7 @@ def main(argv=None):
         return 2
     runs, inputs = {}, []
     for spec in a.junit:
-        lab, sep, path = spec.partition('=')
-        if not sep:
-            lab, path = 'default', spec
+        lab, path = split_label(spec)
         files = junit_files(path)
         if not files:
             print('WARNING: no JUnit XML under %s' % path)
@@ -332,9 +401,9 @@ def main(argv=None):
         inputs.append('%d dynamic results' % len(dynamic))
     if a.ui_dump:
         inputs.append('%d UI-dump nodes' % len(ui_nodes))
-    results, dyn, other, unknown, untagged, unknown_labels = evaluate(doc, runs, evidence, dynamic, ui_nodes, a.scope)
-    v, reasons = verdict(results, dyn, other, unknown, untagged)
-    md = render_md(doc, results, dyn, other, unknown, untagged, unknown_labels, v, reasons, a.scope, inputs)
+    results, dyn, other, unknown, untagged, cov = evaluate(doc, runs, evidence, dynamic, ui_nodes, a.scope)
+    v, reasons = verdict(results, dyn, other, unknown, untagged, cov)
+    md = render_md(doc, results, dyn, other, unknown, untagged, cov, v, reasons, a.scope, inputs)
     for path in (a.out_md, a.out_json):
         d = os.path.dirname(path)
         if d:
@@ -345,7 +414,7 @@ def main(argv=None):
     with open(a.out_json, 'w', encoding='utf-8', newline='\n') as fh:
         json.dump({'verdict': v, 'reasons': reasons, 'scope': a.scope, 'counts': count, 'controls': results,
                    'dynamic_groups': dyn, 'other_tests': other, 'unknown_tags': [u[0] for u in unknown],
-                   'untagged_controls': untagged, 'inputs': inputs}, fh, ensure_ascii=False, indent=1)
+                   'untagged_controls': untagged, 'coverage': cov, 'inputs': inputs}, fh, ensure_ascii=False, indent=1)
     print('matrix report: %s - PASS %d, FAIL %d, UNTESTED %d, N/A %d of %d controls (scope %s)'
           % (v, count['PASS'], count['FAIL'], count['UNTESTED'], count['N/A'], len(results), a.scope))
     for rs in reasons:

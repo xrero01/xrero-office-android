@@ -31,7 +31,7 @@ dead, unsupported or not in this matrix (the UI dump and `tools/qa/check_tags.py
 | One instrumented test per control (Compose + UiAutomator + Espresso-Web) | `python3 tools/qa/gen_android_tests.py` writes `qa-tests/src/main/java/com/xrero/office/qa/generated/*Test.kt` | `@Ignore` with a reason while the screen is not built |
 | Every `xr-*` / `sys-*` tag in the app code has a matrix row; every required row of a built screen exists in code; no forbidden label in `strings.xml` | `python3 tools/qa/check_tags.py` | G-promise static part |
 | Run on the emulator matrix | `./gradlew :qa-tests:connectedDebugAndroidTest` (one run per profile) | JUnit XML per profile |
-| PASS / FAIL / UNTESTED per control, READY / NOT READY | `python3 tools/qa/matrix_report.py --junit <profile>=<dir> ...` | `out/qa/matrix-report.{md,json}` |
+| PASS / FAIL / UNTESTED per control, READY / NOT READY | `python3 tools/qa/matrix_report.py --junit <profile>=<dir> --ui-dump <profile>=<dir> ...` (every needed profile labelled; an unlabelled or unknown label counts for nothing and makes the verdict NOT READY) | `out/qa/matrix-report.{md,json}` |
 
 ### What makes a test leave UNTESTED
 
