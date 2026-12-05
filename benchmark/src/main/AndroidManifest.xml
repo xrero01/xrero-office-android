@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the app under test must be visible to this APK (launch intent, its activities and manifest meta-data) -->
+    <queries>
+        <package android:name="com.xrero.office" />
+    </queries>
+</manifest>
