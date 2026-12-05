@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.test.core.app.ActivityScenario
@@ -248,7 +250,7 @@ fun ComposeTestRule.showIn(
 
 /** A node whose test tag starts with [prefix]. */
 fun hasTagPrefix(prefix: String): SemanticsMatcher = SemanticsMatcher("tag starts with $prefix") { node ->
-    node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith(prefix) == true
+    node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(prefix) == true
 }
 
 /** Where the screenshots go (CI uploads the folder). */

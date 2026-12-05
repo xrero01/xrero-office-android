@@ -77,6 +77,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     // the native screens and the design system (M2 + M3): account wall, Home, templates, Settings, About
     implementation(project(":ui"))
+    // the stub editor's back arrow (version from the Compose BOM)
+    implementation("androidx.compose.material:material-icons-core")
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // UI instrumented tests (M2/M3): the account wall and Home on real emulators, Compose test + AndroidJUnitRunner
