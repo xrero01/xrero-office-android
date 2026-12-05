@@ -19,7 +19,7 @@
 
 ## ب. كل نسخة جديدة: توقيع الملف (حوالي دقيقتين)
 
-10. في نفس النافذة اكتب: `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1` ← `OK: the file is exactly the one CI built.` وبعدين `Enter Passphrase for keystore:`
+10. في نفس النافذة اكتب: `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1` ← بينزّل ملف حوالي 130 ميجا (دقيقة أو اتنين)، وبعدين `OK: the file is exactly the one CI built.` وبعدين `Enter Passphrase for keystore:`
 11. اكتب كلمة سر مفتاح الرفع + Enter. ← مربع أخضر **READY FOR PLAY CONSOLE** وفيه مسار الملف: `Desktop\XreroOffice-Android-upload\XreroOffice-21.0-<رقم>-signed.aab`
 
 لو ظهر **STOPPED** بالأحمر: الرسالة بتقول السبب (كلمة سر غلط، أو الملف اتغير في التحميل). شغّل السطر 10 تاني.
@@ -59,7 +59,7 @@
 34. Release notes: اكتب سطر بسيط بالإنجليزي والعربي (مثلاً «أول نسخة تجريبية»). ← مكتوب.
 35. اضغط **Next** ثم **Save**. ← الإصدار محفوظ.
 36. افتح **Publishing overview** واضغط **Send changes for review**. ← «Changes in review». المراجعة لتطبيق جديد ممكن تاخد من ساعات لكام يوم.
-37. اتأكد مرة واحدة: **Test and release › App integrity › Upload key certificate › SHA-256** = نفس الرقم اللي ظهر في الخطوة 7. ← متطابق.
+37. اتأكد مرة واحدة: افتح صفحة **App integrity** (تحت Test and release أو Setup) وقارن **Upload key certificate › SHA-256** بالرقم اللي ظهر في الخطوة 7. ← متطابق.
 38. بعد الموافقة: تبويب **Testers** ← انسخ **Join on the web** (رابط الاشتراك) وابعته للجروب. ← كل مختبر يفتح الرابط ← «You're a tester» ← ينزّل التطبيق من جوجل بلاي.
 39. العدّاد: لازم **12 مختبر أو أكتر** يفضلوا مشتركين **14 يوم ورا بعض**. التحديثات أثناء الاختبار عادي. ← بعد 14 يوم يظهر في Dashboard زرار **Apply for production**.
 
