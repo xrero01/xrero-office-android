@@ -34,6 +34,8 @@ object Thumbnails {
     private const val TAG = "XR files"
     /** Files larger than this are not streamed through just to find an embedded picture. */
     private const val MAX_STREAM_SCAN = 25L * 1024 * 1024
+    /** An embedded picture is read at most this deep: the size a zip declares for an entry is not trusted. */
+    private const val MAX_PICTURE = 8 * 1024 * 1024
 
     private fun cacheDir(context: Context) = File(context.cacheDir, "xr-thumbs").also { it.mkdirs() }
     private fun capturedDir(context: Context) = File(context.noBackupFilesDir, "xr-thumbs-captured").also { it.mkdirs() }
@@ -77,7 +79,8 @@ object Thumbnails {
         val key = XreroDocuments.keyFor(context, file) ?: return null
         val cacheFile = File(cacheDir(context), hash("$key|${file.lastModified()}|${file.length()}|${w}x$h") + ".png")
         readCache(cacheFile)?.let { return it }
-        val format = OfficeFormats.detect(file.name, null) ?: return null
+        // any format of the folder (a Save As copy in .odt has its picture too), not only the ones the app opens
+        val format = OfficeFormats.byExt(FileNames.extension(file.name)) ?: return null
         val bmp = captured(context, key, w, h)
             ?: embeddedFromZipFile(file, format, w, h)
             ?: if (format.kind == OfficeKind.PDF) pdfPage(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), w, h) else null
@@ -140,8 +143,8 @@ object Thumbnails {
             ZipFile(file).use { zip ->
                 for (n in names) {
                     val e = zip.getEntry(n) ?: continue
-                    if (e.size > 8L * 1024 * 1024) continue
-                    val bytes = zip.getInputStream(e).use { it.readBytes() }
+                    if (e.size > MAX_PICTURE) continue
+                    val bytes = zip.getInputStream(e).use { Capped.read(it, MAX_PICTURE) } ?: continue
                     decodeScaled(bytes, w, h)?.let { return it }
                 }
                 null
@@ -158,8 +161,9 @@ object Thumbnails {
             while (true) {
                 val e = zip.nextEntry ?: return null
                 if (e.name in names) {
-                    val bytes = zip.readBytes()
-                    if (bytes.size <= 8 * 1024 * 1024) decodeScaled(bytes, w, h)?.let { return it }
+                    // too big: stop here (moving on to the next entry would inflate the rest of this one)
+                    val bytes = Capped.read(zip, MAX_PICTURE) ?: return null
+                    decodeScaled(bytes, w, h)?.let { return it }
                 }
             }
         }

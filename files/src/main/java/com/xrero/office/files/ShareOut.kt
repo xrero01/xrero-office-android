@@ -1,9 +1,11 @@
 package com.xrero.office.files
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.WorkerThread
 import androidx.core.content.FileProvider
 import java.io.File
@@ -15,10 +17,15 @@ import java.util.UUID
  *
  * Files leave the app only as content URIs of its own FileProvider ([XreroFileProvider]), read-only, granted to the
  * one app the user picks. Nothing is shared as a file:// path. Paths the FileProvider serves: the Xrero Office folder
- * and cache/xr-share (copies of what the editor holds, written per share).
+ * and cache/xr-share (copies of what the editor holds, written per share). The share sheet never lists Xrero Office
+ * itself (its own share intents are refused by [IncomingFileActivity]).
  */
 object ShareOut {
+    private const val TAG = "XR files"
     private const val SHARE_DIR = "xr-share"
+    /** Where the editor writes Export ▸ copies (EditorEngine.export; iOS tmp/xr-export). Not served by the FileProvider. */
+    const val EXPORT_DIR = "xr-export"
+    private const val KEEP_MS = 60L * 60 * 1000
 
     fun authority(context: Context) = context.packageName + ".fileprovider"
 
@@ -27,7 +34,54 @@ object ShareOut {
 
     /** The share sheet for a file of the app (own folder or share cache). */
     fun chooserFor(context: Context, file: File, format: OfficeFormat, title: CharSequence): Intent =
-        chooser(uriFor(context, file), file.name, format.mime, title)
+        chooser(context, uriFor(context, file), file.name, format.mime, title)
+
+    /**
+     * The share sheet for an Export ▸ copy, from the path of the editor's "export" event. Only a file directly inside
+     * cache/xr-export is taken, checked on canonical paths (no "..", no link out of it): a script in the page can send
+     * any event, so no other path may reach the share sheet (iOS EditorScreen 'export'). The copy is moved into a fresh
+     * share-cache folder (cache/xr-export is not served) and leaves cache/xr-export. Null when the path is refused or
+     * the copy cannot be moved (the caller says "Couldn't export"). Old leftovers of both folders are removed.
+     */
+    @WorkerThread
+    fun chooserForExport(context: Context, path: String, title: CharSequence): Intent? {
+        val dir = File(context.cacheDir, EXPORT_DIR)
+        prune(dir)
+        val file = exportCopy(context, path)
+        if (file == null) {
+            Log.w(TAG, "export share refused: not a copy in cache/$EXPORT_DIR")
+            return null
+        }
+        val format = OfficeFormats.byExt(FileNames.extension(file.name))
+        if (format == null) {
+            Log.w(TAG, "export share refused: .${FileNames.extension(file.name)} is not a format the editor writes")
+            return null
+        }
+        var target: File? = null
+        return try {
+            val t = newShareFile(context, file.name, format).also { target = it }
+            if (!file.renameTo(t)) {                    // same cache folder: a rename; else copy, then drop the original
+                file.inputStream().use { i -> t.outputStream().use { o -> i.copyTo(o) } }
+                file.delete()
+            }
+            chooserFor(context, t, format, title)
+        } catch (e: Exception) {
+            Log.w(TAG, "export share failed: $e")
+            target?.parentFile?.deleteRecursively()
+            null
+        }
+    }
+
+    /** The file at `path` when it is a file directly inside cache/xr-export (canonical paths), else null. */
+    private fun exportCopy(context: Context, path: String): File? = try {
+        val dir = File(context.cacheDir, EXPORT_DIR).canonicalFile
+        val f = File(path).canonicalFile
+        if (path.isNotEmpty() && f.parentFile == dir && f.isFile) f else null
+    } catch (e: IOException) {
+        null
+    } catch (e: SecurityException) {
+        null
+    }
 
     /**
      * The share sheet for the bytes the editor holds (the document as last saved, or an exported copy): written to a
@@ -51,19 +105,28 @@ object ShareOut {
 
     @WorkerThread
     fun stage(context: Context, name: String, format: OfficeFormat, bytes: ByteArray): File {
-        val root = File(context.cacheDir, SHARE_DIR)
-        root.listFiles()?.forEach { old ->
-            if (System.currentTimeMillis() - old.lastModified() > 60L * 60 * 1000) old.deleteRecursively()
-        }
-        val folder = File(root, UUID.randomUUID().toString())
-        if (!folder.mkdirs()) throw IOException("cannot create share folder")
-        val clean = FileNames.withExtension(FileNames.clean(name, format.ext), format)
-        val file = File(folder, clean)
+        val file = newShareFile(context, name, format)
         XreroDocuments.writeAtomically(file, bytes)
         return file
     }
 
-    fun chooser(uri: Uri, name: String, mime: String, title: CharSequence): Intent {
+    /** A free place for `name` in a fresh share-cache folder (share copies older than an hour are removed first). */
+    private fun newShareFile(context: Context, name: String, format: OfficeFormat): File {
+        val root = File(context.cacheDir, SHARE_DIR)
+        prune(root)
+        val folder = File(root, UUID.randomUUID().toString())
+        if (!folder.mkdirs()) throw IOException("cannot create share folder")
+        val clean = FileNames.withExtension(FileNames.clean(name, format.ext), format)
+        return File(folder, clean)
+    }
+
+    private fun prune(dir: File) {
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { old -> if (now - old.lastModified() > KEEP_MS) old.deleteRecursively() }
+    }
+
+    /** The share sheet for one content URI; this app's own hand-over activity is left out of the targets. */
+    fun chooser(context: Context, uri: Uri, name: String, mime: String, title: CharSequence): Intent {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -71,7 +134,9 @@ object ShareOut {
             clipData = ClipData.newRawUri(name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return Intent.createChooser(send, title).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return Intent.createChooser(send, title)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, IncomingFileActivity::class.java)))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
 

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xrero.office.files.Support.context
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,5 +44,17 @@ class InboxTest {
         }
         assertTrue("refused for another reason: ${e.message}", e.message.orEmpty().contains("too large"))
         assertTrue("something was left in the inbox", inboxIsEmpty())
+    }
+
+    /** A source that gives no size (or a wrong one) is cut at the cap while copying, and nothing is kept. */
+    @Test
+    fun aSourceThatTurnsOutLargerThanTheCap_isNotKept() {
+        val uri = source(ByteArray(4096) { it.toByte() })
+        for (said in listOf(null, 100L)) {
+            val e = assertThrows(IOException::class.java) { Inbox.stage(context, uri, "Grows.docx", said, maxBytes = 1024) }
+            assertTrue("refused for another reason: ${e.message}", e.message.orEmpty().contains("too large"))
+            assertTrue("something was left in the inbox", inboxIsEmpty())
+        }
+        assertEquals(300L * 1024 * 1024, Inbox.MAX_BYTES)
     }
 }

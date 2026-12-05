@@ -17,16 +17,23 @@ object Inbox {
     private const val FOLDER = "xr-inbox"
     private const val KEEP_MS = 24L * 60 * 60 * 1000
 
+    /** The largest file kept in the inbox: a larger hand-over is refused ("Couldn't open the file"). */
+    const val MAX_BYTES = 300L * 1024 * 1024
+
     fun dir(context: Context): File = File(context.noBackupFilesDir, FOLDER)
 
-    /** Copies `uri` into a fresh inbox folder under `name`; throws when it cannot be read completely. */
-    fun stage(context: Context, uri: Uri, name: String, expectedSize: Long?): File {
+    /**
+     * Copies `uri` into a fresh inbox folder under `name`; throws when it cannot be read completely, and
+     * IOException("too large") when the source says or turns out to hold more than `maxBytes` (nothing is kept).
+     */
+    fun stage(context: Context, uri: Uri, name: String, expectedSize: Long?, maxBytes: Long = MAX_BYTES): File {
+        if (expectedSize != null && expectedSize > maxBytes) throw IOException("too large: $expectedSize bytes")
         val folder = File(dir(context), UUID.randomUUID().toString())
         if (!folder.mkdirs()) throw IOException("cannot create inbox folder")
         val dest = File(folder, name)
         try {
             val input = context.contentResolver.openInputStream(uri) ?: throw IOException("no stream")
-            val copied = input.use { i -> dest.outputStream().use { o -> i.copyTo(o, 64 * 1024) } }
+            val copied = input.use { i -> dest.outputStream().use { o -> Capped.copy(i, o, maxBytes) } }
             if (expectedSize != null && expectedSize >= 0 && copied != expectedSize) {
                 throw IOException("short copy: $copied of $expectedSize bytes")
             }
