@@ -14,7 +14,9 @@
  *     last undo step typed exactly that character. A second backspace in a row (or any edit after another action)
  *     is refused, and sdkjs then just types the new text: the backspace is lost / the old word stays ("tehthe").
  *     -> when the correction is refused, the removed characters are checked against the document right before the
- *        caret and deleted with the engine's own Backspace, then the new text is typed.
+ *        caret and deleted with the engine's own Backspace, then the new text is typed. A single backspace that
+ *        cannot be placed (the field still holds text from before an Undo, a Paste or Select All) is still one
+ *        engine Backspace, and the field is left as the keyboard has it.
  *  2. A composition over text already in the field (Gboard / Samsung re-open the word at the caret with
  *     setComposingRegion, e.g. after a backspace into it): sdkjs only handles compositions that ADD to what was in
  *     the field, so a shorter or changed word is ignored (lost backspace inside the word).
@@ -172,12 +174,15 @@
         var exact = isBeforeCaret(api, codesRemove);
         if (exact || (!add && codesRemove.length === 1)) {
           // the engine's own Backspace, once per character; a single backspace the field could not place exactly
-          // (it held text from before an undo, a paste...) still deletes the character before the caret
+          // (it held text from before an undo, a paste, Select All...) still deletes the character before the caret
+          // (or the selection). The field is left as the keyboard has it: this runs inside sdkjs onInput, which
+          // then stores the keyboard's value as its own copy, and the keyboard's next calls (a composing region
+          // over the word it now sees) work on that value. Refilling the field here made the two disagree, and
+          // the next word was typed after stale text ("hello abd ab", or lost after Select All).
           if (!exact) X.stats.forcedBackspace++;
           this.removeText(codesRemove.length);
           if (add) api.asc_enterText(add);
           X.stats[add ? 'replaced' : 'deleted']++;
-          if (!exact) resync(this);
           return;
         }
         X.stats.refused++;

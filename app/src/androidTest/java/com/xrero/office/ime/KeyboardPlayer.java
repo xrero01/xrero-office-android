@@ -114,8 +114,12 @@ final class KeyboardPlayer {
         t0 = SystemClock.uptimeMillis();
         InputConnection ic = ime.connection();
         if (ic == null) { fail("no input connection"); return; }
-        if (selStart >= 0 && selEnd >= 0) { selA = selStart; cursor = selEnd; }
-        else { cursor = absCursor(ic); selA = cursor; }
+        // a person types after the keyboard has caught up with the field; the test starts right after emptying it, so
+        // when the keyboard's last known caret is not the field's (its update is still on the way) the field's answer
+        // is used - the update that follows then matches what the keyboard expects
+        int abs = absCursor(ic);
+        if (selStart >= 0 && selEnd >= 0 && selEnd == abs) { selA = selStart; cursor = selEnd; }
+        else { cursor = abs; selA = abs; }
         log("start", field.toString(), selA, cursor);
         expected.add(cursor);
         handler.post(this::next);

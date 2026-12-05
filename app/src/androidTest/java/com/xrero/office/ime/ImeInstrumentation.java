@@ -516,7 +516,7 @@ public final class ImeInstrumentation extends Instrumentation {
         r.put("controlImeCalls", ctl != null && ctl.optJSONObject("ime") != null ? ctl.getJSONObject("ime").opt("calls") : null);
         if (!ime.optBoolean("ok")) r.put("imeError", ime.optString("error"));
         // Undo / Redo over the whole run: nothing left after Undo, the typed text back after Redo, no odd steps
-        JSONObject undo = undoCheck(seq, editor, control);
+        JSONObject undo = undoCheck(seq, ime.optJSONArray("calls"), editor, control);
         r.put("undo", undo);
         r.put("pass", pass);
         status((pass ? "PASS " : "FAIL ") + mode + " " + seq.getString("id") + " [" + model.getString("name") + "]"
@@ -528,10 +528,12 @@ public final class ImeInstrumentation extends Instrumentation {
     /**
      * Undo until there is nothing to undo (RESET cleared the history, so that is the empty document), then Redo until
      * there is nothing to redo. ok = empty after Undo, the run's text after Redo, and no undo step holds a character
-     * that is in neither the typed text nor the reference; for sequences that only append ("monotone": letters,
-     * words, Enter, emoji - no deletion, no caret move, no host step) every undo step must be a start of the text.
+     * that is in neither the typed text nor the reference; for runs that only append ("monotone": letters, words,
+     * Enter, emoji - no deletion, no caret move, no host step in the sequence, AND no deleting / re-composing call
+     * by the keyboard itself, e.g. double-space period or smart punctuation) every undo step must be a start of the
+     * text.
      */
-    private JSONObject undoCheck(JSONObject seq, String editor, String reference) throws Exception {
+    private JSONObject undoCheck(JSONObject seq, JSONArray imeCalls, String editor, String reference) throws Exception {
         JSONObject u;
         try { u = new JSONObject(js(Js.UNDO_ALL, 30000)); } catch (Exception e) { u = new JSONObject().put("err", String.valueOf(e)); }
         JSONObject o = new JSONObject();
@@ -548,7 +550,7 @@ public final class ImeInstrumentation extends Instrumentation {
         addCodePoints(allowed, typedText(seq));
         allowed.add((int) '\n');
         String odd = null;
-        boolean monotone = isMonotone(seq);
+        boolean monotone = isMonotone(seq) && !keyboardEdits(imeCalls);
         String foldEnd = sentenceFold(editor);
         for (int i = 0; states != null && i < states.length() && odd == null; i++) {
             String s = norm(states.optString(i));
@@ -612,6 +614,32 @@ public final class ImeInstrumentation extends Instrumentation {
             if (a.has("bs") || a.has("ic") || a.has("host") || a.has("auto")) return false;
         }
         return true;
+    }
+
+    /**
+     * Did the keyboard itself delete, move the caret or re-open a word during the run? (double-space period, smart
+     * punctuation, autocorrect revert...) Then an earlier undo step need not be a start of the final text.
+     */
+    static boolean keyboardEdits(JSONArray calls) {
+        for (int i = 0; calls != null && i < calls.length(); i++) {
+            JSONArray c = calls.optJSONArray(i);
+            if (c == null || c.length() < 2) continue;
+            String name = c.optString(1);
+            switch (name) {
+                case "deleteSurroundingText": case "deleteSurroundingTextInCodePoints":
+                case "setComposingRegion": case "setSelection":
+                    return true;
+                case "sendKeyEvent":
+                    for (int k = 2; k < c.length(); k++) {
+                        String v = c.optString(k);
+                        if (v.contains("KEYCODE_DEL") || v.contains("KEYCODE_FORWARD_DEL")) return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return false;
     }
 
     private static String dropLast(String s, int n) {
