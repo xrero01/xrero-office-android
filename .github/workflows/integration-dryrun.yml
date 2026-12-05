@@ -65,8 +65,7 @@ jobs:
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          TASKS=$(./gradlew -q --no-daemon $RETRY :app:tasks --all | grep -oE "^assemble[A-Za-z]*CiRelease" | sort -u | sed 's/^/:app:/' | tr '
-' ' ')
+          TASKS=$(./gradlew -q --no-daemon $RETRY :app:tasks --all | grep -oE '^assemble[A-Za-z]*CiRelease( |$)' | tr -d ' ' | sort -u | sed 's/^/:app:/' | paste -sd ' ' -)
           echo "ciRelease assemble tasks: $TASKS"
           ./gradlew --no-daemon --stacktrace $RETRY --continue $TASKS :app:bundleCiRelease
 
