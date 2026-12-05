@@ -25,6 +25,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatAlignJustify
+import androidx.compose.material.icons.rounded.FormatAlignLeft
+import androidx.compose.material.icons.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -99,7 +102,11 @@ object ChromeIcons {
     val Strike: ImageVector get() = Icons.Rounded.FormatStrikethrough
     val Ltr: ImageVector get() = Icons.Rounded.FormatTextdirectionLToR
     val Rtl: ImageVector get() = Icons.Rounded.FormatTextdirectionRToL
+    // alignment pills are VISUAL edges (drawn in a forced left-to-right row): the plain, never-mirrored glyphs
+    @Suppress("DEPRECATION") val AlignLeft: ImageVector get() = Icons.Rounded.FormatAlignLeft
     val AlignCenter: ImageVector get() = Icons.Rounded.FormatAlignCenter
+    @Suppress("DEPRECATION") val AlignRight: ImageVector get() = Icons.Rounded.FormatAlignRight
+    @Suppress("DEPRECATION") val AlignJustify: ImageVector get() = Icons.Rounded.FormatAlignJustify
     val Bullets: ImageVector get() = Icons.AutoMirrored.Rounded.FormatListBulleted
     val Numbering: ImageVector get() = Icons.Rounded.FormatListNumbered
     val Outdent: ImageVector get() = Icons.AutoMirrored.Rounded.FormatIndentDecrease
