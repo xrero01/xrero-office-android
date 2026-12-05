@@ -128,8 +128,10 @@ object XreroFiles {
             }
         }
         if (refs.isEmpty()) return 0
+        // listed in Recent at once (the first one on top): a kept grant always backs a row, so nothing gives it back
+        // while the request waits behind the wall
         val recents = RecentFiles.get(context)
-        refs.drop(1).forEach { recents.add(it) }
+        refs.asReversed().forEach { recents.add(it) }
         submit(OpenRequest(refs.first(), refs.drop(1), source))
         return refs.size
     }
@@ -143,6 +145,7 @@ object XreroFiles {
             Log.w(TAG, "picked file not accepted: $e")
             null
         } ?: return false
+        RecentFiles.get(context).add(ref)
         submit(OpenRequest(ref, source = OpenRequest.Source.PICKER))
         return true
     }

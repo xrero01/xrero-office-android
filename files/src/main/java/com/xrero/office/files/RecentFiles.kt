@@ -104,13 +104,17 @@ class RecentFiles private constructor(context: Context) {
         )
     }
 
-    /** Persisted permissions not backing a row or an open document go back (Android caps them at 512). */
+    /**
+     * Persisted permissions not backing a row or an open document go back (Android caps them at 512). One persisted
+     * in the last minute is left alone: it belongs to a file being handed over right now.
+     */
     @Synchronized
     fun releaseUnused() {
         val keys = _items.value.map { it.key }.toHashSet()
+        val recent = System.currentTimeMillis() - 60_000
         for (p in app.contentResolver.persistedUriPermissions) {
             val k = p.uri.toString()
-            if (k !in keys && !DocumentSession.isOpen(k)) UriAccess.release(app, p.uri)
+            if (k !in keys && !DocumentSession.isOpen(k) && p.persistedTime < recent) UriAccess.release(app, p.uri)
         }
     }
 
