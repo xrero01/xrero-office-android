@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Scan to PDF asks for no permission: the ML Kit scanner (opt-in build) uses Google Play services' own camera. -->
+<!-- Scan to PDF asks for no permission: the ML Kit scanner (opt-in build) uses Google Play services' own camera.
+     A build with -Pxr.scan.mlkit=true uses src/scanMlkit/AndroidManifest.xml instead (keep the two in step). -->
 <manifest />
