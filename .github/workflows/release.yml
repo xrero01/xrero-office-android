@@ -184,7 +184,7 @@ jobs:
           keytool -printcert -jarfile "$SIGNED" | grep -E "Owner:|SHA256:" | sed 's/^/THROW-AWAY cert /'
           java -jar "$BT" validate --bundle="$SIGNED" > /dev/null
           python3 scripts/release/check_aab_minimal.py "$SIGNED" --bundletool "$BT" --expect-signing signed \
-            --version-code "${{ steps.ver.outputs.version_code }}" > out/throwaway-signed-gates.txt
+            --version-code "${{ steps.ver.outputs.version_code }}" | tee out/throwaway-signed-gates.txt | tail -3
           java -jar "$BT" build-apks --bundle="$SIGNED" --output="$RUNNER_TEMP/universal.apks" --mode=universal --overwrite \
             --ks="$K/ks.p12" --ks-pass="file:$K/pw" --ks-key-alias=throwaway --key-pass="file:$K/pw" > /dev/null
           mkdir -p "$RUNNER_TEMP/u" && unzip -o -q "$RUNNER_TEMP/universal.apks" -d "$RUNNER_TEMP/u"
