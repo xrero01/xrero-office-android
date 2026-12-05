@@ -99,7 +99,7 @@ internal fun SumCapsule(math: SelectionMath, onOpen: () -> Unit, modifier: Modif
 @Composable
 internal fun SumSheet(session: EditorChromeSession, math: SelectionMath) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = { session.sumSheetShown = false }, sheetState = sheet, modifier = Modifier.testTag("xr-sum-sheet")) {
+    ModalBottomSheet(onDismissRequest = { session.sumSheetShown = false }, sheetState = sheet, dragHandle = { ChromeDragHandle() }, modifier = Modifier.testTag("xr-sum-sheet")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.xrc_selection), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.size(8.dp))

@@ -249,7 +249,7 @@ internal fun LayoutPicker(session: EditorChromeSession) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     LaunchedEffect(Unit) { model.loadLayouts() }
     val close = { session.layoutsShown = false }
-    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, modifier = Modifier.testTag("xr-slide-layouts")) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, dragHandle = { ChromeDragHandle() }, modifier = Modifier.testTag("xr-slide-layouts")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
             Text(stringResource(R.string.xrc_choose_layout), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
             if (model.layouts.isEmpty()) {

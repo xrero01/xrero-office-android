@@ -108,6 +108,7 @@ internal fun FormatSheetHost(session: EditorChromeSession, state: EditorState, w
         ModalBottomSheet(
             onDismissRequest = { close(true) },
             sheetState = sheet,
+            dragHandle = { ChromeDragHandle() },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.testTag("xr-fmt-sheet"),
         ) {

@@ -224,6 +224,7 @@ internal fun DocumentInfoSheet(model: DocumentMenuModel, kind: DocKind, info: Do
     ModalBottomSheet(
         onDismissRequest = { model.infoShown = false },
         sheetState = sheet,
+        dragHandle = { ChromeDragHandle() },
         modifier = Modifier.testTag("xr-docinfo"),
     ) {
         Column(

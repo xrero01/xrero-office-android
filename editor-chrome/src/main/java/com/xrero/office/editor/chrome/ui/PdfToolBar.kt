@@ -366,7 +366,7 @@ internal fun SignatureSheet(arabicTypeface: Typeface?, onInsert: (ByteArray, Dou
         1 -> PdfPictures.text(name, scriptFace, 120f, android.graphics.Color.BLACK)
         else -> picked?.let { PdfPictures.photo(it) }
     }
-    ModalBottomSheet(onDismissRequest = onCancel, sheetState = sheet, modifier = Modifier.testTag("xr-sig-sheet")) {
+    ModalBottomSheet(onDismissRequest = onCancel, sheetState = sheet, dragHandle = { ChromeDragHandle() }, modifier = Modifier.testTag("xr-sig-sheet")) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
