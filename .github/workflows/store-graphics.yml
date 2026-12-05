@@ -1,0 +1,86 @@
+name: store-graphics
+# Google Play store graphics (ANDROID-PLAN-2026-12-05 section 11.2): feature graphic EN + AR, the 512 px hi-res icon,
+# framed phone / 7" / 10" screenshots EN + AR (from PLACEHOLDER raws until the release-config build exists).
+# Rendered with the runner's own Google Chrome (headless) + Pillow. No secrets; nothing leaves the run except the
+# workflow artifact. Runs only when store/graphics or this file changes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feat/store-graphics]
+    paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]
+  pull_request:
+    paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-graphics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graphics:
+    name: Render and check the store graphics
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash   # bash -eo pipefail: a failing check is not hidden by tee
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Paths
+        run: echo "FRESH=$RUNNER_TEMP/store-graphics" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Pillow + numpy (pinned)
+        run: python -m pip install --disable-pip-version-check --no-input "pillow==12.3.0" "numpy==2.5.2"
+
+      - name: Headless Chrome on the runner
+        run: google-chrome --version
+
+      - name: Words gate (banned claims EN + folded AR, Arabic typography, self-test)
+        working-directory: store/graphics
+        run: python check_graphics.py --copy-only
+
+      - name: Render everything (placeholder raws for the screenshots)
+        working-directory: store/graphics
+        run: python build.py --out "$FRESH" --work "$RUNNER_TEMP/store-graphics-work"
+
+      - name: Gate on the fresh render (sizes, aspect, alpha, file size, manifest)
+        working-directory: store/graphics
+        run: python check_graphics.py --out "$FRESH" | tee "$RUNNER_TEMP/check-fresh.txt"
+
+      - name: Gate on the committed outputs (same gate + same pixels as the fresh render)
+        working-directory: store/graphics
+        run: |
+          if [ -f out/manifest.json ]; then
+            python check_graphics.py --out out --compare "$FRESH" | tee "$RUNNER_TEMP/check-committed.txt"
+          else
+            echo "::warning::store/graphics/out has no committed outputs yet" | tee "$RUNNER_TEMP/check-committed.txt"
+          fi
+
+      - name: Job summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Store graphics"
+            echo '```'
+            cat "$RUNNER_TEMP/check-fresh.txt" 2>/dev/null || echo "(no fresh-render check)"
+            echo '```'
+            echo "#### Committed outputs"
+            echo '```'
+            cat "$RUNNER_TEMP/check-committed.txt" 2>/dev/null || echo "(no committed-output check)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: store-graphics
+          path: ${{ env.FRESH }}
+          if-no-files-found: warn
+          retention-days: 30

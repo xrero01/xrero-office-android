@@ -1,0 +1,93 @@
+{
+  "_about": [
+    "Every word that appears in a Play store graphic (feature graphic, screenshot captions, the document illustration).",
+    "check_graphics.py reads this file: banned claims (EN + folded AR), Arabic typography, and in --release mode a",
+    "non-empty verified_by for every screen (the claim gate of ANDROID-PLAN section 10 M8).",
+    "Claims follow the plan's feature list (iOS 21.0.1 parity): no 'free', no open source / AGPL, no offline,",
+    "no 'no account', no PDF to spreadsheet, no OCR, no print / PDF export, no other product names."
+  ],
+  "feature_graphic": {
+    "en": {
+      "brand": "Xrero Office",
+      "headline": "Documents, spreadsheets, presentations and PDF",
+      "subline": "Arabic-first, right to left",
+      "chips": [".docx", ".xlsx", ".pptx", ".pdf"]
+    },
+    "ar": {
+      "brand": "إكسريرو أوفيس",
+      "headline": "مستندات وجداول وعروض تقديمية وملفات PDF",
+      "subline": "مصمَّم للعربية أولًا، من اليمين إلى اليسار",
+      "chips": [".docx", ".xlsx", ".pptx", ".pdf"]
+    }
+  },
+  "illustration": {
+    "_about": "Text inside the drawn phone of the feature graphic: an Arabic letter (a drawing, not a screenshot).",
+    "ar": {
+      "title": "خطاب رسمي",
+      "greeting": "السادة الكرام،",
+      "body": "تحية طيبة وبعد،"
+    }
+  },
+  "screens": [
+    {
+      "id": "01-arabic-document",
+      "kind": "document",
+      "theme": "light",
+      "capture": "Word editor, Arabic UI, an Arabic letter being typed (caret visible, keyboard up)",
+      "requires": "M5 Word controls PASS + typing-safety gate (ASCII + Arabic) + check_saved on the .docx",
+      "verified_by": "",
+      "en": {"eyebrow": "Documents", "headline": "Write in Arabic, right to left", "subline": "Open, edit and save .docx documents"},
+      "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من اليمين إلى اليسار", "subline": "افتح مستندات .docx وعدّلها واحفظها"}
+    },
+    {
+      "id": "02-spreadsheet",
+      "kind": "spreadsheet",
+      "theme": "light",
+      "capture": "Spreadsheet editor: a sales sheet with a SUM formula selected, formula bar and Sum capsule visible",
+      "requires": "M5 Sheets controls PASS (formula bar, Sum capsule, sheet tabs) + check_saved on the .xlsx",
+      "verified_by": "",
+      "en": {"eyebrow": "Spreadsheets", "headline": "Spreadsheets with real formulas", "subline": "Edit cells, formulas and sheets in .xlsx files"},
+      "ar": {"eyebrow": "الجداول", "headline": "جداول بمعادلات حقيقية", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx"}
+    },
+    {
+      "id": "03-presentation",
+      "kind": "presentation",
+      "theme": "light",
+      "capture": "Slides editor: a slide with the thumbnail strip and the Present button",
+      "requires": "M5 Slides strip + Present PASS + check_saved on the .pptx",
+      "verified_by": "",
+      "en": {"eyebrow": "Presentations", "headline": "Edit slides, then present", "subline": "Open .pptx files and present them full screen"},
+      "ar": {"eyebrow": "العروض التقديمية", "headline": "عدّل الشرائح ثم اعرضها", "subline": "افتح ملفات .pptx واعرضها بملء الشاشة"}
+    },
+    {
+      "id": "04-pdf-forms",
+      "kind": "pdf",
+      "theme": "light",
+      "capture": "PDF editor, Fill & Sign mode: an Arabic form with typed fields and a drawn signature",
+      "requires": "M5 PDF Annotate / Fill & Sign PASS + Arabic form fill check_saved + PyMuPDF (XR-FIELD-AP)",
+      "verified_by": "",
+      "en": {"eyebrow": "PDF", "headline": "Fill in PDF forms and sign", "subline": "Type in form fields and add your drawn signature"},
+      "ar": {"eyebrow": "ملفات PDF", "headline": "املأ نماذج PDF ووقّعها", "subline": "اكتب في حقول النموذج وأضف توقيعك بخط يدك"}
+    },
+    {
+      "id": "05-templates",
+      "kind": "document",
+      "theme": "light",
+      "capture": "Template gallery (Home > Templates), Arabic previews of the 5 templates",
+      "requires": "M3 template gallery PASS: each of the 5 templates opens in EN and AR",
+      "verified_by": "",
+      "en": {"eyebrow": "Templates", "headline": "Start from a ready template", "subline": "Letters, invoices, CVs, meeting minutes and budgets in English and Arabic"},
+      "ar": {"eyebrow": "القوالب", "headline": "ابدأ من قالب جاهز", "subline": "خطابات وفواتير وسير ذاتية ومحاضر اجتماعات وميزانيات بالعربية والإنجليزية"}
+    },
+    {
+      "id": "06-account",
+      "kind": "document",
+      "theme": "dark",
+      "capture": "Dark theme: Home with the Account sheet open (name, email and the 'documents stay on this device' line)",
+      "requires": "M2 account wall + account sheet tests PASS (CI test session only) + M3 dark-theme screenshot baseline",
+      "verified_by": "",
+      "en": {"eyebrow": "Account", "headline": "Your documents stay on this device", "subline": "Your Xrero account is only your name and email"},
+      "ar": {"eyebrow": "الحساب", "headline": "مستنداتك تبقى على جهازك", "subline": "حسابك في إكسريرو هو اسمك وبريدك الإلكتروني فقط"}
+    }
+  ]
+}
