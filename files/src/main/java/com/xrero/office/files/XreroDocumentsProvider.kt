@@ -79,8 +79,8 @@ class XreroDocumentsProvider : DocumentsProvider() {
     }
 
     /** API 29+: the system's search passes its words in queryArgs (DocumentsContract.QUERY_ARG_DISPLAY_NAME). */
-    override fun querySearchDocuments(rootId: String, projection: Array<out String>?, queryArgs: Bundle?): Cursor {
-        val words = queryArgs?.getString(DocumentsContract.QUERY_ARG_DISPLAY_NAME).orEmpty()
+    override fun querySearchDocuments(rootId: String, projection: Array<out String>?, queryArgs: Bundle): Cursor {
+        val words = queryArgs.getString(DocumentsContract.QUERY_ARG_DISPLAY_NAME).orEmpty()
         return querySearchDocuments(rootId, words, projection)
     }
 
