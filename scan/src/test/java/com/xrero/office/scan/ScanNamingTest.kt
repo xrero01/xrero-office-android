@@ -58,6 +58,16 @@ class ScanNamingTest {
     }
 
     @Test
+    fun aNameTakenInAnotherLetterCaseIsNotReused() {
+        // the files layer's rule (XreroDocuments.freeFile): "scan 2026-12-05.pdf" takes "Scan 2026-12-05.pdf" too,
+        // because a picker on FAT/exFAT media or a cloud provider may fold case
+        val folder = tmp.newFolder("Documents")
+        java.io.File(folder, "scan 2026-12-05.pdf").writeText("x")
+        java.io.File(folder, "SCAN 2026-12-05 2.PDF").writeText("x")
+        assertEquals("Scan 2026-12-05 3.pdf", ScanNaming.firstFreePdf(folder, ScanNaming.baseName("Scan", day)).name)
+    }
+
+    @Test
     fun arabicNamesAreNumberedTheSameWay() {
         val folder = tmp.newFolder("Documents")
         val base = ScanNaming.baseName("مسح", day)
