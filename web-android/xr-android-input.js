@@ -1,0 +1,234 @@
+/* xr-android-input.js - Xrero Office for Android: keyboard (IME) hardening for the editors' text input.
+ *
+ * Android-only (loaded by the Android app after xr-host.js in the editor frames; never part of the iOS bundle).
+ * sdkjs reads Android keyboards through one hidden textarea (#area_id, AscCommon.CTextInput = CTextInput2): on every
+ * input / composition event it compares the field's value with what it last saw (prefix diff) and types the
+ * difference into the document. Android System WebView delivers every keyboard call there as keydown 229
+ * ("Unidentified") + beforeinput/input or composition events (Chromium ThreadedInputConnection / ImeAdapterImpl), so
+ * this one path decides whether Gboard, Samsung Keyboard and SwiftKey type correctly. Measured with the keyboard
+ * corpus (app/src/androidTest/assets/ime/corpus.json, docs/ime/), three gaps lose or double characters; each fix
+ * below wraps one CTextInput2 method and changes nothing else:
+ *
+ *  1. Deletions / replacements outside a composition (deleteSurroundingText, a keyboard re-typing a word):
+ *     sdkjs asks the document to "correct" the last typed text (asc_correctEnterText), which it accepts ONLY when the
+ *     last undo step typed exactly that character. A second backspace in a row (or any edit after another action)
+ *     is refused, and sdkjs then just types the new text: the backspace is lost / the old word stays ("tehthe").
+ *     -> when the correction is refused, the removed characters are checked against the document right before the
+ *        caret and deleted with the engine's own Backspace, then the new text is typed.
+ *  2. A composition over text already in the field (Gboard / Samsung re-open the word at the caret with
+ *     setComposingRegion, e.g. after a backspace into it): sdkjs only handles compositions that ADD to what was in
+ *     the field, so a shorter or changed word is ignored (lost backspace inside the word).
+ *     -> the part of the old text the composition replaced is deleted from the document (same check), and the
+ *        composition continues from the common start.
+ *  3. The field is emptied after every space / punctuation mark, so the keyboard sees no text before the caret:
+ *     keyboards that answer Backspace on an "empty" field with deleteSurroundingText (Samsung Keyboard, AOSP
+ *     LatinIME) delete nothing (lost backspace after a space, lost paragraph join), and double-space period, undo
+ *     autocorrection and smart punctuation cannot work.
+ *     -> after sdkjs empties the field, it is refilled with the words just before the caret in the same paragraph
+ *        (up to X.opts.context characters, read from the document; "\n" at the start of a paragraph that has one
+ *        before it), so the keyboard sees what the user sees. Fixes 1 and 2 type the keyboard's edits of that text.
+ *
+ * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
+ * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word).
+ * window.__xrAndroidInput: {on, opts, stats, set(o)} - read by the CI corpus replay.
+ */
+(function () {
+  'use strict';
+  if (!/Android/i.test(navigator.userAgent || '')) return;
+  if (!/\/apps\/[a-z]+editor\/main\//.test(location.pathname)) return;           // the editor frames only
+  if (window.__xrAndroidInput) return;
+
+  var X = window.__xrAndroidInput = {
+    on: true,
+    opts: { context: 32 },
+    stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0, context: 0,
+             kept: 0, errors: 0, lastError: '' },
+    set: function (o) {
+      o = o || {};
+      for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
+      return X;
+    }
+  };
+  var log = function (m) { try { window.XreroHost && XreroHost.log && XreroHost.log('android input: ' + m); } catch (e) {} };
+  function fail(where, e) { X.stats.errors++; X.stats.lastError = where + ': ' + (e && e.message || e); log(X.stats.lastError); }
+
+  function cps(s) {
+    var a = [];
+    for (var i = 0; i < s.length;) { var c = s.codePointAt(i); a.push(c); i += c > 0xFFFF ? 2 : 1; }
+    return a;
+  }
+  function str(codes) { var s = ''; for (var i = 0; i < codes.length; i++) s += String.fromCodePoint(codes[i]); return s; }
+
+  // the Word engine behind an input context, or null (cells, slides, PDF, viewer)
+  function wordApi(t) {
+    var C = window.AscCommon, a = t && t.Api;
+    if (!X.on || !a || !C || !C.c_oEditorId || a.editorId !== C.c_oEditorId.Word) return null;
+    return a.WordControl && a.WordControl.m_oLogicDocument ? a : null;
+  }
+  // the paragraph holding a plain caret (no selection), or null
+  function caretParagraph(api) {
+    var ld = api.WordControl.m_oLogicDocument;
+    if (ld.IsSelectionUse && ld.IsSelectionUse() && !ld.IsSelectionEmpty()) return null;
+    var p = ld.GetCurrentParagraph && ld.GetCurrentParagraph(false, false);
+    return p && p.Get_LeftPos && p.GetSelectedText && p.SaveSelectionState && p.Get_ParaContentPos ? p : null;
+  }
+  // the text of the last n positions before the caret in its paragraph: {text, steps} (steps < n = paragraph start).
+  // The engine's own way (CDocument.CorrectEnterText, Paragraph.GetCurrentWord): select, read, restore.
+  function textBefore(p, n) {
+    var state = p.SaveSelectionState(), cur = p.Get_ParaContentPos(false, false), pos = cur, steps = 0, txt = '';
+    try {
+      var sp = new window.AscWord.CParagraphSearchPos();
+      while (steps < n) {
+        sp.Reset();
+        p.Get_LeftPos(sp, pos);
+        if (!sp.IsFound()) break;
+        pos = sp.GetPos().Copy();
+        steps++;
+      }
+      if (steps) {
+        p.Selection.Use = true;
+        p.Set_SelectionContentPos(pos, cur, false);
+        txt = p.GetSelectedText(true, { Numbering: false }) || '';
+      }
+    } finally {
+      p.LoadSelectionState(state);
+    }
+    return { text: txt, steps: steps };
+  }
+  function hasParagraphBefore(p) {
+    try {
+      var prev = p.Get_DocumentPrev && p.Get_DocumentPrev(), W = window.AscCommonWord;
+      return !!(prev && prev.GetType && W && W.type_Paragraph !== undefined && prev.GetType() === W.type_Paragraph);
+    } catch (e) { return false; }
+  }
+
+  // Are `codes` exactly the characters right before the caret? (a leading 10 = the paragraph break before it)
+  function isBeforeCaret(api, codes) {
+    var p = caretParagraph(api);
+    if (!p) return false;
+    var nl = codes[0] === 10 ? 1 : 0, rest = codes.slice(nl);
+    if (rest.indexOf(10) >= 0) return false;
+    var r = textBefore(p, rest.length + nl);
+    if (r.steps !== rest.length) return false;                       // more text before it, or the paragraph is shorter
+    if (cps(r.text).length !== rest.length || r.text !== str(rest)) return false;
+    return nl ? hasParagraphBefore(p) : true;
+  }
+
+  // The words before the caret in its paragraph, for the keyboard to see (fix 3).
+  function contextBefore(api, max) {
+    var p = caretParagraph(api);
+    if (!p) return '';
+    var r = textBefore(p, max);
+    if (r.steps === 0) return hasParagraphBefore(p) ? '\n' : '';
+    if (cps(r.text).length !== r.steps) return '';                  // a picture / field among them: nothing
+    var s = r.text;
+    var cut = Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf('\t'));
+    if (cut >= 0) s = s.slice(cut + 1);
+    else if (r.steps === max) { var i = s.search(/\s/); s = i >= 0 ? s.slice(i + 1) : ''; }   // whole words only
+    return s;
+  }
+
+  function install() {
+    var C = window.AscCommon, T = C && C.CTextInput, P = T && T.prototype;
+    if (!P || !P.addTextCodes || !P.onInput || !P.clear || !window.AscWord || !window.AscWord.CParagraphSearchPos) return false;
+    if (P.__xrAndroid) return true;
+    P.__xrAndroid = true;
+
+    // ---- fix 1: deletions / replacements outside a composition
+    var addTextCodes = P.addTextCodes;
+    P.addTextCodes = function (codes, codesRemove) {
+      var api = wordApi(this);
+      if (!api || !codesRemove || !codesRemove.length) return addTextCodes.apply(this, arguments);
+      var add = codes && codes.length ? codes : null;
+      try {
+        if (codesRemove[0] !== 10 && api.asc_correctEnterText(codesRemove, add || []) === true) { X.stats.corrected++; return; }
+        var exact = isBeforeCaret(api, codesRemove);
+        if (exact || (!add && codesRemove.length === 1)) {
+          // the engine's own Backspace, once per character; a single backspace the field could not place exactly
+          // (it held text from before an undo, a paste...) still deletes the character before the caret
+          if (!exact) X.stats.forcedBackspace++;
+          this.removeText(codesRemove.length);
+          if (add) api.asc_enterText(add);
+          X.stats[add ? 'replaced' : 'deleted']++;
+          if (!exact) resync(this);
+          return;
+        }
+        X.stats.refused++;
+        resync(this);
+      } catch (e) { fail('edit', e); }
+      if (add) api.asc_enterText(add);                                // what sdkjs itself does then
+    };
+
+    // ---- fix 2: a composition that replaces text already in the field
+    var onInput = P.onInput;
+    P.onInput = function (e) {
+      if (this.IsComposition && wordApi(this)) {
+        try { recompose(this, e); } catch (err) { fail('composition', err); }
+      }
+      return onInput.apply(this, arguments);
+    };
+
+    // ---- fix 3: the field keeps the words before the caret
+    var clear = P.clear;
+    P.clear = function () {
+      var prev = '';
+      try { prev = this.getAreaValue() || ''; } catch (e) {}
+      var r = clear.apply(this, arguments);
+      if (X.on && X.opts.context > 0) {
+        try { refill(this, prev); } catch (e) { fail('context', e); }
+      }
+      return r;
+    };
+    log('installed (Word: corrections, recomposition, context ' + X.opts.context + ')');
+    return true;
+  }
+
+  function recompose(t, e) {
+    var type = String(e && e.type || '').toLowerCase();
+    if (type !== 'input' && type !== 'compositionend' && type !== 'compositionupdate') return;
+    var v = t.getAreaValue();
+    if (v.indexOf('&nbsp;') !== -1) v = v.split('&nbsp;').join(' ');
+    var before = t.TextBeforeComposition || '';
+    if (v.length >= before.length && v.substr(0, before.length) === before) return;        // the normal case
+    var a = cps(before), b = cps(v), k = 0;
+    while (k < a.length && k < b.length && a[k] === b[k]) k++;
+    var gone = a.slice(k);
+    if (!gone.length) return;
+    var api = t.Api;
+    // close the (still empty or partial) composite input, so the caret sits right after the old text again
+    api.Replace_CompositeText([]);
+    t.compositeEnd();
+    if (!isBeforeCaret(api, gone)) {
+      X.stats.refused++;
+      t.TextBeforeComposition = before;
+      t.compositeStart();
+      return;
+    }
+    t.removeText(gone.length);
+    t.TextBeforeComposition = str(a.slice(0, k));
+    t.Text = t.TextBeforeComposition;
+    t.compositeStart();
+    X.stats.recomposed++;
+  }
+
+  function refill(t, prev) {
+    var api = wordApi(t);
+    if (!api || t.IsComposition) return;
+    var ctx = contextBefore(api, X.opts.context | 0);
+    var keep = prev && prev.length <= 100 && (ctx.slice(-prev.length) === prev || prev.slice(-ctx.length) === ctx) && ctx;
+    var s = keep ? prev : ctx;
+    if (!s) return;
+    t.setAreaValue(s);
+    try { t.HtmlArea.setSelectionRange(s.length, s.length); } catch (e) {}
+    t.Text = s;
+    X.stats[keep ? 'kept' : 'context']++;
+  }
+
+  function resync(t) {
+    if (X.opts.context > 0 && !t.IsComposition) t.clear();
+  }
+
+  if (!install()) {
+    var n = 0, timer = setInterval(function () { if (install() || ++n > 2400) clearInterval(timer); }, 25);
+  }
+})();
