@@ -28,7 +28,8 @@ import org.junit.runner.RunWith
  * the selection toolbar and its overflow, sheet + Sum sheet, formula keys, PDF bars, slides strip, reading capsule),
  * in English and Arabic at 100 % and 200 % font size. In each state ATF checks every window (the activity, menus,
  * dialogs, sheets), then the JVM gate's own checks run on the device's real fonts ([a11yGate]); the Insert grid gets
- * [assertInsertGrid]. DeviceAtfControlTest proves ATF does report here.
+ * [assertInsertGrid]. DeviceAtfControlTest proves ATF does report here. Each state checked leaves a screenshot of the
+ * device (DeviceA11yEvidence.shot); an ATF failure lists what ATF read (DeviceA11yEvidence.atfView).
  */
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 33)
@@ -54,8 +55,15 @@ abstract class DeviceAccessibilityTest(private val lang: String, private val fon
     private fun check(state: String) {
         compose.waitForIdle()
         val at = "$where, $state"
+        DeviceA11yEvidence.shot(at)
         val atf = runCatching { compose.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
-        if (atf != null) throw AssertionError("$at: Google's Accessibility Test Framework: ${atf.message} || tappable nodes: ${tappable()}", atf)
+        if (atf != null) {
+            throw AssertionError(
+                "$at: Google's Accessibility Test Framework: ${atf.message} || tappable nodes: ${tappable()}" +
+                    " || what ATF reads: ${DeviceA11yEvidence.atfView(compose, atf.message)}",
+                atf,
+            )
+        }
         compose.a11yGate(at)
     }
 

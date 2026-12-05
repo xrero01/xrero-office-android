@@ -149,7 +149,7 @@ jobs:
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           disable-animations: true
-          script: adb logcat -c; ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:connectedDebugAndroidTest; rc=$?; mkdir -p editor-chrome/build/device; adb logcat -d > editor-chrome/build/device/device-logcat.txt; adb logcat -d -s XreroA11y > editor-chrome/build/device/xrero-a11y.txt; { adb shell getprop ro.build.version.sdk; adb shell wm size; adb shell wm density; } > editor-chrome/build/device/device.txt; exit $rc
+          script: adb logcat -c; ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:connectedDebugAndroidTest; rc=$?; mkdir -p editor-chrome/build/device; adb logcat -d > editor-chrome/build/device/device-logcat.txt; adb logcat -d -s XreroA11y > editor-chrome/build/device/xrero-a11y.txt; { adb shell getprop ro.build.version.sdk; adb shell wm size; adb shell wm density; } > editor-chrome/build/device/device.txt; adb pull /data/local/tmp/xrero-a11y editor-chrome/build/device/screens > /dev/null || true; exit $rc
 
       - name: Device test summary
         if: ${{ always() }}
@@ -175,6 +175,8 @@ jobs:
           print()
           for b in bad[:60]:
               print(f'- FAIL `{b}`')
+          print()
+          print(f"device screenshots: {len(glob.glob('editor-chrome/build/device/screens/**/*.png', recursive=True))}")
           PY
 
       - name: Device reports
