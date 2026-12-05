@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * A test double of [EditorBridge] (Compose UI tests, screenshot tests, previews): records every JavaScript body the
- * chrome sends, answers from scripted replies, and lets the test push state diffs and editor events the way the
- * real bridge does. Main thread only. Holds no web view and runs no script.
+ * A test double of [EditorBridge] (Compose UI tests, screenshot tests; test sources only, never in the app's code or
+ * the release AAR): records every JavaScript body the chrome sends, answers from scripted replies, and lets the test
+ * push state diffs and editor events the way the real bridge does. Main thread only. Holds no web view, runs no script.
  */
 class FakeEditorBridge(initial: EditorState = EditorState()) : EditorBridge {
     private val stateFlow = MutableStateFlow(initial)

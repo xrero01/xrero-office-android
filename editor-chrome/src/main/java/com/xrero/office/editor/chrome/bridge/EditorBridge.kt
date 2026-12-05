@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The one way the native editor chrome (top bar, ⋮ menu, Aa sheet, sheet / slides / PDF bars, reading view) talks
- * to the web editor. Implemented by the engine (feat/engine: WebView + xr-bridge-android.js); a fake for tests lives
- * in [com.xrero.office.editor.chrome.testing.FakeEditorBridge].
+ * to the web editor. Implemented by the engine (feat/engine: WebView + xr-bridge-android.js); the tests' fake,
+ * `com.xrero.office.editor.chrome.testing.FakeEditorBridge`, lives in src/test (never in the app).
  *
  * It mirrors iOS `EditorController` / `EditorWebView.Coordinator` (app/XreroOffice/Editor/EditorWebView.swift):
  *  - [call] runs a JavaScript FUNCTION BODY inside the editor's IFRAME realm (where `window.__xrApi`, `Asc.editor` and
@@ -25,8 +25,9 @@ interface EditorBridge {
     /**
      * Commands from the editor page, as on iOS `parent.onCommand(cmd, param)`: "ready", "saved", "modified",
      * "exporting", "export", "export-failed", "docinfo", "saveas", "recovered", "too-large", "paste-failed",
-     * "pdf-placed", "close", and `EditorEvent("log", line)` for every log line. NOT the "state" command (that one
-     * feeds [state]).
+     * "pdf-placed", "close", the header's "xrero:share" / "xrero:lang:<code>" / "xrero:account" / "xrero:signin" /
+     * "xrero:signout", and `EditorEvent("log", line)` for every log line. NOT the "state" command (that one feeds
+     * [state]).
      */
     val events: SharedFlow<EditorEvent>
 
