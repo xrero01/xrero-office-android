@@ -44,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -81,7 +83,8 @@ object SheetTags {
 /**
  * The account sheet (plan 8.4 / 9.5 F; iOS AccountView mode .sheet): the account, the "documents stay on this device"
  * line, Sign out, Delete account (in-app deletion, Play's account-deletion rule), Privacy Policy and About & Licences.
- * Once the account is gone (Sign out, Delete) the caller drops the sheet and the wall takes over.
+ * Once the account is gone (Sign out, Delete) the caller drops the sheet and the wall takes over. Delete account
+ * ([onDelete]) closes the sheet and the caller shows [DeleteAccountDialog] on its own (one window at a time).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,9 +94,9 @@ fun AccountSheet(
     onDismiss: () -> Unit,
     onPrivacy: () -> Unit,
     onAbout: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var askDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -153,12 +156,10 @@ fun AccountSheet(
                 stringResource(R.string.xr_acct_delete),
                 SheetTags.DELETE,
                 color = MaterialTheme.colorScheme.error,
-            ) { askDelete = true }
+                onClick = onDelete,
+            )
             Spacer(Modifier.height(XrSpace.xl))
         }
-    }
-    if (askDelete) {
-        DeleteAccountDialog(account = account, onDismiss = { askDelete = false })
     }
 }
 
@@ -216,8 +217,11 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
     var problem by remember { mutableStateOf<AccountProblem?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun confirm() {
+    // [focus] is the dialog window's own focus manager: the field gives up focus (and the keyboard) before the request,
+    // as on the wall, so nothing is typed into a field that is about to be cleared or to go away with the sheet
+    fun confirm(focus: FocusManager) {
         if (busy || password.isEmpty()) return
+        focus.clearFocus()
         busy = true
         problem = null
         scope.launch {
@@ -238,6 +242,7 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
         icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
         title = { Text(stringResource(R.string.xr_acct_delete_title)) },
         text = {
+            val focus = LocalFocusManager.current
             Column {
                 Text(stringResource(R.string.xr_acct_delete_message), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(XrSpace.l))
@@ -253,7 +258,7 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { confirm() }),
+                    keyboardActions = KeyboardActions(onDone = { confirm(focus) }),
                     shape = XrShape.Control,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -275,8 +280,9 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
         },
         confirmButton = {
             val canDelete = password.isNotEmpty() && !busy
+            val focus = LocalFocusManager.current
             TextButton(
-                onClick = { confirm() },
+                onClick = { confirm(focus) },
                 enabled = canDelete,
                 modifier = Modifier.heightIn(min = XrSpace.touch).testTag(SheetTags.DELETE_CONFIRM),
             ) {

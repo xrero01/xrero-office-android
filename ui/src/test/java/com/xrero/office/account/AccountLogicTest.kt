@@ -38,7 +38,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun signInStoresTheTokenAndRefreshes() = runBlocking {
+    fun signInStoresTheTokenAndRefreshes() = runBlocking<Unit> {
         val api = FakeApi(
             AccountApi.LOGIN to FakeApi.ok("token" to "t-1", "name" to "Mariam"),
             AccountApi.VALIDATE to FakeApi.ok("name" to "Mariam", "email" to "mariam@example.com", "plan" to "free"),
@@ -55,7 +55,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun wrongPasswordKeepsTheServersWordsAndShowsTheFriendlySentence() = runBlocking {
+    fun wrongPasswordKeepsTheServersWordsAndShowsTheFriendlySentence() = runBlocking<Unit> {
         val api = FakeApi(AccountApi.LOGIN to FakeApi.error(401, "Invalid email or password."))
         val account = signedOutAccount(api)
         try {
@@ -71,7 +71,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun noConnectionIsSaidAsSuch() = runBlocking {
+    fun noConnectionIsSaidAsSuch() = runBlocking<Unit> {
         val api = FakeApi().apply { offline = true }
         try {
             signedOutAccount(api).signIn("a@example.com", "12345678")
@@ -82,7 +82,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun validate401ExpiresAnd403Disables() = runBlocking {
+    fun validate401ExpiresAnd403Disables() = runBlocking<Unit> {
         val expired = signedInAccount(FakeApi(AccountApi.VALIDATE to FakeApi.error(401, "expired")))
         expired.refresh()
         assertFalse(expired.signedIn.value)
@@ -95,7 +95,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun aNetworkErrorKeepsTheStoredAccount() = runBlocking {
+    fun aNetworkErrorKeepsTheStoredAccount() = runBlocking<Unit> {
         val api = FakeApi().apply { offline = true }
         val account = signedInAccount(api)
         account.refresh()
@@ -104,7 +104,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun deleteWithTheRightPasswordSignsOutWithTheDeletedNotice() = runBlocking {
+    fun deleteWithTheRightPasswordSignsOutWithTheDeletedNotice() = runBlocking<Unit> {
         val api = FakeApi(AccountApi.DELETE to FakeApi.ok("deleted" to true))
         val account = signedInAccount(api)
         account.deleteAccount("right-password")
@@ -114,7 +114,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun delete403IsAWrongPasswordAndKeepsTheAccount() = runBlocking {
+    fun delete403IsAWrongPasswordAndKeepsTheAccount() = runBlocking<Unit> {
         val api = FakeApi(AccountApi.DELETE to FakeApi.error(403, "Wrong password."))
         val account = signedInAccount(api)
         try {
@@ -127,7 +127,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun delete401MeansTheSignInExpiredAndNothingWasDeleted() = runBlocking {
+    fun delete401MeansTheSignInExpiredAndNothingWasDeleted() = runBlocking<Unit> {
         val api = FakeApi(AccountApi.DELETE to FakeApi.error(401, "Invalid or expired token."))
         val account = signedInAccount(api)
         account.deleteAccount("any")
@@ -136,7 +136,7 @@ class AccountLogicTest {
     }
 
     @Test
-    fun theLocalTestSessionNeverReachesTheServer() = runBlocking {
+    fun theLocalTestSessionNeverReachesTheServer() = runBlocking<Unit> {
         val api = FakeApi()
         val account = signedOutAccount(api)
         account.startLocalSession("Xrero Test", "test@example.invalid")

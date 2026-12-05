@@ -240,7 +240,7 @@ private fun LinkRow(title: String, address: String, tag: String, onClick: () -> 
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
                 Text(
-                    "⁦$address⁩",
+                    "\u2066$address\u2069",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

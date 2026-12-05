@@ -128,6 +128,8 @@ dependencies {
     // installs the baseline profile on non-Play installs (adb, CI); Play installs apply it from the bundle
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":benchmark"))
+    // the stub editor's back arrow (version from the Compose BOM)
+    implementation("androidx.compose.material:material-icons-core")
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // instrumented tests: engine spike (M1; the test keyboard ScriptIme uses framework APIs only), ime, and the UI

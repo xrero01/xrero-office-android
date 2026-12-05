@@ -23,7 +23,7 @@ class LocalHomeFilesTest {
     private fun files() = LocalHomeFiles(context, assets = { path -> File(Fixed.repo, path).inputStream() }, clock = { now++ })
 
     @Test
-    fun anArabicBlankIsXrerosRightToLeftBlankUnderAFreeName() = runBlocking {
+    fun anArabicBlankIsXrerosRightToLeftBlankUnderAFreeName() = runBlocking<Unit> {
         val home = files()
         val a = home.createBlank(FileKind.DOCUMENT, arabic = true, baseName = "مستند")!!
         val b = home.createBlank(FileKind.DOCUMENT, arabic = true, baseName = "مستند")!!
@@ -35,13 +35,13 @@ class LocalHomeFilesTest {
     }
 
     @Test
-    fun aMissingBlankIsNullNotACrash() = runBlocking {
+    fun aMissingBlankIsNullNotACrash() = runBlocking<Unit> {
         val home = LocalHomeFiles(context, assets = { throw java.io.FileNotFoundException(it) })
         assertNull(home.createBlank(FileKind.SPREADSHEET, arabic = false, baseName = "Spreadsheet"))
     }
 
     @Test
-    fun aTemplateCopyIsNamedAfterTheTemplateInItsLanguage() = runBlocking {
+    fun aTemplateCopyIsNamedAfterTheTemplateInItsLanguage() = runBlocking<Unit> {
         val home = files()
         val letter = Fixed.catalog().templates.first { it.id == "letter" }
         val en = home.createFromTemplate(letter, "en")!!
@@ -55,7 +55,7 @@ class LocalHomeFilesTest {
     }
 
     @Test
-    fun recentIsNewestFirstAndRemoveCanBeUndone() = runBlocking {
+    fun recentIsNewestFirstAndRemoveCanBeUndone() = runBlocking<Unit> {
         val home = files()
         val a = home.createBlank(FileKind.PRESENTATION, true, "عرض")!!
         val b = home.createBlank(FileKind.SPREADSHEET, true, "جدول")!!
@@ -77,7 +77,7 @@ class LocalHomeFilesTest {
     }
 
     @Test
-    fun rowsWhoseFileIsGoneDropOutAndResolveToNull() = runBlocking {
+    fun rowsWhoseFileIsGoneDropOutAndResolveToNull() = runBlocking<Unit> {
         val home = files()
         val a = home.createBlank(FileKind.DOCUMENT, true, "مؤقت")!!
         home.touch(a)
@@ -90,7 +90,7 @@ class LocalHomeFilesTest {
     }
 
     @Test
-    fun recentKeepsTwentyRows() = runBlocking {
+    fun recentKeepsTwentyRows() = runBlocking<Unit> {
         val home = files()
         repeat(LocalHomeFiles.LIMIT + 3) { i -> home.touch(home.createBlank(FileKind.DOCUMENT, true, "ملف $i")!!) }
         assertEquals(LocalHomeFiles.LIMIT, home.recents.value.size)
@@ -98,7 +98,7 @@ class LocalHomeFilesTest {
     }
 
     @Test
-    fun ownFilesAreSharedThroughTheFileProvider() = runBlocking {
+    fun ownFilesAreSharedThroughTheFileProvider() = runBlocking<Unit> {
         val home = files()
         home.touch(home.createBlank(FileKind.DOCUMENT, true, "مشاركة")!!)
         val chooser = home.shareIntent(home.recents.value.single())!!

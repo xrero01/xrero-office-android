@@ -82,7 +82,7 @@ class StubEditorActivity : ComponentActivity() {
                         modifier = Modifier.testTag("xr-editor-stub"),
                         topBar = {
                             TopAppBar(
-                                title = { Text("⁨$name⁩", maxLines = 1) },
+                                title = { Text("\u2068$name\u2069", maxLines = 1) },
                                 navigationIcon = {
                                     IconButton(onClick = { finish() }, modifier = Modifier.testTag("xr-editor-back")) {
                                         Icon(
