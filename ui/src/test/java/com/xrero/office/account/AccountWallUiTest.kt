@@ -1,9 +1,6 @@
 package com.xrero.office.account
 
 import android.content.Context
-import android.os.Looper
-import org.robolectric.Shadows.shadowOf
-import java.time.Duration
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.material3.Surface
@@ -17,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -184,32 +182,34 @@ class AccountWallUiTest {
     }
 
     @Test
-    fun theSheetsDeleteClosesTheSheetAndDeletesNothingYet() {
+    fun theSheetsDeleteAsksForThePasswordAndSendsNothing() {
+        // The sheet's Delete hands over to the password dialog (XreroOfficeApp closes the sheet and opens
+        // DeleteAccountDialog). That dialog opens in a window of its own, which under Robolectric never goes idle once
+        // it holds the password field, so this JVM test checks the sheet's side here, the form (403 / 401 / 200) in
+        // the DeleteAccountForm tests above, and the whole sheet -> dialog -> Cancel -> sheet path runs on the
+        // emulators (AccountWallDeviceTest, API 36 + 29).
         val api = FakeApi()
         val account = signedInAccount(api)
-        wallUp(account)
-        compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
-        compose.onNode(hasText(Fixed.account.name)).assertExists()
-        // The password dialog opens in a window of its own. Under Robolectric that window takes the focus, its
-        // field's cursor blinks for ever and its nodes never reach the test, so from here the clock moves by hand
-        // and this test stops at "the sheet closed, nothing was sent". The dialog itself (shown, Delete disabled until
-        // a password is typed, Cancel back to the sheet) is checked on the emulators in AccountWallDeviceTest, and
-        // its form (403 / 401 / 200) by the DeleteAccountForm tests above.
-        compose.mainClock.autoAdvance = false
-        compose.onNodeWithTag(SheetTags.DELETE).performClick()
-        frames()
-        compose.onNodeWithTag(SheetTags.SHEET).assertDoesNotExist() // one window at a time
-        compose.onNodeWithTag(HomeTags.HOME).assertExists()
+        var asked = 0
+        var dismissed = 0
+        compose.showIn(phone) {
+            XreroTheme {
+                AccountSheet(
+                    account = account,
+                    info = Fixed.account,
+                    onDismiss = { dismissed++ },
+                    onPrivacy = {},
+                    onAbout = {},
+                    onDelete = { asked++ },
+                )
+            }
+        }
+        compose.onNodeWithTag(SheetTags.DELETE).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
+        assertEquals(0, dismissed)
         assertTrue(account.signedIn.value)
         assertTrue(api.called(AccountApi.DELETE).isEmpty())
-    }
-
-    /** [n] frames by hand: Compose's clock and the main looper's (where the dialog window is attached and laid out). */
-    private fun frames(n: Int = 10) {
-        repeat(n) {
-            compose.mainClock.advanceTimeByFrame()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
-        }
     }
 
     @Test
