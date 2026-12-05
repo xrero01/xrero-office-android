@@ -51,3 +51,37 @@ hardware GPU). They are a regression alarm, not the device targets of plan M6.
 ## Results
 
 See the latest section below (filled from the CI runs; only what ran is reported).
+
+### Run 1 - [47570694437](https://github.com/xrero01/xrero-office-android/actions/runs/47570694437) (test/real-user @ e98c01c, app `integration/dryrun-1` @ `8c2645e`)
+
+Documents: real-200p.docx 1,923,063 B (LibreOffice 24.2.7.2: 200 pages), real-30sheets.xlsx 149,579 B, real-60slides.pptx
+216,158 B. Phone (pixel_6, 1080x2400) 58 PASS / 17 FAIL; tablet (pixel_tablet, 2560x1600) 59 PASS / 16 FAIL.
+
+| Step | Phone | Tablet | Screenshot looked at |
+|---|---|---|---|
+| Open with from the Files app (docx / xlsx / pptx) | FAIL x3: the chooser lists Xrero Office, the files layer accepts the request (`accepted=1`) and holds it; Home stays on screen, no editor after 60 s | same | a-open-with-after-open-with-real-200p.docx.png (Home, empty Recent) |
+| Home's Recent after Open with / after editing and Back | FAIL: empty ("Files you open will appear here") | same | a-open-with-home-recent.png, b-200p-reopen-from-recent.png |
+| Engine "ready" (asc_onDocumentContentReady) | 12.1 s, but the screen still shows the skeleton page and "Loading document: 7 %" | 13.9 s | b-200p-open-direct-real-200p.docx.png |
+| All 200 pages counted after "ready" | +12.2 s, 200 pages | +9.0 s, 200 pages | b-200p-page-001.png |
+| Scroll pages 1 -> 200 (finger swipes) | 40 swipes, 30.6 s, end reached | 17 swipes, 15.3 s | page-020 / 040 / 200 |
+| Frames while scrolling (swiftshader) | 391 frames, 99.2 % janky, p50 150 ms, p95 200 ms | 160 frames, 98.1 % janky, p50 150 ms | b-200p-gfxinfo-scroll.txt |
+| "Page X of Y" while scrolling | stays "Page 1 of 200" with pages 19-20 and 199-200 on screen | same ("Page 1 of 200" at page 200) | b-200p-page-020.png, b-200p-editor-controls.png |
+| A Find control on the editor screen | FAIL: none (no top bar; ribbon tabs only) | PASS (left-panel magnifier of the web editor) | b-200p-editor-controls.png |
+| Find "Zanzibar" x3 (after layout) | PASS: pages 30 / 119 / 179 (layout puts p.120 / 180 one page earlier), 54-70 ms | PASS, 29-61 ms | b-200p-find-b4.1.png |
+| p.50 typo through the keyboard, p.75 Arabic Bold, p.100 table cell | PASS / PASS / PASS | PASS / PASS / PASS | page-050-edited, page-075-bold, page-100-table |
+| Save 200 pages | 1.8 s, 1,962,539 B | 2.2 s | b-200p-saved.png |
+| Reopen (engine-direct), every edit there | PASS, 200 pages | PASS | b-200p-reopened-page-075.png |
+| Memory (PSS app + WebView renderer) | 626 MB open, 605 MB after scroll, 678 MB after edits + save | 627 / 642 / 692 MB | - |
+| 60-second flow | FAIL: test acted while the document was still loading (see below); Share: no control | same | c-60s-read.png ("Loading document: 21 %"), c-60s-share.png |
+| 30-sheet workbook: open / sheets 10, 20, 30 / save | 14.8 s ("ready"; "Loading spreadsheet" still up on the tablet at that moment) / ~0.9 s each / 0.3 s | 13.2 s / ~0.9 s / 0.3 s | d-xlsx-sheet-30.png |
+| 60-slide deck: open / slides 30, 60 / save | 20.8 s / ~0.8 s / 0.3 s | 21.9 s / ~0.8 s / 0.2 s | e-pptx-slide-60.png |
+| Python V1-V4, V7, V8 (edits in the saved files, text unchanged, 30 sheets + 5320 formulas, 60 slides) | PASS | PASS | - |
+
+Harness faults found in run 1 and fixed in c1fa4a4..99d5ae2 (the rows above are what ran):
+- the open time was taken at the engine's "ready", while "Loading document" was still on screen: now the open waits until the
+  skeleton and the mask are gone;
+- the 60-second flow searched while the document was loading and stopped when the view did not move, so the typo was never
+  typed (V6 FAIL "teh: 1" was this, not the app): a search row still fails when the view is not on the match, but the flow goes on;
+- V5 counted headings by style id; the saved file renumbers the ids ("1375" = "heading 1") and keeps all 198 headings: counted by
+  name now (V5 re-checked on the run-1 files: PASS);
+- the jank budget is not judged on the software-GPU emulator (numbers only, next to the system Settings list).

@@ -143,10 +143,12 @@ class RealUserFlowTest {
     /** what the user saw when the engine said "ready", and when the document was really on screen */
     private fun shownText(ed: Ed): String {
         val r = ed.atReady
-        val at = if (r.has("err")) "on screen at ready: ? (${r.optString("err").take(80)})"
-        else "at ready: skeleton page ${if (r.optBoolean("skeleton")) "up" else "gone"}, loading mask " +
+        val at = if (r.has("err")) "page at 'ready': ? (${r.optString("err").take(80)})"
+        else "page DOM at 'ready': skeleton ${if (r.optBoolean("skeleton")) "up" else "gone"}, loading mask " +
             (if (r.optBoolean("mask")) "up ('${r.optString("maskText")}')" else "gone") + ", ${r.optInt("pages")} page(s) laid out"
-        return at + "; " + (if (ed.shownMs >= 0) "the document was on screen (no skeleton, no mask) after ${ed.shownMs} ms"
+        return at + "; " + (if (ed.shownMs >= 0) "the page answered with the document drawn and no loading mask after " +
+            "${ed.shownMs} ms (longest wait for the page to answer: ${ed.maxProbeMs} ms; the open-direct screenshot shows " +
+            "the screen at 'ready')"
         else "the document was NOT on screen within 180 s")
     }
 
@@ -347,7 +349,7 @@ class RealUserFlowTest {
         findRow(ed, "B4.3", "find next: page 180", "Zanzibar", false, 180, 3)
 
         // B5: fix the typo on page 50 through the keyboard
-        Ime.select()
+        try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         Report.step("B5.0", "the editor takes the keyboard (tap on the page)", if (focused) "PASS" else "FAIL",
             "keyboard: ${Ime.ping()}")
@@ -476,7 +478,7 @@ class RealUserFlowTest {
         repeat(3) { ed.swipeUp(400); sleep(300) }
         Report.step("C2", "read (three screens)", "PASS", "on page ${page(ed).optInt("page")}", shots = listOf(Report.shot("read")))
         // fix the typo
-        Ime.select()
+        try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         var typo = false
         if (focused && findRow(ed, "C3.1", "find the typo 'teh' (page 3)", "teh", true, 3)) {

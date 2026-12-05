@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -225,22 +226,39 @@ object Ui {
         }
     }
 
+    /** finds and clicks; again when the object went stale in between (the chooser re-lays itself out) */
+    fun clickFresh(p: Pattern, timeoutMs: Long, desc: Boolean = false): Boolean {
+        repeat(4) {
+            val o = find(p, timeoutMs, desc) ?: return false
+            try {
+                o.click()
+                return true
+            } catch (e: StaleObjectException) {
+                sleep(400)
+            }
+        }
+        return false
+    }
+
     /**
      * "Open with" on the selected file: long-press, the overflow menu (More options), Open with, then "Xrero Office"
      * in the system chooser (and "Just once" if the resolver asks). Falls back to a plain tap when the menu has no
      * Open with. Returns how the app was reached ("open-with" | "tap" | null when no Xrero Office target showed).
      */
     fun openWith(row: UiObject2, name: String, log: StringBuilder, shotPrefix: String, shots: MutableList<String>): String? {
-        row.longClick()
+        try {
+            row.longClick()
+        } catch (e: StaleObjectException) {
+            (find(text(name), 3_000) ?: return null).longClick()
+        }
         sleep(800)
         val more = find(re("more options|المزيد من الخيارات"), 5_000, desc = true)
         var how: String? = null
-        if (more != null) {
-            more.click()
+        if (more != null && clickFresh(re("more options|المزيد من الخيارات"), 5_000, desc = true)) {
             val ow = find(re("^open with$|^فتح باستخدام$"), 5_000)
             if (ow != null) {
                 shots += Report.shot("$shotPrefix-menu")
-                ow.click()
+                if (!clickFresh(re("^open with$|^فتح باستخدام$"), 5_000)) return null
                 how = "open-with"
             } else {
                 log.append("no 'Open with' in the menu: ${dump().take(400)}. ")
@@ -250,8 +268,7 @@ object Ui {
         if (how == null) {
             dev.pressBack()
             sleep(500)
-            val again = find(text(name), 3_000) ?: return null
-            again.click()
+            if (!clickFresh(text(name), 3_000)) return null
             how = "tap"
         }
         val target = find(text("Xrero Office"), 12_000)
@@ -263,9 +280,12 @@ object Ui {
             return null
         }
         shots += Report.shot("$shotPrefix-chooser")
-        target.click()
+        if (!clickFresh(text("Xrero Office"), 5_000)) {
+            log.append("'Xrero Office' left the chooser before the tap. ")
+            return null
+        }
         clickedAt = now()
-        find(re("^just once$|^once$|^مرة واحدة فقط$"), 2_500)?.click()
+        clickFresh(re("^just once$|^once$|^مرة واحدة فقط$"), 2_500)
         return how
     }
 }
@@ -317,8 +337,11 @@ class Ed(val activity: EditorActivity, val how: String) {
     /** ms from the open (tap / Open with / intent) until the document was on screen (no skeleton, no loading mask) */
     var shownMs = -1L
 
-    /** what was on screen when "ready" came (the web layer's skeleton / "Loading document" mask still up?) */
+    /** the page's DOM when "ready" came (skeleton / "Loading document" mask; the screen can show an older frame) */
     var atReady: JSONObject = JSONObject()
+
+    /** the longest time the editor page took to answer one probe while waiting (its JS thread busy = no new frame) */
+    var maxProbeMs = 0L
 
     val name: String get() = main { it.engine?.document?.name ?: "?" }
     fun ready(): Boolean = main { it.engine?.ready == true }
@@ -331,8 +354,11 @@ class Ed(val activity: EditorActivity, val how: String) {
     fun waitShown(t0: Long, timeoutMs: Long = 180_000): Boolean {
         atReady = try { jsJson(Probes.SHOWN) } catch (e: AssertionError) { JSONObject().put("err", e.message) }
         var last = JSONObject()
+        maxProbeMs = 0L
         val ok = poll(timeoutMs, 200) {
-            last = try { jsJson(Probes.SHOWN, 10_000) } catch (e: AssertionError) { JSONObject() }
+            val tp = now()
+            last = try { jsJson(Probes.SHOWN, 60_000) } catch (e: AssertionError) { JSONObject() }
+            maxProbeMs = maxOf(maxProbeMs, now() - tp)
             // pages: -1 where the editor has no page count (spreadsheets); 0 = no page laid out yet
             !last.optBoolean("skeleton", true) && !last.optBoolean("mask", true) && last.optInt("pages", 0) != 0
         }
@@ -398,13 +424,18 @@ class Ed(val activity: EditorActivity, val how: String) {
         Kit.shell("input swipe $x ${r.top + (r.height() * 0.80).toInt()} $x ${r.top + (r.height() * 0.22).toInt()} $durationMs")
     }
 
-    /** taps the page until the editor's own input has the focus and the test keyboard is connected */
+    /**
+     * Taps the page until the editor's own input has the focus and the test keyboard is connected. The test keyboard
+     * (ScriptIme, the test APK's process) sometimes does not answer its first ping (run 47573914428, phone): it is
+     * selected again and the tap repeated instead of failing the whole test.
+     */
     fun focus(): Boolean {
-        for (attempt in 1..3) {
+        for (attempt in 1..4) {
+            if (attempt > 1) try { Ime.select() } catch (e: Throwable) { Log.w("XrRealUser", "ime select: $e") }
             tap(0.5f, 0.45f)
-            val ok = poll(15_000, 300) {
+            val ok = poll(20_000, 500) {
                 val p = jsJson(Probes.FOCUS)
-                val ime = Ime.ping()
+                val ime = try { Ime.ping() } catch (e: AssertionError) { Log.w("XrRealUser", "ime ping: ${e.message}"); JSONObject() }
                 p.optBoolean("focus") && ime.optBoolean("connection") && ime.optString("package") == PKG &&
                     ime.optInt("inputType", 0) != 0
             }
@@ -414,18 +445,21 @@ class Ed(val activity: EditorActivity, val how: String) {
     }
 
     /** types [text] key by key through the test keyboard (Gboard's calls); the keyboard's report */
-    fun type(text: String, tag: String): JSONObject {
-        val rep = Ime.run(gboard(text), 60)
+    fun type(text: String, tag: String): JSONObject = ime(gboard(text), tag)
+
+    /** the test keyboard's report; {ok:false, err} when it did not answer (the row fails, the test goes on) */
+    private fun ime(steps: JSONArray, tag: String): JSONObject {
+        val rep = try {
+            Ime.run(steps, 60)
+        } catch (e: AssertionError) {
+            JSONObject().put("ok", false).put("err", e.message)
+        }
         Report.keep("ime-$tag.json", rep.toString(1))
         return rep
     }
 
     /** a key through the test keyboard (sendKeyEvent down + up), e.g. KEYCODE_MOVE_END */
-    fun key(code: String, tag: String): JSONObject {
-        val rep = Ime.run(JSONArray().put(JSONArray().put("key").put(code).put(0)), 60)
-        Report.keep("ime-$tag.json", rep.toString(1))
-        return rep
-    }
+    fun key(code: String, tag: String): JSONObject = ime(JSONArray().put(JSONArray().put("key").put(code).put(0)), tag)
 
     fun close() {
         try {
