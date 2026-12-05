@@ -70,30 +70,27 @@
     var ld = api.WordControl.m_oLogicDocument;
     if (ld.IsSelectionUse && ld.IsSelectionUse() && !ld.IsSelectionEmpty()) return null;
     var p = ld.GetCurrentParagraph && ld.GetCurrentParagraph(false, false);
-    return p && p.Get_LeftPos && p.GetSelectedText && p.SaveSelectionState && p.Get_ParaContentPos ? p : null;
+    return p && p.GetPrevRunElements && p.Get_ParaContentPos ? p : null;
   }
-  // the text of the last n positions before the caret in its paragraph: {text, steps} (steps < n = paragraph start).
-  // The engine's own way (CDocument.CorrectEnterText, Paragraph.GetCurrentWord): select, read, restore.
-  function textBefore(p, n) {
-    var state = p.SaveSelectionState(), cur = p.Get_ParaContentPos(false, false), pos = cur, steps = 0, txt = '';
-    try {
-      var sp = new window.AscWord.CParagraphSearchPos();
-      while (steps < n) {
-        sp.Reset();
-        p.Get_LeftPos(sp, pos);
-        if (!sp.IsFound()) break;
-        pos = sp.GetPos().Copy();
-        steps++;
-      }
-      if (steps) {
-        p.Selection.Use = true;
-        p.Set_SelectionContentPos(pos, cur, false);
-        txt = p.GetSelectedText(true, { Numbering: false }) || '';
-      }
-    } finally {
-      p.LoadSelectionState(state);
+  // The run elements right before the caret in its paragraph (the engine's own CParagraphRunElements walk, as for
+  // Paragraph.GetPrevRunElement): {codes: code points in document order (0xFFFC = not plain text: a picture, a
+  // field...), start: true when the paragraph starts before them}. Asks for one element more than n to know that.
+  // (Not GetSelectedText / GetText: they build text with String.fromCharCode and cut emoji to 16 bits.)
+  function before(p, n) {
+    var RE = window.CParagraphRunElements;
+    var re = new RE(p.Get_ParaContentPos(false, false), n + 1, null, true);
+    re.SkipMath = false;
+    p.GetPrevRunElements(re);
+    var els = re.Elements, codes = [];
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i], t = e.Type;
+      if ((t === window.para_Text || t === window.para_Space) && e.GetCodePoint) codes.push(e.GetCodePoint());
+      else if (t === window.para_Tab) codes.push(9);
+      else codes.push(0xFFFC);
     }
-    return { text: txt, steps: steps };
+    var start = codes.length <= n;
+    if (!start) codes = codes.slice(codes.length - n);
+    return { codes: codes, start: start };
   }
   function hasParagraphBefore(p) {
     try {
@@ -108,29 +105,32 @@
     if (!p) return false;
     var nl = codes[0] === 10 ? 1 : 0, rest = codes.slice(nl);
     if (rest.indexOf(10) >= 0) return false;
-    var r = textBefore(p, rest.length + nl);
-    if (r.steps !== rest.length) return false;                       // more text before it, or the paragraph is shorter
-    if (cps(r.text).length !== rest.length || r.text !== str(rest)) return false;
-    return nl ? hasParagraphBefore(p) : true;
+    var r = before(p, rest.length);
+    if (r.codes.length !== rest.length) return false;               // the paragraph is shorter
+    for (var i = 0; i < rest.length; i++) if (r.codes[i] !== rest[i]) return false;
+    return nl ? r.start && hasParagraphBefore(p) : true;
   }
 
   // The words before the caret in its paragraph, for the keyboard to see (fix 3).
   function contextBefore(api, max) {
     var p = caretParagraph(api);
     if (!p) return '';
-    var r = textBefore(p, max);
-    if (r.steps === 0) return hasParagraphBefore(p) ? '\n' : '';
-    if (cps(r.text).length !== r.steps) return '';                  // a picture / field among them: nothing
-    var s = r.text;
-    var cut = Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf('\t'));
-    if (cut >= 0) s = s.slice(cut + 1);
-    else if (r.steps === max) { var i = s.search(/\s/); s = i >= 0 ? s.slice(i + 1) : ''; }   // whole words only
-    return s;
+    var r = before(p, max), c = r.codes;
+    if (!c.length) return r.start && hasParagraphBefore(p) ? String.fromCharCode(10) : '';
+    var cut = -1;
+    for (var i = 0; i < c.length; i++) if (c[i] === 0xFFFC || c[i] === 9 || c[i] === 10 || c[i] === 13) cut = i;
+    if (cut >= 0) c = c.slice(cut + 1);                               // only the plain text after a picture / tab
+    else if (!r.start) {                                              // cut in the middle of the paragraph: whole words
+      var sp = -1;
+      for (var j = 0; j < c.length; j++) if (c[j] === 32 || c[j] === 0xA0) { sp = j; break; }
+      c = sp >= 0 ? c.slice(sp + 1) : [];
+    }
+    return str(c);
   }
 
   function install() {
     var C = window.AscCommon, T = C && C.CTextInput, P = T && T.prototype;
-    if (!P || !P.addTextCodes || !P.onInput || !P.clear || !window.AscWord || !window.AscWord.CParagraphSearchPos) return false;
+    if (!P || !P.addTextCodes || !P.onInput || !P.clear || !window.CParagraphRunElements || window.para_Text === undefined) return false;
     if (P.__xrAndroid) return true;
     P.__xrAndroid = true;
 
