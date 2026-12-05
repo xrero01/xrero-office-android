@@ -1,7 +1,9 @@
 name: editor-chrome
 # The native editor chrome module (feat/editor-chrome): compile, JVM unit tests, Compose UI tests with the fake
 # bridge, EN / AR × light / dark × phone / tablet screenshots (Robolectric + Roborazzi), lint, release build of the
-# library (R8 consumer rules) and a check that it carries no test code. No secrets, no signing, no web assets needed.
+# library (R8 consumer rules) and a check that it carries no test code. Job "device": the device suite
+# (editor-chrome/src/androidTest) on an Android 15 emulator - Google's Accessibility Test Framework through Compose's
+# enableAccessibilityChecks on every chrome state, EN / AR, font 100 % / 200 %. No secrets, no signing, no web assets.
 # Runs on every push to main that touches the module or the Gradle build (it keeps running after the merge), and by
 # hand on any branch: gh workflow run editor-chrome.yml --ref <branch>. main's build.yml also runs testDebugUnitTest +
 # lint for every module.
@@ -101,5 +103,88 @@ jobs:
           path: |
             editor-chrome/build/reports/
             editor-chrome/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  device:
+    name: Editor chrome on an emulator (Android 15) - Google's Accessibility Test Framework
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Build the device suite (test APK with the library)
+        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:assembleDebugAndroidTest
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Device suite on the emulator (ATF + the gate's own checks)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 6000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: adb logcat -c; ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:connectedDebugAndroidTest; rc=$?; mkdir -p editor-chrome/build/device; adb logcat -d > editor-chrome/build/device/device-logcat.txt; adb logcat -d -s XreroA11y > editor-chrome/build/device/xrero-a11y.txt; { adb shell getprop ro.build.version.sdk; adb shell wm size; adb shell wm density; } > editor-chrome/build/device/device.txt; exit $rc
+
+      - name: Device test summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          bad = []
+          for p in glob.glob('editor-chrome/build/outputs/androidTest-results/**/*.xml', recursive=True):
+              try:
+                  r = ET.parse(p).getroot()
+              except ET.ParseError:
+                  continue
+              for suite in ([r] if r.tag == 'testsuite' else r.iter('testsuite')):
+                  t += int(suite.get('tests', 0)); f += int(suite.get('failures', 0)); e += int(suite.get('errors', 0)); s += int(suite.get('skipped', 0))
+                  for c in suite.iter('testcase'):
+                      x = c.find('failure') if c.find('failure') is not None else c.find('error')
+                      if x is not None:
+                          bad.append(c.get('classname', '') + '.' + c.get('name', '') + ': ' + ' '.join((x.get('message') or x.text or '')[:400].split()))
+          print('### editor-chrome on the emulator')
+          print()
+          print(f'tests {t}, failures {f}, errors {e}, skipped {s}')
+          print()
+          for b in bad[:60]:
+              print(f'- FAIL `{b}`')
+          PY
+
+      - name: Device reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: editor-chrome-device
+          path: |
+            editor-chrome/build/outputs/androidTest-results/
+            editor-chrome/build/reports/androidTests/
+            editor-chrome/build/device/
           if-no-files-found: ignore
           retention-days: 14

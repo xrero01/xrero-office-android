@@ -16,6 +16,8 @@ android {
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
+        // the device suite (src/androidTest): Google's Accessibility Test Framework on the CI emulator
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The fake bridge, the chrome harness, the accessibility checks and the state walk serve both the JVM tests
@@ -73,4 +75,12 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
 
+    // device suite: Compose UI test + Compose's enableAccessibilityChecks (Google's Accessibility Test Framework)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
+    androidTestImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }
