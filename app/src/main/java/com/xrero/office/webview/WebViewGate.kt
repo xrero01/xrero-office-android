@@ -198,7 +198,16 @@ object WebViewGate {
                 if (!gate.passed) main.postDelayed(this, recheckMs)
             }
         }
-        // RED (expected to fail): no re-check - decided once in onCreate, the screen never notices an update
+        activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                main.removeCallbacks(tick)
+                tick.run()                    // at once (back from Google Play), then every recheckMs
+            }
+
+            override fun onPause(owner: LifecycleOwner) = main.removeCallbacks(tick)
+
+            override fun onDestroy(owner: LifecycleOwner) = main.removeCallbacks(tick)
+        })
         activity.setContent {
             frame {
                 XreroTheme {

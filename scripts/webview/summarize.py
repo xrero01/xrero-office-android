@@ -34,10 +34,11 @@ def load_runs(d):
 
 
 def first_error(case):
-    for k in ("protocolErrors", "pageErrors"):
+    # the page's own errors first; a 404 of an optional resource (help index, an icon size) is not the cause
+    for k in ("pageErrors", "protocolErrors"):
         for e in case.get(k) or []:
             m = e.get("msg", "")
-            if m and "favicon" not in m:
+            if m and "favicon" not in m and not m.startswith("Failed to load resource"):
                 return m[:140]
     for l in case.get("hostLog") or []:
         if "failed" in l:
@@ -54,7 +55,7 @@ def design_check(run, control):
     """Xrero's style rules this run dropped beyond what the control (current Chrome) drops, per case that opened"""
     mine, ctl = css_by_case(run), css_by_case(control) if control else {}
     if not mine:
-        return {"known": False, "keeps": False, "note": "no editor opened: Xrero's stylesheets not checked"}
+        return {"known": False, "keeps": False, "note": "not checked: no case that opened recorded xrCss"}
     extra_drop, extra_bad, cmp = 0, [], 0
     ctl_bad = {u for c in ctl.values() for u in c.get("unparsable", [])}
     for case, c in mine.items():
@@ -117,7 +118,8 @@ def main():
         problems.append("the control opened no editor whose Xrero stylesheets could be checked")
     required = max(editor_floor, dfloor or 0) if dfloor is not None else None
     if dfloor is None and tested:
-        problems.append("no design floor: even the newest tested Chromium drops Xrero style rules the control keeps")
+        problems.append("no design floor: Xrero's style rules were not checked, or even the newest tested Chromium drops "
+                        "rules the control keeps")
     xr_css = [r for r in scan.get("css", []) if any(f["file"] == "xr-host.js" for f in r["files"])]
     xr_css_floor = max([r["minWebView"] for r in xr_css] or [0])
 

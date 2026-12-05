@@ -101,6 +101,19 @@ restored task. Do not check in the launcher: a check there would miss open-with 
 | `...theScreenInArabic` | emulator, scripted state | Arabic copy, RTL layout, the brand |
 | `WebViewGateDisableTest` | emulator, real WebView, own process first | `pm disable-user` on the real provider: not READY, the screen is shown. `pm enable`: on API 36 the editor opens by itself; on API 29 the screen turns into "update" (74 < minimum). If the package manager does not show the provider to the app, the gate has to try loading it, and Android would kill the test process on `pm enable`. In that case the test stops after the screen and `run-gate-tests.sh` turns the WebView back on (recorded as `gateTriedToLoadTheProvider`) |
 
+**Red, then green.** Commit `3b532d2` takes the re-check out of `holdEditor`, so the screen is decided once in
+`onCreate`, as feat/engine's `EditorActivity` does with `WebViewSupport` today. Its run,
+[47575037823](https://github.com/xrero01/xrero-office-android/actions/runs/47575037823), failed on all four images
+exactly where expected:
+- `anUpdateDoneWhileAwayOpensTheEditorOnReturn` failed: no editor after resume;
+- `anUpdateFinishingWhileTheScreenIsOpenOpensTheEditor` failed: the screen never changed;
+- `WebViewGateDisableTest` failed on API 29, 30 and 36: the screen never noticed the WebView coming back;
+- `thisDevicesWebViewDecides`, the scripted no-WebView test and the Arabic test passed.
+
+On API 33 the disable test passed even without the re-check. Turning the WebView back on made Android relaunch the
+activity by itself (the app's asset paths change), so on that image the test cannot tell the re-check from the
+relaunch. On 29, 30 and 36 it can. The next commit restores the re-check: GREEN.
+
 API 30 and 33 images run the same tests with `expect: measure`. They record what each image's stock WebView decides,
 as evidence for the minSdk question.
 

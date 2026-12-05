@@ -36,18 +36,22 @@ A case passes when the editor reports ready (`asc_onDocumentContentReady` throug
 also needs the typed words in the saved file. The runner's current Google Chrome is the control: if it fails, the
 harness is broken and no verdict is given.
 
-Run [47572299049](https://github.com/xrero01/xrero-office-android/actions/runs/47572299049) on commit `75d4f6c`:
+Run [47572299049](https://github.com/xrero01/xrero-office-android/actions/runs/47572299049) on commit `75d4f6c`. Its
+verdict job FAILED, as it should: the minimum committed then (93) was below the editor floor it measured (94).
 
 | Chromium | Word type+save | reopen | Arabic | sheet | slides | PDF | first error |
 |---|---|---|---|---|---|---|---|
-| 74 ... 91 (74, 79, 80, 84, 85, 86, 87, 88, 90, 91) | FAIL | FAIL | FAIL | FAIL | FAIL | pass | `Uncaught TypeError: Object.hasOwn is not a function` (web-apps `common/main/lib/mods/tooltip.js:228`) |
-| 92 | RESULT_92 |
+| 74, 79, 80, 84, 85, 86, 87, 88, 90, 91, 92 | FAIL | FAIL | FAIL | FAIL | FAIL | pass | `Uncaught TypeError: Object.hasOwn is not a function` (web-apps `common/main/lib/mods/tooltip.js:228`) |
 | 93, 94, 96, 97, 98, 100, 103, 104, 105, 106, 109 | pass | pass | pass | pass | pass | pass | - |
 | current Chrome (control) | pass | pass | pass | pass | pass | pass | - |
 
-Every case passes from 93, and nothing below 93 opens a Word, spreadsheet or presentation document. `Object.hasOwn`
+Every case passes from 93, and nothing below 93 opens a Word, spreadsheet or presentation document, so the dynamic
+floor is exactly 93: 92, the major just below it, was tested and fails. `Object.hasOwn`
 (Chrome 93) is the first error. Below 85 and 80 the x2t converter would fail as well (`??=`, optional chaining, BigInt
 at the WebAssembly boundary), but `Object.hasOwn` stops the editors earlier. Only the PDF viewer opens on WebView 74.
+Some errors appear in the control as well, so they do not depend on the version: every editor page logs
+`TypeError: child.setAttribute is not a function`, and the package does not ship a help index and one 2.5x icon
+(404).
 
 ## 2. Static scan (hard where marked)
 
@@ -55,8 +59,8 @@ Run 47572299049, job "Static scan": 739 files, 158.5 MB, acorn 8.19, browser-com
 
 - **Syntax floor 94**: class `static { }` blocks, only in the Monaco code editor (`web-apps/vendor/monaco`:
   `editor.main.js`, `workerMain.js`, `tsMode.js`). Monaco is loaded only by the macro / plugin editor, and the app
-  starts the editors with `macros: false, plugins: false`. That is why every case above passes on 93. The gate still
-  counts it as hard, conservatively. The other syntax: `??=` / `||=` 85 (`x2t/x2t.js`,
+  starts the editors with `macros: false, plugins: false`. That is why every case above passes on 93, which cannot
+  parse static blocks: no SyntaxError was logged there. The gate still counts it as hard, conservatively. The other syntax: `??=` / `||=` 85 (`x2t/x2t.js`,
   `sdkjs/pdf/src/engine/viewer.js`, Monaco), `?.` / `??` 80 (x2t.js and others), regexp `d` flag 90 (Monaco only).
 - **WebAssembly floor 85**: `x2t.wasm` (37 MB) uses saturating float-to-int and bulk memory (75), and i64 values at
   the JS boundary, which needs BigInt integration (85). The other modules are MVP or sign-extension (69).
@@ -124,6 +128,9 @@ Nobody publishes WebView versions per device. Two public sources bound it.
    - 14.2 % of WebView pageviews have the WebView version redacted, and 18.6 % have the OS redacted. Old WebViews
      could hide there, each one too small to be published.
 
+   The verdict job recomputes this table from the live file on every full run (`scripts/webview/webview_share.py`,
+   step summary and the `verdict` artifact `share.md`). The figures above are from the 29 Nov 2026 file.
+
    Caveat: these are pageviews from apps that open Wikipedia in a WebView, not devices. Heavy readers count more,
    and devices that never go online do not appear.
 
@@ -141,9 +148,20 @@ Recommendation: **keep minSdk 29 (Android 10)**.
   not show on Android 10 at all. Those users could not install the app at all. With the gate, the few with an old
   WebView get one button that fixes it.
 - Raising minSdk does not remove old WebViews. WebView is updated through Google Play on every Android version since
-  5. A device that is never updated keeps the WebView it shipped with, and Android 11, 12 and 13 were released when
-  Chromium was 85, 94-95 and 104: all below 105. The CI emulators measure this on the API 30 and API 33 images
-  (RESULT_API30_33). The gate is needed at any minSdk.
+  5, and a device that is never updated keeps the WebView it shipped with. The stock WebView of the CI emulator
+  images, measured by `thisDevicesWebViewDecides` (run
+  [47575037823](https://github.com/xrero01/xrero-office-android/actions/runs/47575037823), `results-api<N>.json`):
+
+  | Image | Stock WebView | Gate |
+  |---|---|---|
+  | API 29 (Android 10) google_apis | 74.0.3729.185 | update screen |
+  | API 30 (Android 11) google_apis | 83.0.4103.106 | update screen |
+  | API 33 (Android 13) google_apis | 109.0.5414.123 | editor opens |
+  | API 36 (Android 16) google_apis | 133.0.6943.137 | editor opens |
+
+  minSdk 30 would still leave Android 11 devices with an un-updated WebView 83, so the gate is needed anyway. Only a
+  minSdk of 33 would leave out the stock WebViews older than 105 in these images, and it would drop 25.8 % of devices
+  (Android 10, 11, 12). These are emulator images: a real phone's factory WebView depends on its maker and build.
 - iOS parity (owner rule): the app adds no feature here. It refuses to open an editor that would not work and says
   how to fix it.
 

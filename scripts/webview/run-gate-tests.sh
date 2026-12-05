@@ -1,5 +1,5 @@
 #!/bin/bash
-# run-gate-tests.sh <app apk> <androidTest apk> <out dir> <expect: blocked|ready>
+# run-gate-tests.sh <app apk> <androidTest apk> <out dir> <expect: blocked|ready|measure>
 # The WebView gate on the connected emulator (.github/workflows/webview-gate.yml):
 #   1. WebViewGateDisableTest - in its OWN instrumentation process first (nothing has loaded the WebView yet): the
 #      real provider turned off and on again under the gate screen;
@@ -54,9 +54,16 @@ adb shell dumpsys webviewupdate | tr -d '\r' | grep -m1 "Current WebView package
 adb shell am force-stop $PKG
 run device -e class com.xrero.office.webview.WebViewGateDeviceTest -e xrExpect "$EXPECT"
 
-REMOTE=/sdcard/Android/data/$PKG/files/webview-gate
-adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || \
-  adb exec-out run-as $PKG sh -c "cd /sdcard/Android/data/$PKG/files && tar cf - webview-gate" | tar xf - -C "$OUT" || true
+# the evidence is in the app's internal files (GateKit.out; adb cannot read /sdcard/Android/data on every image):
+# a debuggable app, so run-as can read it
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+adb exec-out run-as $PKG tar cf - -C files webview-gate > "$OUT/webview-gate.tar" 2>/dev/null || true
+if tar xf "$OUT/webview-gate.tar" -C "$OUT" 2>/dev/null; then
+  rm -f "$OUT/webview-gate.tar"
+else
+  echo "could not copy the evidence out of the app: $(head -c 200 "$OUT/webview-gate.tar" 2>/dev/null)"; BAD=1
+fi
+[ -s "$OUT/webview-gate/results-api$SDK.json" ] || { echo "no results-api$SDK.json"; BAD=1; }
 adb logcat -d -v time > "$OUT/logcat.txt" 2>/dev/null || true
 grep -E "XrWebViewGate|WebViewFactory|AndroidRuntime|webviewupdate|WebViewUpdate" "$OUT/logcat.txt" > "$OUT/logcat-gate.txt" || true
 ls -la "$OUT" "$OUT/webview-gate" 2>/dev/null | head -60

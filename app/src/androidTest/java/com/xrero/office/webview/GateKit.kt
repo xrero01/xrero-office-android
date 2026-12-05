@@ -21,8 +21,11 @@ object GateKit {
     val app: Context get() = inst.targetContext
     val sdk: Int get() = Build.VERSION.SDK_INT
 
-    /** pulled by scripts/webview/run-gate-tests.sh */
-    val out: File get() = File(app.getExternalFilesDir(null), "webview-gate").apply { mkdirs() }
+    /**
+     * pulled by scripts/webview/run-gate-tests.sh (run-as + tar): the app's internal files - /sdcard/Android/data is
+     * not readable by adb on every image (API 30)
+     */
+    val out: File get() = File(app.filesDir, "webview-gate").apply { mkdirs() }
 
     fun shell(cmd: String): String {
         val pfd = inst.uiAutomation.executeShellCommand(cmd)
