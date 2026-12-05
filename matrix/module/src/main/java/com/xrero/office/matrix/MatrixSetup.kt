@@ -20,6 +20,7 @@ class MatrixSetup {
 
     @Test
     fun apply() {
+        Kit.start()
         val cell = Kit.arg("cell", "local")
         val rec = Recorder(cell, "setup")
         val locales = Kit.arg("locales", "en-US,ar-AE")
@@ -89,6 +90,8 @@ class MatrixSetup {
             rec.step("device", "keyboard-field", FAIL, "Gboard did not come up for a text field")
             return emptyList()
         }
+        // the same keyboard in a native text field of the app: the control for the editor's EditorInfo
+        rec.info("nativeFieldEditorInfo", Kit.editorInfo())
         val seen = ArrayList<String>()
         var keys = Gboard.scan()
         rec.attach("gboard-${Gboard.language(keys)}.txt", Gboard.dump(keys))

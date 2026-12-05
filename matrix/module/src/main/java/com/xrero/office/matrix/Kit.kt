@@ -1,21 +1,27 @@
 package com.xrero.office.matrix
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.UiAutomation
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.json.JSONArray
@@ -31,12 +37,96 @@ const val FAIL = "FAIL"
 const val BLOCKED = "BLOCKED"
 const val INFO = "INFO"
 
+/**
+ * The accessibility trees of single windows, read directly. UiAutomator's By-queries walk EVERY window, and the editor's
+ * WebView exposes the whole editor page (thousands of nodes) - in probe run 47572277315 one keyboard scan took minutes.
+ * Gboard is read from the input-method window only; the app's native screens skip WebView subtrees.
+ */
+object Tree {
+    fun ua(): UiAutomation {
+        val ua = Kit.inst.uiAutomation
+        try {
+            val info = ua.serviceInfo
+            if (info != null && (info.flags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) == 0) {
+                info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                ua.serviceInfo = info
+            }
+        } catch (e: Exception) {
+        }
+        return ua
+    }
+
+    fun windows(): List<AccessibilityWindowInfo> = try {
+        ua().windows ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** the keyboard's window (TYPE_INPUT_METHOD) root, or null when no keyboard is shown */
+    fun imeRoot(): AccessibilityNodeInfo? = windows().firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let {
+        try {
+            it.root
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** roots of the windows of [pkg] (application windows and dialogs) */
+    fun roots(pkg: String): List<AccessibilityNodeInfo> = windows().mapNotNull {
+        try {
+            it.root
+        } catch (e: Exception) {
+            null
+        }
+    }.filter { it.packageName?.toString() == pkg }
+
+    /** the nodes under [root] (pre-order), not descending into WebViews when [skipWeb] */
+    fun nodes(root: AccessibilityNodeInfo?, skipWeb: Boolean = true, max: Int = 3000): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        if (root == null) return out
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        while (stack.isNotEmpty() && out.size < max) {
+            val n = stack.removeLast()
+            out += n
+            if (skipWeb && n.className?.toString() == "android.webkit.WebView") continue
+            try {
+                for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.addLast(it) }
+            } catch (e: Exception) {
+            }
+        }
+        return out
+    }
+
+    fun bounds(n: AccessibilityNodeInfo): Rect = Rect().also { n.getBoundsInScreen(it) }
+
+    fun label(n: AccessibilityNodeInfo): String {
+        val d = n.contentDescription?.toString() ?: ""
+        return (if (d.isNotBlank()) d else n.text?.toString() ?: "").trim()
+    }
+}
+
 /** Shared helpers. Everything runs in the app's process (instrumentation targetPackage = com.xrero.office). */
 object Kit {
     val inst: Instrumentation get() = InstrumentationRegistry.getInstrumentation()
     val app: Context get() = inst.targetContext
     val device: UiDevice get() = UiDevice.getInstance(inst)
     private val args: Bundle get() = InstrumentationRegistry.getArguments()
+
+    /**
+     * Called first by every suite: UiAutomator waits for the screen to be "idle" before each query and action, and a
+     * page with a blinking caret is never idle (10 s per call by default). Every wait in this harness is explicit.
+     */
+    fun start() {
+        Configurator.getInstance().setWaitForIdleTimeout(300)
+        Tree.ua()
+    }
+
+    /** the EditorInfo the keyboard was given (inputType / imeOptions lines of `dumpsys input_method`) */
+    fun editorInfo(): String = shell("dumpsys input_method").lines()
+        .map { it.trim() }
+        .filter { it.contains("inputType=") || it.contains("imeOptions=") || it.startsWith("mInputShown") }
+        .distinct().take(6).joinToString(" | ")
 
     fun arg(name: String, def: String): String = args.getString(name)?.takeIf { it.isNotBlank() } ?: def
 
@@ -89,14 +179,10 @@ object Kit {
 
     fun waitRes(tag: String, timeoutMs: Long): Boolean = device.wait(Until.hasObject(By.res(tag)), timeoutMs) == true
 
-    /** every text and content description shown by the app (its windows only) */
+    /** every text and content description shown by the app (its native windows; a WebView's page is not read) */
     fun appTexts(): List<String> = try {
-        device.findObjects(By.pkg(APP)).flatMap {
-            try {
-                listOfNotNull(it.text, it.contentDescription)
-            } catch (e: Exception) {
-                emptyList()
-            }
+        Tree.roots(APP).flatMap { Tree.nodes(it) }.flatMap {
+            listOfNotNull(it.text?.toString(), it.contentDescription?.toString())
         }.filter { it.isNotBlank() }
     } catch (e: Exception) {
         emptyList()
@@ -119,7 +205,8 @@ object Kit {
             "لا يستجيب", "يتوقف", "توقف",
         )
         return try {
-            device.findObjects(By.pkg("android")).mapNotNull { it.text }.firstOrNull { t -> words.any { t.contains(it) } }
+            Tree.roots("android").flatMap { Tree.nodes(it) }.mapNotNull { it.text?.toString() }
+                .firstOrNull { t -> words.any { t.contains(it) } }
         } catch (e: Exception) {
             null
         }

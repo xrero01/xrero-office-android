@@ -165,6 +165,9 @@ def main():
         kb_sm = step_map(kb, "kb")
         kb_crash = crashed(c["dir"], "kb")
         setup_crash = crashed(c["dir"], "setup")
+        for f in sorted(c["dir"].glob("instrument-*-envkill-*.txt")):
+            details.append(f"- {label} / {f.name}: the system killed the app because a Play services process it was "
+                           f"bound to died (emulator start-up), the suite ran again (INFO, not counted)")
         for what, cr in (("keyboard cases", kb_crash), ("setup", setup_crash)):
             if cr:
                 app_statuses.append(crash_status(cr))

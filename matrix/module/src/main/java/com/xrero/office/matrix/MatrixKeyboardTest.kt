@@ -17,6 +17,7 @@ class MatrixKeyboardTest {
 
     @Test
     fun keyboard() {
+        Kit.start()
         val cell = Kit.arg("cell", "local")
         val lang = Kit.arg("lang", "en")
         rec = Recorder(cell, "kb")
@@ -59,11 +60,20 @@ class MatrixKeyboardTest {
         }
         val keys = Gboard.scan()
         rec.attach("gboard-editor-${Gboard.language(keys)}.txt", Gboard.dump(keys))
-        rec.step("kb", "keyboard-up", PASS, "Gboard up, layout ${Gboard.language(keys)}, keyboard top y=${Gboard.top(keys)}")
+        val info = Kit.editorInfo()
+        rec.info("editorInfo", info)
+        rec.step("kb", "keyboard-up", PASS, "Gboard up, layout ${Gboard.language(keys)}, keyboard top y=${Gboard.top(keys)}; " +
+            "EditorInfo the editor gave the keyboard: $info")
         rec.info("layer", ed.jsObj(Js.UI).optBoolean("layer"))
 
         case("k-en-basic", "en-basic", "en", "PASS / PASS", "hello world") { t("en", "hello world") }
-        case("k-en-autocorrect", "en-autocorrect", "en", "PASS / PASS", "the ") { t("en", "teh ") }
+        case("k-en-autocorrect", "en-autocorrect", "en", "PASS / PASS", "the ") {
+            t("en", "teh")
+            Kit.sleep(600)
+            note.append("suggestion strip after 'teh': ${Gboard.suggestions().map { it.text.trim() }}; ")
+            rec.attach("gboard-after-teh.txt", Gboard.dump())
+            t("en", " ")
+        }
         case("k-en-revert-autocorrect", "en-revert-autocorrect", "en", "FAIL 'the x' / PASS* 'Teh x'", "teh x") {
             t("en", "teh ")
             snapshot("after-autocorrect")

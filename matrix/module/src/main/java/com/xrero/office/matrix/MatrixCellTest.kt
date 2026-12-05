@@ -1,9 +1,9 @@
 package com.xrero.office.matrix
 
 import android.content.Intent
+import android.graphics.Rect
 import android.view.View
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Test
 import java.io.File
@@ -21,6 +21,7 @@ class MatrixCellTest {
 
     @Test
     fun cell() {
+        Kit.start()
         val cell = Kit.arg("cell", "local")
         val lang = Kit.arg("lang", "en")
         val kinds = Kit.arg("kinds", "word,cell,slide").split(',').map { it.trim() }.filter { it in Names.EXT }
@@ -94,7 +95,7 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
 
     fun editor(kind: String) {
         val ext = Names.EXT.getValue(kind)
-        if (!d.hasObject(By.res("xr-home"))) home()
+        if (Kit.resumedName() != Names.MAIN || !d.hasObject(By.res("xr-home"))) home()
         val since = System.currentTimeMillis()
         val tile = d.wait(Until.findObject(By.res("xr-home-new-$kind")), 10_000)
         var file: File? = null
@@ -211,7 +212,8 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
             else -> PASS
         }, if (how == null) "Gboard did not come up (tap, second tap, double tap, showSoftInput)"
         else "Gboard up after: $how; keyboard top y=$kbTop; layout ${Gboard.language()}" +
-            (if (how == "showSoftInput") " (a tap on the document did not bring up the keyboard)" else ""))
+            (if (how == "showSoftInput") " (a tap on the document did not bring up the keyboard)" else "") +
+            "; EditorInfo: ${Kit.editorInfo()}")
         if (how == null) return null
 
         val w1 = word(lang)
@@ -267,9 +269,8 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         }
         val button = boldButton()
         val via = if (button != null) {
-            val label = (button.contentDescription ?: button.text ?: button.resourceName).toString()
-            button.click()
-            "the editor's own Bold button ('$label')"
+            d.click(button.second.centerX(), button.second.centerY())
+            "the editor's own Bold button ('${button.first}' at ${button.second})"
         } else {
             val r = ed.jsText(if (kind == "cell") Js.CELL_BOLD else Js.BOLD_TOGGLE)
             "no Bold button on screen (native format bar not wired in this build): the editor's bold command ($r)"
@@ -279,13 +280,14 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         return expected
     }
 
-    private fun boldButton(): UiObject2? = try {
-        d.findObjects(By.pkg(APP)).firstOrNull { o ->
-            val l = ((o.contentDescription ?: "") + " " + (o.text ?: "")).trim()
-            val res = o.resourceName ?: ""
-            Regex("^(Bold|غامق|عريض)\\b", RegexOption.IGNORE_CASE).containsMatchIn(l) ||
-                res.contains("btn-bold") || res.endsWith("-bold") || res.contains("fmt-bold")
-        }
+    /** a Bold control of the app's own (native format bar / selection toolbar), read from its native views */
+    private fun boldButton(): Pair<String, Rect>? = try {
+        Tree.roots(APP).flatMap { Tree.nodes(it) }.firstOrNull { n ->
+            val l = ((n.contentDescription ?: "").toString() + " " + (n.text ?: "").toString()).trim()
+            val res = n.viewIdResourceName ?: ""
+            n.isVisibleToUser && (Regex("^(Bold|غامق|عريض)\\b", RegexOption.IGNORE_CASE).containsMatchIn(l) ||
+                res.contains("btn-bold") || res.endsWith("-bold") || res.contains("fmt-bold"))
+        }?.let { n -> (Tree.label(n).ifEmpty { n.viewIdResourceName ?: "?" }) to Tree.bounds(n) }
     } catch (e: Exception) {
         null
     }

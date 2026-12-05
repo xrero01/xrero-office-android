@@ -5,7 +5,6 @@ import android.graphics.Rect
 import android.view.inputmethod.InputMethodManager
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 
@@ -35,41 +34,34 @@ object Gboard {
 
     private val arabicLetters = 'ء'..'ي'
 
-    fun shown(): Boolean = try {
-        Kit.device.hasObject(By.pkg(PKG))
-    } catch (e: Exception) {
-        false
-    }
+    /** a keyboard window is on screen */
+    fun shown(): Boolean = Tree.imeRoot() != null
 
     /** the keyboard is up and has keys (more than a few nodes) */
     fun waitShown(timeoutMs: Long): Boolean = Kit.waitUntil(timeoutMs, 250) { charKeys(scan()).size >= 10 }
 
     fun waitHidden(timeoutMs: Long): Boolean = Kit.waitUntil(timeoutMs, 250) { !shown() }
 
+    /** every node of the keyboard's own window (keys, suggestion strip, toolbar), read from that window only */
     fun scan(): List<Key> {
-        val objs: List<UiObject2> = try {
-            Kit.device.findObjects(By.pkg(PKG))
-        } catch (e: Exception) {
-            return emptyList()
-        }
-        val out = ArrayList<Key>(objs.size)
-        for (o in objs) {
+        val out = ArrayList<Key>()
+        for (n in Tree.nodes(Tree.imeRoot(), skipWeb = false, max = 1500)) {
             try {
-                val r = o.visibleBounds
+                if (!n.isVisibleToUser) continue
+                val r = Tree.bounds(n)
                 if (r.width() <= 0 || r.height() <= 0) continue
-                val d = o.contentDescription ?: ""
-                val t = o.text ?: ""
+                val d = n.contentDescription?.toString() ?: ""
+                val t = n.text?.toString() ?: ""
                 out += Key(
                     label = (if (d.isNotBlank()) d else t).trim(),
                     desc = d, text = t,
-                    res = o.resourceName ?: "",
-                    cls = o.className ?: "",
-                    r = Rect(r),
-                    clickable = o.isClickable,
+                    res = n.viewIdResourceName ?: "",
+                    cls = n.className?.toString() ?: "",
+                    r = r,
+                    clickable = n.isClickable,
                 )
-            } catch (e: StaleObjectException) {
-                // the keyboard redrew while we read it
             } catch (e: Exception) {
+                // the keyboard redrew while we read it
             }
         }
         return out

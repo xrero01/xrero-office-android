@@ -28,6 +28,10 @@ adb shell svc power stayon true || true
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true
 adb shell input keyevent 82 || true
+# Play services and the Play Store update and restart themselves for the first minutes after a cold boot, and the
+# system kills apps bound to a dying Play services process: let the image settle before the first cell
+log "letting the system settle (150 s)"
+sleep 150
 
 {
   echo "fingerprint: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
@@ -52,17 +56,35 @@ pull_cell() {  # <cell id> <dest>
     adb exec-out run-as $PKG sh -c "cd /sdcard/Android/data/$PKG/files/matrix-out/$1 && tar cf - ." | tar xf - -C "$2" || true
 }
 
+envkills() {  # how many times the system killed the app because a Play services process it uses died (not the app's fault)
+  adb logcat -d 2>/dev/null | grep -cE "Killing [0-9]+:$PKG/.*(depends on provider|in dying proc)" || true
+}
+
 instrument() {  # <cell id> <dest> <name> <class> <timeout s> [extra -e args...]
   local id="$1" dest="$2" name="$3" cls="$4" limit="$5"; shift 5
-  log "$id: $name (at most ${limit}s)"
-  timeout "$limit" adb shell am instrument -w -r -e class "com.xrero.office.matrix.$cls" -e cell "$id" "$@" $RUNNER \
-    > "$dest/instrument-$name.txt" 2>&1
-  local rc=$?
-  echo "exit=$rc" >> "$dest/instrument-$name.txt"
-  if [ "$rc" = "124" ]; then   # out of time: the instrumentation keeps running on the device until the app stops
-    echo "TIMEOUT after ${limit}s" >> "$dest/instrument-$name.txt"
-    adb shell am force-stop $PKG || true
-  fi
+  local try rc before
+  for try in 1 2; do
+    log "$id: $name (at most ${limit}s, try $try)"
+    before=$(envkills)
+    timeout "$limit" adb shell am instrument -w -r -e class "com.xrero.office.matrix.$cls" -e cell "$id" "$@" $RUNNER       > "$dest/instrument-$name.txt" 2>&1
+    rc=$?
+    echo "exit=$rc" >> "$dest/instrument-$name.txt"
+    if [ "$rc" = "124" ]; then   # out of time: the instrumentation keeps running on the device until the app stops
+      echo "TIMEOUT after ${limit}s" >> "$dest/instrument-$name.txt"
+      adb shell am force-stop $PKG || true
+    fi
+    if grep -q "Process crashed" "$dest/instrument-$name.txt" && [ "$(envkills)" -gt "$before" ]; then
+      # emulator start-up churn: Play services restarted and the system killed its clients, the app included.
+      # Kept as evidence, then the suite runs once more.
+      mv "$dest/instrument-$name.txt" "$dest/instrument-$name-envkill-$try.txt"
+      adb logcat -d | grep -E "Killing [0-9]+:$PKG/|has died" | tail -5 >> "$dest/instrument-$name-envkill-$try.txt"
+      log "$id: $name - the system killed the app (a Play services process it uses died): run again"
+      adb shell am force-stop $PKG || true
+      sleep 20
+      continue
+    fi
+    break
+  done
   if grep -qE "Process crashed|INSTRUMENTATION_FAILED|shortMsg=" "$dest/instrument-$name.txt"; then
     log "$id: $name - instrumentation reports a crash / failure"; grep -E "shortMsg|longMsg|Process crashed" "$dest/instrument-$name.txt" | head -5
   fi
