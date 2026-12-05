@@ -67,7 +67,7 @@ class ScanController internal constructor(
     private fun begin() {
         if (busy) return
         val host = activity()
-        if (host == null || host.isFinishing) {
+        if (host == null || host.isFinishing || host.isDestroyed) {
             Log.w(TAG, "no activity to start the scanner from")
             return
         }
