@@ -4,7 +4,10 @@ name: integration-dryrun
 #   compile   every module: unit tests, lint, debug APK, androidTest APKs (engine + ime test keyboards together,
 #             files, scan), the qa-tests module against :app, the R8 release bundle (no web assets: compile + R8 only)
 #   scan-on   the same app built with -Pxr.scan.mlkit=true (ML Kit scanner) in debug and in the R8 release bundle
-#   gates     the static gates of the merged tree: JS syntax, G-promise (check_tags) for every module, G-strings
+#             and the Baseline Profile build types of feat/perf (benchmarkRelease, nonMinifiedRelease, :benchmark)
+#   gates     the static gates of the merged tree: JS syntax, G-promise (check_tags) for every module, G-strings (with
+#             feat/ui's five About licence-notice exemptions, exactly as ui.yml passes them), ui strings table, perf
+#             trace contract
 on:
   workflow_dispatch:
   push:
@@ -12,6 +15,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Maven Central answers 429 when many builds start at once (runs 47563092223, 47564317235): longer download back-off,
+  # the same setting feat/editor-chrome's workflow uses
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 concurrency:
   group: integration-dryrun-${{ github.ref }}
@@ -35,19 +43,23 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests (every module)
-        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace $RETRY --continue testDebugUnitTest
 
       - name: Lint (every module)
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace --continue lint
+        run: ./gradlew --no-daemon --stacktrace $RETRY --continue lint
 
       - name: Debug APK + androidTest APKs (app, files, scan) + qa-tests
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace --continue assembleDebug assembleDebugAndroidTest :qa-tests:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace $RETRY --continue assembleDebug assembleDebugAndroidTest :qa-tests:assembleDebug
 
       - name: Release bundle (R8 + resource shrinking, unsigned, no web assets)
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace :app:bundleRelease
+        run: ./gradlew --no-daemon --stacktrace $RETRY :app:bundleRelease
+
+      - name: Baseline Profile build types (feat/perf) with every merged module
+        if: ${{ always() }}
+        run: ./gradlew --no-daemon --stacktrace $RETRY --continue :app:assembleBenchmarkRelease :app:assembleNonMinifiedRelease :benchmark:assembleBenchmarkRelease
 
       - name: Merged manifest facts (debug APK)
         if: ${{ always() }}
@@ -91,7 +103,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Debug APK + release bundle with the scanner
-        run: ./gradlew --no-daemon --stacktrace -Pxr.scan.mlkit=true :app:assembleDebug :app:bundleRelease
+        run: ./gradlew --no-daemon --stacktrace $RETRY -Pxr.scan.mlkit=true :app:assembleDebug :app:bundleRelease
 
       - name: Permissions with the scanner
         run: |
@@ -126,7 +138,11 @@ jobs:
           set +e
           RC=0
           for src in */src/main; do python3 tools/qa/check_tags.py --src "$src" || RC=1; done
-          python3 tools/release/check_strings.py || RC=1
+          # feat/ui's About licence notice: the five names ui.yml exempts (docs/qa/RELEASE-GATE.md G-strings --exempt)
+          ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
+          python3 tools/release/check_strings.py $ex || RC=1
+          python3 scripts/ui/gen_strings.py --verify || RC=1
+          python3 scripts/perf/check_trace_contract.py || RC=1
           exit $RC
 
       - name: QA + release gate self-tests
