@@ -3,12 +3,10 @@ package com.xrero.office.matrix
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.LocaleList
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import org.json.JSONArray
 import org.junit.Test
-import org.junit.runner.RunWith
 
 /**
  * Sets the device side of one matrix cell, before the cell runs (matrix/run-device.sh):
@@ -18,7 +16,6 @@ import org.junit.runner.RunWith
  * then makes sure Gboard is the keyboard and has an Arabic and an English layout (it follows the phone's languages;
  * if it does not, Arabic is added in Gboard's own settings with real touches). Results: matrix-out/<cell>/setup.json.
  */
-@RunWith(AndroidJUnit4::class)
 class MatrixSetup {
 
     @Test

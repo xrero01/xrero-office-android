@@ -142,6 +142,28 @@ jobs:
           cp subject.txt apks/
           ls -la apks
 
+      # the test APK's classes come first in the app's process: a library class in BOTH APKs means the app runs with
+      # the test APK's copy (probe run 47570964565 crashed at start-up on an old androidx.lifecycle this way)
+      - name: Classes in both APKs (the test APK's copy wins in the app's process)
+        run: |
+          set -uo pipefail
+          AA="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          "$AA" dex packages --defined-only apks/app-debug.apk | awk '$1=="C"{print $NF}' | sort -u > app-classes.txt
+          "$AA" dex packages --defined-only apks/xr-matrix.apk | awk '$1=="C"{print $NF}' | sort -u > test-classes.txt
+          comm -12 app-classes.txt test-classes.txt > apks/classes-in-both.txt
+          echo "app $(wc -l < app-classes.txt) classes, test APK $(wc -l < test-classes.txt), in both $(wc -l < apks/classes-in-both.txt)"
+          awk -F. '{NF=(NF>3?3:NF); print}' OFS=. apks/classes-in-both.txt | sort | uniq -c | sort -rn | head -40
+          {
+            echo "### Classes in both APKs: $(wc -l < apks/classes-in-both.txt)"
+            echo '```'
+            awk -F. '{NF=(NF>3?3:NF); print}' OFS=. apks/classes-in-both.txt | sort | uniq -c | sort -rn | head -40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^androidx\.lifecycle\.' apks/classes-in-both.txt; then
+            echo "::error::androidx.lifecycle classes are in the test APK: they shadow the app's own (see matrix/module/build.gradle.kts)"
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v7
         with:
           name: matrix-apks

@@ -2,12 +2,10 @@ package com.xrero.office.matrix
 
 import android.content.Intent
 import android.view.View
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Test
-import org.junit.runner.RunWith
 import java.io.File
 
 /**
@@ -19,7 +17,6 @@ import java.io.File
  * A screenshot is taken at every step (matrix-out/<cell>/cell-NN-*.jpg) and every step's verdict is written to
  * matrix-out/<cell>/cell.json. Arguments: -e cell <id> -e lang en|ar -e kinds word,cell,slide
  */
-@RunWith(AndroidJUnit4::class)
 class MatrixCellTest {
 
     @Test

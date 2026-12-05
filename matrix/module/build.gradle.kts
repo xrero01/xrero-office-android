@@ -28,10 +28,21 @@ android {
     }
 }
 
+// The test APK runs in the app's process and its classes come FIRST on that process's class path: any library class it
+// carries shadows the app's copy. The first probe run (47570964565) crashed at start-up because androidx.test:core
+// (via androidx.test.ext:junit) brought an older androidx.lifecycle:lifecycle-common, whose Lifecycle$Event shadowed the
+// app's newer (Kotlin multiplatform, lifecycle-common-jvm) one -> NoSuchFieldError Lifecycle$Event.Companion in the
+// app's EmojiCompatInitializer. So: no androidx.test:core / ext.junit (plain JUnit 4 classes, run by AndroidJUnitRunner),
+// and no androidx.lifecycle at all here - the app's own copy is the one on the class path at run time.
+// CI lists every class that is in both APKs (build job, "Classes in both APKs").
+configurations.configureEach {
+    exclude(group = "androidx.lifecycle")
+    exclude(group = "androidx.test", module = "core")
+}
+
 // The same pinned test libraries the app's :qa-tests module uses (each builds against compileSdk 36).
 dependencies {
     implementation("junit:junit:4.13.2")
     implementation("androidx.test:runner:1.6.2")
-    implementation("androidx.test.ext:junit:1.2.1")
     implementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

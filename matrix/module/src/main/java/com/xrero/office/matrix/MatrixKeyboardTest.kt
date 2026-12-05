@@ -1,8 +1,6 @@
 package com.xrero.office.matrix
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Test
-import org.junit.runner.RunWith
 
 /**
  * The REAL-keyboard suite: Gboard typing into the app's Word editor (EditorActivity, the app's own WebView and
@@ -11,7 +9,6 @@ import org.junit.runner.RunWith
  * without the Android input layer ("baseline", which is what this app build loads) and with it ("fix"), from
  * feat/ime docs/ime/KEYBOARD-CORPUS.md section 6 (CI run 47563811934). Results: matrix-out/<cell>/kb.json.
  */
-@RunWith(AndroidJUnit4::class)
 class MatrixKeyboardTest {
 
     private lateinit var rec: Recorder
