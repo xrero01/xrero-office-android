@@ -118,13 +118,37 @@ in the app for testing.
 
 ## Merging with the other feature branches
 
-Checked by trial merges of `feat/perf` into each branch head of 2026-12-05 (no push):
+Checked by trial merges of `feat/perf` with each branch head of 2026-12-05 (no push):
 
-- `feat/engine`, `feat/release`, `feat/ime`, `feat/store-graphics`: merge cleanly.
+- `feat/engine` (a66cd65), `feat/ime`, `feat/store-graphics`: merge cleanly.
 - `feat/ui`, `feat/files`, `feat/scan`, `feat/qa`, `feat/editor-chrome`: `settings.gradle.kts` (each adds its own
   `include(":x")` block after `include(":app", ":editors")`, as `:benchmark` does) and, for ui/files/scan,
   `app/build.gradle.kts` (each appends its `implementation(project(":x"))` after `webkit`, where this branch appends
   `profileinstaller` + `baselineProfile(project(":benchmark"))`). Both are append-only: keep both sides.
+- `feat/release` (3268104) also conflicts in `app/build.gradle.kts`: it keeps the web folder for `debug` only and adds
+  a guard (`-Pxrero.noDebugWebAssets=true` for its debug bundle), and adds a `ciRelease` build type. Resolved block
+  (both intents, nothing else; written from the two sides, not built here - perf.yml builds feat/perf and feat/engine
+  only):
+
+  ```kotlin
+  val debugWebAssetsInBase: Boolean =
+      providers.gradleProperty("xrero.noDebugWebAssets").orNull.let { it == null || it.trim() == "false" }
+  val webAssetsInBase = setOf("debug", "nonMinifiedRelease", "benchmarkRelease")
+  androidComponents {
+      onVariants(selector().all()) { variant ->
+          val inBase = variant.buildType in webAssetsInBase &&
+              (variant.buildType != "debug" || debugWebAssetsInBase)
+          if (inBase) {
+              variant.sources.assets?.addStaticSourceDirectory(
+                  rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
+              )
+          }
+      }
+  }
+  ```
+
+  The Baseline Profile plugin will also derive `nonMinifiedCiRelease` / `benchmarkCiRelease` from `ciRelease` (every
+  non-debuggable build type); unused by perf.yml, and they get no web folder in base.
 - `feat/release` adds `signingConfig = null`, `isShrinkResources = true` and `src/release/` (the no-op `TestSession`) to
   `release`; the Baseline Profile plugin derives `benchmarkRelease` / `nonMinifiedRelease` from `release` (debug
   signing when release has none, shrinking off for `nonMinifiedRelease`, `src/release` sources included), so the
