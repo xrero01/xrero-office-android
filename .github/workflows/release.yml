@@ -78,7 +78,7 @@ jobs:
           cache: gradle
 
       - name: Android SDK platform 36 + build tools
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;${BUILD_TOOLS}" > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;${BUILD_TOOLS}" > /dev/null
 
       - name: bundletool
         run: |
@@ -143,7 +143,7 @@ jobs:
           cache: gradle
 
       - name: Android SDK platform 36 + build tools
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;${BUILD_TOOLS}" > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;${BUILD_TOOLS}" > /dev/null
 
       - name: Version (single source - version.properties)
         id: ver

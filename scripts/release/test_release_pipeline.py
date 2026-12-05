@@ -94,6 +94,13 @@ class ReleaseWorkflow(unittest.TestCase):
             if 'shell:' in body:
                 self.assertEqual(name, 'owner-script', name + ' overrides the shell')
 
+    def test_no_bare_yes_pipe_under_pipefail(self):
+        # "yes | sdkmanager" dies of SIGPIPE (141) when sdkmanager exits: under pipefail that fails the step
+        # (run 47569159012). "(yes || true) | ..." keeps sdkmanager's own exit status.
+        for line in self.wf.splitlines():
+            if re.search(r'\byes \|', line):
+                self.assertIn('(yes || true) |', line, line.strip())
+
     def test_validate_is_piped_under_pipefail(self):
         s = step_named(self.j['bundle'], 'bundletool validate')
         self.assertIn('| tail', s)
