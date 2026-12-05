@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- M0 skeleton: no permissions yet. The plan's allow-list (section 4) is INTERNET + ACCESS_NETWORK_STATE only,
-         added with the account wall (M2) and enforced by the G-perms gate. -->
+    <!-- Permissions: INTERNET only (the account, from the :ui module's manifest); the plan's allow-list (section 4) is
+         INTERNET + ACCESS_NETWORK_STATE, enforced by the G-perms gate. -->
 
-    <!-- allowBackup=false until M2 sets the backup rules (the sign-in token must never leave the device). -->
+    <!-- allowBackup=false: the sign-in token must never leave the device (it is also kept in no-backup storage).
+         enableOnBackInvokedCallback: predictive back (API 33+; the default on API 36). The locale list
+         (English + Arabic) is generated from the resources (androidResources.generateLocaleConfig). -->
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -21,6 +24,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Home's editor until the Integrate step wires the engine (feat/engine's EditorActivity). Not exported. -->
+        <activity
+            android:name=".editor.StubEditorActivity"
+            android:exported="false" />
     </application>
 
 </manifest>
