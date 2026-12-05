@@ -739,7 +739,7 @@
    "expected": "Home is replaced by the account wall (over an open editor too, after it saved) and the tonal notice banner (secondaryContainer) under the intro reads exactly \"Your sign-in has expired. Sign in again to continue.\" / «انتهت صلاحية تسجيل الدخول. سجّل الدخول مرة أخرى للمتابعة.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case expired).",
    "verify": {
     "tool": "compose",
-    "how": "mock /validate 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+    "how": "mock /validate 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no later mock request carries it)."
    },
    "persistence": {
     "type": "app_state",
@@ -776,7 +776,7 @@
    "expected": "Home is replaced by the account wall and the notice banner reads exactly \"This account is disabled. Sign in with another account or create a new one.\" / «هذا الحساب موقوف. سجّل الدخول بحساب آخر أو أنشئ حسابًا جديدًا.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case disabled).",
    "verify": {
     "tool": "compose",
-    "how": "mock /validate 403 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+    "how": "mock /validate 403 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no later mock request carries it)."
    },
    "persistence": {
     "type": "app_state",
@@ -813,7 +813,7 @@
    "expected": "The dialog and the account sheet close, the token is wiped and the wall shows the notice (check-mark style, not the error colour) reading exactly \"Your account was deleted. Documents on this device are not affected.\" / «تم حذف حسابك. مستنداتك على هذا الجهاز لم تتأثر.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case deleted).",
    "verify": {
     "tool": "compose",
-    "how": "mock /delete 200 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+    "how": "mock /delete 200 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no later mock request carries it)."
    },
    "persistence": {
     "type": "app_state",
@@ -1124,7 +1124,7 @@
    "expected": "ciTest mock only: 200 → the account is deleted and the wall says so (account_wall.notice_deleted); 403 → the account is kept and the wrong-password line shows (account_delete.error_password); 401 → nothing deleted, signed out, the wall says so (account_delete.error_expired). Copy word for word from AccountView.swift / XreroAccount.swift (EN/AR).",
    "verify": {
     "tool": "compose",
-    "how": "mock /delete 200 / 403 / 401 in turn → assert notice texts; token wiped only on 200."
+    "how": "mock /delete 200 / 403 / 401 in turn → assert the notice or error texts; the token is wiped on 200 and on 401 (signed out), kept on 403."
    },
    "persistence": {
     "type": "app_state",
@@ -1194,7 +1194,7 @@
    "expected": "Nothing is deleted, but the app signs out as iOS does: the dialog and the sheet close and the wall shows the notice reading exactly \"Your sign-in has expired, so the account was not deleted. Sign in again, then delete the account.\" / «انتهت صلاحية تسجيل الدخول ولم يُحذف الحساب. سجّل الدخول مرة أخرى ثم احذف الحساب.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case expiredDuringDelete).",
    "verify": {
     "tool": "compose",
-    "how": "mock /delete 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+    "how": "mock /delete 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no later mock request carries it)."
    },
    "persistence": {
     "type": "app_state",

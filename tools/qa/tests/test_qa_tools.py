@@ -237,6 +237,7 @@ class StateRowsTest(unittest.TestCase):
         conf = self.BY['account_delete.confirm']
         self.assertIn('After 401: signed out', conf['persistence']['check'])
         self.assertNotIn('403/401: still signed in', conf['persistence']['check'])
+        self.assertIn('wiped on 200 and on 401', conf['verify']['how'])
 
     def test_state_needs_a_trigger(self):
         errs = self.mutated(lambda d: self.row(d, 'account_wall.notice_expired').pop('trigger'))
