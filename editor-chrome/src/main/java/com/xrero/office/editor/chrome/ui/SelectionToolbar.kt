@@ -149,9 +149,9 @@ internal fun SelectionToolbar(session: EditorChromeSession, request: EditMenuReq
             BoxWithConstraints {
                 // the room in one row: the window less the 8 dp kept on each side and the row's own 4 dp padding
                 val window = if (constraints.hasBoundedWidth) maxWidth else fallbackWidth
-                val room = with(density) { (window - 2 * 8.dp - 2 * 4.dp).toPx() }
+                val room = with(density) { (window - 8.dp * 2 - 4.dp * 2).toPx() }
                 val minTarget = with(density) { 48.dp.toPx() }
-                val padding = with(density) { (2 * ACTION_PADDING).toPx() }
+                val padding = with(density) { (ACTION_PADDING * 2).toPx() }
                 val widths = actions.map { a ->
                     val w = measurer.measure(
                         a.label, textStyle.copy(fontWeight = a.weight, fontStyle = a.style), maxLines = 1, softWrap = false,
