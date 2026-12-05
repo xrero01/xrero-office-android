@@ -1,11 +1,24 @@
 name: files
-# feat/files: the files layer (module :files). Unit tests + lint + the app's merged manifest, then the instrumented
-# tests on emulators (API 36 = target, API 29 = minSdk) with a second app handing documents over and a real reboot
-# between the two phases of the persisted-permission test. No secrets, no signing, nothing published.
+# The files layer (module :files). Unit tests + lint + the app's merged manifest, then the instrumented tests on
+# emulators (API 36 = target, API 29 = minSdk) with a second app handing documents over and a real reboot between the
+# two phases of the persisted-permission test. No secrets, no signing, nothing published.
+# Runs on pushes to main that touch the files layer or the build, and on demand for any branch:
+#   gh workflow run files.yml --ref <branch>
 on:
   workflow_dispatch:
   push:
-    branches: [feat/files]
+    branches: [main]
+    paths:
+      - "files/**"
+      - "files-fixtures/**"
+      - "scripts/files/**"
+      - ".github/workflows/files.yml"
+      - "app/src/main/AndroidManifest.xml"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
 
 permissions:
   contents: read

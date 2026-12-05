@@ -59,4 +59,5 @@ Only `IncomingFileActivity` may declare document intent filters (one "Xrero Offi
   (`:files-fixtures`, only built with `-PxrFilesFixtures=true`) hands documents over through `adb shell am start` with
   the grants a real app gives. Open-in for every action, the wall queue, copy-on-first-edit, the provider,
   Recent and thumbnails, the inbox cap, Save As, share and Export share, and persisted permissions across a real
-  `adb reboot` (phase A / phase B).
+  `adb reboot` (phase A / phase B). The workflow runs on pushes to `main` that touch the files layer or the build,
+  and on demand for any branch (`gh workflow run files.yml --ref <branch>`).
