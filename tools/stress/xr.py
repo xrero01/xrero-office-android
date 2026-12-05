@@ -723,13 +723,22 @@ class Run:
         return v if not err else err
 
     def close_editor_back(self, timeout=120):
-        """system Back on the editor (saves if modified, then finishes); True when no editor is resumed any more"""
+        """system Back on the editor (saves if modified, then finishes); True when no editor is resumed any more.
+        With the soft keyboard up the first Back only takes the keyboard down (Android): when the editor neither
+        left nor logged its save request ("XrEditor: native save request") within 4 s, Back once more."""
+        m = self.log.mark()
         key("KEYCODE_BACK")
         end = time.time() + timeout
+        again = time.time() + 4
         while time.time() < end:
             time.sleep(1.5)
             if not editor_on_top():
                 return True
+            if again and time.time() > again:
+                again = None
+                if not self.log.grep(r"XrEditor: native save request", m):
+                    self.info("close", "first Back took only the keyboard down - Back again")
+                    key("KEYCODE_BACK")
         return False
 
 

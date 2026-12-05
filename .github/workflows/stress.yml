@@ -6,8 +6,9 @@ name: stress
 # Test harness only: it builds the subject ref as it is and changes nothing in it. No secrets, debug builds only,
 # the XR_TEST_SESSION test session (debug-only) and one made-up sign-in against xrero.com per API as the network
 # control (the server's own refusal; no account is created).
-# Runs on pushes to test/stress (a workflow_dispatch-only file cannot be started from a non-default branch) and on
-# demand: re-run on main later with subject_ref=main.
+# Runs on demand (Run workflow; on main later with subject_ref=main) and on pushes to test/stress (a
+# workflow_dispatch-only file cannot be started from a non-default branch): a push runs the suites, APIs and subject
+# that tools/stress/push.env names (all of them when the file is missing).
 on:
   workflow_dispatch:
     inputs:
@@ -38,12 +39,16 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: stress-${{ github.ref }}
-  cancel-in-progress: true
+# no concurrency group: a new push must not cancel a stress run that is still collecting evidence
 
 env:
   SUBJECT_REF: ${{ inputs.subject_ref || 'integration/dryrun-1' }}
+  SUITES: ${{ inputs.suites || 'monkey,lifecycle,lowram,leaks,network' }}
+  APIS: ${{ inputs.apis || '36,29' }}
+  EVENTS: ${{ inputs.events || '20000' }}
+  SEEDS: ${{ inputs.seeds || '11,23,37,41,53,67,79,83,97,101' }}
+  CYCLES: ${{ inputs.cycles || '200' }}
+  ONLY: ${{ inputs.only }}
   # Maven Central answers 429 when many builds start at once: longer download back-off (as integration-dryrun.yml)
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
@@ -54,8 +59,19 @@ jobs:
     timeout-minutes: 60
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      events: ${{ steps.matrix.outputs.events }}
+      seeds: ${{ steps.matrix.outputs.seeds }}
+      cycles: ${{ steps.matrix.outputs.cycles }}
+      only: ${{ steps.matrix.outputs.only }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Run parameters (a push runs what tools/stress/push.env selects; Run workflow uses its inputs)
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          [ -f tools/stress/push.env ] || exit 0
+          grep -E '^(SUBJECT_REF|SUITES|APIS|EVENTS|SEEDS|CYCLES|ONLY)=' tools/stress/push.env | tee -a "$GITHUB_ENV"
 
       - name: Subject checkout (${{ env.SUBJECT_REF }})
         uses: actions/checkout@v7
@@ -121,9 +137,6 @@ jobs:
 
       - name: Emulator matrix
         id: matrix
-        env:
-          SUITES: ${{ inputs.suites || 'monkey,lifecycle,lowram,leaks,network' }}
-          APIS: ${{ inputs.apis || '36,29' }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os
@@ -133,7 +146,10 @@ jobs:
                   low = s == "lowram"
                   inc.append({"api": int(api), "suite": s, "ram": "2048M" if low else "4096M", "heap": "256M" if low else "512M"})
           print("matrix=" + json.dumps({"include": inc}))
+          for k in ("EVENTS", "SEEDS", "CYCLES", "ONLY"):
+              print(f"{k.lower()}={os.environ.get(k, '')}")
           EOF
+          cat "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -181,7 +197,7 @@ jobs:
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           disable-animations: true
-          script: python3 tools/stress/run_suite.py --suite ${{ matrix.suite }} --api ${{ matrix.api }} --apk stress-in/app-debug.apk --fixtures stress-in/fixtures --out out/api${{ matrix.api }}-${{ matrix.suite }} --events ${{ inputs.events || '20000' }} --seeds ${{ inputs.seeds || '11,23,37,41,53,67,79,83,97,101' }} --cycles ${{ inputs.cycles || '200' }} --only "${{ inputs.only }}"
+          script: python3 tools/stress/run_suite.py --suite ${{ matrix.suite }} --api ${{ matrix.api }} --apk stress-in/app-debug.apk --fixtures stress-in/fixtures --out out/api${{ matrix.api }}-${{ matrix.suite }} --events ${{ needs.build.outputs.events }} --seeds ${{ needs.build.outputs.seeds }} --cycles ${{ needs.build.outputs.cycles }} --only "${{ needs.build.outputs.only }}"
 
       - name: Results in the job summary
         if: ${{ always() }}

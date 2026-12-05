@@ -1,8 +1,9 @@
 # Stress + lifecycle track (`tools/stress`)
 
 Real-app stress tests of the **debug APK** of any ref (default `integration/dryrun-1`; later `main`) on
-`google_apis` emulators **API 36 and API 29**, run by `.github/workflows/stress.yml` (push to `test/stress`, or
-*Run workflow* with `subject_ref`). Test harness only: the subject is built exactly as it is.
+`google_apis` emulators **API 36 and API 29**, run by `.github/workflows/stress.yml` (*Run workflow* with
+`subject_ref`, `suites`, `apis`, ...; or a push to `test/stress`, which runs what `tools/stress/push.env` names).
+Test harness only: the subject is built exactly as it is.
 
 | Suite | Scenario | What must hold |
 |---|---|---|
@@ -20,7 +21,11 @@ How the harness drives the app:
   low-memory killer does (SIGKILL).
 - Home starts with the debug-only `XR_TEST_SESSION` extra (no xrero.com account). That session lives in memory only, so
   after a process kill the Home under the editor shows the account wall: expected in debug, not a product defect.
-- Typing: `adb shell input text` (key events through the input system) after a real tap on the page.
+- Typing: `adb shell input text` (key events through the input system) after a real tap on the page. Closing with
+  Back: with the soft keyboard up, Android's first Back only takes the keyboard down; the harness sends a second Back
+  when the editor did not log its save request.
+- The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they
+  submit with the keyboard's Go key and record the app's own log line of the answer next to the message shown.
 - Checks read the editor through its DevTools page (debug WebView): the document's paragraphs, the input focus,
   modified. The DevTools page is also used to trigger a save (the same function the app calls on Back / ON_STOP) and
   `Page.crash`. Saved files are pulled with `run-as` and read as .docx XML.

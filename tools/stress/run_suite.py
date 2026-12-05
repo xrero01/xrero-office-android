@@ -705,10 +705,29 @@ def fill(rid, text):
     return True
 
 
+ACCT_LOG = r"XR account: (no answer|answer) "
+
+
+def wall_message(nodes):
+    """the wall's error banner (xr-acct-error): its text, or the text of the nodes inside it (the banner merges its
+    children for TalkBack, so uiautomator may put the words on the child); None when there is no banner"""
+    err = uia_find(nodes, rid="xr-acct-error")
+    if not err:
+        return None
+    t = err["text"] or err["desc"]
+    b = err["bounds"]
+    if not t and b:
+        t = " ".join((n["text"] or n["desc"]) for n in nodes
+                     if n is not err and n["bounds"] and (n["text"] or n["desc"])
+                     and b[0] <= n["bounds"][0] and b[1] <= n["bounds"][1] and n["bounds"][2] <= b[2] and n["bounds"][3] <= b[3])
+    return t or "(error banner shown; its text was not readable)"
+
+
 def attempt(run, S, label, create=False, timeout=90, during=None):
     """a fresh wall (force-stop + launch: no message left from the previous attempt), fills it and submits with the
-    keyboard's Go key on the password field (ImeAction.Go -> submit), then the Continue button if nothing started;
-    returns (message shown or None, seconds, home reached, why)"""
+    keyboard's Go key on the password field (ImeAction.Go -> submit); the Continue button only when no request
+    started within 6 s. Never Back: the wall has no back handler (by design), Back leaves the app.
+    returns (message shown or None, seconds, home reached, why); why carries the app's own log line of the answer"""
     sh(f"am force-stop {PKG}")
     run.launch_home(test_session=False)
     nodes = wall_nodes()
@@ -720,39 +739,39 @@ def attempt(run, S, label, create=False, timeout=90, during=None):
         fill("xr-acct-name", "Stress Test")
     fill("xr-acct-email", "stress.offline@example.invalid")
     fill("xr-acct-password", "NotARealPassword1")
+    m = run.log.mark()
     t0 = time.time()
     key("KEYCODE_ENTER")
     fired = False
     tapped = False
+    answer = ""
+    answer_t = None
     while time.time() - t0 < timeout:
         if during and not fired and time.time() - t0 > during[0]:
             during[1]()
             fired = True
         nodes = uia_dump()
-        err = uia_find(nodes, rid="xr-acct-error")
-        if err and (err["text"] or err["desc"]):
-            return err["text"] or err["desc"], time.time() - t0, False, ""
+        lines = run.log.grep(ACCT_LOG, m)
+        if lines and answer_t is None:
+            answer, answer_t = lines[0].split("XR account:", 1)[1].strip(), time.time() - t0
+        msg = wall_message(nodes)
+        if msg:
+            return msg, time.time() - t0, False, f"app log: {answer or '-'}"
         if nodes and not uia_find(nodes, rid="xr-acct-wall") and not uia_find(nodes, rid="xr-acct-email"):
-            return None, time.time() - t0, True, "left the wall (home?)"
-        if not tapped and time.time() - t0 > 4:
+            return None, time.time() - t0, True, f"left the wall ({top_activity_s()}); app log: {answer or '-'}"
+        if not tapped and time.time() - t0 > 6 and not lines and not run.log.grep(r"XR account", m):
             sub = uia_find(nodes, rid="xr-acct-submit")
-            if sub and sub["enabled"] and not ime_shown():
+            if sub and sub["bounds"]:
+                w, h = xr.screen_size()
+                if (sub["bounds"][1] + sub["bounds"][3]) / 2 > h * 0.55:   # under the keyboard: scroll the form up
+                    sh(f"input swipe {w // 2} {int(h * 0.45)} {w // 2} {int(h * 0.2)} 300")
+                    time.sleep(1)
+                    sub = uia_find(uia_dump(), rid="xr-acct-submit") or sub
+                run.info(S, f"{label}: the Go key started no request in 6 s - Continue tapped", str(sub["bounds"]))
                 uia_tap(sub)
-            elif sub and ime_shown():
-                key("KEYCODE_BACK")  # hides the keyboard only (it is shown)
-                time.sleep(1)
-                nodes = uia_dump()
-                sub = uia_find(nodes, rid="xr-acct-submit")
-                if sub:
-                    uia_tap(sub)
             tapped = True
-        time.sleep(1.5)
-    return None, time.time() - t0, False, "timeout"
-
-
-def ime_shown():
-    out = sh("dumpsys input_method")
-    return bool(re.search(r"(mInputShown|mIsInputViewShown|inputShown)\s*=\s*true", out) or re.search(r"mImeWindowVis=0x[13]\b", out))
+        time.sleep(1)
+    return None, time.time() - t0, False, f"timeout; app log: {answer or '-'}" + (f" after {answer_t:.1f} s" if answer_t else "")
 
 
 def iptables(action, target):
