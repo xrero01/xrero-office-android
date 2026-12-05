@@ -1,0 +1,63 @@
+#!/bin/bash
+# run-gate-tests.sh <app apk> <androidTest apk> <out dir> <expect: blocked|ready>
+# The WebView gate on the connected emulator (.github/workflows/webview-gate.yml):
+#   1. WebViewGateDisableTest - in its OWN instrumentation process first (nothing has loaded the WebView yet): the
+#      real provider turned off and on again under the gate screen;
+#   2. WebViewGateDeviceTest  - this image's own WebView decides (-e xrExpect <expect>), then the scripted lifecycle
+#      cases (update while away / while the screen is open, no WebView, Arabic).
+# Pulls the screenshots + results-api<N>.json. Exit 1 when a run fails, crashes or ran no test.
+set -uo pipefail
+APP="$1"; TEST="$2"; OUT="$3"; EXPECT="$4"
+PKG=com.xrero.office
+RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
+mkdir -p "$OUT"
+adb wait-for-device
+adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+adb shell input keyevent KEYCODE_WAKEUP || true
+adb shell wm dismiss-keyguard || true
+PROVIDER=$(adb shell cmd webviewupdate getCurrentWebViewPackage 2>/dev/null | tr -d '\r')
+{
+  echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  echo "device: $(adb shell getprop ro.product.model | tr -d '\r') ($(adb shell getprop ro.build.fingerprint | tr -d '\r'))"
+  echo "webview provider: $PROVIDER"
+  adb shell cmd webviewupdate 2>/dev/null | head -3 | tr -d '\r' || true
+  for p in com.google.android.webview com.android.webview com.android.chrome; do
+    adb shell dumpsys package $p 2>/dev/null | grep -m2 -E "versionName|enabled=" | tr -d '\r' | sed "s/^ */$p /"
+  done
+} | tee "$OUT/device.txt"
+
+adb install -r -t "$APP" || { echo "app install failed"; exit 1; }
+adb install -r -t "$TEST" || { echo "test APK install failed"; exit 1; }
+adb logcat -c || true
+
+BAD=0
+run() {
+  local name="$1"; shift
+  echo "== am instrument $name ($*)"
+  timeout 1800 adb shell am instrument -w -r "$@" $RUNNER > "$OUT/instrument-$name.txt" 2>&1
+  grep -E "^(OK|FAILURES|Tests run|INSTRUMENTATION_RESULT|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE)|Process crashed|shortMsg" \
+    "$OUT/instrument-$name.txt" | head -20
+  awk '/^INSTRUMENTATION_STATUS: stack=/{r=substr($0, 31)} /^INSTRUMENTATION_STATUS: test=/{t=substr($0, 30)}
+       /^INSTRUMENTATION_STATUS_CODE: -2/{print "  FAILED  " t ": " r; r=""}
+       /^INSTRUMENTATION_STATUS_CODE: -4/{print "  SKIPPED " t ": " r; r=""}
+       /^INSTRUMENTATION_STATUS_CODE: 0$/{print "  passed  " t; r=""}
+       /^INSTRUMENTATION_STATUS_CODE: 1$/{r=""}' "$OUT/instrument-$name.txt" | cut -c1-400 | head -40
+  if grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=" "$OUT/instrument-$name.txt"; then BAD=1; fi
+  if ! grep -qE "^OK \(|^Tests run:" "$OUT/instrument-$name.txt"; then echo "   (no test result line)"; BAD=1; fi
+}
+
+run disable -e class com.xrero.office.webview.WebViewGateDisableTest
+# whatever happened above: every WebView provider of the image is on again before the next run
+for p in com.google.android.webview com.android.webview; do adb shell pm enable $p >/dev/null 2>&1 || true; done
+adb shell cmd webviewupdate getCurrentWebViewPackage | tr -d '\r' | tee -a "$OUT/device.txt"
+adb shell am force-stop $PKG
+run device -e class com.xrero.office.webview.WebViewGateDeviceTest -e xrExpect "$EXPECT"
+
+REMOTE=/sdcard/Android/data/$PKG/files/webview-gate
+adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || \
+  adb exec-out run-as $PKG sh -c "cd /sdcard/Android/data/$PKG/files && tar cf - webview-gate" | tar xf - -C "$OUT" || true
+adb logcat -d -v time > "$OUT/logcat.txt" 2>/dev/null || true
+grep -E "XrWebViewGate|WebViewFactory|AndroidRuntime|webviewupdate|WebViewUpdate" "$OUT/logcat.txt" > "$OUT/logcat-gate.txt" || true
+ls -la "$OUT" "$OUT/webview-gate" 2>/dev/null | head -60
+exit $BAD

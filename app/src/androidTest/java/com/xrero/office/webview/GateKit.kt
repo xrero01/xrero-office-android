@@ -1,0 +1,79 @@
+package com.xrero.office.webview
+
+import android.app.Instrumentation
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import org.json.JSONObject
+
+/** Helpers of the WebView gate's instrumented tests: shell, screenshots, evidence file, store-link interception. */
+object GateKit {
+    private const val TAG = "XrWebViewGateTest"
+    val inst: Instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    val app: Context get() = inst.targetContext
+    val sdk: Int get() = Build.VERSION.SDK_INT
+
+    /** pulled by scripts/webview/run-gate-tests.sh */
+    val out: File get() = File(app.getExternalFilesDir(null), "webview-gate").apply { mkdirs() }
+
+    fun shell(cmd: String): String {
+        val pfd = inst.uiAutomation.executeShellCommand(cmd)
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().toString(Charsets.UTF_8) }.trim()
+    }
+
+    fun screenshot(name: String) {
+        SystemClock.sleep(400)                 // the frame after the last change
+        try {
+            val bmp: Bitmap = inst.uiAutomation.takeScreenshot() ?: return
+            FileOutputStream(File(out, "api$sdk-$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "screenshot $name failed", e)
+        }
+    }
+
+    private val evidence = JSONObject()
+
+    /** one fact for docs/webview: results-api<sdk>.json, rewritten after every call */
+    @Synchronized
+    fun record(test: String, key: String, value: Any?) {
+        val o = evidence.optJSONObject(test) ?: JSONObject().also { evidence.put(test, it) }
+        o.put(key, value ?: JSONObject.NULL)
+        Log.i(TAG, "$test.$key = $value")
+        File(out, "results-api$sdk.json").writeText(evidence.toString(1))
+    }
+
+    fun waitFor(what: String, ms: Long, cond: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + ms
+        while (SystemClock.uptimeMillis() < end) {
+            if (cond()) return
+            SystemClock.sleep(100)
+        }
+        throw AssertionError("timed out after $ms ms waiting for $what")
+    }
+
+    /** a scripted WebView state, decided by the real rules */
+    fun status(version: String?, pkg: String? = WebViewGate.PLAY_WEBVIEW): WebViewGate.Status =
+        WebViewGate.evaluate(pkg, version, true) { true }
+}
+
+/** Takes every "open this web / store link" the screen starts (nothing leaves the app during the test). */
+class StoreMonitor : Instrumentation.ActivityMonitor() {
+    val seen = CopyOnWriteArrayList<Intent>()
+
+    override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+        val scheme = intent.data?.scheme
+        if (intent.action == Intent.ACTION_VIEW && (scheme == "market" || scheme == "https")) {
+            seen += intent
+            return Instrumentation.ActivityResult(0, null)
+        }
+        return null
+    }
+}

@@ -1,0 +1,5 @@
+{
+ "min_major": 93,
+ "provisional": true,
+ "note": "Provisional until the first webview-gate.yml run on fix/webview-gate measures it; WebViewGate.MIN_MAJOR must equal min_major (unit test)."
+}

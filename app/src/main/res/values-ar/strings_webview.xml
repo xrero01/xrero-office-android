@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xr_webview_title_old">حدِّث Android System WebView</string>
+    <string name="xr_webview_body_old">يفتح إكسريرو أوفيس المستندات باستخدام Android System WebView. الإصدار الموجود على هذا الجهاز (%1$s) قديم لا يكفي للمحرِّر، الذي يحتاج إلى الإصدار %2$s أو أحدث. حدِّثه من Google Play، ثم عُد إلى إكسريرو أوفيس.</string>
+    <string name="xr_webview_title_missing">تطبيق Android System WebView غير متاح</string>
+    <string name="xr_webview_body_missing">يفتح إكسريرو أوفيس المستندات باستخدام Android System WebView، وهو متوقف أو غير مثبَّت أو قيد التحديث على هذا الجهاز. شغِّله أو حدِّثه من Google Play، ثم عُد إلى إكسريرو أوفيس.</string>
+    <string name="xr_webview_update">التحديث من Google Play</string>
+    <string name="xr_webview_open_play">فتح Google Play</string>
+    <string name="xr_webview_back">العودة إلى المستندات</string>
+    <string name="xr_webview_no_store">متجر Google Play غير متوفر على هذا الجهاز. حدِّث Android System WebView من متجر التطبيقات في جهازك.</string>
+</resources>

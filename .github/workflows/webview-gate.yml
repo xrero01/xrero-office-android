@@ -1,0 +1,262 @@
+name: webview-gate
+# The oldest Android System WebView the app may open an editor on, MEASURED, and the gate that enforces it.
+#  1. scan      - every shipped script parsed (syntax floor, hard), every .wasm validated feature by feature
+#                 (WebAssembly floor, hard), newer built-ins / CSS listed as candidates (docs/webview/WEBVIEW-MINIMUM.md)
+#  2. chromium  - the assembled web layer (what the APK carries) run in official Chromium builds of one major each,
+#                 old ones from the Chromium snapshot bucket, plus the runner's current Chrome as the control:
+#                 Word type + save + reopen, Arabic letter, spreadsheet, presentation, PDF
+#  3. verdict   - editor floor = max(dynamic, syntax, wasm); fails when the committed minimum
+#                 (docs/webview/webview-minimum.json = WebViewGate.MIN_MAJOR) is below it
+#  4. android   - unit tests (decision, links, re-check, EN/AR copy, MIN_MAJOR == measured), lint, APKs
+#  5. emulator  - API 29 stock image (WebView 74: the update screen, no editor) and API 36 (the editor opens);
+#                 the real WebView turned off / on under the screen; scripted update-while-away; Arabic
+# Runs on pushes to fix/webview-gate and on demand. No secrets, debug builds only. A push whose commit message
+# contains [gate-only] runs only jobs 4-5 (Android changes that cannot move the measured minimum).
+on:
+  push:
+    branches: [fix/webview-gate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webview-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Static scan (syntax, WebAssembly, candidates)
+    if: ${{ !contains(github.event.head_commit.message, '[gate-only]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder exactly as the APK carries it
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Parser + compatibility data (CI only)
+        run: |
+          set -euo pipefail
+          npm install --prefix scripts/webview --no-save --no-package-lock --no-audit --no-fund \
+            acorn@8 acorn-walk@8 @mdn/browser-compat-data@latest
+          sudo apt-get update -qq && sudo apt-get install -y -qq wabt > /dev/null
+          wasm-validate --version
+
+      - name: JavaScript + CSS scan
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          node --max-old-space-size=12000 scripts/webview/scan_features.mjs editors/src/main/assets/web \
+            --out out/scan.json --md out/scan.md
+          cat out/scan.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: WebAssembly scan
+        run: |
+          set -euo pipefail
+          python3 scripts/webview/wasm_features.py editors/src/main/assets/web \
+            --bcd scripts/webview/node_modules/@mdn/browser-compat-data/data.json --out out/wasm.json --md out/wasm.md
+          cat out/wasm.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webview-scan
+          path: out/
+          retention-days: 30
+
+  chromium:
+    name: Editors in Chromium ${{ matrix.major }}
+    if: ${{ !contains(github.event.head_commit.message, '[gate-only]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        major: ["74", "79", "80", "84", "85", "86", "87", "88", "90", "91", "92", "93", "94", "96", "97", "98", "100",
+                "103", "104", "105", "106", "109", "current"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder exactly as the APK carries it
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - name: Chromium ${{ matrix.major }}
+        id: chrome
+        run: |
+          set -euo pipefail
+          pip install --quiet websocket-client
+          if [ "${{ matrix.major }}" = current ]; then
+            CHROME=$(command -v google-chrome || command -v google-chrome-stable)
+          else
+            CHROME=$(python3 scripts/webview/chromium_snapshot.py "${{ matrix.major }}" "$RUNNER_TEMP/chromium")
+          fi
+          "$CHROME" --version
+          echo "chrome=$CHROME" >> "$GITHUB_OUTPUT"
+
+      - name: Open, type, save, reopen (Word), Arabic letter, spreadsheet, presentation, PDF
+        run: |
+          set -euo pipefail
+          python3 scripts/webview/run_chromium.py --chrome "${{ steps.chrome.outputs.chrome }}" \
+            --web editors/src/main/assets/web --out "out/chromium-${{ matrix.major }}" --label "${{ matrix.major }}" \
+            | tee "out-${{ matrix.major }}.txt"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat "out-${{ matrix.major }}.txt" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: webview-chromium-${{ matrix.major }}
+          path: out/
+          retention-days: 30
+
+  verdict:
+    name: WebView minimum (verdict + gate)
+    needs: [scan, chromium]
+    if: ${{ always() && !contains(github.event.head_commit.message, '[gate-only]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: webview-*
+          path: evidence
+
+      - name: Verdict
+        run: |
+          set -uo pipefail
+          python3 scripts/webview/summarize.py --scan evidence/webview-scan/scan.json --wasm evidence/webview-scan/wasm.json \
+            --runs evidence --expect docs/webview/webview-minimum.json --out verdict.json --md verdict.md; RC=$?
+          cat verdict.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: verdict
+          path: |
+            verdict.json
+            verdict.md
+          retention-days: 30
+
+  android:
+    name: Unit tests, lint, debug + test APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit tests, lint, debug APK, androidTest APK
+        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
+
+      - name: APKs + reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: gate-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+  emulator:
+    name: Gate on API ${{ matrix.api }} (expect ${{ matrix.expect }})
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 29
+            expect: blocked
+          - api: 36
+            expect: ready
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: gate-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: WebView gate on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/webview/run-gate-tests.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }} ${{ matrix.expect }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: gate-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
+          retention-days: 30
