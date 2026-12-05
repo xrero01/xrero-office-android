@@ -151,6 +151,7 @@ class GateTest(unittest.TestCase):
 
     def test_account_caption_agrees_with_data_safety(self):
         s = next(s for s in common.load_copy()["screens"] if s["id"] == "06-account")
+        s = {lang: {k: v.replace("\u00a0", " ") for k, v in s[lang].items()} for lang in common.LANGS}
         # plan 11.3 declares name, email AND user IDs: no caption may say the account is only name + email
         self.assertNotIn("only your name and email", s["en"]["subline"])
         self.assertNotIn("اسمك وبريدك الإلكتروني فقط", s["ar"]["subline"])
@@ -166,16 +167,24 @@ class GateTest(unittest.TestCase):
 
     def test_weak_line_end(self):
         broken = {"headline": ["اكتب بالعربية من", "اليمين إلى اليسار"]}          # the 5 Dec render
-        fixed = {"headline": ["اكتب بالعربية", "من اليمين إلى اليسار"]}
+        fixed = {"headline": ["اكتب بالعربية", "من\u00a0اليمين إلى اليسار"]}
         self.assertEqual(common.weak_line_ends(broken, "ar"), [("headline", 1, "من")])
         self.assertEqual(common.weak_line_ends(fixed, "ar"), [])
         self.assertEqual(common.weak_line_ends({"h": ["Write in Arabic, right to", "left"]}, "en"), [("h", 1, "to")])
+        # the CI render of 82fee72 (run 47573232003): tablet10 EN broke "Start from a | ready template"
+        self.assertEqual(common.weak_line_ends({"headline": ["Start from a", "ready template"]}, "en"),
+                         [("headline", 1, "a")])
+        # ... and the phone EN subline broke "Signing up asks only for your | name, email and a password"
+        self.assertEqual(common.weak_line_ends({"subline": ["Signing up asks only for your", "name, email"]}, "en"),
+                         [("subline", 1, "your")])
+        # a no-break space must not hide a dangling word: the last word of the group counts
+        self.assertEqual(common.weak_line_ends({"h": ["Start\u00a0from", "a ready template"]}, "en"), [("h", 1, "from")])
         ar = common.load_copy()["screens"][0]["ar"]["headline"]
-        self.assertIn("من اليمين", ar)
+        self.assertIn("من\u00a0اليمين", ar)
 
     def test_nbsp_only_between_words(self):
-        self.assertTrue(G.word_hits("من  اليمين", "ar"))
-        self.assertFalse(G.word_hits("من اليمين", "ar"))
+        self.assertTrue(G.word_hits("من\u00a0 اليمين", "ar"))
+        self.assertFalse(G.word_hits("من\u00a0اليمين", "ar"))
 
     # ---------------------------------------------------------------- provenance (finding 2)
     def test_release_passes_with_proven_captures(self):

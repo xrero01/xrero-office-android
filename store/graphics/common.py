@@ -77,22 +77,25 @@ def stamp_regions(W, H):
     return [(max(0, i - 2), max(0, i - 2), i + w, i + h), (W - i - w, max(0, i - 2), min(W, W - i + 2), i + h)]
 
 
-# Words that must not end a line of a caption (they belong to the next word): prepositions and particles in Arabic,
-# articles and short prepositions in English. Two words that have to stay on one line (a fixed term, or a preposition
+# Words that must not end a line of a caption (they belong to the next word): prepositions, particles and
+# determiners in Arabic; articles, short prepositions and determiners in English. Conjunctions ("and") are allowed. Two words that have to stay on one line (a fixed term, or a preposition
 # and its noun) are joined in copy.json with U+00A0, the no-break space (written there as a JSON escape).
 WEAK_LINE_END = {
-    "ar": {"من", "إلى", "في", "على", "عن", "مع", "و", "أو", "ثم", "حتى", "منذ", "عبر", "بين", "دون", "بدون", "لدى"},
-    "en": {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "into", "as"},
+    "ar": {"من", "إلى", "في", "على", "عن", "مع", "و", "أو", "ثم", "حتى", "منذ", "عبر", "بين", "دون", "بدون", "لدى",
+           "هذا", "هذه", "كل", "أي"},
+    "en": {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "into", "as",
+           "your", "our", "my", "their", "its", "this", "these", "each", "every"},
 }
 
 
 def weak_line_ends(breaks, lang):
-    """[(block, line, word)] for every line (but the last) of a text block that ends with a WEAK_LINE_END word"""
+    """[(block, line, word)] for every line (but the last) of a text block that ends with a WEAK_LINE_END word. The
+    last *word* counts, also inside a no-break-space group: joining "Start" and "from" does not hide a dangling "from"."""
     bad = []
     weak = WEAK_LINE_END.get(lang, set())
     for name, lines in (breaks or {}).items():
         for i, line in enumerate(lines[:-1]):
-            last = line.split(" ")[-1].strip("\u060c,:\u061b;.!\u061f?\u00ab\u00bb()")
+            last = re.split("[ \u00a0]", line)[-1].strip("\u060c,:\u061b;.!\u061f?\u00ab\u00bb()")
             if last.lower() in weak:
                 bad.append((name, i + 1, last))
     return bad

@@ -79,9 +79,9 @@ its noun on one line.
 | 1 | Arabic document | Write in Arabic, right to left / Open, edit and save .docx documents | اكتب بالعربية من~اليمين إلى اليسار / افتح مستندات .docx وعدّلها واحفظها | `home.browse`, `home.new_word`, `word_format.rtl` |
 | 2 | Spreadsheet | Spreadsheets with formulas / Edit cells, formulas and sheets in .xlsx files | جداول ومعادلات / عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx | `sheet_bar.formula_bar`, `sheet_bar.sum` |
 | 3 | Slides | Edit slides, then present / Open .pptx files and present them full screen | عدّل الشرائح ثم اعرضها / افتح ملفات .pptx واعرضها بملء الشاشة | `editor_bar.present`, `present.advance`, `present.end` |
-| 4 | PDF | Fill in PDF forms and sign / Type in form fields and add your drawn signature | املأ نماذج PDF ووقّعها / اكتب في حقول النموذج وأضف توقيعك بخط يدك | `pdf_bar.mode_fill`, `pdf_bar.signature`, `pdf_signature.insert` |
-| 5 | Templates | Start from a ready template / 5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget | ابدأ من~قالب جاهز / 5 قوالب بالعربية والإنجليزية: خطاب وفاتورة~ضريبية وسيرة~ذاتية ومحضر~اجتماع وميزانية | `templates.tpl_official_letter`, `tpl_tax_invoice`, `tpl_cv`, `tpl_meeting_minutes`, `tpl_monthly_budget`, `lang_en`, `lang_ar` |
-| 6 | Account (dark) | Your documents stay on this device / Signing up asks only for your name, email and a password | مستنداتك تبقى على جهازك / لإنشاء حسابك نطلب اسمك وبريدك الإلكتروني وكلمة مرور فقط | `account_wall.tab_create`, `account_wall.name`, `account_wall.email`, `account_wall.password`, `account_sheet.open_from_home` |
+| 4 | PDF | Fill in PDF~forms and sign / Type in form fields and add your drawn signature | املأ نماذج~PDF ووقّعها / اكتب في حقول النموذج وأضف توقيعك بخط يدك | `pdf_bar.mode_fill`, `pdf_bar.signature`, `pdf_signature.insert` |
+| 5 | Templates | Start from a~template / 5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget | ابدأ من~قالب جاهز / 5 قوالب بالعربية والإنجليزية: خطاب وفاتورة~ضريبية وسيرة~ذاتية ومحضر~اجتماع وميزانية | `templates.tpl_official_letter`, `tpl_tax_invoice`, `tpl_cv`, `tpl_meeting_minutes`, `tpl_monthly_budget`, `lang_en`, `lang_ar` |
+| 6 | Account (dark) | Your documents stay on this device / Signing up needs only your~name, email and a~password | مستنداتك تبقى على جهازك / لإنشاء حسابك نطلب اسمك وبريدك~الإلكتروني وكلمة~مرور فقط | `account_wall.tab_create`, `account_wall.name`, `account_wall.email`, `account_wall.password`, `account_sheet.open_from_home` |
 
 Feature graphic: EN "Documents, spreadsheets, presentations and PDF / Arabic-first, right to left"; AR
 «مستندات وجداول وعروض~تقديمية وملفات PDF / مصمَّم للعربية أولًا، من~اليمين إلى اليسار»; brand «إكسريرو أوفيس».
@@ -97,12 +97,14 @@ makes no claim about what is or is not collected beyond that, so it cannot contr
   `tools/release/textfold.py` and `tools/release/check_listing.py` (the release gates). `check_graphics.py` keeps
   only rows that apply to images and are not in those files (offline phrasings such as «بدون حاجة للإنترنت» or
   "no Wi-Fi needed", price, superlatives, cloud, other products and platforms, calls to action, font names) plus a
-  rule that a no-break space may only join two words. A self-test runs first: 53 known-bad phrases must fail and 18
+  rule that a no-break space may only join two words. A self-test runs first: 53 known-bad phrases must fail and 20
   known-good ones (most of the current captions among them) must pass.
-- **Line breaks.** The render records where every caption line breaks; a line that ends with a preposition or article
-  («من», «إلى», «في», "to", "the" ...) stops the build. Terms that must not split (noun + adjective such as
-  «فاتورة ضريبية», «عروض تقديمية») are joined with a no-break space in `copy.json`. The 5 Dec render broke
-  «من | اليمين», «عروض | تقديمية» and «محاضر | اجتماعات».
+- **Line breaks.** The render records where every caption line breaks; a line that ends with a preposition,
+  article or determiner («من», «إلى», «في», «هذه», "to", "the", "your" ...) stops the build. The last *word*
+  counts, also inside a no-break-space group. Terms that must not split (noun + adjective or noun + noun such as
+  «فاتورة ضريبية», «بريدك الإلكتروني», "PDF forms") are joined with a no-break space in `copy.json`. The 5 Dec
+  render broke «من | اليمين», «عروض | تقديمية» and «محاضر | اجتماعات»; the first render of the new captions (run
+  47573232003) stopped on "Start from a | ready template" (10" tablet). A line may end with "and" (allowed).
 - **Images.** Exact sizes, PNG / JPEG, alpha rules, file-size limits, exact 9:16 / 16:9, one screenshot per
   `copy.json` screen per device and language, `manifest.json` SHA-256 of every file, the inputs digest (stale outputs
   fail), the placeholder flag and stamp pixels, `listing-images.json` derived again and compared, and the provenance

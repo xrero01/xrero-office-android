@@ -18,8 +18,8 @@
     },
     "ar": {
       "brand": "إكسريرو أوفيس",
-      "headline": "مستندات وجداول وعروض تقديمية وملفات PDF",
-      "subline": "مصمَّم للعربية أولًا، من اليمين إلى اليسار",
+      "headline": "مستندات وجداول وعروض\u00a0تقديمية وملفات PDF",
+      "subline": "مصمَّم للعربية أولًا، من\u00a0اليمين إلى اليسار",
       "chips": [".docx", ".xlsx", ".pptx", ".pdf"]
     }
   },
@@ -42,7 +42,7 @@
       "requires_controls": ["home.browse", "home.new_word", "word_format.rtl"],
       "verified_by": "",
       "en": {"eyebrow": "Documents", "headline": "Write in Arabic, right to left", "subline": "Open, edit and save .docx documents"},
-      "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من اليمين إلى اليسار", "subline": "افتح مستندات .docx وعدّلها واحفظها"}
+      "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من\u00a0اليمين إلى اليسار", "subline": "افتح مستندات .docx وعدّلها واحفظها"}
     },
     {
       "id": "02-spreadsheet",
@@ -74,8 +74,8 @@
       "requires": "M5 PDF Annotate / Fill & Sign PASS + Arabic form fill check_saved + PyMuPDF (XR-FIELD-AP)",
       "requires_controls": ["pdf_bar.mode_fill", "pdf_bar.signature", "pdf_signature.insert"],
       "verified_by": "",
-      "en": {"eyebrow": "PDF", "headline": "Fill in PDF forms and sign", "subline": "Type in form fields and add your drawn signature"},
-      "ar": {"eyebrow": "ملفات PDF", "headline": "املأ نماذج PDF ووقّعها", "subline": "اكتب في حقول النموذج وأضف توقيعك بخط يدك"}
+      "en": {"eyebrow": "PDF", "headline": "Fill in PDF\u00a0forms and sign", "subline": "Type in form fields and add your drawn signature"},
+      "ar": {"eyebrow": "ملفات PDF", "headline": "املأ نماذج\u00a0PDF ووقّعها", "subline": "اكتب في حقول النموذج وأضف توقيعك بخط يدك"}
     },
     {
       "id": "05-templates",
@@ -87,8 +87,8 @@
                             "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget", "templates.lang_en",
                             "templates.lang_ar"],
       "verified_by": "",
-      "en": {"eyebrow": "Templates", "headline": "Start from a ready template", "subline": "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget"},
-      "ar": {"eyebrow": "القوالب", "headline": "ابدأ من قالب جاهز", "subline": "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية"}
+      "en": {"eyebrow": "Templates", "headline": "Start from a\u00a0template", "subline": "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget"},
+      "ar": {"eyebrow": "القوالب", "headline": "ابدأ من\u00a0قالب جاهز", "subline": "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"}
     },
     {
       "id": "06-account",
@@ -99,8 +99,8 @@
       "requires_controls": ["account_wall.tab_create", "account_wall.name", "account_wall.email", "account_wall.password",
                             "account_sheet.open_from_home"],
       "verified_by": "",
-      "en": {"eyebrow": "Account", "headline": "Your documents stay on this device", "subline": "Signing up asks only for your name, email and a password"},
-      "ar": {"eyebrow": "الحساب", "headline": "مستنداتك تبقى على جهازك", "subline": "لإنشاء حسابك نطلب اسمك وبريدك الإلكتروني وكلمة مرور فقط"}
+      "en": {"eyebrow": "Account", "headline": "Your documents stay on this device", "subline": "Signing up needs only your\u00a0name, email and a\u00a0password"},
+      "ar": {"eyebrow": "الحساب", "headline": "مستنداتك تبقى على جهازك", "subline": "لإنشاء حسابك نطلب اسمك وبريدك\u00a0الإلكتروني وكلمة\u00a0مرور فقط"}
     }
   ]
 }

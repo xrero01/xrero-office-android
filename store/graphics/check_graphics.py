@@ -109,7 +109,7 @@ GFX_AR = [
     ("G-UNLIMITED", r"كل الصيغ|جميع الصيغ|أي ملف|جميع ملفاتك|كل ملفاتك", "no unlimited format claims"),
     ("G-FONT", r"القاهرة|تجوّل|أميري|نوتو", "font names are not promised in graphics"),
 ]
-NBSP_RULE = (r"\s | \s", "U+00A0 (no-break space) only between two words")
+NBSP_RULE = (r"\s\u00a0|\u00a0\s", "U+00A0 (no-break space) only between two words")
 TYPO_AR = [
     (r"(?i)xrero", "the brand is «إكسريرو أوفيس» in Arabic text (no Latin Xrero)"),
     (r"  |^\s|\s$", "double or edge spaces"),
@@ -133,16 +133,18 @@ PROBES_HIT = {
            "الأفضل للمستندات", "ملفات مايكروسوفت وورد", "بلا إعلانات", "حمّل الآن", "٣ قوالب", "عاماً", "وPDF",
            "Xrero أوفيس", "اوبن سورس", "مزامنة سحابية", "اكسريرو أوفيس", "إكسريرو اوفيس", "دون الحاجة إلى الإنترنت",
            "بدون حاجة للإنترنت", "بلا حاجة إلى اتصال", "يعمل من غير حاجة للاتصال", "لا يحتاج إلى واي فاي",
-           "من  اليمين", "لا يتطلب حسابا"],
+           "من\u00a0 اليمين", "لا يتطلب حسابا"],
 }
 PROBES_OK = {
     "en": ["Edit cells, formulas and sheets in .xlsx files", "Edit slides, then present", "word count",
-           "excellent layout", "Signing up asks only for your name, email and a password", "Fill in PDF forms and sign",
+           "excellent layout", "Signing up needs only your\u00a0name, email and a\u00a0password",
+           "Fill in PDF\u00a0forms and sign", "Start from a\u00a0template",
            "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget", "Aa"],
-    "ar": ["المنطقة الحرة", "قابلة للتعديل", "مصمَّم للعربية أولًا، من اليمين إلى اليسار", "جداول ومعادلات",
-           "مقابل", "أماكن", "لإنشاء حسابك نطلب اسمك وبريدك الإلكتروني وكلمة مرور فقط",
-           "مستندات وجداول وعروض تقديمية وملفات PDF", "إكسريرو أوفيس",
-           "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية"],
+    "ar": ["المنطقة الحرة", "قابلة للتعديل", "مصمَّم للعربية أولًا، من\u00a0اليمين إلى اليسار", "جداول ومعادلات",
+           "املأ نماذج\u00a0PDF ووقّعها",
+           "مقابل", "أماكن", "لإنشاء حسابك نطلب اسمك وبريدك\u00a0الإلكتروني وكلمة\u00a0مرور فقط",
+           "مستندات وجداول وعروض\u00a0تقديمية وملفات PDF", "إكسريرو أوفيس",
+           "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"],
 }
 
 
