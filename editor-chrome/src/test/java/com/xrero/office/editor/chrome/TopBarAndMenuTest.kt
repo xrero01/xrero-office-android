@@ -238,7 +238,7 @@ class TopBarAndMenuTest {
         tag("xr-title-duplicate").performClick()
         rule.mainClock.advanceTimeBy(500)
         assertEquals("duplicate:Letter copy", c.host.log.first())
-        rule.onNodeWithText("Copy saved: Letter copy").assertExists()
+        assertEquals("Copy saved: Letter copy", c.session.notice)   // the snackbar's text (its fade is timing-bound)
         rule.mainClock.autoAdvance = true
         tag("xr-bar-title-menu").performClick(); tag("xr-title-move").performClick()
         assertTrue(c.bridge.calls.contains("return window.__xrRename ? __xrRename(\"Moved.docx\") : 'no rename';"))
