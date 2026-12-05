@@ -4,6 +4,7 @@ import android.app.Activity
 import android.util.Log
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.IntentSenderRequest
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -15,6 +16,9 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
  * Options keep iOS parity and nothing more: no import from the photo gallery (VisionKit has none), the basic
  * editing screen with filters (crop, rotate, reorder, colour filters) rather than the ML clean-up mode, and JPEG
  * pages only - the app makes the PDF itself, with the iOS name, page size and compression.
+ *
+ * ML Kit starts with the first scan, not with the app: this build's manifest removes ML Kit's MlKitInitProvider
+ * (src/scanMlkit/AndroidManifest.xml), so [start] starts it.
  */
 internal object MlKitScanEngine : ScanEngine {
     private const val TAG = "XrScan"
@@ -28,6 +32,7 @@ internal object MlKitScanEngine : ScanEngine {
         .build()
 
     override fun start(activity: Activity, launch: (IntentSenderRequest) -> Unit, outcome: (ScanOutcome) -> Unit) {
+        MlKitContext.initializeIfNeeded(activity.applicationContext)
         GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
             .addOnSuccessListener { sender ->
                 try {

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The scan module's manifest in a build made with -Pxr.scan.mlkit=true (scan/build.gradle.kts picks it).
+  Scan to PDF asks for no permission: the ML Kit scanner uses Google Play services' own camera.
+
+  ML Kit's MlKitInitProvider would start ML Kit (and Google's data transport behind its diagnostics logging) when
+  the app process starts, before anyone scans. It is removed here; MlKitScanEngine.start() starts ML Kit with the
+  first scan instead (MlKitContext.initializeIfNeeded).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
+    </application>
+</manifest>

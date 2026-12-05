@@ -36,14 +36,21 @@ moves to 1.1 and the owner is told").
   exact libraries and manifest entries that the flag adds to the release app. Measured on this branch (CI run
   47554627461, release manifest of `:app`):
   - **Default build: none of them.** No ML Kit, Firebase or data-transport library, no Scan entry.
-  - **`-Pxr.scan.mlkit=true` adds**: provider `com.google.mlkit.common.internal.MlKitInitProvider` (starts ML Kit
-    with the app); services `MlKitComponentDiscoveryService`, `datatransport...TransportBackendDiscovery`,
+  - **`-Pxr.scan.mlkit=true` adds**: services `MlKitComponentDiscoveryService`, `datatransport...TransportBackendDiscovery`,
     `datatransport...JobInfoSchedulerService`; receiver `datatransport...AlarmManagerSchedulerBroadcastReceiver`;
     meta-data `backend:com.google.android.datatransport.cct.CctBackendFactory` (the uploader of Google's
     diagnostics events); activities `GmsDocumentScanningDelegateActivity`, `GoogleApiActivity`; permissions
     `INTERNET` + `ACCESS_NETWORK_STATE` (both already on the plan's allow-list, no camera permission). It also pulls
     `androidx.appcompat` 1.6.1 and `androidx.fragment` 1.3.6 (size: more than the 300 KB Google quotes for the
     scanner itself; to be read from the AAB size report once the scanner is turned on).
+  - **ML Kit starts with the first scan, not with the app.** The library also brings the provider
+    `com.google.mlkit.common.internal.MlKitInitProvider`, which would start ML Kit (and the data transport behind
+    its logging) when the app process starts, before anyone scans. The flag-on build's own manifest
+    (`scan/src/scanMlkit/AndroidManifest.xml`) removes it with `tools:node="remove"`, and `MlKitScanEngine.start()`
+    calls `MlKitContext.initializeIfNeeded` instead. The evidence job fails if either build declares a start-at-launch
+    provider (`MlKitInitProvider`, `FirebaseInitProvider`); on the device the flag-on tests check that the APK has no
+    such provider and that the scanner's own screen still answers in a process where ML Kit was never started (what
+    the system re-creates when it killed the app while the scanner was open).
 - Google's ML Kit data-disclosure page does **not list the Document Scanner** [6]. For the ML Kit APIs it does list,
   which use the same `mlkit:common` + data-transport logging, it states that ML Kit collects device information
   (manufacturer, model, OS version), application information (package name, app version), device or other
@@ -76,8 +83,12 @@ app's own folder. Photos/files are therefore not "collected".
   button). On: the ML Kit engine and the Home entry.
 - **Flow** (iOS `ScanToPDF.swift` parity): Home "Scan to PDF" / «مسح إلى PDF» -> `AccountGate.runWhenSignedIn`
   (waits behind the account wall) -> ML Kit scanner (no gallery import, crop/rotate/filters mode, JPEG pages) -> one PDF
-  "Scan 2026-12-05.pdf" / «مسح 2026-12-05.pdf» (Latin digits; "… 2.pdf" for the second scan of the day) in
-  `files/Documents` -> `EditorLauncher.openPdf(file)`. Pages: 595 pt wide (A4 width) with the image's proportions,
+  "Scan 2026-12-05.pdf" / «مسح 2026-12-05.pdf» (Latin digits; "… 2.pdf" for the second scan of the day; a name taken
+  in another letter case counts as taken) in the files layer's "Xrero Office" folder (`DocumentsSink`: its folder,
+  its free name, then `notifyChanged` so the Files app and open pickers list it) -> `EditorLauncher.openPdf(file)`.
+  The wall is `ScanWall` on the files layer's one signed-in flag: a scan asked for behind the wall starts after
+  sign-in; a scan still running at sign-out (scanner open, PDF being saved) is saved but not opened, and shows no
+  alert, for the next person. Pages: 595 pt wide (A4 width) with the image's proportions,
   JPEG quality 75, longest side 2000 px; Title + Creator "Xrero Office" in the PDF info. The scanner's page images
   are deleted from the cache afterwards. Honest alerts: "Scanning isn't available" (no Play services, low-RAM
   device) and "Couldn't save the scan". No OCR (iOS has none).
@@ -95,17 +106,30 @@ available" alert. A real camera scan still needs a real phone (plan M7 done-test
 
 ## 4. Wiring (for the lead, when Home and the editor land)
 
+`:scan` does not depend on `:files` (feat/files is not on this branch, and the two stay separate modules merged into
+`:app`); the app joins them in two places. Nothing in Scan keeps account state or writes the folder on its own.
+
 ```kotlin
+// Application.onCreate, next to XreroFiles.install(this, accountGate) (feat/files docs/FILES.md)
+ScanStorage.install(object : DocumentsSink {
+    override fun root() = XreroDocuments.root(app)                         // "Xrero Office" (files/Documents)
+    override fun freeFile(name: String) = XreroDocuments.freeFile(app, name) // FileNames.free, case-insensitive
+    override fun changed(file: File) = XreroDocuments.notifyChanged(app)     // Files app + open pickers refresh
+})
+
 // high in MainActivity's content, above the account-wall / Home switch
 val scan = rememberScanController(
-    gate = AccountGate { action -> accountWall.runWhenSignedIn(action) },   // feat/ui
-    editor = EditorLauncher { pdf -> editorLauncher.open(pdf) },              // feat/engine (PDF editor + Recent)
+    gate = rememberScanWall(accountGate.signedIn),                            // the files layer's AccountGate flag
+    editor = EditorLauncher { pdf -> XreroFiles.openOwn(ctx, pdf) },          // behind the wall, listed in Recent
 )
 // in Home's "Open" section, after Browse / Open a PDF
 ScanHomeEntry(scan)
 ScanAlerts(scan)
 // a Scan app shortcut (only when ScanFeature.mlKitShipped): call scan.start()
 ```
+
+`XreroFiles.clearHeld()` at sign-out covers an opened scan still waiting for Home; `ScanWall` covers a scan still
+running at sign-out (its session changes, so the controller does not hand the PDF to `openPdf`).
 
 Release AAB with the scanner: `./gradlew bundleRelease -Pxr.scan.mlkit=true` (only after the owner's decision and the
 Data safety form update). Without the flag nothing about Scan is in the app.
