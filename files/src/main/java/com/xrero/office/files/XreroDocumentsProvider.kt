@@ -97,6 +97,27 @@ class XreroDocumentsProvider : DocumentsProvider() {
         return c
     }
 
+    /**
+     * The chain of folders from `parentDocumentId` (or the root) down to a document. The system picker needs it to
+     * open at a given place (EXTRA_INITIAL_URI: Save As opens in "Xrero Office") and to show the breadcrumb.
+     */
+    override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+        val child = fileForDocId(ctx, childDocumentId) ?: throw FileNotFoundException(childDocumentId)
+        if (!child.exists()) throw FileNotFoundException(childDocumentId)
+        val chain = mutableListOf<String>()
+        var f: File? = child
+        while (f != null) {
+            val id = docIdFor(ctx, f) ?: break
+            chain.add(0, id)
+            if (id == (parentDocumentId ?: ROOT_DOC_ID)) break
+            f = f.parentFile
+        }
+        if (chain.firstOrNull() != (parentDocumentId ?: ROOT_DOC_ID)) {
+            throw FileNotFoundException("$childDocumentId is not below ${parentDocumentId ?: ROOT_DOC_ID}")
+        }
+        return DocumentsContract.Path(if (parentDocumentId == null) ROOT_ID else null, chain)
+    }
+
     override fun getDocumentType(documentId: String): String {
         val f = fileForDocId(ctx, documentId) ?: throw FileNotFoundException(documentId)
         return mimeOf(f)

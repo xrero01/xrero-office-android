@@ -97,6 +97,17 @@ class DocumentsProviderTest {
     }
 
     @Test
+    fun thePathToADocument_letsThePickerOpenAtItsFolder() {
+        val folder = File(XreroDocuments.dir(context), "Letters").also { it.mkdirs() }
+        val f = File(folder, "Offer.docx").also { it.writeBytes(Support.docxWithThumbnail("offer")) }
+        val path = DocumentsContract.findDocumentPath(cr, XreroDocumentsProvider.uriFor(context, f)!!)!!
+        assertEquals(XreroDocumentsProvider.ROOT_ID, path.rootId)
+        assertEquals(listOf("root", "root:Letters", "root:Letters/Offer.docx"), path.path)
+        val rootPath = DocumentsContract.findDocumentPath(cr, rootDoc)!!
+        assertEquals(listOf("root"), rootPath.path)
+    }
+
+    @Test
     fun aSecondFileWithTheSameName_neverReplacesTheFirst() {
         DocumentsContract.createDocument(cr, rootDoc, OfficeFormats.DOCX.mime, "Same.docx")
         DocumentsContract.createDocument(cr, rootDoc, OfficeFormats.DOCX.mime, "Same.docx")
