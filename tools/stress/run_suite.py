@@ -1,0 +1,876 @@
+#!/usr/bin/env python3
+"""Stress + lifecycle suites on the connected emulator (one suite per CI job, .github/workflows/stress.yml).
+
+    python3 tools/stress/run_suite.py --suite monkey|lifecycle|lowram|leaks|network --api 36 \
+        --apk app-debug.apk --fixtures fixtures --out out/api36-monkey [--seeds 11,23,...] [--events 20000]
+
+Scenarios (the track's numbering):
+  1 monkey     adb monkey, 20k events with the editor open, --pct-syskeys 0 --pct-appswitch 0, no --ignore-* flag
+               (a crash or ANR ends that seed's run and is recorded), a list of seeds
+  2 lifecycle  rotate / fold (window size) / dark mode switched every 1.5 s while typing, while saving, and while Back
+               closes the editor; the document must hold every typed word and the editor must not reload
+  3 lifecycle  background -> am kill | Don't keep activities | kill 1 s after Home -> return: no data loss
+  4 lifecycle  WebView renderer killed (SIGKILL = Android reclaiming memory), crashed (SIGSEGV, DevTools Page.crash),
+               twice in 60 s (the too-large screen), in the background and during a save
+  5 lowram     (2 GB emulator) open large .docx files, edit, save: every original paragraph survives
+  6 leaks      N open/close cycles (docx, xlsx, pptx, pdf); PSS / Java heap / Activities / WebViews every 10 cycles
+  7 network    airplane mode and an unreachable server (REJECT / DROP) on the account wall's sign-in and create
+               account, mid-request rotation, signed-in paths offline, one made-up sign-in online as the control
+Exit 1 when any check FAILED or a scenario raised (ERROR); SKIP never counts as a pass.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xr  # noqa: E402
+from xr import (PKG, say, sh, key, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
+                reset_display, airplane, editor_on_top, missing_words, docx_paragraphs, main_guard, hard_reset_app,
+                meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH)
+
+FX = {}
+
+
+def fx(name):
+    return FX[name]
+
+
+def low(ws):
+    return [w.lower() for w in ws]
+
+
+def lower_paras(paras):
+    return [p.lower() for p in paras]
+
+
+def miss(expected, paras):
+    return missing_words(low(expected), lower_paras(paras))
+
+
+def doc_ok(data):
+    """(paragraphs, error) of saved .docx bytes"""
+    if not data:
+        return None, "empty file"
+    try:
+        return docx_paragraphs(data), None
+    except Exception as e:  # noqa: BLE001
+        return None, f"{e.__class__.__name__}: {e}"
+
+
+def editor_or_skip(run, S, st, v):
+    """True when the editor is ready; else records why (too-old WebView = the update screen) and returns False"""
+    if st == "ready":
+        run.info(S, "editor ready", f"{v} ms")
+        return True
+    if st == "too-old":
+        run.record(S, "editor not runnable on this emulator", "SKIP",
+                   f"the emulator's Android System WebView is below the app's minimum; the update screen shows ({v})",
+                   [s for s in [run.shot(f"{S}-update-webview-screen")] if s])
+        return False
+    run.check(S, "editor opens", False, str(v))
+    return False
+
+
+def words(prefix, n):
+    return [f"{prefix}{i:03d}" for i in range(n)]
+
+
+def type_words(ws, per=6):
+    for i in range(0, len(ws), per):
+        type_text(" ".join(ws[i:i + per]) + " ")
+
+
+# ============================================================================================ 1 monkey
+
+@main_guard
+def s1_monkey(run, seeds, total, throttle):
+    S = "1-monkey"
+    per = max(1, total // len(seeds))
+    hard_reset_app(run)
+    run.launch_home()
+    run.place(fx("blank.docx"), "monkey.docx")
+    st, v = run.open_editor("monkey.docx")
+    editor = editor_or_skip(run, S, st, v)
+    if not editor:
+        run.info(S, "monkey runs on the update-WebView screen (the editor cannot run here)")
+    injected_total = 0
+    closed_by_monkey = 0
+    for k, seed in enumerate(seeds):
+        if not editor_on_top():
+            closed_by_monkey += 1
+            run.info(S, f"seed {seed}: editor was not on top after the previous seed - reopened", top_activity_s(),
+                     shot_name=f"monkey-before-seed{seed}-not-on-top")
+            hard_reset_app(run)
+            run.launch_home()
+            st, v = run.open_editor("monkey.docx")
+        m = run.log.mark()
+        app_pid = pid()
+        t0 = time.time()
+        out = sh(f"monkey -p {PKG} -s {seed} --pct-syskeys 0 --pct-appswitch 0 --throttle {throttle} "
+                 f"--monitor-native-crashes -v -v {per}", timeout=int(per * throttle / 1000 * 4) + 900)
+        dt = time.time() - t0
+        with open(os.path.join(run.out, f"monkey-seed-{seed}.txt"), "w", encoding="utf-8") as f:
+            f.write(out)
+        mi = re.search(r"Events injected: (\d+)", out)
+        injected = int(mi.group(1)) if mi else 0
+        injected_total += injected
+        crash = "// CRASH" in out
+        anr = "NOT RESPONDING" in out
+        aborted = "Monkey aborted" in out or "** Error" in out
+        fat = run.fatals(m)
+        rend = run.log.grep(r"XrEditor.*(web renderer ended|too large|recovered)", m)
+        detail = (f"{injected}/{per} events in {dt:.0f} s; crash={crash} anr={anr} aborted={aborted}; "
+                  f"fatal lines={len(fat)}; renderer events={len(rend)}; app pid {app_pid}->{pid()}")
+        if crash or anr or aborted:
+            blk = re.findall(r"// (?:CRASH|NOT RESPONDING|Long Msg|Short Msg|Build Label).*", out)[:12]
+            detail += " | " + " | ".join(blk)
+        if rend:
+            detail += " | " + " | ".join(r.split("XrEditor", 1)[-1][:120] for r in rend[:4])
+        ok = not crash and not anr and not fat and injected >= per
+        run.check(S, f"seed {seed}: {per} events with no crash / ANR / abort", ok, detail,
+                  shot_name=f"monkey-after-seed{seed}")
+        mem = meminfo(pid() or PKG)
+        run.add_series("monkey", {"seed": seed, "injected": injected, "pss_kb": mem.get("pss_kb"),
+                                  "java_kb": mem.get("java_kb"), "editor_on_top": editor_on_top()})
+        sh("cmd statusbar collapse")
+        sh("settings put global always_finish_activities 0")
+        if sh("settings get global airplane_mode_on").strip() == "1":
+            run.info(S, f"seed {seed}: airplane mode was on after the seed (switched off again)")
+            airplane(False)
+        reset_display()
+    run.record(S, "events injected in total", "INFO", f"{injected_total} of {per * len(seeds)} "
+               f"({len(seeds)} seeds); editor reopened {closed_by_monkey} time(s) after a seed closed it")
+    if not editor:
+        return
+    # the monkey-edited document must still save and reopen
+    if not editor_on_top():
+        hard_reset_app(run)
+        run.launch_home()
+        st, v = run.open_editor("monkey.docx")
+    m = run.log.mark()
+    closed = run.close_editor_back(300)
+    line = run.log.wait(r"XrEditor.*(saved to the document|save failed|native save request: unmodified)", m, 120)
+    data = run.pull_doc("monkey.docx", "monkey-final.docx")
+    paras, err = doc_ok(data)
+    run.check(S, "after the monkey: Back saves a valid .docx", closed and err is None and (line is None or "failed" not in line),
+              f"closed={closed}; save line: {line.split('XrEditor', 1)[-1] if line else 'none'}; docx: "
+              f"{err or f'{len(paras)} paragraphs, {len(data)} bytes'}")
+    st, v = run.open_editor("monkey.docx")
+    run.check(S, "the monkey-edited document reopens", st == "ready", f"{st} {v}", shot_name="monkey-reopened")
+    run.close_editor_back(120)
+
+
+def top_activity_s():
+    return xr.top_activity() or "?"
+
+
+# ============================================================================================ 2 rotate / fold / dark
+
+class Toggler:
+    ACTS = [("landscape", lambda: set_rotation(1)), ("dark", lambda: set_night(True)), ("portrait", lambda: set_rotation(0)),
+            ("unfold", lambda: set_fold(True)), ("light", lambda: set_night(False)), ("fold", lambda: set_fold(False))]
+
+    def __init__(self, every=1.5):
+        self.every = every
+        self.stop_ev = threading.Event()
+        self.done = []
+        self.th = threading.Thread(target=self._loop, daemon=True)
+
+    def _loop(self):
+        i = 0
+        while not self.stop_ev.is_set():
+            name, f = self.ACTS[i % len(self.ACTS)]
+            try:
+                f()
+            except Exception:  # noqa: BLE001
+                pass
+            self.done.append(name)
+            i += 1
+            self.stop_ev.wait(self.every)
+
+    def start(self):
+        self.th.start()
+        return self
+
+    def stop(self):
+        self.stop_ev.set()
+        self.th.join(30)
+        reset_display()
+        return len(self.done)
+
+
+@main_guard
+def s2_config(run):
+    S = "2-rotate-fold-dark"
+    hard_reset_app(run)
+    run.launch_home()
+    run.place(fx("blank.docx"), "s2.docx")
+    st, v = run.open_editor("s2.docx")
+    if not editor_or_skip(run, S, st, v):
+        # the update screen under the same switching: no crash
+        m = run.log.mark()
+        t = Toggler().start()
+        time.sleep(20)
+        n = t.stop()
+        fat = run.fatals(m)
+        run.check(S, f"update-WebView screen survives {n} rotate/fold/dark switches", not fat and pid() is not None,
+                  f"fatal lines {len(fat)}", shot_name="s2-update-screen-after-switching")
+        return
+    ok, p = run.focus_editor()
+    run.check(S, "a tap gives the editor input the focus", ok, json.dumps(p)[:300])
+    m0 = run.log.mark()
+    app_pid = pid()
+    # A: typing while switching
+    ws = words("cfg", 120)
+    t = Toggler().start()
+    for i in range(0, len(ws), 6):
+        type_text(" ".join(ws[i:i + 6]) + " ")
+        if i % 36 == 0:
+            run.shot(f"s2-typing-while-switching-{i}")
+    n = t.stop()
+    time.sleep(3)
+    paras, p = run.probe_words()
+    mw = miss(ws, paras)
+    run.check(S, f"typing during {n} rotate/fold/dark switches: every typed word is in the document", not mw,
+              f"{len(mw)} of {len(ws)} words missing: {' '.join(mw[:20])}; probe err={p.get('err')}",
+              shot_name="s2-after-typing-while-switching")
+    reload_lines = run.log.grep(r"XrEditor.*load #([2-9]|\d\d)", m0)
+    run.check(S, "no editor reload while switching (undo and selection kept)", not reload_lines,
+              " | ".join(x.split("XrEditor", 1)[-1][:140] for x in reload_lines[:3]))
+    theme = run.log.grep(r"XrEditor.*appearance (dark|light)", m0)
+    run.info(S, "theme sync lines", f"{len(theme)}: " + " | ".join(x.split("XrEditor", 1)[-1][:60] for x in theme[:6]))
+    # B: saving while switching
+    t = Toggler(every=1.0).start()
+    saved = 0
+    extra = []
+    for k in range(4):
+        w2 = [f"sav{k}a", f"sav{k}b"]
+        extra += w2
+        type_text(" ".join(w2) + " ")
+        m = run.log.mark()
+        r = run.save_editor_via_page()
+        line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m, 180)
+        if line and "saved to the document" in line:
+            saved += 1
+        run.record(S, f"save {k + 1} while switching", "PASS" if line and "saved to" in line else "FAIL",
+                   f"request={r}; {line.split('XrEditor', 1)[-1] if line else 'no save line in 180 s'}")
+    # C: Back while switching
+    w3 = ["fin001", "fin002", "fin003"]
+    type_text(" ".join(w3) + " ")
+    m = run.log.mark()
+    closed = run.close_editor_back(240)
+    n2 = t.stop()
+    line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m, 60)
+    data = run.pull_doc("s2.docx", "s2-final.docx")
+    paras, err = doc_ok(data)
+    mw = miss(ws + extra + w3, paras or [])
+    run.check(S, f"Back during switching ({n2} switches while saving / closing): the saved .docx holds every typed word",
+              closed and err is None and not mw,
+              f"closed={closed}; last save: {line.split('XrEditor', 1)[-1] if line else 'none'}; docx: {err or 'ok'}; "
+              f"{len(mw)} missing: {' '.join(mw[:20])}", shot_name="s2-after-back")
+    fat = run.fatals(m0)
+    run.check(S, "no FATAL / ANR, same app process", not fat and (pid() in (app_pid, None)),
+              f"fatal lines {len(fat)}: {' | '.join(fat[:3])}")
+
+
+# ============================================================================================ 3 background / kill
+
+@main_guard
+def s3_background(run, mode):
+    """mode: am-kill (Home, 8 s, am kill), kill-1s (Home, 1 s, SIGKILL), dka (Don't keep activities, Home),
+    dka-switch (Don't keep activities, Home, another app, back)"""
+    S = f"3-background-{mode}"
+    hard_reset_app(run)
+    run.launch_home()
+    name = f"s3-{mode}.docx"
+    run.place(fx("blank.docx"), name)
+    st, v = run.open_editor(name)
+    editor = editor_or_skip(run, S, st, v)
+    ws = words(re.sub(r"[^a-z]", "", mode)[:4] + "x", 40)
+    if editor:
+        ok, p = run.focus_editor()
+        type_words(ws)
+        time.sleep(2)
+        paras, p = run.probe_words()
+        mw = miss(ws, paras)
+        run.check(S, "precondition: the typed words are in the editor", not mw, f"{len(mw)} missing; {p.get('err')}",
+                  shot_name=f"s3-{mode}-typed")
+    if mode.startswith("dka"):
+        sh("settings put global always_finish_activities 1")
+    m = run.log.mark()
+    key("KEYCODE_HOME")
+    time.sleep(1 if mode == "kill-1s" else 8)
+    if mode == "dka-switch":
+        sh("am start -W -a android.settings.SETTINGS")
+        time.sleep(4)
+    saves = run.log.grep(r"XrEditor.*(native save request|saved to the document|save failed)", m)
+    run.info(S, "after Home: save lines", " | ".join(x.split("XrEditor", 1)[-1][:100] for x in saves) or "none")
+    killed = ""
+    if "kill" in mode:
+        p0 = pid()
+        if mode == "am-kill":
+            sh(f"am kill {PKG}")
+            time.sleep(3)
+            if pid():
+                killed = "am kill left the process running; SIGKILL instead"
+                sh(f"kill -9 {pid()}")
+        elif p0:
+            sh(f"kill -9 {p0}")
+        time.sleep(3)
+        run.check(S, "the app process is gone (as after the low-memory killer)", pid() is None,
+                  f"pid {p0} -> {pid()} {killed}")
+    if mode.startswith("dka"):
+        destroyed = run.log.grep(r"XrEditor", m)
+        run.info(S, "Don't keep activities: editor lines after Home",
+                 " | ".join(x.split("XrEditor", 1)[-1][:100] for x in destroyed[-6:]) or "none")
+    file_after_bg = run.pull_doc(name, f"s3-{mode}-file-while-away.docx")
+    fparas, ferr = doc_ok(file_after_bg)
+    m2 = run.log.mark()
+    sh(f"am start -W {LAUNCH}", timeout=120)
+    line = run.log.wait(r"XrEditor.*(ready in \d+ ms|-> too old)", m2, 300)
+    time.sleep(3)
+    on_top = editor_on_top()
+    shot = run.shot(f"s3-{mode}-after-return")
+    if not editor:
+        fat = run.fatals(m)
+        run.check(S, "return after the process / activity went away: the screen comes back, no crash",
+                  not fat and pid() is not None, f"top={top_activity_s()} fatal={len(fat)}")
+        sh("settings put global always_finish_activities 0")
+        return
+    eparas, p = run.probe_words() if line and "ready" in line else ([], {"err": "editor not ready"})
+    miss_file = miss(ws, fparas or [])
+    miss_editor = miss(ws, eparas)
+    run.record(S, "returning shows the editor with the document", "PASS" if on_top and line and "ready" in line else "FAIL",
+               f"top={top_activity_s()}; {line.split('XrEditor', 1)[-1][:80] if line else 'no ready line in 300 s'}",
+               [shot] if shot else [])
+    run.check(S, "no data loss: the typed text is in the saved file or back on screen", not miss_file or not miss_editor,
+              f"file while away: {ferr or f'{len(ws) - len(miss_file)}/{len(ws)} typed words'}; editor after return: "
+              f"{len(ws) - len(miss_editor)}/{len(ws)} typed words; probe err={p.get('err')}")
+    run.check(S, "the ON_STOP save wrote the typed text before the app went away", not miss_file,
+              f"{len(miss_file)} of {len(ws)} typed words missing from the file; save lines: "
+              + (" | ".join(x.split("XrEditor", 1)[-1][:80] for x in saves) or "none"))
+    fat = run.fatals(m)
+    run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
+    sh("settings put global always_finish_activities 0")
+    run.close_editor_back(120)
+
+
+# ============================================================================================ 4 renderer
+
+def kill_renderers(sig):
+    rp = renderer_pids()
+    for p, _ in rp:
+        sh(f"kill -{sig} {p}")
+    return rp
+
+
+@main_guard
+def s4_renderer(run, how):
+    """how: sigkill | sigsegv | page-crash | double | background | during-save"""
+    S = f"4-renderer-{how}"
+    hard_reset_app(run)
+    run.launch_home()
+    name = f"s4-{how}.docx"
+    run.place(fx("reading_6p.docx"), name)
+    orig = docx_paragraphs(open(fx("reading_6p.docx"), "rb").read())
+    st, v = run.open_editor(name)
+    if not editor_or_skip(run, S, st, v):
+        return
+    ok, p = run.focus_editor()
+    ws = words("rnd", 12)
+    type_words(ws)
+    time.sleep(2)
+    app_pid = pid()
+    m = run.log.mark()
+    rp = []
+    if how == "background":
+        key("KEYCODE_HOME")
+        run.log.wait(r"XrEditor.*(saved to the document|save failed)", m, 120)
+        time.sleep(2)
+        rp = kill_renderers(9)
+        time.sleep(6)
+        sh(f"am start -W {LAUNCH}", timeout=120)
+    elif how == "during-save":
+        r = run.save_editor_via_page()
+        req = run.log.wait(r"XrEditor.*native save request", m, 60)
+        rp = kill_renderers(9)
+        run.info(S, "renderer killed right after the save request", f"request={r}; {req.split('XrEditor', 1)[-1] if req else 'no request line'}")
+    elif how == "page-crash":
+        res, err = run.cdp.send("Page.crash", {}, timeout=15)
+        run.info(S, "DevTools Page.crash sent", f"result={res} err={err}")
+    else:
+        rp = kill_renderers(11 if how == "sigsegv" else 9)
+    if rp:
+        run.info(S, "renderer processes signalled", ", ".join(f"{p} {n[:70]}" for p, n in rp))
+    ended = run.log.wait(r"XrEditor.*web renderer ended", m, 90)
+    run.check(S, "the app saw the renderer end (onRenderProcessGone) and stayed alive",
+              bool(ended) and pid() == app_pid, f"{ended.split('XrEditor', 1)[-1][:160] if ended else 'no line in 90 s'}; "
+              f"pid {app_pid}->{pid()}")
+    if how == "double":
+        rec1 = run.log.wait(r"XrEditor.*recovered:", m, 240)
+        run.info(S, "first loss recovered", rec1.split("XrEditor", 1)[-1][:120] if rec1 else "no", shot_name="s4-double-after-first")
+        m1 = run.log.mark()
+        kill_renderers(9)
+        tl = run.log.wait(r"XrEditor.*not reopening \(too large\)", m1, 90)
+        time.sleep(3)
+        nodes = uia_dump()
+        back = uia_find(nodes, text="Back to Documents")
+        run.check(S, "second loss within 60 s: the too-large screen (Share / Back), app alive", bool(tl) and pid() == app_pid,
+                  f"{tl.split('XrEditor', 1)[-1][:120] if tl else 'no too-large line'}; back button={'yes' if back else 'no'}",
+                  shot_name="s4-double-too-large-screen")
+        if back:
+            uia_tap(back)
+            time.sleep(3)
+            run.check(S, "Back to Documents leaves the editor", not editor_on_top() and pid() == app_pid, top_activity_s())
+        data = run.pull_doc(name, f"s4-{how}-file.docx")
+        paras, err = doc_ok(data)
+        run.check(S, "the file is intact after two renderer losses", err is None, err or f"{len(paras)} paragraphs")
+        return
+    rec = run.log.wait(r"XrEditor.*recovered: last saved version back on screen", m, 240)
+    time.sleep(2)
+    run.check(S, "the editor reopened the last saved version in a new WebView", bool(rec) and editor_on_top(),
+              rec.split("XrEditor", 1)[-1][:140] if rec else "no 'recovered' line in 240 s",
+              shot_name=f"s4-{how}-after-recovery")
+    eparas, p = run.probe_words()
+    missing_orig = [q for q in orig if q.strip() and q not in set(eparas)]
+    run.check(S, "the document's own text is back on screen", eparas and len(missing_orig) <= 1,
+              f"{len(orig) - len(missing_orig)}/{len(orig)} original paragraphs on screen; probe err={p.get('err')}")
+    if how in ("background", "during-save"):
+        data = run.pull_doc(name, f"s4-{how}-file.docx")
+        paras, err = doc_ok(data)
+        mw = miss(ws, paras or [])
+        exp = "the save before the kill" if how == "background" else "the save or the previous version"
+        run.check(S, f"the file is a valid .docx ({exp})", err is None,
+                  f"{err or f'{len(paras)} paragraphs'}; typed words in file: {len(ws) - len(mw)}/{len(ws)}")
+        if how == "background":
+            run.check(S, "background loss: the edits saved at ON_STOP are back on screen", not miss(ws, eparas),
+                      f"{len(ws) - len(miss(ws, eparas))}/{len(ws)} typed words on screen")
+    # the editor works after the recovery: type, save, check the file
+    ok, p = run.focus_editor()
+    w2 = words("aft", 6)
+    type_words(w2)
+    m3 = run.log.mark()
+    closed = run.close_editor_back(180)
+    line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m3, 60)
+    data = run.pull_doc(name, f"s4-{how}-final.docx")
+    paras, err = doc_ok(data)
+    run.check(S, "after the recovery: typing + Back saves", closed and err is None and not miss(w2, paras or []),
+              f"closed={closed}; {line.split('XrEditor', 1)[-1][:100] if line else 'no save line'}; {err or 'docx ok'}; "
+              f"{len(w2) - len(miss(w2, paras or []))}/{len(w2)} new words in the file")
+    fat = run.fatals(m)
+    run.check(S, "no FATAL / ANR of the app", not fat, " | ".join(fat[:3]))
+
+
+# ============================================================================================ 5 low RAM
+
+@main_guard
+def s5_lowram(run):
+    S0 = "5-low-ram"
+    mem = sys_mem()
+    run.info(S0, "device memory", json.dumps(mem))
+    for name in ("large.docx", "xlarge.docx", "ar_reading_50p.docx"):
+        S = f"{S0}-{name}"
+        hard_reset_app(run)
+        run.launch_home()
+        run.place(fx(name), name)
+        orig = docx_paragraphs(open(fx(name), "rb").read())
+        m = run.log.mark()
+        t0 = time.time()
+        st, v = run.open_editor(name, timeout=900)
+        dt = time.time() - t0
+        app = meminfo(pid() or PKG)
+        rend = [meminfo(p).get("pss_kb") for p, _ in renderer_pids()]
+        lmk = run.log.grep(r"lowmemorykiller|lmkd.*[Kk]ill|am_kill ", m)
+        gone = run.log.grep(r"XrEditor.*(web renderer ended|too large)", m)
+        run.add_series("lowram", {"doc": name, "state": st, "open_s": round(dt, 1), "app_pss_kb": app.get("pss_kb"),
+                                  "renderer_pss_kb": rend, "avail_kb": sys_mem().get("MemAvailable"), "lmk": len(lmk)})
+        if st == "too-old":
+            editor_or_skip(run, S, st, v)
+            continue
+        run.check(S, f"opens on a {mem.get('MemTotal', 0) // 1024} MB device", st == "ready",
+                  f"{st} {v} after {dt:.0f} s; app PSS {app.get('pss_kb')} KB, renderer PSS {rend} KB; "
+                  f"renderer losses {len(gone)}: {' | '.join(g.split('XrEditor', 1)[-1][:90] for g in gone[:3])}; "
+                  f"LMK/am_kill lines {len(lmk)}", shot_name=f"s5-{name}-opened")
+        if lmk:
+            run.info(S, "low-memory kills while opening", " | ".join(x[-140:] for x in lmk[:8]))
+        if st != "ready":
+            continue
+        p = run.cdp.probe()
+        run.info(S, "pages in the editor", f"pages={p.get('pages')} paragraphs={p.get('nparas') or len(p.get('paras') or [])}")
+        for _ in range(4):
+            w, h = screen_size()
+            sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.25)} 300")
+            time.sleep(1)
+        run.shot(f"s5-{name}-scrolled")
+        ok, p = run.focus_editor()
+        ws = words("lowr", 10)
+        type_words(ws)
+        out = sh(f"am send-trim-memory {PKG} RUNNING_CRITICAL")
+        time.sleep(3)
+        run.check(S, "onTrimMemory(RUNNING_CRITICAL) with the document open: app alive", pid() is not None,
+                  out.strip()[:120], shot_name=f"s5-{name}-after-trim")
+        m2 = run.log.mark()
+        closed = run.close_editor_back(900)
+        line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m2, 120)
+        data = run.pull_doc(name, f"s5-{name}")
+        paras, err = doc_ok(data)
+        lost = [q for q in orig if q.strip() and q not in set(paras or [])]
+        mw = miss(ws, paras or [])
+        run.check(S, "Back saves; every original paragraph and the typed words are in the saved file",
+                  closed and err is None and len(lost) <= 1 and not mw,
+                  f"closed={closed}; {line.split('XrEditor', 1)[-1][:100] if line else 'no save line'}; "
+                  f"{err or f'{len(paras)} paragraphs, {len(data)} bytes'}; original paragraphs lost {len(lost)} of "
+                  f"{len([q for q in orig if q.strip()])} (1 may hold the typing): {' || '.join(x[:60] for x in lost[:3])}; "
+                  f"typed {len(ws) - len(mw)}/{len(ws)}")
+        fat = run.fatals(m)
+        run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
+
+
+# ============================================================================================ 6 leaks
+
+def slope(points):
+    n = len(points)
+    if n < 3:
+        return None
+    mx = sum(x for x, _ in points) / n
+    my = sum(y for _, y in points) / n
+    den = sum((x - mx) ** 2 for x, _ in points)
+    return sum((x - mx) * (y - my) for x, y in points) / den if den else None
+
+
+@main_guard
+def s6_leaks(run, cycles):
+    S = "6-open-close-leaks"
+    hard_reset_app(run)
+    run.launch_home()
+    docs = []
+    for src, name in (("blank.docx", "leak.docx"), ("blank.xlsx", "leak.xlsx"), ("blank.pptx", "leak.pptx"),
+                      ("reading_6p.pdf", "leak.pdf")):
+        run.place(fx(src), name)
+        docs.append(name)
+    time.sleep(3)
+    app_pid = pid()
+    gc(app_pid)
+    base = meminfo(app_pid)
+    run.add_series("leaks", {"cycle": 0, **base, "renderers": len(renderer_pids()), "pages": 0})
+    run.info(S, "baseline (Home)", json.dumps(base))
+    fails = restarts = 0
+    open_ms = []
+    too_old = False
+    for i in range(1, cycles + 1):
+        name = docs[(i - 1) % len(docs)]
+        st, v = run.open_editor(name, timeout=300)
+        if st == "too-old":
+            too_old = True
+        elif st == "ready":
+            open_ms.append(v)
+        else:
+            fails += 1
+            run.check(S, f"cycle {i}: {name} opens", False, str(v))
+        if i % 50 == 1:
+            run.shot(f"s6-cycle{i}-{name}")
+        closed = run.close_editor_back(120)
+        if not closed:
+            fails += 1
+            run.check(S, f"cycle {i}: Back closes {name}", False, top_activity_s())
+            key("KEYCODE_BACK")
+            time.sleep(3)
+        p = pid()
+        if p != app_pid:
+            restarts += 1
+            run.check(S, f"cycle {i}: same app process", False, f"pid {app_pid} -> {p}")
+            app_pid = p
+        if i % 10 == 0:
+            time.sleep(2)
+            gc(app_pid)
+            gc(app_pid)
+            mi = meminfo(app_pid)
+            rps = renderer_pids()
+            rpss = sum((meminfo(rp).get("pss_kb") or 0) for rp, _ in rps)
+            pages = len([t for t in run.cdp.targets() if "url" in t])
+            pt = {"cycle": i, **mi, "renderers": len(rps), "renderer_pss_kb": rpss, "pages": pages}
+            run.add_series("leaks", pt)
+            say(f"cycle {i}: pss {mi.get('pss_kb')} java {mi.get('java_kb')} act {mi.get('activities')} "
+                f"webviews {mi.get('webviews')} renderers {len(rps)} pages {pages}")
+    ser = run.series.get("leaks", [])
+    pts = [(p["cycle"], p["pss_kb"]) for p in ser if p.get("pss_kb") and p["cycle"] >= 20]
+    jpts = [(p["cycle"], p["java_kb"]) for p in ser if p.get("java_kb") and p["cycle"] >= 20]
+    s_pss = slope(pts)
+    s_java = slope(jpts)
+    last = ser[-1] if ser else {}
+    first = ser[0] if ser else {}
+    run.record(S, "open/close cycles run", "INFO",
+               f"{cycles} cycles; open failures {fails}; process restarts {restarts}; editor runnable={not too_old}; "
+               f"open ms median {sorted(open_ms)[len(open_ms) // 2] if open_ms else '-'}")
+    run.check(S, "no open/close failure and no process restart", fails == 0 and restarts == 0, f"{fails} failures, {restarts} restarts")
+    run.check(S, "no leaked activity or WebView after the cycles (GC'd counts back to the Home baseline)",
+              (last.get("activities") or 0) <= (first.get("activities") or 1) and (last.get("webviews") or 0) <= (first.get("webviews") or 0)
+              and last.get("pages", 0) <= 1,
+              f"Activities {first.get('activities')} -> {last.get('activities')}, WebViews {first.get('webviews')} -> "
+              f"{last.get('webviews')}, DevTools pages {first.get('pages')} -> {last.get('pages')}, renderers "
+              f"{first.get('renderers')} -> {last.get('renderers')}")
+    limit = 150.0
+    run.check(S, f"PSS trend over cycles 20-{cycles} below {limit:.0f} KB per cycle", s_pss is not None and s_pss < limit,
+              f"PSS slope {s_pss if s_pss is None else round(s_pss, 1)} KB/cycle; Java heap slope "
+              f"{s_java if s_java is None else round(s_java, 1)} KB/cycle; PSS {first.get('pss_kb')} -> {last.get('pss_kb')} KB; "
+              f"Java {first.get('java_kb')} -> {last.get('java_kb')} KB; renderer PSS {last.get('renderer_pss_kb')} KB")
+    fat = run.fatals()
+    run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
+
+
+# ============================================================================================ 7 network
+
+def wall_nodes(timeout=30):
+    end = time.time() + timeout
+    nodes = []
+    while time.time() < end:
+        nodes = uia_dump()
+        if uia_find(nodes, rid="xr-acct-wall") or uia_find(nodes, rid="xr-acct-email"):
+            return nodes
+        time.sleep(2)
+    return nodes
+
+
+def clear_field():
+    sh("input keyevent KEYCODE_MOVE_END")
+    sh("input keyevent " + " ".join(["67"] * 45))
+
+
+def fill(rid, text):
+    nodes = uia_dump()
+    n = uia_find(nodes, rid=rid)
+    if not n:
+        return False
+    uia_tap(n)
+    time.sleep(0.6)
+    clear_field()
+    sh(f"input text '{text}'")
+    time.sleep(0.4)
+    return True
+
+
+def attempt(run, S, label, create=False, timeout=90, during=None):
+    """a fresh wall (force-stop + launch: no message left from the previous attempt), fills it and submits with the
+    keyboard's Go key on the password field (ImeAction.Go -> submit), then the Continue button if nothing started;
+    returns (message shown or None, seconds, home reached, why)"""
+    sh(f"am force-stop {PKG}")
+    run.launch_home(test_session=False)
+    nodes = wall_nodes()
+    tab = uia_find(nodes, rid="xr-acct-tab-new" if create else "xr-acct-tab-in")
+    if tab:
+        uia_tap(tab)
+        time.sleep(1)
+    if create:
+        fill("xr-acct-name", "Stress Test")
+    fill("xr-acct-email", "stress.offline@example.invalid")
+    fill("xr-acct-password", "NotARealPassword1")
+    t0 = time.time()
+    key("KEYCODE_ENTER")
+    fired = False
+    tapped = False
+    while time.time() - t0 < timeout:
+        if during and not fired and time.time() - t0 > during[0]:
+            during[1]()
+            fired = True
+        nodes = uia_dump()
+        err = uia_find(nodes, rid="xr-acct-error")
+        if err and (err["text"] or err["desc"]):
+            return err["text"] or err["desc"], time.time() - t0, False, ""
+        if nodes and not uia_find(nodes, rid="xr-acct-wall") and not uia_find(nodes, rid="xr-acct-email"):
+            return None, time.time() - t0, True, "left the wall (home?)"
+        if not tapped and time.time() - t0 > 4:
+            sub = uia_find(nodes, rid="xr-acct-submit")
+            if sub and sub["enabled"] and not ime_shown():
+                uia_tap(sub)
+            elif sub and ime_shown():
+                key("KEYCODE_BACK")  # hides the keyboard only (it is shown)
+                time.sleep(1)
+                nodes = uia_dump()
+                sub = uia_find(nodes, rid="xr-acct-submit")
+                if sub:
+                    uia_tap(sub)
+            tapped = True
+        time.sleep(1.5)
+    return None, time.time() - t0, False, "timeout"
+
+
+def ime_shown():
+    out = sh("dumpsys input_method")
+    return bool(re.search(r"(mInputShown|mIsInputViewShown|inputShown)\s*=\s*true", out) or re.search(r"mImeWindowVis=0x[13]\b", out))
+
+
+def iptables(action, target):
+    for tool in ("iptables", "ip6tables"):
+        extra = " --reject-with tcp-reset" if target == "REJECT" else ""
+        sh(f"{tool} {action} OUTPUT -p tcp --dport 443 -j {target}{extra}")
+
+
+@main_guard
+def s7_network(run):
+    S = "7-network"
+    hard_reset_app(run)
+    airplane(False)
+    sh(f"pm clear {PKG}")
+    m0 = run.log.mark()
+    run.launch_home(test_session=False)
+    nodes = wall_nodes(40)
+    run.check(S, "fresh install shows the account wall", bool(uia_find(nodes, rid="xr-acct-wall") or uia_find(nodes, rid="xr-acct-email")),
+              f"{len(nodes)} nodes", shot_name="s7-wall")
+
+    # a) airplane mode: sign in
+    airplane(True)
+    run.info(S, "airplane on", xr.net_state())
+    msg, dt, home, why = attempt(run, S, "airplane sign-in")
+    run.check(S, "airplane mode: Sign in answers with a message within 30 s, no crash",
+              bool(msg) and dt < 30 and pid() is not None, f"{dt:.1f} s: {msg or why}", shot_name="s7-airplane-signin")
+    # b) airplane mode: create account
+    msg, dt, home, why = attempt(run, S, "airplane create", create=True)
+    run.check(S, "airplane mode: Create account answers with a message within 30 s",
+              bool(msg) and dt < 30, f"{dt:.1f} s: {msg or why}", shot_name="s7-airplane-create")
+    airplane(False)
+    time.sleep(5)
+
+    # c) server refuses the connection (TCP reset on 443)
+    iptables("-I", "REJECT")
+    msg, dt, home, why = attempt(run, S, "reject")
+    run.check(S, "server unreachable (connection reset): a message within 30 s", bool(msg) and dt < 30,
+              f"{dt:.1f} s: {msg or why}", shot_name="s7-reject")
+    iptables("-D", "REJECT")
+
+    # d) server does not answer (packets dropped): the 25 s timeout, a rotation while waiting
+    iptables("-I", "DROP")
+    msg, dt, home, why = attempt(run, S, "drop", timeout=120,
+                                 during=(6, lambda: (set_rotation(1), time.sleep(3), set_rotation(0))))
+    run.check(S, "server silent (packets dropped) + rotation while waiting: a message or a usable form within 120 s, no crash",
+              (bool(msg) or why == "timeout" and uia_find(uia_dump(), rid="xr-acct-submit") is not None) and pid() is not None,
+              f"{dt:.1f} s: {msg or why}", shot_name="s7-drop-rotated")
+    if not msg:
+        nodes = uia_dump()
+        sub = uia_find(nodes, rid="xr-acct-submit")
+        run.info(S, "after the rotation the request's answer is not shown (the form was recreated)",
+                 f"submit enabled={sub['enabled'] if sub else None}")
+    msg, dt, home, why = attempt(run, S, "drop-norotate", timeout=120)
+    run.check(S, "server silent, no rotation: the timeout message within 60 s", bool(msg) and dt < 60,
+              f"{dt:.1f} s: {msg or why}", shot_name="s7-drop")
+    # e) airplane mode switched on while a request hangs
+    msg, dt, home, why = attempt(run, S, "drop-then-airplane", timeout=120, during=(4, lambda: airplane(True)))
+    run.check(S, "airplane mode switched on during a hanging request: a message within 60 s, no crash",
+              bool(msg) and dt < 60 and pid() is not None, f"{dt:.1f} s: {msg or why}", shot_name="s7-drop-airplane")
+    iptables("-D", "DROP")
+    airplane(False)
+    time.sleep(5)
+
+    # f) privacy link on the wall while offline
+    airplane(True)
+    nodes = wall_nodes()
+    pr = uia_find(nodes, rid="xr-acct-privacy")
+    if pr:
+        uia_tap(pr)
+        time.sleep(6)
+        run.info(S, "privacy link while offline opens", top_activity_s(), shot_name="s7-privacy-offline")
+        key("KEYCODE_BACK")
+        time.sleep(3)
+        if PKG not in xr.top_activity():
+            sh(f"am start -W {LAUNCH}")
+            time.sleep(3)
+        run.check(S, "back from the privacy page returns to the wall, app alive", pid() is not None and PKG in xr.top_activity(),
+                  top_activity_s())
+
+    # g) signed in (test session) and offline: Home and an editor work
+    sh(f"am force-stop {PKG}")
+    run.launch_home(test_session=True)
+    time.sleep(4)
+    nodes = uia_dump()
+    run.check(S, "offline + signed in: Home (not the wall)", not uia_find(nodes, rid="xr-acct-wall"), f"{len(nodes)} nodes",
+              shot_name="s7-home-offline")
+    run.place(fx("blank.docx"), "s7.docx")
+    st, v = run.open_editor("s7.docx")
+    if editor_or_skip(run, S, st, v):
+        ok, p = run.focus_editor()
+        ws = words("off", 8)
+        type_words(ws)
+        m = run.log.mark()
+        closed = run.close_editor_back(180)
+        data = run.pull_doc("s7.docx", "s7-offline.docx")
+        paras, err = doc_ok(data)
+        run.check(S, "offline: open, type, Back saves", closed and err is None and not miss(ws, paras or []),
+                  f"{err or 'docx ok'}; typed {len(ws) - len(miss(ws, paras or []))}/{len(ws)}")
+    airplane(False)
+    time.sleep(5)
+
+    # h) the control: one made-up sign-in online (the server's own error; no account is created)
+    sh(f"am force-stop {PKG}")
+    sh(f"pm clear {PKG}")
+    run.launch_home(test_session=False)
+    msg, dt, home, why = attempt(run, S, "online control")
+    run.check(S, "online control (made-up email): the server's refusal is shown as a message", bool(msg) and not home,
+              f"{dt:.1f} s: {msg or why}", shot_name="s7-online-control")
+    fat = run.fatals(m0)
+    run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
+
+
+# ============================================================================================ main
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--suite", required=True, choices=["monkey", "lifecycle", "lowram", "leaks", "network"])
+    ap.add_argument("--api", default="?")
+    ap.add_argument("--apk", required=True)
+    ap.add_argument("--fixtures", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seeds", default="11,23,37,41,53,67,79,83,97,101")
+    ap.add_argument("--events", type=int, default=20000)
+    ap.add_argument("--throttle", type=int, default=40)
+    ap.add_argument("--cycles", type=int, default=200)
+    ap.add_argument("--only", default="", help="comma list of scenario keys inside the suite (default: all)")
+    a = ap.parse_args()
+    for f in os.listdir(a.fixtures):
+        FX[f] = os.path.join(a.fixtures, f)
+    os.makedirs(a.out, exist_ok=True)
+    run = xr.Run(a.out, a.api, a.suite)
+    run.setup(a.apk)
+    only = set(x for x in a.only.split(",") if x)
+
+    def want(k):
+        return not only or k in only
+
+    try:
+        if a.suite == "monkey":
+            s1_monkey(run, [int(s) for s in a.seeds.split(",") if s], a.events, a.throttle)
+        elif a.suite == "lifecycle":
+            if want("config"):
+                s2_config(run)
+            for mode in ("am-kill", "kill-1s", "dka", "dka-switch"):
+                if want(mode):
+                    s3_background(run, mode)
+            for how in ("sigkill", "sigsegv", "page-crash", "background", "during-save", "double"):
+                if want(how):
+                    s4_renderer(run, how)
+        elif a.suite == "lowram":
+            s5_lowram(run)
+        elif a.suite == "leaks":
+            s6_leaks(run, a.cycles)
+        elif a.suite == "network":
+            s7_network(run)
+    finally:
+        try:
+            iptables("-D", "DROP")
+            iptables("-D", "REJECT")
+            airplane(False)
+            reset_display()
+        except Exception:  # noqa: BLE001
+            pass
+        run.collect()
+    bad = [r for r in run.results if r["status"] in ("FAIL", "ERROR")]
+    print(f"\n{a.suite} API {a.api}: {len(run.results)} records, {len(bad)} FAIL/ERROR")
+    for r in bad:
+        print(f"  {r['status']} {r['scenario']} / {r['check']}: {r['detail'][:300]}")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
