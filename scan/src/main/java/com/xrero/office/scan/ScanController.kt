@@ -33,6 +33,8 @@ class ScanController internal constructor(
     private val discard: (pages: List<Uri>) -> Unit,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Where the controller's state, the editor and the alerts are touched, whatever dispatcher [scope] has. */
+    private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     /** False when the build ships no scanner: then there is no Scan entry at all. */
     val available: Boolean get() = engine.available
@@ -116,7 +118,7 @@ class ScanController internal constructor(
                 busy = true
                 saving = true
                 val prefix = filePrefix()
-                scope.launch {
+                scope.launch(main) {
                     val saved = runCatching { withContext(io) { save(outcome.uris, prefix) } }
                     withContext(io) { runCatching { discard(outcome.uris) } }
                     saving = false

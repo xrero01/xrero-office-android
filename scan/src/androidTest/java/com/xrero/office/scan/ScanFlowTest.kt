@@ -79,6 +79,7 @@ class ScanFlowTest {
         val pdf = editor.opened!!
         assertEquals(1, gate.asked.get())
         assertEquals(1, editor.count.get())
+        assertEquals("the editor is started from the main thread", 0, editor.offMainCalls.get())
         assertEquals(docs, pdf.parentFile)
         assertEquals("Scan $today.pdf", pdf.name)
         assertEquals(2, readPdf(pdf).pages)
@@ -183,6 +184,7 @@ class ScanFlowTest {
         compose.waitUntil(20_000) { editor.opened != null }
         assertEquals("Scan $today 2.pdf", editor.opened!!.name)
         assertEquals(1, editor.count.get())
+        assertEquals("the editor is started from the main thread", 0, editor.offMainCalls.get())
     }
 
     @Test

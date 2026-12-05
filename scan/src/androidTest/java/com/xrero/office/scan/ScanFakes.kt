@@ -107,7 +107,11 @@ class RecordingEditor : EditorLauncher {
     var opened: File? = null
     val count = AtomicInteger()
 
+    /** Every call's thread: the editor is started from the main thread only. */
+    val offMainCalls = AtomicInteger()
+
     override fun openPdf(pdf: File) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) offMainCalls.incrementAndGet()
         count.incrementAndGet()
         opened = pdf
     }
