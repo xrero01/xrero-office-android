@@ -428,16 +428,15 @@ private fun ParagraphTab(state: EditorState, accent: androidx.compose.ui.graphic
 @Composable
 private fun InsertTab(session: EditorChromeSession, apply: (String, String) -> Unit, close: (Boolean) -> Unit) {
     SectionLabel(R.string.xrc_fmt_table)
-    // a 6 x 6 grid: the tapped cell gives columns x rows (columns run with the reading direction); each cell a whole
-    // 48 dp target, 8 dp apart (328 dp: the width of a 360 dp phone's sheet)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // CONTROL RUN ONLY (reverted by the next commit): 5ddc1b4's grid - 48 x 36 dp cells, 4 dp apart
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (r in 1..6) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (c in 1..6) {
                     val label = stringResource(R.string.xrc_fmt_table_size, c.toString(), r.toString())
                     Box(
                         Modifier
-                            .size(48.dp)
+                            .size(width = 48.dp, height = 36.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
