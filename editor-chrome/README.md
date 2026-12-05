@@ -109,8 +109,23 @@ The selection toolbar's place comes in web view CSS px; the chrome treats them a
   (`page_close_…`, `page_share_…`, `page_language_…`, `page_account_…`, `page_sign_out_…`, `first_edit_…`,
   `page_export_…`) and checks the host call.
 - `AccessibilityRtlTest` - every clickable has a TalkBack label in EN and AR; 48 dp targets; Arabic mirrors.
-- `ChromeScreenshots` - 10 scenes × EN/AR × light/dark × phone/tablet, recorded to
-  `editor-chrome/build/outputs/roborazzi/` (CI artifact `editor-chrome-screenshots`).
+- `AccessibilityGate` (`GateEnPhone` … `GateArTablet`) - the accessibility gate on 12 window classes (phone, 360 dp,
+  font 130 % / 200 %, phone landscape, foldable, 600 dp, tablet; EN / AR): in every chrome state, each tappable node
+  is >= 48 dp with a spoken label, no text is drawn cut (`drawnCut()`: taller or wider than its box, past its line
+  limit), the file name and status line stay inside the 56 dp bar; the `atf_*` walks also run Google's Accessibility
+  Test Framework (Compose `enableAccessibilityChecks`). `TalkBackDetailsTest`: the current language is "selected",
+  the format sheet's section names are headings.
+- `ArabicTextDirectionTest` - what an Arabic reader sees: formula keys never mirrored, a Latin file name keeps its
+  ")" at the end, the language dialog in the target language's direction, size number-then-unit, "N cells selected"
+  plurals (the dual, 11+ singular), tanween on the letter before alif.
+- `ChromeContrastTest` - the colour each label was drawn in against its surface, light and dark (4.5:1): teal text
+  is #046879 in light, a selected pill / toggle label is the darker on-tint shade (`ChromeColors.onTint`).
+- `LargeFontTest`, `SelectionToolbarFitTest` - font size 200 %: the bar caps its own text at 115 % (as iOS caps the
+  title at accessibility1), the format tabs stay whole; the selection toolbar keeps every action whole (overflow
+  `xr-sel-more` at 360 dp / 200 %) and Back closes it first.
+- `ChromeScreenshots` - 16 scenes × EN/AR × light/dark × phone/tablet, plus light font 130 % / 200 %, 360 dp,
+  landscape and foldable, recorded to `editor-chrome/build/outputs/roborazzi/` (CI artifact
+  `editor-chrome-screenshots`).
 
 CI: `.github/workflows/editor-chrome.yml` - on every push to `main` that touches this module or the Gradle build,
 and by hand (`workflow_dispatch`, any branch); main's `build.yml` also runs `testDebugUnitTest` + `lint` for every
