@@ -214,6 +214,53 @@ class Toggler:
         return len(self.done)
 
 
+def ime_off():
+    """disables every enabled input method (the emulator's Gboard); returns their ids for ime_on"""
+    ids = [x.strip() for x in sh("ime list -s").splitlines() if "/" in x]
+    for i in ids:
+        sh(f"ime disable {i}")
+    return ids
+
+
+def ime_on(ids):
+    for i in ids:
+        sh(f"ime enable {i}")
+    if ids:
+        sh(f"ime set {ids[0]}")
+
+
+def typing_phase(run, S, kind, prefix, baseline, ime=True):
+    """one switch, the editor's focus after it, then 48 words typed while [kind] switches run every 1.5 s"""
+    label = f"{kind}{'' if ime else ' (no input method)'}"
+    a, b = [x for x in Toggler.ACTS if x[0] in Toggler.KINDS[kind]]
+    a[1]()
+    time.sleep(2)
+    f1 = run.cdp.probe().get("focus")
+    b[1]()
+    time.sleep(2)
+    f2 = run.cdp.probe().get("focus")
+    run.info(S, f"{label}: the editor input keeps the focus across one switch each way", f"after {a[0]}: {f1}; after {b[0]}: {f2}")
+    wk = words(prefix, 48)
+    t = Toggler(kind=kind).start()
+    for i in range(0, len(wk), 6):
+        type_text(" ".join(wk[i:i + 6]) + " ")
+        if i == 24:
+            run.shot(f"s2-typing-while-{prefix}")
+    n = t.stop()
+    time.sleep(3)
+    kept, p = on_screen(run, wk)
+    mw = [w for w in wk if w not in kept]
+    run.check(S, f"typing during {n} {label} switches (every 1.5 s): the typed words are in the document",
+              len(mw) <= 2,
+              f"{len(mw)} of {len(wk)} words missing: {' '.join(mw[:24])} ({baseline}); focus after: {p.get('focus')}; "
+              f"probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{prefix}")
+    if mw:
+        paras, _ = run.probe_words()
+        frags = [x for x in " ".join(paras or []).split() if x.lower().startswith(prefix) and x.lower() not in wk]
+        run.info(S, f"{label}: mangled typed tokens (keys lost inside or across words)", " ".join(frags[:20]))
+    return wk
+
+
 @main_guard
 def s2_config(run):
     S = "2-rotate-fold-dark"
@@ -244,28 +291,22 @@ def s2_config(run):
               f"{len(kept_c)}/{len(wc)} typed words on screen; probe err={p.get('err')}", shot_name="s2-control-typed")
     # A: typing while switching, one switch kind at a time (rotation, window size = fold, dark mode), so that a loss
     # is attributed; the key-event typing itself drops about 1 key in 400 on this emulator (the control and the
-    # scenario 3 preconditions), so up to 2 missing words of 48 count as the typing baseline, not as the switch
+    # scenario 3 preconditions), so up to 2 missing words of 48 count as the typing baseline, not as the switch.
+    # Rotation and window size are typed twice: with the soft keyboard (Gboard) up, and with no input method enabled
+    # (the key events then go straight to the page): a loss only with the keyboard up is the input method's restart,
+    # not the app's.
     ws = []
     for kind in ("rotate", "fold", "dark"):
-        wk = words("cf" + kind[0], 48)
-        ws += wk
-        t = Toggler(kind=kind).start()
-        for i in range(0, len(wk), 6):
-            type_text(" ".join(wk[i:i + 6]) + " ")
-            if i == 24:
-                run.shot(f"s2-typing-while-{kind}")
-        n = t.stop()
-        time.sleep(3)
-        kept, p = on_screen(run, wk)
-        mw = [w for w in wk if w not in kept]
-        run.check(S, f"typing during {n} {kind} switches (every 1.5 s): the typed words are in the document",
-                  len(mw) <= 2,
-                  f"{len(mw)} of {len(wk)} words missing: {' '.join(mw[:24])} (control without switching: "
-                  f"{len(kept_c)}/{len(wc)}); probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{kind}")
-        if mw:
-            paras, _ = run.probe_words()
-            frags = [x for x in " ".join(paras or []).split() if x.lower().startswith("cf" + kind[0]) and x.lower() not in wk]
-            run.info(S, f"{kind}: mangled typed tokens (keys lost inside or across words)", " ".join(frags[:20]))
+        ws += typing_phase(run, S, kind, "cf" + kind[0], f"control without switching: {len(kept_c)}/{len(wc)}")
+    ids = ime_off()
+    run.info(S, "input methods disabled for the next phases", " ".join(ids) or "none listed")
+    run.focus_editor()
+    try:
+        for kind in ("rotate", "fold"):
+            ws += typing_phase(run, S, kind, "nk" + kind[0], "no input method", ime=False)
+    finally:
+        ime_on(ids)
+    run.focus_editor()
     reload_lines = run.log.grep(r"XrEditor.*load #([2-9]|\d\d)", m0)
     run.check(S, "no editor reload while switching (undo and selection kept)", not reload_lines,
               " | ".join(x.split("XrEditor", 1)[-1][:140] for x in reload_lines[:3]))
@@ -577,9 +618,11 @@ def s4_renderer(run, how):
         if how == "background":
             run.check(S, "background loss: the edits saved at ON_STOP are back on screen", not miss(ws, eparas),
                       f"{len(ws) - len(miss(ws, eparas))}/{len(ws)} typed words on screen")
-    # the editor works after the recovery: type, save, check the file
+    # the editor works after the recovery: type, save, check the file (a space first: the tap may put the caret
+    # inside a word, and the first typed word would join it)
     ok, p = run.focus_editor()
     w2 = words("aft", 6)
+    type_text(" ")
     type_words(w2)
     m3 = run.log.mark()
     closed = run.close_editor_back(180)
