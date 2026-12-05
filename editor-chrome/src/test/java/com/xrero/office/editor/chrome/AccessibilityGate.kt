@@ -1,9 +1,6 @@
 package com.xrero.office.editor.chrome
 
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,14 +9,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isHeading
-import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.compose.ui.unit.dp
 import com.xrero.office.editor.chrome.bridge.CallResult
 import com.xrero.office.editor.chrome.bridge.EditorState
@@ -42,8 +36,13 @@ import org.robolectric.annotation.GraphicsMode
  * keys, PDF bars, slides strip, reading capsule):
  *  - every node a finger can tap is at least 48 x 48 dp and has a spoken label;
  *  - no text is drawn cut: shorter than its lines, wider than its box, or past its line limit;
- *  - Google's Accessibility Test Framework (Compose `enableAccessibilityChecks`) finds no error.
+ *  - the file name and its status line stay inside the top bar's 56 dp row.
  * A defect of this kind fails CI here, before a device run.
+ *
+ * Google's Accessibility Test Framework is NOT run here: under Robolectric it sees only the Views (DecorView ...
+ * AndroidComposeView), never the Compose nodes inside, so a 20 dp button with no label passes it (Compose's
+ * enableAccessibilityChecks hook, ATF's validator called directly, and either with a screen reader reported on, all
+ * tried in CI run 47575575730). Its checks run on a device in the QA instrumentation (feat/qa).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,7 +52,6 @@ abstract class AccessibilityGate(private val lang: String, private val where: St
 
     private val ar get() = lang == "ar"
     private val other get() = if (ar) "en" else "ar"
-    private var atf = false
 
     private fun tag(t: String) = rule.onNodeWithTag(t, useUnmergedTree = true)
     private fun shown(t: String) = rule.onAllNodesWithTag(t, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -100,7 +98,6 @@ abstract class AccessibilityGate(private val lang: String, private val where: St
                 assertTrue("$at: $t ($top..$bottom px) spills out of the 56 dp bar (${back - half}..${back + half})", top >= back - half && bottom <= back + half)
             }
         }
-        if (atf) { rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks(); atfCheckAllWindows() }
     }
 
     private val selection = """{"x":120,"y":300,"w":60,"h":28,"type":"text","sel":true,"ro":false}"""
@@ -167,19 +164,6 @@ abstract class AccessibilityGate(private val lang: String, private val where: St
         c.bridge.diff("""{"pages":12,"page":2}""")
         gate("reading view")
     }
-
-    /** The same Word and sheet walks with Google's Accessibility Test Framework on (errors fail). */
-    @Test fun atf_word_states() {
-        rule.enableAccessibilityChecks()
-        atf = true
-        word()
-    }
-
-    @Test fun atf_sheet_states() {
-        rule.enableAccessibilityChecks()
-        atf = true
-        sheet()
-    }
 }
 
 // phone (411 x 891), narrow (360 x 740), font 130 % / 200 %, phone landscape (891 x 411), foldable inner screen
@@ -226,66 +210,5 @@ class TalkBackDetailsTest {
         val headings = rule.onAllNodes(isHeading(), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
         assertTrue("Text colour / Highlight as headings: $headings", headings.containsAll(listOf("Text colour", "Highlight selected text")))
-    }
-}
-
-/**
- * The gate's own control: Google's Accessibility Test Framework must really run in this JVM set-up (Compose warns that
- * Robolectric is not a supported host). A 20 dp button with no label has to be reported; if this fails, the `atf_*`
- * walks above prove nothing and the device run (feat/qa, Espresso AccessibilityChecks) is the only ATF evidence.
- */
-@RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
-class AtfRunsTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-
-    private fun bad() = rule.setContent {
-        androidx.compose.foundation.layout.Box(
-            androidx.compose.ui.Modifier
-                .size(20.dp)
-                .clickable { }
-                .testTag("xr-test-bad"),
-        )
-    }
-
-    /** Compose's own hook (enableAccessibilityChecks + tryPerformAccessibilityChecks). */
-    @Test fun compose_hook_reports_a_small_unlabelled_button() {
-        rule.enableAccessibilityChecks()
-        bad()
-        val error = runCatching { rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
-        assertTrue("Compose's ATF hook did not report a 20 dp button with no label: it does not run here", error != null)
-    }
-
-    /** ATF's validator called directly on every window's root view (the activity, popups, dialogs). */
-    @Test fun direct_atf_reports_a_small_unlabelled_button() {
-        bad()
-        val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
-        assertTrue("ATF (direct) did not report a 20 dp button with no label: $error; ATF sees ${atfReport()}", error != null)
-    }
-
-    /** The same with Robolectric's accessibility manager reporting a screen reader on. */
-    @Test fun direct_atf_with_a_screen_reader_on_reports_a_small_unlabelled_button() {
-        screenReaderOn(rule.activity)
-        bad()
-        val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
-        assertTrue("ATF (direct, screen reader on) did not report: $error; ATF sees ${atfReport()}", error != null)
-    }
-
-    @Test fun compose_hook_with_a_screen_reader_on_reports_a_small_unlabelled_button() {
-        screenReaderOn(rule.activity)
-        rule.enableAccessibilityChecks()
-        bad()
-        val error = runCatching { rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
-        assertTrue("Compose's ATF hook (screen reader on) did not report: ATF sees ${atfReport()}", error != null)
-    }
-
-    /** The same with Compose's own accessibility test switch on. */
-    @Test fun direct_atf_with_compose_accessibility_forced_reports_a_small_unlabelled_button() {
-        bad()
-        val switch = forceComposeAccessibility(rule.activity.window.decorView)
-        rule.waitForIdle()
-        val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
-        assertTrue("ATF (direct, forced: $switch) did not report: $error; ATF sees ${atfReport()}", error != null)
     }
 }

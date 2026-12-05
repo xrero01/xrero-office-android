@@ -112,9 +112,10 @@ The selection toolbar's place comes in web view CSS px; the chrome treats them a
 - `AccessibilityGate` (`GateEnPhone` … `GateArTablet`) - the accessibility gate on 12 window classes (phone, 360 dp,
   font 130 % / 200 %, phone landscape, foldable, 600 dp, tablet; EN / AR): in every chrome state, each tappable node
   is >= 48 dp with a spoken label, no text is drawn cut (`drawnCut()`: taller or wider than its box, past its line
-  limit), the file name and status line stay inside the 56 dp bar; the `atf_*` walks also run Google's Accessibility
-  Test Framework (Compose `enableAccessibilityChecks`). `TalkBackDetailsTest`: the current language is "selected",
-  the format sheet's section names are headings.
+  limit), the file name and status line stay inside the 56 dp bar. Google's Accessibility Test Framework is not part
+  of it: under Robolectric ATF sees only the Views, not the Compose nodes inside (a 20 dp unlabelled button passed it
+  in CI run 47575575730), so its checks belong to the device run (feat/qa). `TalkBackDetailsTest`: the current
+  language is "selected", the format sheet's section names are headings.
 - `ArabicTextDirectionTest` - what an Arabic reader sees: formula keys never mirrored, a Latin file name keeps its
   ")" at the end, the language dialog in the target language's direction, size number-then-unit, "N cells selected"
   plurals (the dual, 11+ singular), tanween on the letter before alif.
