@@ -14,6 +14,11 @@ name: release
 # deleted at the end of the job. Nothing signed with them is published. The ONLY signing that reaches Play is the
 # owner's, on his PC (docs/play/UPLOAD-TODAY-AR.md). No repository secret is used or needed.
 on:
+  # Branch-only push trigger (like feat/scan, feat/editor-chrome): GitHub only dispatches workflows it has seen, and
+  # this one is not on main yet. A push builds the bundle and runs the gates + throw-away-key proof; it never
+  # publishes a pre-release (inputs are empty on push). REMOVE this push block when merging into main.
+  push:
+    branches: [feat/release]
   workflow_dispatch:
     inputs:
       version_code:
