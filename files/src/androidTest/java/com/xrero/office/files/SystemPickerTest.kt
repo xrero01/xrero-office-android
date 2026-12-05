@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 import java.util.regex.Pattern
 
 /**
- * The real system picker (DocumentsUI) lists "Xrero Office" as a place and shows the files in it: what a user sees
+ * The real system picker (DocumentsUI) lists "Xrero Office" (Arabic: «إكسريرو أوفيس») as a place and shows the files in it: what a user sees
  * in "Open from" of any app, and in the Files app.
  */
 @RunWith(AndroidJUnit4::class)
@@ -47,7 +47,8 @@ class SystemPickerTest {
         context.startActivity(pick)
         assertTrue("the system picker did not open", device.wait(Until.hasObject(By.pkg(documentsUi)), 20_000))
 
-        val root = By.text("Xrero Office")
+        // the root's title in the device's language ("Xrero Office", «إكسريرو أوفيس» in Arabic)
+        val root = By.text(context.getString(R.string.files_root_title))
         var found = device.wait(Until.hasObject(root), 4_000)
         if (!found) {
             // phones keep the places in a drawer

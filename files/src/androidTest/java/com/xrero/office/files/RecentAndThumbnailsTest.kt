@@ -86,6 +86,22 @@ class RecentAndThumbnailsTest {
         assertEquals(Origin.OWN, r.file.origin)
     }
 
+    /**
+     * A picture inside a file is read at most 8 MB deep, whatever size the zip declares for it (a lying or bomb-like
+     * entry must not be read whole into memory): this one says 1 KB and holds 9 MB, so no thumbnail comes from it.
+     */
+    @Test
+    fun aPictureEntryLargerThan8MB_isNotReadWhole_evenWhenTheZipSaysItIsSmall() {
+        val lying = XreroDocuments.create(context, "Lying", OfficeFormats.DOCX, Support.docxWithLyingPicture(9 * 1024 * 1024), "Document")
+        java.util.zip.ZipFile(lying).use { z ->
+            assertEquals("the zip does not lie as intended", 1024L, z.getEntry("docProps/thumbnail.jpeg").size)
+        }
+        assertNull(Thumbnails.forOwnFile(context, lying, 80, 104))
+        // the same picture without the padding is used
+        val honest = XreroDocuments.create(context, "Honest", OfficeFormats.DOCX, Support.docxWithLyingPicture(0), "Document")
+        assertNotNull(Thumbnails.forOwnFile(context, honest, 80, 104))
+    }
+
     @Test
     fun thumbnails_fromThePdfPage_theEmbeddedPicture_andTheEditorsCapture() {
         val pdf = XreroDocuments.create(context, "Page", OfficeFormats.PDF, Support.pdf("first page"), "Document")

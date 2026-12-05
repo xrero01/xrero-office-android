@@ -1,5 +1,6 @@
 package com.xrero.office.files
 
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.core.content.IntentCompat
@@ -13,6 +14,7 @@ import com.xrero.office.files.Support.waitHandOverFinished
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,6 +54,27 @@ class ShareAndSaveTest {
     @Test
     fun aCopySavedIntoXreroOffice_isAnOwnFile_listedInRecent() {
         val target = DocumentsContract.createDocument(
+            context.contentResolver, XreroDocumentsProvider.rootDocumentUri(context), OfficeFormats.DOCX.mime, "Report",
+        )!!
+        val bytes = Support.docxWithThumbnail("saved as docx")
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        val r = SafSave.writeCopy(context, PickedDocument(target, flags), OfficeFormats.DOCX, bytes)
+        assertTrue("expected Saved, got $r", r is SaveResult.Saved)
+        val ref = (r as SaveResult.Saved).ref
+        assertEquals(Origin.OWN, ref.origin)
+        assertEquals("Report.docx", ref.name)
+        assertArrayEquals(bytes, ref.file!!.readBytes())
+        assertTrue(RecentFiles.get(context).items.value.take(2).any { it.key == ref.key })
+    }
+
+    /**
+     * Save As .odt (a format the editor writes but Xrero Office does not open, as on iOS): the copy is written and
+     * is an own file of the folder, but it is not listed in Recent, where a tap could not open it.
+     */
+    @Test
+    fun aCopyInAFormatXreroOfficeDoesNotOpen_isSaved_butNotListedInRecent() {
+        val target = DocumentsContract.createDocument(
             context.contentResolver, XreroDocumentsProvider.rootDocumentUri(context), OfficeFormats.ODT.mime, "Report",
         )!!
         val bytes = "odt bytes".toByteArray()
@@ -61,9 +84,10 @@ class ShareAndSaveTest {
         assertTrue("expected Saved, got $r", r is SaveResult.Saved)
         val ref = (r as SaveResult.Saved).ref
         assertEquals(Origin.OWN, ref.origin)
+        assertEquals(OfficeFormats.ODT, ref.format)
         assertEquals("Report.odt", ref.name)
         assertArrayEquals(bytes, ref.file!!.readBytes())
-        assertTrue(RecentFiles.get(context).items.value.take(2).any { it.key == ref.key })
+        assertFalse(RecentFiles.get(context).items.value.any { it.key == ref.key })
     }
 
     @Test
@@ -113,6 +137,29 @@ class ShareAndSaveTest {
         val bytesUri = IntentCompat.getParcelableExtra(bytesSend, Intent.EXTRA_STREAM, android.net.Uri::class.java)!!
         assertEquals(ShareOut.authority(context), bytesUri.authority)
         assertArrayEquals("odt".toByteArray(), readUri(bytesUri))
+    }
+
+    /**
+     * Xrero Office takes shared documents (its SEND filter), so the system would offer it as a target of its own share
+     * sheet, and picking it fails (its own FileProvider URIs are refused). The chooser leaves it out.
+     */
+    @Test
+    fun theShareSheetDoesNotOfferXreroOfficeItself() {
+        val me = ComponentName(context, IncomingFileActivity::class.java)
+        val f = XreroDocuments.create(context, "Out", OfficeFormats.DOCX, Support.docxWithThumbnail("out"), "Document")
+        val choosers = listOf(
+            ShareOut.chooserFor(context, f, OfficeFormats.DOCX, "Share"),
+            ShareOut.chooserForBytes(context, "Exported.pdf", OfficeFormats.PDF, Support.pdf("e"), "Share"),
+        )
+        for (chooser in choosers) {
+            val send = IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java)!!
+            // what the system would list without the exclusion: this app's own hand-over activity among the targets
+            val targets = context.packageManager.queryIntentActivities(Intent(send).setPackage(context.packageName), 0)
+            assertTrue("the premise: the SEND filter takes ${send.type}", targets.any { it.activityInfo.name == me.className })
+            val excluded = IntentCompat.getParcelableArrayExtra(chooser, Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)
+            assertNotNull("no EXTRA_EXCLUDE_COMPONENTS on the chooser", excluded)
+            assertTrue(excluded!!.toList().contains(me))
+        }
     }
 
     @Test

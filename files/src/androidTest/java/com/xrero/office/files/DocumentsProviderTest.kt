@@ -1,6 +1,7 @@
 package com.xrero.office.files
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Point
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -17,6 +18,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Locale
 
 /** "Xrero Office" in the system Files app and in every picker (the app's own DocumentsProvider). */
 @RunWith(AndroidJUnit4::class)
@@ -45,13 +47,35 @@ class DocumentsProviderTest {
         cr.query(DocumentsContract.buildRootsUri(authority), null, null, null, null)!!.use { c ->
             assertEquals(1, c.count)
             c.moveToFirst()
-            assertEquals("Xrero Office", c.getString(c.getColumnIndexOrThrow(Root.COLUMN_TITLE)))
+            assertEquals(context.getString(R.string.files_root_title), c.getString(c.getColumnIndexOrThrow(Root.COLUMN_TITLE)))
             val flags = c.getInt(c.getColumnIndexOrThrow(Root.COLUMN_FLAGS))
             assertTrue(flags and Root.FLAG_SUPPORTS_CREATE != 0)
             assertTrue(flags and Root.FLAG_LOCAL_ONLY != 0)
             assertTrue(c.getInt(c.getColumnIndexOrThrow(Root.COLUMN_ICON)) != 0)
             val mimes = c.getString(c.getColumnIndexOrThrow(Root.COLUMN_MIME_TYPES)).split('\n')
             for (f in OfficeFormats.openable) assertTrue(f.ext, mimes.contains(f.mime))
+            // Save As may target the folder in every format the editor writes: DocumentsUI hides a root whose
+            // types do not match the type being created
+            for (k in OfficeKind.values()) for (f in OfficeFormats.saveAs(k) + OfficeFormats.export(k)) {
+                assertTrue("Save As .${f.ext} could not pick Xrero Office", mimes.contains(f.mime))
+            }
+        }
+    }
+
+    /**
+     * The root is called by the brand of the app's language ("Xrero Office", «إكسريرو أوفيس»), and the copy notice
+     * names that same place ("Files › <root>"), so a user can find the copy where the notice says it is.
+     */
+    @Test
+    fun theRootTitleIsTheBrandOfTheLanguage_andTheCopyNoticeNamesIt() {
+        for ((tag, brand) in listOf("en" to "Xrero Office", "ar" to "إكسريرو أوفيس")) {
+            val cfg = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) }
+            val res = context.createConfigurationContext(cfg)
+            val root = res.getString(R.string.files_root_title)
+            assertEquals(tag, brand, root)
+            val notice = res.getString(R.string.files_copy_notice_detail)
+            assertTrue("$tag notice \"$notice\" does not name the root \"$root\"", notice.endsWith(" $root"))
+            assertTrue(tag, res.getString(R.string.files_save_fallback_detail).contains(root))
         }
     }
 
