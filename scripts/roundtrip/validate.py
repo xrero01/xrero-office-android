@@ -574,7 +574,10 @@ def main():
     for k in ("chromium", "playwright", "device", "user_agent", "bridge", "editors", "commit"):
         if meta.get(k):
             L.append("- %s: `%s`" % (k, meta[k]))
-    L += ["", "| file | editor | UI | transport | result | open | x2t open | type | save (hook) | save (user) | reopen | saved bytes | failed checks |",
+    L += ["", "Timings come from a CI runner with every asset served through Playwright route interception (CDP), so first loads "
+          "(x2t.wasm, the fonts) are slower than WebViewAssetLoader on a phone: compare runs with each other, not with devices. "
+          "PDFs open without x2t, so their first save includes the x2t cold start and the font load.",
+          "", "| file | editor | UI | transport | result | open | x2t open | type | save (hook) | save (user) | reopen | saved bytes | failed checks |",
           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for x in out:
         t, sz = x["timings"], x["sizes"]
