@@ -61,6 +61,15 @@ jobs:
         if: ${{ always() }}
         run: ./gradlew --no-daemon --stacktrace $RETRY --continue :app:assembleBenchmarkRelease :app:assembleNonMinifiedRelease :benchmark:assembleBenchmarkRelease
 
+      - name: ciRelease (feat/release smoke build) and every Baseline Profile twin of it
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          TASKS=$(./gradlew -q --no-daemon $RETRY :app:tasks --all | grep -oE "^assemble[A-Za-z]*CiRelease" | sort -u | sed 's/^/:app:/' | tr '
+' ' ')
+          echo "ciRelease assemble tasks: $TASKS"
+          ./gradlew --no-daemon --stacktrace $RETRY --continue $TASKS :app:bundleCiRelease
+
       - name: Merged manifest facts (debug APK)
         if: ${{ always() }}
         run: |
