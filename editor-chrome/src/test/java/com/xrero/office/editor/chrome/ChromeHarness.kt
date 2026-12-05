@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,16 +88,16 @@ fun ComposeContentTestRule.chrome(
     return c
 }
 
-/** A stand-in for the editor canvas: a white page / slide / grid on the editor's grey. */
+/** A stand-in for the editor canvas: a white page / slide / grid on the editor's grey (a tall page runs off the bottom). */
 @Composable
 fun FakePage(kind: DocKind, modifier: Modifier) {
     Box(modifier.background(Color(0xFFE6E8EA)).testTag("fake-page"), contentAlignment = Alignment.TopCenter) {
         when (kind) {
-            DocKind.SLIDE -> Box(Modifier.padding(16.dp).fillMaxWidth().aspectRatio(16f / 9f).background(Color.White))
+            DocKind.SLIDE -> Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(16.dp).fillMaxWidth().aspectRatio(16f / 9f).background(Color.White))
             DocKind.CELL -> Column(Modifier.fillMaxSize().background(Color.White)) {
                 repeat(30) { Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFDADCE0))); Spacer(Modifier.height(27.dp)) }
             }
-            else -> Column(Modifier.padding(16.dp).fillMaxWidth().aspectRatio(0.707f).background(Color.White).padding(24.dp)) {
+            else -> Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(16.dp).fillMaxWidth().aspectRatio(0.707f).background(Color.White).padding(24.dp)) {
                 repeat(14) { i ->
                     Box(Modifier.fillMaxWidth(if (i % 4 == 3) 0.6f else 1f).height(6.dp).background(Color(0xFFCFD3D7)))
                     Spacer(Modifier.height(10.dp))

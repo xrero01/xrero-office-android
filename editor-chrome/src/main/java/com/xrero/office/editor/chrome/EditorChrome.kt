@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -146,6 +147,7 @@ fun EditorChrome(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()             // the editor never paints over the bars, whatever it lays out
                     .consumeWindowInsets(WindowInsets.safeDrawing.union(WindowInsets.ime)),
             ) {
                 editor(Modifier.fillMaxSize())
