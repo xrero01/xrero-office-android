@@ -11,9 +11,11 @@ raw is measured here, and the capture time is now. Outside GitHub Actions the fi
 check_graphics.py --release refuses.
 
 build.py --raw <raw> checks every raw against this list and copies it to out/captures.json; check_graphics.py
---release then requires: a CI capture of this repo at a named commit, a run of an allowed capture workflow that
-GitHub reports as successful at that commit (--run-facts), build type "release", captured at most 7 days ago, and
-every screenshot composed from a raw on the list. Placeholder raws (tEXt xrero-placeholder=1) are refused here.
+--release then requires: a CI capture of this repo at a named commit, a run (and run attempt) of an allowed capture
+workflow that GitHub reports as successful at that commit (--run-facts), build type "release", captured_at inside
+GitHub's own start .. end of that run and the run started at most 7 days ago, and every screenshot composed from a
+raw on the list. The release job (release.sh) fetches the store-raw artifact itself and checks it against GitHub's
+artifact digest. Placeholder raws (tEXt xrero-placeholder=1) are refused here.
 """
 import argparse, datetime, json, os, pathlib, re, sys
 

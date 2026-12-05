@@ -140,6 +140,7 @@ jobs:
           python tests/rehearsal.py make-copy "$REHEARSAL/copy.json" "$GITHUB_RUN_ID"
 
       - name: Release rehearsal 2/3 - upload the raws as this run's artifact
+        id: rehearsal_raw
         if: ${{ github.event_name == 'push' }}
         uses: actions/upload-artifact@v7
         with:
@@ -149,6 +150,7 @@ jobs:
           retention-days: 3
 
       - name: Release rehearsal 2/3 - upload the matrix report as this run's artifact
+        id: rehearsal_matrix
         if: ${{ github.event_name == 'push' }}
         uses: actions/upload-artifact@v7
         with:
@@ -161,6 +163,9 @@ jobs:
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          # read by id: an artifact uploaded seconds ago can be missing from the run's listing (run 47582432635)
+          RAW_ARTIFACT_ID: ${{ steps.rehearsal_raw.outputs.artifact-id }}
+          MATRIX_ARTIFACT_ID: ${{ steps.rehearsal_matrix.outputs.artifact-id }}
         run: |
           set +e
           bash store/graphics/release.sh "$GITHUB_RUN_ID" "$REHEARSAL/release" "$REHEARSAL/copy.json" \

@@ -45,8 +45,9 @@ caption claim is backed by a control-matrix run in which its control keys PASS.
    uploads `<raw>` as the artifact `store-raw`. `captures.json` gets the repository, commit, run id and attempt, run
    URL and workflow file from the `GITHUB_*` environment, the runner's clock as `captured_at`, and the SHA-256 of every
    raw. Outside GitHub Actions it says `"ci": false`. Placeholder raws are refused.
-2. **Release job**: run `store-graphics.yml` by hand (Actions > store-graphics > Run workflow) with `capture_run` =
-   that run's id. Its job `release` runs [`release.sh`](release.sh):
+2. **Release job**: run `store-graphics.yml` by hand on `main` (Actions > store-graphics > Run workflow; on `main` the
+   gate and scripts are the reviewed ones) with `capture_run` = that run's id. Its job `release` runs
+   [`release.sh`](release.sh):
    - [`fetch_release_inputs.py`](fetch_release_inputs.py) saves GitHub's record of the capture run and of the one run
      every `verified_by` cites (`gh api .../actions/runs/<id>`), lists each run's artifacts through the API, downloads
      `store-raw` (capture run) and `control-matrix-report` (verified_by run) as zips through the API, and stops unless
@@ -90,7 +91,8 @@ matrix report). The proof is the release job: there, the raws, the matrix report
 `store-graphics-release` artifact. Each push run of `store-graphics.yml` rehearses `release.sh` end to end against
 itself ([`tests/rehearsal.py`](tests/rehearsal.py)): it records synthetic raws (flat test pictures, not screenshots) and
 a synthetic all-PASS matrix report in that run, uploads them as artifacts, fetches them back through the API with the
-digest check, re-renders, and requires the `--release` gate to fail on exactly the four things such a run cannot meet
+digest check (by the artifact ids its upload steps report: an artifact uploaded seconds earlier can be missing from
+the run's listing), re-renders, and requires the `--release` gate to fail on exactly the four things such a run cannot meet
 (not a capture workflow, not a control-test workflow, the run not finished, twice). The self-tests
 (`tests/test_gate.py`) build complete synthetic output folders and show that every gap above fails and the full
 positive case passes; one test records captures in the real GitHub Actions environment and checks them against

@@ -369,17 +369,25 @@ class GateTest(unittest.TestCase):
         mat_zip = zipped({"matrix-report.json": f.matrix.read_bytes(), "matrix-report.md": b"# report"})
         arts = {CAPTURE_RUN: [("store-raw", 11, raw_zip)], CLAIM_RUN: [("control-matrix-report", 12, mat_zip)]}
 
-        def api(path, binary=False, tamper=None):
+        calls = []
+
+        def art_record(rid, n, i, z):
+            return {"id": i, "name": n, "expired": False, "workflow_run": {"id": rid},
+                    "digest": "sha256:" + hashlib.sha256(z).hexdigest(), "size_in_bytes": len(z)}
+
+        def api(path, binary=False, tamper=None, listed=True):
+            calls.append(path)
             parts = path.split("?")[0].split("/")
             if parts[-1] == "zip":
                 aid = int(parts[-2])
                 data = next(z for v in arts.values() for _, i, z in v if i == aid)
                 return data + b"x" if tamper == aid else data
-            if parts[-1] == "artifacts":
+            if parts[-1] == "artifacts":                              # GET .../runs/<id>/artifacts
                 rid = int(parts[-2])
-                return {"artifacts": [{"id": i, "name": n, "expired": False, "workflow_run": {"id": rid},
-                                       "digest": "sha256:" + hashlib.sha256(z).hexdigest(), "size_in_bytes": len(z)}
-                                      for n, i, z in arts[rid]]}
+                return {"artifacts": [art_record(rid, n, i, z) for n, i, z in arts[rid]] if listed else []}
+            if parts[-2] == "artifacts":                              # GET .../actions/artifacts/<id>
+                aid = int(parts[-1])
+                return next(art_record(rid, n, i, z) for rid, v in arts.items() for n, i, z in v if i == aid)
             rid = int(parts[-1])
             return facts(rid) if rid == CAPTURE_RUN else facts(rid, path=".github/workflows/qa-gates-selftest.yml")
 
@@ -400,10 +408,38 @@ class GateTest(unittest.TestCase):
             F.fetch(CAPTURE_RUN, self.tmp / "t1", copy_path, api=lambda p, binary=False: api(p, binary, tamper=11))
         self.assertIn("GitHub's digest is sha256:", str(cm.exception))
         arts[CAPTURE_RUN].append(("store-raw", 13, raw_zip))          # two artifacts with that name
+        calls.clear()
         with self.assertRaises(SystemExit) as cm:
-            F.fetch(CAPTURE_RUN, self.tmp / "t2", copy_path, api=api)
+            F.fetch(CAPTURE_RUN, self.tmp / "t2", copy_path, api=api, wait=0)
         self.assertIn("has 2 artifacts named 'store-raw'", str(cm.exception))
+        self.assertEqual(sum(c.endswith("/artifacts?per_page=100") for c in calls), 1)   # no retry: it is there
         arts[CAPTURE_RUN].pop()
+        # the run's listing does not show the artifact yet (CI run 47582432635, 2 s after the upload): the listing
+        # is retried, then fails; read by id (the rehearsal) it is fetched with the same run, name and digest checks
+        unlisted = lambda p, binary=False: api(p, binary, listed=False)  # noqa: E731
+        calls.clear()
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t5", copy_path, api=unlisted, wait=0)
+        self.assertIn(f"run {CAPTURE_RUN} has 0 artifacts named 'store-raw'", str(cm.exception))
+        self.assertEqual(sum(c.endswith("/artifacts?per_page=100") for c in calls), 3)
+        rec = F.fetch(CAPTURE_RUN, self.tmp / "t6", copy_path, api=unlisted, raw_artifact_id=11,
+                      matrix_artifact_id=12)
+        self.assertEqual([(r["name"], r["id"], r["run_id"]) for r in rec],
+                         [("store-raw", 11, CAPTURE_RUN), ("control-matrix-report", 12, CLAIM_RUN)])
+        self.assertEqual(common.sha256(self.tmp / "t6" / "raw" / "captures.json"),
+                         common.sha256(f.raw / "captures.json"))
+        with self.assertRaises(SystemExit) as cm:                     # an id that is another artifact
+            F.fetch(CAPTURE_RUN, self.tmp / "t7", copy_path, api=unlisted, raw_artifact_id=12)
+        self.assertIn("artifact 12 is 'control-matrix-report'", str(cm.exception))
+        arts[47600000008] = [("store-raw", 14, raw_zip)]              # an id of another run's store-raw
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t8", copy_path, api=unlisted, raw_artifact_id=14)
+        self.assertIn(f"belongs to run 47600000008, not {CAPTURE_RUN}", str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:                     # by id, the zip is still digest-checked
+            F.fetch(CAPTURE_RUN, self.tmp / "t9", copy_path, raw_artifact_id=11,
+                    api=lambda p, binary=False: api(p, binary, tamper=11, listed=False))
+        self.assertIn("GitHub's digest is sha256:", str(cm.exception))
+        del arts[47600000008]
         caps = json.loads((f.raw / "captures.json").read_text(encoding="utf-8"))
         caps["run_id"] = 47600000009                                  # captures of another run in this artifact
         arts[CAPTURE_RUN] = [("store-raw", 11, zipped({"captures.json": json.dumps(caps).encode()}))]

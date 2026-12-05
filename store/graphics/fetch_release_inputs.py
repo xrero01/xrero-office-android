@@ -11,13 +11,16 @@ person who starts the job except the capture run id:
   DIR/matrix-report.json  the verified_by run's artifact "control-matrix-report" (tools/qa/matrix_report.py JSON)
   DIR/fetch.json          what was fetched: artifact ids, names, digests, sizes
 
-Each artifact is listed through the API for exactly that run, downloaded as its zip through the API, and its SHA-256
-must equal the digest GitHub recorded when the run uploaded it (upload-artifact v4+), so the files are the ones that
-run produced. The zip is unpacked without absolute or '..' paths. captures.json inside store-raw must name the run it
+Each artifact is listed through the API for exactly that run (GET .../runs/<id>/artifacts), or, when its id is given,
+read with GET .../artifacts/<id>, which must name that run and that artifact name (the push-run rehearsal does this:
+an artifact uploaded seconds earlier can be missing from the run's listing; CI run 47582432635 listed 0 two seconds
+after the upload, and the listing retries 3 times 20 s apart for the same reason). It is downloaded as its zip through the API, and its
+SHA-256 must equal the digest GitHub recorded when the run uploaded it (upload-artifact v4+), so the files are the
+ones that run produced. The zip is unpacked without absolute or '..' paths. captures.json inside store-raw must name the run it
 was downloaded from and that artifact.
 Exit code 1 on any problem (nothing is half-fetched silently).
 """
-import argparse, hashlib, io, json, pathlib, re, subprocess, sys, zipfile
+import argparse, hashlib, io, json, pathlib, re, subprocess, sys, time, zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = "xrero01/xrero-office-android"
@@ -88,9 +91,20 @@ def claims_run(copy):
     return runs.pop() if runs else None
 
 
-def fetch_artifact(run_id, name, dest, record, api=gh_api):
-    listing = api(f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100")
-    art, probs = pick_artifact(listing, run_id, name)
+def fetch_artifact(run_id, name, dest, record, api=gh_api, artifact_id=None, tries=3, wait=20):
+    if artifact_id:
+        a = api(f"repos/{REPO}/actions/artifacts/{artifact_id}")
+        if a.get("id") != artifact_id or a.get("name") != name:
+            raise SystemExit(f"artifact {artifact_id} is {a.get('name')!r} (id {a.get('id')}) of run "
+                             f"{(a.get('workflow_run') or {}).get('id')}, not {name!r} of run {run_id}")
+        art, probs = pick_artifact({"artifacts": [a]}, run_id, name)
+    else:
+        for i in range(tries):                       # a just-uploaded artifact can be missing from the listing
+            listing = api(f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100")
+            art, probs = pick_artifact(listing, run_id, name)
+            if art is not None or i == tries - 1 or any(x.get("name") == name for x in listing.get("artifacts", [])):
+                break
+            time.sleep(wait)
     if probs:
         raise SystemExit("\n".join(probs))
     data = api(f"repos/{REPO}/actions/artifacts/{art['id']}/zip", binary=True)
@@ -106,7 +120,7 @@ def fetch_artifact(run_id, name, dest, record, api=gh_api):
 
 
 def fetch(capture_run, dest, copy_path, raw_artifact="store-raw", matrix_artifact="control-matrix-report",
-          api=gh_api):
+          api=gh_api, raw_artifact_id=None, matrix_artifact_id=None, tries=3, wait=20):
     dest = pathlib.Path(dest)
     (dest / "facts").mkdir(parents=True, exist_ok=True)
     copy = json.loads(pathlib.Path(copy_path).read_text(encoding="utf-8"))
@@ -120,7 +134,7 @@ def fetch(capture_run, dest, copy_path, raw_artifact="store-raw", matrix_artifac
         (dest / "facts" / f"{run_id}.json").write_text(json.dumps(facts, indent=1), encoding="utf-8")
         print(f"run {run_id}: {facts.get('path')} at {str(facts.get('head_sha'))[:12]}, {facts.get('status')} / "
               f"{facts.get('conclusion')}, attempt {facts.get('run_attempt')}, started {facts.get('run_started_at')}")
-    fetch_artifact(capture_run, raw_artifact, dest / "raw", record, api)
+    fetch_artifact(capture_run, raw_artifact, dest / "raw", record, api, raw_artifact_id, tries, wait)
     caps_path = dest / "raw" / "captures.json"
     if not caps_path.exists():
         raise SystemExit(f"artifact {raw_artifact} of run {capture_run} has no captures.json (record_captures.py)")
@@ -130,7 +144,7 @@ def fetch(capture_run, dest, copy_path, raw_artifact="store-raw", matrix_artifac
                          f"artifact {caps.get('artifact')!r}")
     if claim:
         mdir = dest / "matrix"
-        files = fetch_artifact(claim, matrix_artifact, mdir, record, api)
+        files = fetch_artifact(claim, matrix_artifact, mdir, record, api, matrix_artifact_id, tries, wait)
         reports = [f for f in files if pathlib.PurePosixPath(f).name == "matrix-report.json"]
         if len(reports) != 1:
             raise SystemExit(f"artifact {matrix_artifact} of run {claim} holds {len(reports)} matrix-report.json")
@@ -149,8 +163,12 @@ def main():
     ap.add_argument("--copy", default=str(HERE / "copy.json"))
     ap.add_argument("--raw-artifact", default="store-raw")
     ap.add_argument("--matrix-artifact", default="control-matrix-report")
+    ap.add_argument("--raw-artifact-id", type=int, default=None,
+                    help="read this artifact id (GET .../artifacts/<id>) instead of listing the capture run")
+    ap.add_argument("--matrix-artifact-id", type=int, default=None, help="the same for the matrix report artifact")
     a = ap.parse_args()
-    fetch(a.capture_run, a.dest, a.copy, a.raw_artifact, a.matrix_artifact)
+    fetch(a.capture_run, a.dest, a.copy, a.raw_artifact, a.matrix_artifact, raw_artifact_id=a.raw_artifact_id,
+          matrix_artifact_id=a.matrix_artifact_id)
 
 
 if __name__ == "__main__":
