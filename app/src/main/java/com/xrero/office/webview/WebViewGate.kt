@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
@@ -43,6 +44,9 @@ import com.xrero.office.design.XreroTheme
  *    manager BEFORE anything loads the WebView: a process that has loaded a WebView keeps being told that same version,
  *    and Android kills a process that loaded a WebView package when that package changes (update, turned on again).
  *    The blocked path therefore never loads the WebView, and the screen sees the update itself;
+ *  - a provider that CHANGED while this process watched it (turned on again, updated) is loaded only once it has
+ *    stayed the same for [SETTLE_MS]: on the API 36 image the screen's re-check loaded it 10 ms after `pm enable`,
+ *    and Android killed the process 3 ms later for depending on a package that had just changed;
  *  - when the version is new enough, the WebView is loaded through the platform first (WebView.getWebViewClassLoader):
  *    a failure there is simply retried on the next check, while androidx.webkit, once its first load failed, fails
  *    for the rest of the process (its holder class is never initialised again).
@@ -65,6 +69,11 @@ object WebViewGate {
 
     private const val TAG = "XrWebViewGate"
 
+    /** how long a provider that changed under this process must stay the same before it is loaded (see above) */
+    const val SETTLE_MS = 1_500L
+
+    private val watch = ProviderWatch(SETTLE_MS)
+
     enum class Verdict {
         /** the editor may open */
         READY,
@@ -82,6 +91,8 @@ object WebViewGate {
         val versionName: String?,
         val major: Int,
         val reason: String,
+        /** check again this soon instead of the usual interval (a WebView that just changed: [SETTLE_MS]) */
+        val retryInMs: Long? = null,
     ) {
         val canOpenEditor: Boolean get() = verdict == Verdict.READY
 
@@ -122,6 +133,12 @@ object WebViewGate {
         // manager, which is current; the service's own copy when the package manager does not show it to this app
         val enabled = name?.let { n -> runCatching { context.packageManager.getApplicationInfo(n, 0).enabled }.getOrNull() }
             ?: pkg?.applicationInfo?.enabled ?: true
+        val settled = watch.settled("$name|${pkg?.versionName}|$enabled", SystemClock.uptimeMillis())
+        if (!settled && name != null && enabled && majorOf(pkg?.versionName) >= MIN_MAJOR) {
+            // it would be loaded now, right as it changed: not yet (the screen checks again in SETTLE_MS)
+            return Status(Verdict.UNAVAILABLE, name, pkg?.versionName, majorOf(pkg?.versionName),
+                "WebView just changed, loading it in a moment", retryInMs = SETTLE_MS)
+        }
         return evaluate(name, pkg?.versionName, enabled) {
             try {
                 WebView.getWebViewClassLoader()   // load through the platform first: see the class comment
@@ -188,14 +205,17 @@ object WebViewGate {
 
         val shown = mutableStateOf(first)
         val main = Handler(Looper.getMainLooper())
-        val gate = GateController(check = { checker(activity).also { shown.value = it } }, onPassed = {
+        // a "just changed, loading it in a moment" result keeps the screen as it was (it passes 1.5 s later)
+        val gate = GateController(check = {
+            checker(activity).also { if (it.retryInMs == null) shown.value = it }
+        }, onPassed = {
             Log.i(TAG, "passes now: ${shown.value.describe()} - opening the editor")
             main.post { if (!activity.isFinishing && !activity.isDestroyed) activity.recreate() }
         })
         val tick = object : Runnable {
             override fun run() {
-                gate.recheck()
-                if (!gate.passed) main.postDelayed(this, recheckMs)
+                val s = gate.recheck()
+                if (!gate.passed) main.postDelayed(this, minOf(s?.retryInMs ?: recheckMs, recheckMs))
             }
         }
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -220,6 +240,26 @@ object WebViewGate {
             }
         }
         return true
+    }
+}
+
+/**
+ * Whether the provider seen now ("package|version|enabled") may be loaded: yes for the first one this process sees
+ * (it was there before the process started), and for one that has not changed for [settleMs]; no right after it
+ * changed. No Android: unit-tested.
+ */
+internal class ProviderWatch(private val settleMs: Long) {
+    private var last: String? = null
+    private var changedAt: Long? = null
+
+    @Synchronized
+    fun settled(signature: String, now: Long): Boolean {
+        val prev = last
+        last = signature
+        if (prev == null) return true
+        if (prev != signature) changedAt = now
+        val at = changedAt ?: return true
+        return now - at >= settleMs
     }
 }
 

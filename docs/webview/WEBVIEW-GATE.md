@@ -78,14 +78,20 @@ restored task. Do not check in the launcher: a check there would miss open-with 
    process that loaded a WebView package when that package changes: CI saw `Killing <pid>:com.xrero.office ...:
    change com.google.android.webview` on API 36. On API 29, where nothing was loaded, the screen itself noticed the
    WebView coming back and changed its text.
-4. New enough: the WebView is loaded through the platform first (`WebView.getWebViewClassLoader()`), and then
+4. New enough, but the provider changed while this process was watching (turned on again, updated): it is not
+   loaded until it has stayed the same for 1.5 s (`SETTLE_MS`, `ProviderWatch`). The screen keeps what it showed and
+   checks again 1.5 s later. In run [47576365046](https://github.com/xrero01/xrero-office-android/actions/runs/47576365046)
+   on API 36, the re-check loaded the WebView 10 ms after `pm enable`, and Android killed the process 3 ms later for
+   depending on a package that had just changed. The first provider a process sees is loaded at once, so a normal
+   open is not delayed.
+5. New enough and settled: the WebView is loaded through the platform first (`WebView.getWebViewClassLoader()`), and then
    `WEB_MESSAGE_LISTENER` and `DOCUMENT_START_SCRIPT` are checked. A failed platform load is retried at the next
    check. androidx.webkit, once its first load has failed, fails for the rest of the process: CI saw
    `NoClassDefFoundError: androidx.webkit.internal.ApiFeature$LAZY_HOLDER` on API 36. Load failure: **not
    available**. A feature is missing: **update**.
-5. The screen checks again in `onResume` (back from Google Play) and every 2 s while it is in front. It stops in
+6. The screen checks again in `onResume` (back from Google Play) and every 2 s while it is in front. It stops in
    `onPause`. On a pass it calls `recreate()` exactly once (`GateController`, unit-tested).
-6. Button: `market://details?id=<provider>`. That is the provider's own listing for Google's WebView and Chrome
+7. Button: `market://details?id=<provider>`. That is the provider's own listing for Google's WebView and Chrome
    channels, and `com.google.android.webview` for anything else (OEM or AOSP WebViews that are not on Google Play).
    The fallback is `https://play.google.com/store/apps/details?id=...`, and then a toast if nothing can open either.
 
@@ -93,7 +99,7 @@ restored task. Do not check in the launcher: a check there would miss open-with 
 
 | Test | Where | Proves |
 |---|---|---|
-| `WebViewGateTest` (JVM, 10 tests) | `android` job | the decision table, including that features are never asked below the minimum or with no provider; store links and fallbacks; the controller passes once; EN/AR keys, placeholders, Arabic first letter, no bidi controls, «إكسريرو أوفيس»; `MIN_MAJOR` == `docs/webview/webview-minimum.json` |
+| `WebViewGateTest` (JVM, 11 tests) | `android` job | the decision table, including that features are never asked below the minimum or with no provider; store links and fallbacks; the controller passes once; a provider that just changed is loaded only once it has settled; EN/AR keys, placeholders, Arabic first letter, no bidi controls, «إكسريرو أوفيس»; `MIN_MAJOR` == `docs/webview/webview-minimum.json` |
 | `WebViewGateDeviceTest.thisDevicesWebViewDecides` | emulator, real WebView | API 29 (WebView 74): update screen, version and minimum in the text, no editor, button sends `market://details?id=com.google.android.webview`. API 36: the editor opens and no screen is shown |
 | `...anUpdateDoneWhileAwayOpensTheEditorOnReturn` | emulator, scripted state | paused: no re-check. Resumed: the editor opens once |
 | `...anUpdateFinishingWhileTheScreenIsOpenOpensTheEditor` | emulator, scripted state | old, then gone (being replaced), then new, with no tap and no lifecycle change: the editor opens once |

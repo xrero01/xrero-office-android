@@ -121,6 +121,21 @@ class WebViewGateTest {
         assertTrue(g.passed)
     }
 
+    @Test
+    fun aProviderThatJustChangedIsLoadedOnlyOnceItHasSettled() {
+        val w = ProviderWatch(1_500)
+        // the provider this process finds at start was there before it: load at once (no delay on a normal open)
+        assertTrue(w.settled("com.google.android.webview|136.0.7103.125|true", 0))
+        assertTrue(w.settled("com.google.android.webview|136.0.7103.125|true", 10))
+        // turned off, then on again (or updated) while the screen watched: wait until it stays the same 1.5 s
+        assertFalse(w.settled("com.google.android.webview|136.0.7103.125|false", 1_000))  // (off: nothing is loaded anyway)
+        assertFalse(w.settled("com.google.android.webview|136.0.7103.125|true", 2_000))
+        assertFalse(w.settled("com.google.android.webview|136.0.7103.125|true", 3_000))
+        assertTrue(w.settled("com.google.android.webview|136.0.7103.125|true", 3_500))
+        assertFalse(w.settled("com.google.android.webview|137.0.1.1|true", 3_600))      // updated again
+        assertTrue(w.settled("com.google.android.webview|137.0.1.1|true", 5_100))
+    }
+
     // ---- evidence and copy
 
     private fun repo(rel: String): File {
