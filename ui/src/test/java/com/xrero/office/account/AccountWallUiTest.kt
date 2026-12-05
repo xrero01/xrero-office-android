@@ -6,7 +6,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.design.XreroTheme
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
@@ -183,21 +182,27 @@ class AccountWallUiTest {
 
     @Test
     fun theSheetsDeleteOpensTheDialogAndCancelGoesBackToTheSheet() {
-        // Robolectric starts outside touch mode, where an opening dialog moves focus to its first field (whose
-        // cursor then blinks for ever); a phone is in touch mode
-        runCatching { InstrumentationRegistry.getInstrumentation().setInTouchMode(true) }
         val account = signedInAccount()
         wallUp(account)
         compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
         compose.onNode(hasText(Fixed.account.name)).assertExists()
+        // In Robolectric the dialog's own window has the focus, its password field takes it and the field's cursor
+        // blinks for ever, so the test never sees an idle app: from here the clock moves by hand (frames below).
+        compose.mainClock.autoAdvance = false
         compose.onNodeWithTag(SheetTags.DELETE).performClick()
+        frames()
         compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertExists()
         compose.onNodeWithTag(SheetTags.SHEET).assertDoesNotExist() // one window at a time
         compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsNotEnabled()
         compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
+        frames()
         compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertDoesNotExist()
         compose.onNodeWithTag(SheetTags.SHEET).assertExists()
         assertTrue(account.signedIn.value)
+    }
+
+    private fun frames(n: Int = 30) {
+        repeat(n) { compose.mainClock.advanceTimeByFrame() }
     }
 
     @Test
