@@ -34,10 +34,10 @@ All on `google_apis` API 36 x86_64, Pixel 6 profile, software GPU (`swiftshader_
 | Row | App under test | Emulator RAM | Startup gated |
 |---|---|---|---|
 | `branch / normal` | this branch (main + perf module) | 4096 MB | yes |
-| `branch / 2gb` | this branch | 2048 MB | reported |
+| `branch / 2gb` | this branch | 2048 MB, low-RAM | reported |
 | `engine / normal` | + `feat/engine` merged in the runner, as it stands | 4096 MB | yes |
 | `engine-contract / normal` | + `feat/engine` + the five contract lines (`scripts/perf/engine_trace_preview.py`) | 4096 MB | yes |
-| `engine-contract / 2gb` | same | 2048 MB | reported |
+| `engine-contract / 2gb` | same | 2048 MB, low-RAM | reported |
 
 The engine rows are merged and patched **inside the runner only**; nothing is pushed to `feat/engine`. The
 `engine-contract` rows exist so the editor numbers are measured on the real editor before the engine adopts the
@@ -108,8 +108,11 @@ in the app for testing.
   test session out of every non-debug build, `src/release/.../TestSession.kt`, which the Baseline Profile plugin
   copies into `benchmarkRelease`). Until then the startup number is "cold start to the first screen".
 - **Editor opens are cold** (fresh process + fresh renderer): the worst case. Opening from a running Home is faster.
-- **2 GB profile** = an emulator with 2048 MB RAM; `ro.config.low_ram` is not set (the image is not a Go image), so
-  `isLowRamDevice` is reported as the device says.
+- **2 GB profile** = an emulator with 2048 MB RAM (the guest reports ~2.4 GB MemTotal) made a low-RAM device:
+  `run-perf.sh` (`XR_LOW_RAM=1`) sets `ro.config.low_ram=true` as root (unset on the `google_apis` image, so it can be
+  set once) and restarts the framework, so `ActivityManager.isLowRamDevice` and lmkd follow it. It is not an Android
+  Go image (none for API 36). `device.txt` and `memory-ar50p.json` (`isLowRamDevice`, renderer pids) show whether it
+  took and where the WebView renderer ran.
 - **Renderer PSS** is attributed by "renderer processes that appeared with this open" (the CI emulator runs no other
   WebView). Every process's PSS and pid is in `memory-ar50p.json`.
 

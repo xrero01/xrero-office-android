@@ -19,6 +19,24 @@ mkdir -p "$OUT"
 
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+
+# XR_LOW_RAM=1 (perf.yml, the 2gb rows): a 2 GB LOW-RAM device, not only 2 GB of RAM. The google_apis image leaves
+# ro.config.low_ram unset; as root it can be set once, then the framework is restarted so system_server and every app
+# read it (ActivityManager.isLowRamDevice, memory class, cached-process limits) and lmkd re-reads its tuning. Whether
+# it took is printed below (ro.config.low_ram) and recorded by MemoryOpenTest (device.isLowRamDevice).
+if [ "${XR_LOW_RAM:-0}" = 1 ]; then
+  echo "low-RAM profile: setprop ro.config.low_ram true + framework restart"
+  adb shell su root setprop ro.config.low_ram true || echo "setprop ro.config.low_ram failed"
+  adb shell su root setprop sys.boot_completed 0
+  adb shell su root stop
+  sleep 3
+  adb shell su root start
+  adb wait-for-device
+  timeout 600 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done' \
+    || echo "framework restart: sys.boot_completed not back within 600 s"
+  adb shell su root setprop lmkd.reinit 1 || true
+  sleep 10
+fi
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true

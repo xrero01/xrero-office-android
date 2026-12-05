@@ -274,6 +274,8 @@ jobs:
       - name: Benchmarks on the emulator (${{ matrix.ram }} RAM)
         if: steps.src.outputs.ok == 'true'
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          XR_LOW_RAM: ${{ matrix.profile == '2gb' && '1' || '0' }}   # 2gb = 2 GB + ro.config.low_ram (run-perf.sh)
         with:
           api-level: 36
           target: google_apis
