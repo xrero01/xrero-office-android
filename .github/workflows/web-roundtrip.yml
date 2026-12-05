@@ -1,0 +1,122 @@
+name: web-roundtrip
+# The shared web layer's open -> type -> save round trip, as the Android app will run it, without an emulator:
+# Playwright Chromium with Android phone emulation, the editors served exactly as WebViewAssetLoader serves them
+# (https://appassets.androidplatform.net/...), the host bridge mocked like the app (xr-bridge-android.js + a port of
+# HostBridge.kt), Gboard-style IME composition through CDP, and every saved file checked in Python against a golden
+# corpus generated in this job (scripts/roundtrip/*). No secrets, no signing, nothing published.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Comma-separated corpus file names to run (empty = all)"
+        required: false
+        default: ""
+      bridge_ref:
+        description: "Branch that provides web-android/xr-bridge-android.js when this checkout has none"
+        required: false
+        default: "feat/engine"
+  push:
+    branches: [feat/web-roundtrip]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-roundtrip-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roundtrip:
+    name: Golden corpus open / type / save / reopen (Android phone emulation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ONLY: ${{ github.event.inputs.only }}
+      BRIDGE_REF: ${{ github.event.inputs.bridge_ref || 'feat/engine' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: The JavaScript half of the host bridge (web-android/xr-bridge-android.js)
+        run: |
+          set -euo pipefail
+          if [ -f web-android/xr-bridge-android.js ]; then
+            echo "BRIDGE_SRC=this checkout ($(git rev-parse --short HEAD))" >> "$GITHUB_ENV"
+          else
+            git fetch -q --depth=1 origin "$BRIDGE_REF"
+            mkdir -p web-android
+            git show FETCH_HEAD:web-android/xr-bridge-android.js > web-android/xr-bridge-android.js
+            echo "BRIDGE_SRC=$BRIDGE_REF @ $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
+          sha256sum web-android/xr-bridge-android.js
+
+      - name: Assemble the web folder (scripts/assemble_web.sh, as for the asset pack)
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - name: Python tools and Playwright Chromium (installed in this job only)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install -q playwright "python-docx>=1.2.0" openpyxl python-pptx pypdf reportlab
+          "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps chromium > /dev/null
+          "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE 'playwright|docx|openpyxl|pptx|pypdf|reportlab'
+
+      - name: Golden corpus
+        run: python scripts/roundtrip/make_corpus.py out/roundtrip/corpus
+
+      - name: Open, type (IME composition), save through the app's hook, reopen
+        run: |
+          set -uo pipefail
+          META=$(python3 - <<'PY'
+          import json, os
+          print(json.dumps({
+              "run_url": "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]),
+              "commit": os.environ["GITHUB_SHA"][:12], "bridge": os.environ.get("BRIDGE_SRC", ""),
+              "editors": "%s (%s)" % (os.environ["EDITORS_ASSET"], os.environ["EDITORS_SHA256"][:16])}))
+          PY
+          )
+          python scripts/roundtrip/run_roundtrip.py --web editors/src/main/assets/web --corpus out/roundtrip/corpus \
+            --out out/roundtrip/run --bridge web-android/xr-bridge-android.js --only "$ONLY" --meta "$META"
+
+      - name: Validate the saved files (python-docx / openpyxl / python-pptx / pypdf)
+        id: validate
+        if: ${{ always() }}
+        continue-on-error: true
+        run: python scripts/roundtrip/validate.py out/roundtrip/corpus out/roundtrip/run
+
+      - name: Report
+        if: ${{ always() }}
+        run: |
+          [ -f out/roundtrip/run/report.md ] && cat out/roundtrip/run/report.md >> "$GITHUB_STEP_SUMMARY" || echo "no report" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Artifact (corpus, saved files, screenshots, results, report)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-roundtrip
+          path: out/roundtrip/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Gate (every file PASS)
+        if: ${{ always() }}
+        run: test "${{ steps.validate.outcome }}" = "success"
