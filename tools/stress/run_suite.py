@@ -25,11 +25,12 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xr  # noqa: E402
 from xr import (PKG, say, sh, key, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
-                reset_display, airplane, editor_on_top, missing_words, docx_paragraphs, main_guard, hard_reset_app,
+                reset_display, airplane, editor_on_top, words_in, docx_paragraphs, main_guard, hard_reset_app,
                 meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH)
 
 FX = {}
@@ -48,7 +49,18 @@ def lower_paras(paras):
 
 
 def miss(expected, paras):
-    return missing_words(low(expected), lower_paras(paras))
+    """expected words that are not in the document, in any order (a word counts once per occurrence). Not the ordered
+    subsequence of xr.missing_words: a tap that gives the editor the focus puts the caret where it lands, so later
+    words can sit before earlier ones (run 47579804359: the no-input-method words went in before 'fd046 cfd047' and
+    the ordered check called all 95 of them missing although every one was in the file)."""
+    have = Counter(words_in(lower_paras(paras)))
+    out = []
+    for w in low(expected):
+        if have[w] > 0:
+            have[w] -= 1
+        else:
+            out.append(w)
+    return out
 
 
 def doc_ok(data):
