@@ -31,3 +31,6 @@ include(":app", ":editors")
 //     gallery, Settings, About & Licences (plan sections 8 and 9, milestones M2 + M3). A library of its own so it
 //     builds and tests (Robolectric + Roborazzi) without the engine; the editor is reached through EditorLauncher.
 include(":ui")
+
+// editor-chrome: the native editor chrome (Compose top bar, menus, sheets, bars), driven through EditorBridge
+include(":editor-chrome")

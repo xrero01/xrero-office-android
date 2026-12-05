@@ -1,0 +1,105 @@
+name: editor-chrome
+# The native editor chrome module (feat/editor-chrome): compile, JVM unit tests, Compose UI tests with the fake
+# bridge, EN / AR × light / dark × phone / tablet screenshots (Robolectric + Roborazzi), lint, release build of the
+# library (R8 consumer rules) and a check that it carries no test code. No secrets, no signing, no web assets needed.
+# Runs on every push to main that touches the module or the Gradle build (it keeps running after the merge), and by
+# hand on any branch: gh workflow run editor-chrome.yml --ref <branch>. main's build.yml also runs testDebugUnitTest +
+# lint for every module.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - editor-chrome/**
+      - build.gradle.kts
+      - settings.gradle.kts
+      - gradle.properties
+      - gradle/**
+      - .github/workflows/editor-chrome.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editor-chrome-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central answers 429 when many builds start at once: let Gradle retry downloads with a longer back-off.
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+jobs:
+  chrome:
+    name: Editor chrome - unit + UI tests, screenshots, lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Compile, unit + UI tests, screenshots
+        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:testDebugUnitTest
+
+      - name: Lint + release build of the module
+        if: ${{ always() }}
+        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:lintDebug :editor-chrome:assembleRelease
+
+      - name: The release AAR carries no test code (FakeEditorBridge lives in src/test)
+        run: |
+          set -euo pipefail
+          AAR=editor-chrome/build/outputs/aar/editor-chrome-release.aar
+          unzip -p "$AAR" classes.jar > "$RUNNER_TEMP/classes.jar"
+          unzip -Z1 "$RUNNER_TEMP/classes.jar" > "$RUNNER_TEMP/classes.txt"
+          echo "release AAR: $(grep -c '\.class$' "$RUNNER_TEMP/classes.txt") classes"
+          if grep -E '/chrome/testing/|Fake[A-Za-z0-9_$]*\.class$' "$RUNNER_TEMP/classes.txt"; then
+            echo "::error::test code in the release AAR"
+            exit 1
+          fi
+          echo "release AAR: no test double"
+
+      - name: Test summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          bad = []
+          for p in glob.glob('editor-chrome/build/test-results/testDebugUnitTest/*.xml'):
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests', 0)); f += int(r.get('failures', 0)); e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+              for c in r.iter('testcase'):
+                  if c.find('failure') is not None or c.find('error') is not None:
+                      bad.append(c.get('classname', '') + '.' + c.get('name', ''))
+          shots = len(glob.glob('editor-chrome/build/outputs/roborazzi/**/*.png', recursive=True))
+          print(f'### editor-chrome\n\ntests {t}, failures {f}, errors {e}, skipped {s}, screenshots {shots}\n')
+          for b in bad[:50]:
+              print(f'- FAIL `{b}`')
+          EOF
+
+      - name: Screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: editor-chrome-screenshots
+          path: editor-chrome/build/outputs/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: editor-chrome-reports
+          path: |
+            editor-chrome/build/reports/
+            editor-chrome/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14

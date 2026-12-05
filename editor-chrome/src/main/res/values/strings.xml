@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native editor chrome, EN. Copy ported from the iOS 21.0 app (Editor/*.swift). Arabic in values-ar.
+     No product names, no "offline" / "open source" claims, no Print / PDF / TXT / CSV / ODS export (G-strings, G-promise). -->
+<resources>
+    <!-- top bar -->
+    <string name="xrc_documents">Documents</string>
+    <string name="xrc_undo">Undo</string>
+    <string name="xrc_redo">Redo</string>
+    <string name="xrc_save">Save</string>
+    <string name="xrc_find">Find</string>
+    <string name="xrc_more">More options</string>
+    <string name="xrc_opening">Opening…</string>
+    <string name="xrc_saving">Saving…</string>
+    <string name="xrc_edited">Edited</string>
+    <string name="xrc_saved">Saved</string>
+    <string name="xrc_format">Format</string>
+    <!-- title menu -->
+    <string name="xrc_title_menu">%1$s, rename, duplicate or move</string>
+    <string name="xrc_rename">Rename</string>
+    <string name="xrc_duplicate">Duplicate</string>
+    <string name="xrc_move">Move…</string>
+    <string name="xrc_rename_title">Rename document</string>
+    <string name="xrc_name">Name</string>
+    <string name="xrc_cancel">Cancel</string>
+    <string name="xrc_ok">OK</string>
+    <string name="xrc_rename_exists">Couldn\'t rename — a file with that name exists</string>
+    <string name="xrc_rename_failed">Couldn\'t rename the file</string>
+    <string name="xrc_copy_saved">Copy saved: %1$s</string>
+    <string name="xrc_copy_name">%1$s copy</string>
+    <string name="xrc_copy_failed">Couldn\'t duplicate</string>
+    <!-- reading view -->
+    <string name="xrc_edit">Edit</string>
+    <string name="xrc_done">Done</string>
+    <string name="xrc_page_of">Page %1$s of %2$s</string>
+    <string name="xrc_go_to_page">Go to page</string>
+    <string name="xrc_page_number">Page number</string>
+    <string name="xrc_go">Go</string>
+    <string name="xrc_page_range">1 to %1$s</string>
+    <string name="xrc_reading_view">Reading view</string>
+    <!-- ⋮ document menu -->
+    <string name="xrc_share">Share…</string>
+    <string name="xrc_export">Export</string>
+    <string name="xrc_doc_info">Document info</string>
+    <string name="xrc_language">Language</string>
+    <string name="xrc_account">Account</string>
+    <string name="xrc_about">About &amp; Licences</string>
+    <string name="xrc_all_tools">All tools</string>
+    <string name="xrc_exporting">Exporting…</string>
+    <string name="xrc_export_failed">Couldn\'t export</string>
+    <string name="xrc_back_to_menu">Back</string>
+    <!-- language switch: each dialog is written in the language being switched TO -->
+    <string name="xrc_lang_en" translatable="false">English</string>
+    <string name="xrc_lang_ar" translatable="false">العربية</string>
+    <string name="xrc_switch_en_title" translatable="false">Switch to English?</string>
+    <string name="xrc_switch_en_message" translatable="false">The document is saved, then reopens in English. Earlier changes can\'t be undone after that.</string>
+    <string name="xrc_switch_en_ok" translatable="false">Save and Switch</string>
+    <string name="xrc_switch_en_cancel" translatable="false">Cancel</string>
+    <string name="xrc_switch_ar_title" translatable="false">التبديل إلى العربية؟</string>
+    <string name="xrc_switch_ar_message" translatable="false">يُحفظ المستند ثم يُعاد فتحه بالعربية. لن يكون التراجع عن التعديلات السابقة متاحًا بعدها.</string>
+    <string name="xrc_switch_ar_ok" translatable="false">حفظ والتبديل</string>
+    <string name="xrc_switch_ar_cancel" translatable="false">إلغاء</string>
+    <!-- document info -->
+    <string name="xrc_info_name">Name</string>
+    <string name="xrc_info_type">Type</string>
+    <string name="xrc_info_size">Size (last saved)</string>
+    <string name="xrc_info_location">Location</string>
+    <string name="xrc_info_modified">Modified</string>
+    <string name="xrc_info_not_saved">Not saved yet</string>
+    <string name="xrc_info_counting">Counting…</string>
+    <string name="xrc_info_no_counts">No counts for this document.</string>
+    <string name="xrc_info_pages">Pages</string>
+    <string name="xrc_info_words">Words</string>
+    <string name="xrc_info_chars">Characters (no spaces)</string>
+    <string name="xrc_info_chars_spaces">Characters (with spaces)</string>
+    <string name="xrc_info_paragraphs">Paragraphs</string>
+    <string name="xrc_info_slides">Slides</string>
+    <string name="xrc_info_sheets">Sheets</string>
+    <string name="xrc_kind_word">Document</string>
+    <string name="xrc_kind_cell">Spreadsheet</string>
+    <string name="xrc_kind_slide">Presentation</string>
+    <string name="xrc_kind_pdf" translatable="false">PDF</string>
+    <!-- Save As (the editor's File > Save a copy) and Export names: plain words, the extension always shown -->
+    <string name="xrc_saveas_title">Save a copy as</string>
+    <string name="xrc_saveas_message">The original file stays as it is.</string>
+    <string name="xrc_fmt_docx">Document</string>
+    <string name="xrc_fmt_dotx">Document template</string>
+    <string name="xrc_fmt_odt">OpenDocument text</string>
+    <string name="xrc_fmt_ott">OpenDocument text template</string>
+    <string name="xrc_fmt_rtf">Rich text</string>
+    <string name="xrc_fmt_xlsx">Spreadsheet</string>
+    <string name="xrc_fmt_xltx">Spreadsheet template</string>
+    <string name="xrc_fmt_pptx">Presentation</string>
+    <string name="xrc_fmt_potx">Presentation template</string>
+    <string name="xrc_fmt_ppsx">Slide show</string>
+    <string name="xrc_fmt_odp">OpenDocument presentation</string>
+    <string name="xrc_fmt_otp">OpenDocument presentation template</string>
+    <string name="xrc_fmt_with_ext">%1$s (%2$s)</string>
+    <!-- Aa format sheet -->
+    <string name="xrc_fmt_tab_text">Text</string>
+    <string name="xrc_fmt_tab_paragraph">Paragraph</string>
+    <string name="xrc_fmt_tab_insert">Insert</string>
+    <string name="xrc_fmt_font">Font</string>
+    <string name="xrc_fmt_size">Size</string>
+    <string name="xrc_fmt_smaller">Smaller</string>
+    <string name="xrc_fmt_larger">Larger</string>
+    <string name="xrc_fmt_bold">Bold</string>
+    <string name="xrc_fmt_italic">Italic</string>
+    <string name="xrc_fmt_underline">Underline</string>
+    <string name="xrc_fmt_strike">Strikethrough</string>
+    <string name="xrc_fmt_text_colour">Text colour</string>
+    <string name="xrc_fmt_automatic">Automatic</string>
+    <string name="xrc_fmt_highlight">Highlight selected text</string>
+    <string name="xrc_fmt_no_highlight">No highlight</string>
+    <string name="xrc_colour_black">Black</string>
+    <string name="xrc_colour_grey">Grey</string>
+    <string name="xrc_colour_red">Red</string>
+    <string name="xrc_colour_orange">Orange</string>
+    <string name="xrc_colour_green">Green</string>
+    <string name="xrc_colour_teal">Teal</string>
+    <string name="xrc_colour_blue">Blue</string>
+    <string name="xrc_colour_purple">Purple</string>
+    <string name="xrc_colour_yellow">Yellow</string>
+    <string name="xrc_colour_cyan">Cyan</string>
+    <string name="xrc_colour_pink">Pink</string>
+    <string name="xrc_fmt_ltr">Left to right</string>
+    <string name="xrc_fmt_rtl">Right to left</string>
+    <string name="xrc_fmt_align_left">Left</string>
+    <string name="xrc_fmt_align_center">Centre</string>
+    <string name="xrc_fmt_align_right">Right</string>
+    <string name="xrc_fmt_align_justify">Justified</string>
+    <string name="xrc_fmt_bullets">Bulleted list</string>
+    <string name="xrc_fmt_numbering">Numbered list</string>
+    <string name="xrc_fmt_outdent">Decrease indent</string>
+    <string name="xrc_fmt_indent">Increase indent</string>
+    <string name="xrc_fmt_spacing">Line spacing</string>
+    <string name="xrc_fmt_spacing_value">Spacing %1$s</string>
+    <string name="xrc_fmt_table">Table: tap a size</string>
+    <string name="xrc_fmt_table_size">Table %1$s by %2$s</string>
+    <string name="xrc_fmt_photo">Photo</string>
+    <string name="xrc_fmt_page_break">Page break</string>
+    <string name="xrc_style_title">Title</string>
+    <string name="xrc_style_h1">Heading 1</string>
+    <string name="xrc_style_h2">Heading 2</string>
+    <string name="xrc_style_h3">Heading 3</string>
+    <string name="xrc_style_normal">Normal</string>
+    <!-- spreadsheets -->
+    <string name="xrc_sum">Sum</string>
+    <string name="xrc_average">Average</string>
+    <string name="xrc_min">Min</string>
+    <string name="xrc_max">Max</string>
+    <string name="xrc_count">Count</string>
+    <string name="xrc_sum_hint">Shows average, minimum, maximum and count</string>
+    <string name="xrc_insert_below">Insert below</string>
+    <string name="xrc_insert_below_label">Insert %1$s below the selection</string>
+    <string name="xrc_cells_selected">%1$s cells selected</string>
+    <string name="xrc_selection">Selection</string>
+    <string name="xrc_key_equals">Equals</string>
+    <string name="xrc_key_autosum">AutoSum</string>
+    <string name="xrc_key_open">Open parenthesis</string>
+    <string name="xrc_key_close">Close parenthesis</string>
+    <string name="xrc_key_colon">Range colon</string>
+    <string name="xrc_key_sep">Argument separator</string>
+    <string name="xrc_key_tab">Next cell</string>
+    <string name="xrc_key_cancel">Cancel edit</string>
+    <string name="xrc_key_commit">Enter</string>
+    <string name="xrc_hide_keyboard">Hide keyboard</string>
+    <!-- presentations -->
+    <string name="xrc_present">Present</string>
+    <string name="xrc_end_show">End show</string>
+    <string name="xrc_slide_show">Slide show</string>
+    <string name="xrc_slide_n">Slide %1$s</string>
+    <string name="xrc_slides">Slides</string>
+    <string name="xrc_new_slide">New slide</string>
+    <string name="xrc_choose_layout">Choose a layout</string>
+    <string name="xrc_delete">Delete</string>
+    <string name="xrc_hide_in_show">Hide in show</string>
+    <string name="xrc_show_in_show">Show in show</string>
+    <string name="xrc_hidden">hidden</string>
+    <string name="xrc_move_earlier">Move earlier</string>
+    <string name="xrc_move_later">Move later</string>
+    <string name="xrc_rotate_hint">Rotate for a larger slide</string>
+    <!-- PDF bar -->
+    <string name="xrc_pdf_done_label">Done</string>
+    <string name="xrc_pdf_annotate">Annotate</string>
+    <string name="xrc_pdf_fill">Fill &amp; Sign</string>
+    <string name="xrc_pdf_tool_set">Tool set</string>
+    <string name="xrc_pdf_highlight">Highlight</string>
+    <string name="xrc_pdf_underline">Underline</string>
+    <string name="xrc_pdf_strike">Strike out</string>
+    <string name="xrc_pdf_pen">Pen</string>
+    <string name="xrc_pdf_eraser">Eraser</string>
+    <string name="xrc_pdf_note">Note</string>
+    <string name="xrc_pdf_text">Text</string>
+    <string name="xrc_pdf_check">Check mark</string>
+    <string name="xrc_pdf_cross">Cross</string>
+    <string name="xrc_pdf_date">Date</string>
+    <string name="xrc_pdf_signature">Signature</string>
+    <string name="xrc_pdf_sig_mine">Insert my signature</string>
+    <string name="xrc_pdf_sig_new">New signature…</string>
+    <string name="xrc_pdf_sig_delete">Delete my signature</string>
+    <string name="xrc_pdf_colour">Colour</string>
+    <string name="xrc_pdf_opacity">Opacity</string>
+    <string name="xrc_sig_label">Visual signature (not a certified e-signature)</string>
+    <string name="xrc_sig_draw">Draw</string>
+    <string name="xrc_sig_type">Type</string>
+    <string name="xrc_sig_image">Image</string>
+    <string name="xrc_sig_mine">My signature</string>
+    <string name="xrc_sig_other">Someone else (once)</string>
+    <string name="xrc_sig_kept">Kept on this device only. Never sent anywhere.</string>
+    <string name="xrc_sig_once">Used once, not kept.</string>
+    <string name="xrc_sig_insert">Insert signature</string>
+    <string name="xrc_sig_clear">Clear</string>
+    <string name="xrc_sig_name">Your name</string>
+    <string name="xrc_sig_font_script">Script</string>
+    <string name="xrc_sig_font_arabic">Arabic</string>
+    <string name="xrc_sig_photo">Choose a signature photo</string>
+    <string name="xrc_sig_canvas">Draw your signature here</string>
+    <!-- recovery (the engine reopened the page after its renderer was killed) -->
+    <string name="xrc_recovered">Xrero Office reopened the last saved version.</string>
+    <string name="xrc_recovered_edited">Xrero Office reopened the last saved version. Changes since the last save may be missing.</string>
+    <string name="xrc_too_large_title">This file is too large to edit on this device</string>
+    <string name="xrc_too_large_text">Your last saved version is unchanged. You can share it or go back to your documents.</string>
+    <string name="xrc_share_plain">Share</string>
+    <string name="xrc_back_to_documents">Back to Documents</string>
+    <string name="xrc_cannot_paste">Couldn\'t paste</string>
+    <!-- selection toolbar -->
+    <string name="xrc_cut">Cut</string>
+    <string name="xrc_copy">Copy</string>
+    <string name="xrc_paste">Paste</string>
+    <string name="xrc_select_all">Select all</string>
+</resources>
