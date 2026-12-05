@@ -30,7 +30,7 @@ on:
         description: Open/close cycles of the leak suite
         default: "200"
       only:
-        description: Optional comma list of scenario keys inside the suites (config,am-kill,kill-1s,dka,dka-switch,sigkill,sigsegv,page-crash,background,during-save,double)
+        description: Optional comma list of scenario keys inside the suites (config,am-kill,kill-1s,dka,dka-switch,recents-swipe,sigkill,sigsegv,page-crash,background,during-save,double)
         default: ""
   push:
     branches: [test/stress]

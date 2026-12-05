@@ -321,8 +321,34 @@ def s3_background(run, mode):
     if mode.startswith("dka"):
         sh("settings put global always_finish_activities 1")
     m = run.log.mark()
-    key("KEYCODE_HOME")
-    time.sleep(1 if mode == "kill-1s" else 8)
+    if mode == "recents-swipe":
+        # Overview, then the user swipes the card away about 2 s later (the task is removed, the process ends)
+        key("KEYCODE_APP_SWITCH")
+        time.sleep(2)
+        run.shot(f"s3-{mode}-overview")
+        w, h = screen_size()
+        sh(f"input swipe {w // 2} {int(h * 0.45)} {w // 2} {int(h * 0.03)} 150")
+        time.sleep(8)
+        run.info(S, "after the swipe", f"app pid {pid()}; top {top_activity_s()}", shot_name=f"s3-{mode}-after-swipe")
+    else:
+        key("KEYCODE_HOME")
+        time.sleep(1 if mode == "kill-1s" else 8)
+    if mode == "recents-swipe":
+        saves = run.log.grep(r"XrEditor.*(native save request|saved to the document|save failed)", m)
+        data = run.pull_doc(name, f"s3-{mode}-file-after-swipe.docx")
+        fparas, ferr = doc_ok(data)
+        mf = miss(ws, fparas or [])
+        if editor:
+            run.check(S, "swiped away from Recents 2 s after typing: the typed text is in the saved file",
+                      bool(ws) and ferr is None and not mf,
+                      f"{len(ws) - len(mf)}/{len(ws)} on-screen words in the file ({ferr or 'docx ok'}); save lines: "
+                      + (" | ".join(x.split("XrEditor", 1)[-1][:80] for x in saves) or "none"))
+        sh(f"am start -W {LAUNCH}", timeout=120)
+        time.sleep(4)
+        fat = run.fatals(m)
+        run.check(S, "relaunch after the swipe: the app starts, no FATAL / ANR", not fat and pid() is not None,
+                  f"top={top_activity_s()}; " + " | ".join(fat[:3]), shot_name=f"s3-{mode}-relaunch")
+        return
     if mode == "dka-switch":
         sh("am start -W -a android.settings.SETTINGS")
         time.sleep(4)
@@ -871,7 +897,7 @@ def main():
         elif a.suite == "lifecycle":
             if want("config"):
                 s2_config(run)
-            for mode in ("am-kill", "kill-1s", "dka", "dka-switch"):
+            for mode in ("am-kill", "kill-1s", "dka", "dka-switch", "recents-swipe"):
                 if want(mode):
                     s3_background(run, mode)
             for how in ("sigkill", "sigsegv", "page-crash", "background", "during-save", "double"):
