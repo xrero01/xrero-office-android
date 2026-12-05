@@ -1,0 +1,29 @@
+# Pinned toolchain and libraries (plan section 4: latest stable at M0, 5 Dec 2026).
+# compileSdk / targetSdk are 36 (plan section 4). The newest AndroidX releases (Compose 1.12+, core 1.19+) declare
+# minCompileSdk 37 in their AAR metadata, so each library below is the newest release that still builds against
+# API 36 (checked in its aar-metadata.properties). Raise them together with compileSdk, never one by one.
+[versions]
+agp = "9.5.3"                # Android Gradle plugin; needs Gradle >= 9.6 (wrapper: 9.9.3), JDK 17
+kotlin = "2.4.21"            # built-in Kotlin of AGP 9 aligns the Kotlin Gradle plugin to the Compose plugin's version
+composeBom = "2026.06.01"    # Compose UI 1.11.4 + Material 3 1.4.0 (minCompileSdk 35)
+coreKtx = "1.18.0"           # minCompileSdk 36 (1.19 needs 37)
+activityCompose = "1.13.0"   # minCompileSdk 36
+webkit = "1.18.0"            # androidx.webkit: WebViewAssetLoader, document-start scripts, web message listeners
+junit = "4.13.2"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-asset-pack = { id = "com.android.asset-pack", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

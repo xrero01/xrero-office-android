@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme behind Compose (no AppCompat): light system bars on the light surface -->
+    <style name="Theme.XreroOffice" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/xrero_surface</item>
+    </style>
+</resources>

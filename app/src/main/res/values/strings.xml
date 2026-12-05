@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher label: "Xrero Office" in every language (plan section 4); Arabic prose uses the Arabic brand -->
+    <string name="app_name" translatable="false">Xrero Office</string>
+    <string name="home_title">Xrero Office</string>
+    <string name="home_placeholder">The home screen is being built. Your documents will open here in a later build.</string>
+    <!-- %1$s = versionName (21.0), %2$s = versionCode; both passed as text so digits stay Western -->
+    <string name="version_label">Version %1$s (%2$s)</string>
+</resources>

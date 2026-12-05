@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- plan section 9.2: surface (light), Xrero teal for the launcher icon background -->
+    <color name="xrero_surface">#F6FAFB</color>
+    <color name="ic_launcher_background">#1F7A8C</color>
+</resources>
