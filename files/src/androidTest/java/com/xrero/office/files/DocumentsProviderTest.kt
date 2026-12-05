@@ -100,11 +100,28 @@ class DocumentsProviderTest {
     fun thePathToADocument_letsThePickerOpenAtItsFolder() {
         val folder = File(XreroDocuments.dir(context), "Letters").also { it.mkdirs() }
         val f = File(folder, "Offer.docx").also { it.writeBytes(Support.docxWithThumbnail("offer")) }
-        val path = DocumentsContract.findDocumentPath(cr, XreroDocumentsProvider.uriFor(context, f)!!)!!
-        assertEquals(XreroDocumentsProvider.ROOT_ID, path.rootId)
-        assertEquals(listOf("root", "root:Letters", "root:Letters/Offer.docx"), path.path)
-        val rootPath = DocumentsContract.findDocumentPath(cr, rootDoc)!!
-        assertEquals(listOf("root"), rootPath.path)
+        val docId = XreroDocumentsProvider.docIdFor(context, f)!!
+        val chain = listOf("root", "root:Letters", "root:Letters/Offer.docx")
+
+        // the way the system picker asks (no tree; only a MANAGE_DOCUMENTS holder may call it through the resolver,
+        // and an in-process caller never passes that check, so the provider is asked directly). The end-to-end
+        // proof is SystemPickerTest opening the real picker at the folder.
+        val client = cr.acquireContentProviderClient(authority)!!
+        try {
+            val provider = client.localContentProvider as XreroDocumentsProvider
+            val path = provider.findDocumentPath(null, docId)
+            assertEquals(XreroDocumentsProvider.ROOT_ID, path.rootId)
+            assertEquals(chain, path.path)
+            assertEquals(listOf("root"), provider.findDocumentPath(null, XreroDocumentsProvider.ROOT_DOC_ID).path)
+        } finally {
+            client.close()
+        }
+
+        // the way an app holding the folder as a tree asks: through the resolver, no root id given out
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, XreroDocumentsProvider.ROOT_DOC_ID)
+        val inTree = DocumentsContract.findDocumentPath(cr, DocumentsContract.buildDocumentUriUsingTree(tree, docId))!!
+        assertNull(inTree.rootId)
+        assertEquals(chain, inTree.path)
     }
 
     @Test
