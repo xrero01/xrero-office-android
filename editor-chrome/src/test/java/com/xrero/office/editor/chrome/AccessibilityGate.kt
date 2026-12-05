@@ -261,6 +261,31 @@ class AtfRunsTest {
     @Test fun direct_atf_reports_a_small_unlabelled_button() {
         bad()
         val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
-        assertTrue("ATF (direct) did not report a 20 dp button with no label: $error", error != null)
+        assertTrue("ATF (direct) did not report a 20 dp button with no label: $error; ATF sees ${atfReport()}", error != null)
+    }
+
+    /** The same with Robolectric's accessibility manager reporting a screen reader on. */
+    @Test fun direct_atf_with_a_screen_reader_on_reports_a_small_unlabelled_button() {
+        screenReaderOn(rule.activity)
+        bad()
+        val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
+        assertTrue("ATF (direct, screen reader on) did not report: $error; ATF sees ${atfReport()}", error != null)
+    }
+
+    @Test fun compose_hook_with_a_screen_reader_on_reports_a_small_unlabelled_button() {
+        screenReaderOn(rule.activity)
+        rule.enableAccessibilityChecks()
+        bad()
+        val error = runCatching { rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
+        assertTrue("Compose's ATF hook (screen reader on) did not report: ATF sees ${atfReport()}", error != null)
+    }
+
+    /** The same with Compose's own accessibility test switch on. */
+    @Test fun direct_atf_with_compose_accessibility_forced_reports_a_small_unlabelled_button() {
+        bad()
+        val switch = forceComposeAccessibility(rule.activity.window.decorView)
+        rule.waitForIdle()
+        val error = runCatching { atfCheckAllWindows() }.exceptionOrNull()
+        assertTrue("ATF (direct, forced: $switch) did not report: $error; ATF sees ${atfReport()}", error != null)
     }
 }
