@@ -35,9 +35,13 @@ class WebViewGateTest {
                 Results.put("openMs", ms)
                 Kit.screenshot("gate-editor")
             } else {
-                Kit.waitFor("update screen", 15_000) { Kit.onScreen("Update Android System WebView") }
-                assertTrue(Kit.onScreen(s.versionName))
-                Kit.screenshot("gate-update-webview")
+                try {
+                    Kit.waitFor("update screen", 15_000) { Kit.onScreen("Update Android System WebView") }
+                } finally {
+                    Kit.screenshot("gate-update-webview")
+                    Results.put("screenTexts", org.json.JSONArray(Kit.screenTexts()))
+                }
+                assertTrue("the update screen names the installed WebView version", Kit.onScreen(s.versionName))
                 Results.put("updateScreen", true)
             }
         }
