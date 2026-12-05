@@ -25,6 +25,7 @@ Nothing here is published or submitted. The owner approves the website texts; Cl
 | `app-content/app-access.md` | Reviewer instructions with placeholders only (owner types the credentials) | |
 | `app-content/other-declarations.md` | Ads no, advertising ID no, government / financial / health / news no, privacy URL | |
 | `OWNER-STEPS-AR.md` | The owner-only steps in plain Arabic, numbered, one action per line | |
+| `PHONE-CHECK-AR.md` | The owner's 10-minute phone check of the GitHub prerelease `android-21.0-dev1` (debug APK): allow install from this source, install, sign in, create a document, type Arabic + English, save, reopen, report | |
 | `../clone-store/scripts/android/make-upload-key.ps1` (repo: `scripts/android/make-upload-key.ps1`) | Owner-run upload-key script (keytool prompts for the password) | PowerShell 5.1 parse OK; `-DryRun` OK; refuses a git folder and redirected input; fingerprints equal keytool's on a public CA certificate |
 
 Owner decisions used (chat, 5 Dec 2026): package `com.xrero.office`; public repo; target audience 13+; closed test
