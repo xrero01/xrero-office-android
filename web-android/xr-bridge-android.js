@@ -34,6 +34,26 @@
     }
   } catch (e) {}
 
+  // Android only: after many actions web-apps hands the focus back to its document area (DocumentHolder.focus ->
+  // $('#editor_sdk').focus(), deferred 50 ms) and sdkjs at once moves it back to its hidden text field (#area_id,
+  // document focus listener). On a desktop that round trip is invisible. On Android the field's blur makes Chromium end
+  // the keyboard's composition and restart the keyboard's input connection in the middle of a word; the engine CI's
+  // test keyboard (replaying Gboard's calls) then sent the word again ("dogdog", "qquick"). When the hidden field
+  // already has the focus the round trip would end where it started, so it is skipped; any other focus is untouched.
+  try {
+    var HE = window.HTMLElement, D = window.document;
+    if (HE && HE.prototype && typeof HE.prototype.focus === 'function' && D) {
+      var nativeFocus = HE.prototype.focus;
+      HE.prototype.focus = function () {
+        if (this && this.id === 'editor_sdk') {
+          var ae = D.activeElement;
+          if (ae && ae !== this && ae.id === 'area_id') return;
+        }
+        return nativeFocus.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+
   var ORIGIN = cfg.origin || location.origin;
   var BIN = cfg.binary === true;
   var CHUNK = 4 * 1024 * 1024;                  // base64 fallback: 4 MB of bytes per message

@@ -379,8 +379,14 @@ class EngineSpikeTest {
             "var A=c.HtmlArea;if(A){['focus','blur','compositionstart','compositionend'].forEach(function(e){" +
             "A.addEventListener(e,function(ev){var x=ev.data||'';if(e==='focus'||e==='blur'){var rt=ev.relatedTarget;" +
             "x='related='+(rt?(rt.id||rt.tagName):'-')+' docFocus='+document.hasFocus()+' stack='+" +
-            "String(new Error().stack||'').split('\\n').slice(1,10).join(' < ').split('https://appassets.androidplatform.net/app/').join('');}" +
+            "String(new Error().stack||'').split('\\n').slice(1,30).join(' < ').split('https://appassets.androidplatform.net/app/').join('');}" +
             "r(e,x);},true);});}" +
+            // web-apps handing the focus to its document area (skipped by the Android focus guard while the hidden
+            // field has it, web-android/xr-bridge-android.js): who asks, and where the focus is at that moment
+            "var P=HTMLElement.prototype,pf=P.focus;P.focus=function(){if(this&&this.id==='editor_sdk'){" +
+            "var ae=document.activeElement;r('focusCall','active='+(ae?(ae.id||ae.tagName):'-')+' stack='+" +
+            "String(new Error().stack||'').split('\\n').slice(2,30).join(' < ').split('https://appassets.androidplatform.net/app/').join(''));}" +
+            "return pf.apply(this,arguments);};" +
             "window.addEventListener('blur',function(ev){if(ev.target===window)r('windowBlur','');},true);" +
             "window.addEventListener('focus',function(ev){if(ev.target===window)r('windowFocus','');},true);" +
             "return 'ok';"

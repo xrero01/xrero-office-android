@@ -101,7 +101,14 @@ def js_trace(eo):
             ", ".join("%s %s@%s" % (e[1], e[2], e[0]) for e in act[:8]) or "none"))
         # where the focus went and which code moved it (the first blur and the focus after it)
         for e in [x for x in fb if x[1] in ("blur", "focus") and x[2]][:2]:
-            notes.append("   %s@%s %s" % (e[1], e[0], e[2][:700]))
+            notes.append("   %s@%s %s" % (e[1], e[0], e[2][:1500]))
+        # web-apps handing the focus to its document area; skipped on Android while the hidden field has it
+        fc = [e for e in ev if e[1] == "focusCall"]
+        if fc:
+            notes.append("   #editor_sdk focus calls: %d, %d of them while #area_id had the focus (skipped by the "
+                         "Android focus guard)" % (len(fc), sum(1 for e in fc if e[2].startswith("active=area_id "))))
+            for e in fc[:2]:
+                notes.append("   focusCall@%s %s" % (e[0], e[2][:1500]))
 
 
 def paragraphs(path):

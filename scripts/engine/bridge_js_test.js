@@ -27,6 +27,13 @@ function load(cfg) {
     location: { origin: 'https://appassets.androidplatform.net' },
     navigator: { serviceWorker: { register: () => Promise.resolve('registered') } },
   };
+  // a minimal DOM for the Android focus guard: elements with an id, a focus() that moves document.activeElement
+  const focused = [];
+  const document = { activeElement: null };
+  function El(id) { this.id = id; }
+  El.prototype.focus = function () { focused.push(this.id); document.activeElement = this; };
+  window.HTMLElement = El;
+  window.document = document;
   const ctx = {
     window, navigator: window.navigator, TextEncoder, DataView, Uint8Array, ArrayBuffer, Promise, JSON, Math, String, Error, Object,
     btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
@@ -37,7 +44,7 @@ function load(cfg) {
   vm.createContext(ctx);
   // the script reads `window.*` and the globals the browser has
   vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', ctx);
-  return { H: window.XreroHost, window, sent, fetched, reply: (o) => listener({ data: JSON.stringify(o) }) };
+  return { H: window.XreroHost, window, sent, fetched, focused, El, document, reply: (o) => listener({ data: JSON.stringify(o) }) };
 }
 
 (async () => {
@@ -52,6 +59,22 @@ function load(cfg) {
   t.window.navigator.serviceWorker.register('/sw.js').then(() => { swSettled = true; });
   await new Promise((r) => setTimeout(r, 20));
   ok(!swSettled, 'service worker registration never completes (no worker bypasses the app routes)');
+  // the focus guard: web-apps' focus on its document area is skipped while the editors' hidden text field has the focus
+  // (on Android that round trip restarts the keyboard's input connection mid-word); every other focus is untouched
+  {
+    const area = new t.El('area_id'), sdk = new t.El('editor_sdk'), btn = new t.El('id-toolbar-btn-bold');
+    area.focus();
+    sdk.focus();
+    ok(t.document.activeElement === area && t.focused.join() === 'area_id',
+       'focus guard: #editor_sdk.focus() while #area_id has the focus is skipped');
+    btn.focus();
+    sdk.focus();
+    ok(t.document.activeElement === sdk && t.focused.join() === 'area_id,id-toolbar-btn-bold,editor_sdk',
+       'focus guard: #editor_sdk.focus() from anywhere else still focuses it');
+    area.focus();
+    btn.focus();
+    ok(t.document.activeElement === btn, 'focus guard: other elements focus normally');
+  }
   for (const k of ['openFile', 'saveFile', 'exportFile', 'putMedia', 'mediaUrl', 'fontUrl', 'fontsSprite', 'pickFile', 'command', 'log'])
     ok(typeof H[k] === 'function', 'XreroHost.' + k + ' is a function');
   ok(H.lang === 'ar' && H.theme === 'dark' && H.title === 'تقرير.docx' && H.platform === 'android', 'lang / theme / title / platform');
