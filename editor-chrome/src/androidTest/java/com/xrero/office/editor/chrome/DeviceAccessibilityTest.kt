@@ -2,7 +2,10 @@ package com.xrero.office.editor.chrome
 
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.annotation.RequiresApi
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,7 +32,6 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 33)
-@RequiresApi(33)
 abstract class DeviceAccessibilityTest(private val lang: String, private val fontScale: Float, private val where: String) {
     private val config = DeviceConfigRule(lang, fontScale)
     private val compose = createAndroidComposeRule<ComponentActivity>()
@@ -53,9 +55,18 @@ abstract class DeviceAccessibilityTest(private val lang: String, private val fon
         compose.waitForIdle()
         val at = "$where, $state"
         val atf = runCatching { compose.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
-        if (atf != null) throw AssertionError("$at: Google's Accessibility Test Framework: ${atf.message}", atf)
+        if (atf != null) throw AssertionError("$at: Google's Accessibility Test Framework: ${atf.message} || tappable nodes: ${tappable()}", atf)
         compose.a11yGate(at)
     }
+
+    /** Every tappable node, for an ATF failure (ATF names a node by its bounds only): label, role, laid-out box in its window, touch bounds. */
+    private fun tappable(): String =
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().joinToString("; ") { n ->
+            val p = n.positionInWindow
+            val t = n.touchBoundsInRoot
+            "'${n.gateName()}' ${n.config.getOrNull(SemanticsProperties.Role) ?: ""} box [${p.x.toInt()},${p.y.toInt()}][${(p.x + n.size.width).toInt()},${(p.y + n.size.height).toInt()}]" +
+                " layout ${n.tapBox()} touch [${t.left.toInt()},${t.top.toInt()}][${t.right.toInt()},${t.bottom.toInt()}]"
+        }
 
     private val walk by lazy { ChromeStateWalk(compose, lang) { check(it) } }
 
@@ -75,7 +86,7 @@ abstract class DeviceAccessibilityTest(private val lang: String, private val fon
 }
 
 // the per-app language (LocaleManager) needs Android 13; the CI emulator runs Android 15
-@RequiresApi(33) class DeviceEn : DeviceAccessibilityTest("en", 1f, "device en")
-@RequiresApi(33) class DeviceAr : DeviceAccessibilityTest("ar", 1f, "device ar")
-@RequiresApi(33) class DeviceEnFont200 : DeviceAccessibilityTest("en", 2f, "device en font 200 %")
-@RequiresApi(33) class DeviceArFont200 : DeviceAccessibilityTest("ar", 2f, "device ar font 200 %")
+@SdkSuppress(minSdkVersion = 33) class DeviceEn : DeviceAccessibilityTest("en", 1f, "device en")
+@SdkSuppress(minSdkVersion = 33) class DeviceAr : DeviceAccessibilityTest("ar", 1f, "device ar")
+@SdkSuppress(minSdkVersion = 33) class DeviceEnFont200 : DeviceAccessibilityTest("en", 2f, "device en font 200 %")
+@SdkSuppress(minSdkVersion = 33) class DeviceArFont200 : DeviceAccessibilityTest("ar", 2f, "device ar font 200 %")
