@@ -1,0 +1,237 @@
+"""Shared helpers for docs/qa/controls.json: load, validate, and the name mangling that ties a control key to its
+generated instrumented test (class + method) and to the JUnit XML result the matrix report reads.
+
+Key  account_wall.submit  ->  method  account_wall__submit  in class  <screens[screen].test_class>
+"""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEFAULT_CONTROLS = os.path.join(ROOT, 'docs', 'qa', 'controls.json')
+TEST_PACKAGE = 'com.xrero.office.qa.generated'
+
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'release'))
+from textfold import D_ANY, D_AR, fold, fold_rx  # noqa: E402
+
+STATUSES = ('required', 'conditional', 'forbidden')
+PERSISTENCE = ('document', 'app_state', 'control_still_works', 'absent')
+TOOLS = ('compose', 'uiautomator', 'espresso-web', 'intents', 'adb')
+LAYOUTS = ('phone', 'tablet', 'foldable')
+DOC_TYPES = ('word', 'cell', 'slide', 'pdf')
+MILESTONES = tuple('M%d' % i for i in range(10))
+EDITOR_SCREENS_PREFIX = ('editor_', 'word_', 'sheet_', 'slide_', 'pdf_', 'reading_', 'present')
+VAGUE = re.compile(r'(?i)^\s*(responds|works|is clickable|clickable|tappable|does something|ok)\b|responds to (a )?(click|tap)')
+KEY_RX = re.compile(r'^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$')
+TAG_RX = re.compile(r'^(xr|sys|web|absent)-[a-z0-9-]+$')
+SURFACE_RX = re.compile(r'^xr-[a-z0-9-]+(-\*)?$')
+LAYERS = ('native', 'web', 'system', 'any')
+LAYER_OF_PREFIX = {'xr': 'native', 'web': 'web', 'sys': 'system', 'absent': 'any'}
+ARABIC = re.compile(r'[؀-ۿ]')
+LATIN = re.compile(r'[A-Za-z]')
+
+
+def load(path=None):
+    with open(path or DEFAULT_CONTROLS, encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def method_name(key):
+    return key.replace('.', '__')
+
+
+def key_from_method(name):
+    return name.replace('__', '.', 1)
+
+
+def class_name(doc, ctl):
+    return doc['screens'][ctl['screen']]['test_class']
+
+
+def known_tags(doc):
+    """(exact tags, family prefixes) that may appear in code and UI dumps: every control tag (also as a family:
+    xr-fmt-color -> xr-fmt-color-1F7A8C) and every surface (a "-*" surface is a family only)."""
+    exact, families = set(), set()
+    for c in doc['controls']:
+        exact.add(c['tag'])
+        families.add(c['tag'] + '-')
+    for s in doc.get('surfaces', []):
+        if s['tag'].endswith('-*'):
+            families.add(s['tag'][:-1])
+        else:
+            exact.add(s['tag'])
+    return exact, families
+
+
+def tag_known(tag, known):
+    exact, families = known
+    return tag in exact or any(tag.startswith(f) for f in families)
+
+
+def required_profiles(doc, ctl):
+    """Emulator profiles a control must PASS on (profiles whose layout is in the control's layouts)."""
+    return sorted(p for p, v in doc.get('profiles', {}).items() if v['layout'] in ctl.get('layouts', LAYOUTS))
+
+
+def st_forbidden(ctl):
+    return ctl.get('status') == 'forbidden'
+
+
+def is_editor(screen):
+    return screen.startswith(EDITOR_SCREENS_PREFIX)
+
+
+def validate(doc):
+    """List of problems (empty = valid)."""
+    errs = []
+    if doc.get('schema') != 1:
+        errs.append('schema must be 1')
+    screens = doc.get('screens') or {}
+    probes = doc.get('regression_probes') or {}
+    profiles = doc.get('profiles') or {}
+    if not screens or not doc.get('controls'):
+        return errs + ['screens and controls are required']
+    for sid, s in screens.items():
+        for f in ('name', 'plan_ref', 'milestone', 'test_class', 'built'):
+            if f not in s:
+                errs.append('screen %s: missing %s' % (sid, f))
+        if not re.match(r'^[A-Z][A-Za-z0-9]*Test$', s.get('test_class', '')):
+            errs.append('screen %s: test_class must be a Kotlin class name ending in Test' % sid)
+        if s.get('milestone') not in MILESTONES:
+            errs.append('screen %s: milestone %r' % (sid, s.get('milestone')))
+    classes = [s.get('test_class') for s in screens.values()]
+    for dup in {c for c in classes if classes.count(c) > 1}:
+        errs.append('test_class %s used by more than one screen' % dup)
+    for p, v in profiles.items():
+        if v.get('layout') not in LAYOUTS:
+            errs.append('profile %s: layout %r' % (p, v.get('layout')))
+    seen_keys, seen_tags, seen_methods = set(), set(), set()
+    for i, c in enumerate(doc['controls']):
+        where = 'controls[%d] %s' % (i, c.get('key'))
+        for f in ('key', 'tag', 'screen', 'kind', 'label', 'status', 'expected', 'verify', 'persistence',
+                  'regression', 'layouts', 'plan_ref', 'milestone'):
+            if f not in c:
+                errs.append('%s: missing %s' % (where, f))
+        if any(f not in c for f in ('key', 'tag', 'screen', 'label', 'status', 'verify', 'persistence', 'regression')):
+            continue
+        key, tag, scr = c['key'], c['tag'], c['screen']
+        if not KEY_RX.match(key):
+            errs.append('%s: key must be <screen>.<name> in lower_snake_case' % where)
+        elif key.split('.')[0] != scr:
+            errs.append('%s: key prefix must equal screen %s' % (where, scr))
+        if '__' in key:
+            errs.append('%s: key must not contain "__" (reserved for the method name)' % where)
+        if key in seen_keys:
+            errs.append('%s: duplicate key' % where)
+        seen_keys.add(key)
+        m = method_name(key)
+        if m in seen_methods:
+            errs.append('%s: duplicate test method %s' % (where, m))
+        seen_methods.add(m)
+        if not TAG_RX.match(tag):
+            errs.append('%s: tag %r must match xr-*, sys-*, web-* or absent-*' % (where, tag))
+        elif c.get('layer') != LAYER_OF_PREFIX[tag.split('-')[0]]:
+            errs.append('%s: layer %r does not fit tag %s (xr=native, web=web, sys=system, absent=any)'
+                        % (where, c.get('layer'), tag))
+        if st_forbidden(c) and not c.get('absent_match'):
+            errs.append('%s: forbidden control needs absent_match patterns' % where)
+        for p in c.get('absent_match', []):
+            try:
+                re.compile(p)
+            except re.error as e:
+                errs.append('%s: bad absent_match %r: %s' % (where, p, e))
+        if (scr, tag) in seen_tags:
+            errs.append('%s: tag %s used twice on screen %s' % (where, tag, scr))
+        seen_tags.add((scr, tag))
+        if scr not in screens:
+            errs.append('%s: unknown screen %s' % (where, scr))
+        st = c['status']
+        if st not in STATUSES:
+            errs.append('%s: status %r' % (where, st))
+        if st == 'conditional' and not c.get('condition'):
+            errs.append('%s: conditional control needs a condition' % where)
+        if st == 'forbidden' and c['persistence'].get('type') != 'absent':
+            errs.append('%s: forbidden control needs persistence type "absent"' % where)
+        if st != 'forbidden' and c['persistence'].get('type') == 'absent':
+            errs.append('%s: persistence "absent" is only for forbidden controls' % where)
+        exp = c.get('expected', '')
+        if len(exp) < 25 or VAGUE.search(exp):
+            errs.append('%s: expected result must describe the VISIBLE result ("responds to click" is not a pass)' % where)
+        v = c['verify']
+        if v.get('tool') not in TOOLS:
+            errs.append('%s: verify.tool %r' % (where, v.get('tool')))
+        if len(v.get('how', '')) < 10:
+            errs.append('%s: verify.how must say how it is verified automatically' % where)
+        p = c['persistence']
+        if p.get('type') not in PERSISTENCE:
+            errs.append('%s: persistence.type %r' % (where, p.get('type')))
+        if len(p.get('check', '')) < 15:
+            errs.append('%s: persistence.check must say how save + reopen is checked' % where)
+        if p.get('type') == 'document' and not p.get('host_check'):
+            errs.append('%s: document persistence needs a host_check (check_saved.py expectation)' % where)
+        r = c['regression']
+        if not r.get('probes'):
+            errs.append('%s: regression.probes empty' % where)
+        for pr in r.get('probes', []):
+            if pr not in probes:
+                errs.append('%s: unknown regression probe %s' % (where, pr))
+        if len(r.get('check', '')) < 10:
+            errs.append('%s: regression.check missing' % where)
+        for lay in c.get('layouts', []):
+            if lay not in LAYOUTS:
+                errs.append('%s: layout %r' % (where, lay))
+        if c.get('milestone') not in MILESTONES:
+            errs.append('%s: milestone %r' % (where, c.get('milestone')))
+        dts = c.get('doc_types')
+        if is_editor(scr) and not dts:
+            errs.append('%s: editor control needs doc_types' % where)
+        for dt in dts or []:
+            if dt not in DOC_TYPES:
+                errs.append('%s: doc_type %r' % (where, dt))
+        lab = c['label']
+        if not lab.get('en') or not lab.get('ar'):
+            errs.append('%s: label needs en and ar' % where)
+        elif LATIN.search(lab['en']) and not ARABIC.search(lab['ar']) and lab['ar'] != lab['en'] \
+                and not re.match(r'^[A-Za-z .()]{1,6}$', lab['ar']):
+            errs.append('%s: Arabic label has no Arabic letters' % where)
+        if not c.get('licence_notice'):
+            for text in (lab.get('en', ''), lab.get('ar', '')):
+                if re.search(fold_rx(D_ANY), fold(text)) or re.search(fold_rx(D_AR), fold(text)):
+                    errs.append('%s: label uses banned open-source / AGPL wording (mark licence_notice only for '
+                                'the About licence notice)' % where)
+        if re.search(r'[اأإآ]كسريرو\s*[اأإآ]وفيس', lab.get('ar', '')) and 'إكسريرو أوفيس' not in lab.get('ar', ''):
+            errs.append('%s: Arabic brand is «إكسريرو أوفيس»' % where)
+    ctl_tags = {c.get('tag') for c in doc['controls']}
+    for s in doc.get('surfaces', []):
+        if not SURFACE_RX.match(s.get('tag', '')) or not s.get('what'):
+            errs.append('surface %r: needs an xr-* tag (optionally ending in -*) and a "what"' % s.get('tag'))
+        elif s['tag'] in ctl_tags:
+            errs.append('surface %s is also a control tag' % s['tag'])
+    for g in doc.get('dynamic_groups', []):
+        for f in ('key', 'name', 'enumerate', 'expected', 'pass_rule', 'doc_types', 'milestone'):
+            if f not in g:
+                errs.append('dynamic group %s: missing %s' % (g.get('key'), f))
+        if g.get('key') in seen_keys:
+            errs.append('dynamic group %s: key clashes with a control' % g.get('key'))
+    return errs
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description='Validate docs/qa/controls.json')
+    ap.add_argument('controls', nargs='?', default=DEFAULT_CONTROLS)
+    a = ap.parse_args(argv)
+    doc = load(a.controls)
+    errs = validate(doc)
+    for e in errs:
+        print('INVALID', e)
+    n = len(doc.get('controls', []))
+    print('controls.json: %s (%d controls, %d screens, %d dynamic groups)'
+          % ('VALID' if not errs else 'INVALID', n, len(doc.get('screens', {})), len(doc.get('dynamic_groups', []))))
+    return 1 if errs else 0
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.exit(main())
