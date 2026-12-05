@@ -19,7 +19,7 @@ Read only. Press **Next**.
 | Question (as Play Console asks it) | Answer |
 |---|---|
 | Does your app collect or share any of the required user data types? | **Yes** |
-| Is all of the user data collected by your app encrypted in transit? | **Yes** (HTTPS only; the app's network security config forbids cleartext; plan §4) |
+| Is all of the user data collected by your app encrypted in transit? | **Yes** (HTTPS only: the app calls only https://xrero.com. With targetSdk 36 Android blocks cleartext by default, no branch sets `usesCleartextTraffic` or a network security config, and release gate A-CLEARTEXT (`tools/release/check_aab.py`) fails an AAB that turns cleartext on; plan §4) |
 | Which of the following methods of account creation does your app support? | **Username and password** (email address + password; no Google or other sign-in) |
 | Add a link that users can use to request that their account and associated data is deleted | **https://xrero.com/office/delete-account** (only once it answers 200) |
 | Do you provide a way for users to request that some or all of their data is deleted, without requiring them to delete their account? | **No** (the account record is the only data we hold; "Sign out" only clears the device) |

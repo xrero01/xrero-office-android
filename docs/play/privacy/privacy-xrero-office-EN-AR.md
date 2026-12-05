@@ -31,6 +31,11 @@ Changes from the reviewed Windows FINAL text, in one list:
 7. A minimum age: 13 (owner decision of 5 Dec 2026, Play target audience 13+).
 8. Arabic: the brand is «إكسريرو أوفيس» with the Latin name once in brackets (owner rule), store and system names in
    Latin script.
+9. Fact check of 6 Dec 2026 (section 5 of this file) against the code of all four apps and the live site. Four
+   sentences changed: the account is required on Mac from 20.2 (20.1 had it optional); the technical details of a
+   request now name the operating-system version and, on Android, the device model (the Android app sends the
+   system's default `User-Agent`, which carries both); the Android Keystore key is "on your device" (tablets too);
+   the templates request is made by the Mac start page too (same start-page code as Windows).
 
 ---
 
@@ -56,9 +61,9 @@ and iPad (from the App Store) and for Android phones and tablets (from Google Pl
 Technologies). This section describes how these apps handle your data. The rest of this policy also applies. Where
 the apps differ, the text says which app it means.
 
-**The free account.** You need a free Xrero Office account to use Xrero Office on Windows, Mac and Android, and on
-iPhone and iPad from version 21.0.1; earlier iPhone and iPad versions can also be used without one. The same account
-works in all of these apps. There is no charge for the account or for the apps. For each account we keep:
+**The free account.** You need a free Xrero Office account to use Xrero Office on Windows and Android, on Mac from
+version 20.2, and on iPhone and iPad from version 21.0.1; earlier Mac, iPhone and iPad versions can also be used
+without one. The same account works in all of these apps. There is no charge for the account or for the apps. For each account we keep:
 - your name and email address;
 - your password, stored only as a one-way hash, so we cannot read it;
 - the date the account was created, the time it was last used (your last sign-in or the app's last account check),
@@ -97,7 +102,7 @@ that you stay signed in:
 - **Mac:** in the app's own storage on your Mac.
 - **iPhone and iPad:** the sign-in key in the iOS Keychain, on this device only, and your name and email address in
   the app's settings.
-- **Android:** the sign-in key encrypted with a key that the Android Keystore holds on your phone, and your name and
+- **Android:** the sign-in key encrypted with a key that the Android Keystore holds on your device, and your name and
   email address in the app's own storage. The app excludes them from Android backups and from transfers to a new
   device.
 
@@ -106,8 +111,8 @@ that you stay signed in:
 **The account check.** Each time Xrero Office starts, it checks with xrero.com that your account is still active,
 over an encrypted connection (HTTPS). For this, the app sends its sign-in key. Our server answers with your name,
 email address and plan, and updates the account's "last used" time. As with any web request, our server also sees
-your device's IP address and the technical details sent with every request, such as the app's version label and, on
-some devices, the version of the operating system. Our servers record these requests, with the IP address, in their
+your device's IP address and the technical details sent with every request, such as the app's version label or the
+version of the operating system and, on Android, the model of the device. Our servers record these requests, with the IP address, in their
 logs. Our web server deletes its logs after 90 days. The log of the software that runs our accounts is not deleted
 on a fixed schedule at present. The check does not include your documents, your file names or what you do in the
 app.
@@ -115,11 +120,11 @@ app.
 If the check shows that the account has been disabled or deleted, the app removes the stored sign-in from the device
 and asks you to sign in again. Your documents are not affected.
 
-**The templates list (Windows).** Each time Xrero Office for Windows starts, and when you switch the interface
-language, its start screen asks xrero.com for a list of online templates and sends your interface language with the
-request. Our web server logs this request with your IP address, as described above. We do not publish online
-templates at the moment, so the app shows only the templates stored on your PC. The templates in the iPhone, iPad and
-Android apps are part of the app.
+**The templates list (Windows and Mac).** Each time Xrero Office for Windows or Mac starts, and when you switch the
+interface language, its start screen asks xrero.com for a list of online templates and sends your interface language
+with the request. Our web server logs this request with your IP address, as described above. We do not publish
+online templates at the moment, so the app shows only the templates stored on your computer. The templates in the
+iPhone, iPad and Android apps are part of the app.
 
 **What stays on your device.**
 - Your documents. Xrero Office opens and saves files on your device or wherever you choose to save them. We do not
@@ -247,9 +252,9 @@ iPhone أو iPad (من App Store)، ولهواتف Android وأجهزته الل
 ويوضّح هذا البند كيف تتعامل هذه التطبيقات مع بياناتك، وتنطبق أيضًا بقية بنود هذه السياسة. وحين تختلف التطبيقات في أمر
 ما، يذكر النص التطبيق المقصود.
 
-**الحساب المجاني.** تحتاج إلى حساب مجاني في إكسريرو أوفيس لاستخدامه على Windows أو Mac أو Android، وعلى iPhone أو iPad
-ابتداءً من الإصدار 21.0.1، أما إصدارات iPhone أو iPad السابقة فيمكن استخدامها أيضًا دون حساب. ويعمل الحساب نفسه في كل
-هذه التطبيقات، ولا يُفرض أي رسم على الحساب ولا على التطبيقات. ونحتفظ لكل حساب بما يلي:
+**الحساب المجاني.** تحتاج إلى حساب مجاني في إكسريرو أوفيس لاستخدامه على Windows أو Android، وعلى Mac ابتداءً من
+الإصدار 20.2، وعلى iPhone أو iPad ابتداءً من الإصدار 21.0.1، أما إصدارات Mac أو iPhone أو iPad السابقة فيمكن
+استخدامها أيضًا دون حساب. ويعمل الحساب نفسه في كل هذه التطبيقات، ولا يُفرض أي رسم على الحساب ولا على التطبيقات. ونحتفظ لكل حساب بما يلي:
 - اسمك وعنوان بريدك الإلكتروني؛
 - كلمة المرور، وتُخزَّن في صورة تجزئة (hash) أحادية الاتجاه فقط، فلا يمكننا قراءتها؛
 - تاريخ إنشاء الحساب، ووقت آخر استخدام له (آخر تسجيل دخول أو آخر تحقق من الحساب أجراه التطبيق)، وحالته (نشط أو
@@ -283,7 +288,7 @@ iPhone أو iPad (من App Store)، ولهواتف Android وأجهزته الل
 - **على Mac:** في مساحة التخزين الخاصة بالتطبيق على جهاز Mac.
 - **على iPhone أو iPad:** يُحفظ مفتاح الدخول في سلسلة مفاتيح iOS ‏(Keychain) على هذا الجهاز وحده، ويُحفظ اسمك وبريدك
   الإلكتروني في إعدادات التطبيق.
-- **على Android:** يُحفظ مفتاح الدخول مشفّرًا بمفتاح يحتفظ به Android Keystore على هاتفك، ويُحفظ اسمك وبريدك
+- **على Android:** يُحفظ مفتاح الدخول مشفّرًا بمفتاح يحتفظ به Android Keystore على جهازك، ويُحفظ اسمك وبريدك
   الإلكتروني في مساحة التخزين الخاصة بالتطبيق. ويستثنيها التطبيق من النسخ الاحتياطي في Android ومن النقل إلى جهاز
   جديد.
 
@@ -292,15 +297,15 @@ iPhone أو iPad (من App Store)، ولهواتف Android وأجهزته الل
 **التحقق من الحساب.** في كل مرة يُشغَّل فيها إكسريرو أوفيس، يتحقق التطبيق لدى xrero.com، عبر اتصال مشفّر (HTTPS)،
 من أن الحساب ما زال نشطًا، ويرسل لذلك مفتاح الدخول. فيردّ خادمنا باسمك وعنوان بريدك الإلكتروني وخطتك، ويحدّث وقت آخر
 استخدام للحساب. وكأي طلب على الإنترنت، يرى خادمنا أيضًا عنوان IP لجهازك والتفاصيل التقنية التي تُرسل مع كل طلب، مثل
-رمز إصدار التطبيق، وعلى بعض الأجهزة إصدار نظام التشغيل. وتسجّل خوادمنا هذه الطلبات مع عنوان IP في سجلاتها: يحذف
+رمز إصدار التطبيق أو إصدار نظام التشغيل، وعلى Android طراز الجهاز. وتسجّل خوادمنا هذه الطلبات مع عنوان IP في سجلاتها: يحذف
 خادم الويب لدينا سجلاته بعد 90 يومًا، أما سجل البرنامج الذي يدير الحسابات لدينا فلا يُحذف وفق جدول زمني محدد في
 الوقت الحالي. ولا يتضمن التحقق مستنداتك ولا أسماء ملفاتك ولا ما تفعله في التطبيق.
 
 وإذا تبيّن من التحقق أن الحساب عُطّل أو حُذف، يحذف التطبيق بيانات الدخول المخزّنة من الجهاز ويطلب منك تسجيل الدخول
 من جديد. ولا تتأثر مستنداتك.
 
-**قائمة القوالب (على Windows).** في كل مرة يُشغَّل فيها إكسريرو أوفيس على Windows، وعند تغيير لغة الواجهة، تطلب شاشة
-البدء من xrero.com قائمة القوالب المتاحة عبر الإنترنت، وترسل لغة الواجهة مع الطلب. ويسجّل خادم الويب لدينا هذا الطلب
+**قائمة القوالب (على Windows أو Mac).** في كل مرة يُشغَّل فيها إكسريرو أوفيس على Windows أو Mac، وعند تغيير لغة
+الواجهة، تطلب شاشة البدء من xrero.com قائمة القوالب المتاحة عبر الإنترنت، وترسل لغة الواجهة مع الطلب. ويسجّل خادم الويب لدينا هذا الطلب
 مع عنوان IP، كما هو موضّح أعلاه. ولا ننشر حاليًا قوالب عبر الإنترنت، فلا تظهر لك إلا القوالب الموجودة على جهازك. أما
 القوالب في تطبيقات iPhone أو iPad أو Android فهي جزء من التطبيق نفسه.
 
@@ -479,13 +484,13 @@ section 2 step 3), changed only where this section now covers four apps.
 
 ## 4. Gates before publishing (owner)
 
-| Gate | What must be true | State on 5 Dec 2026 |
+| Gate | What must be true | State on 6 Dec 2026 |
 |---|---|---|
 | P1 Text | Owner approves 2A/2B (and 2C only if Android Scan ships) and the companion edits | Open |
 | P2 Windows gates | The owner's open gates from the reviewed Windows text (listed in his local FINAL file, 17 Nov) still apply to the Windows sentences | Open |
 | P3 Age 13 | Owner chose 13+ for Play (5 Dec). Before publishing, check the UAE Child Digital Safety law text (no parental-consent route exists in sign-up) | Open (legal check) |
-| P4 Mac facts | A short network capture of Xrero Office for Mac at start: only xrero.com (account check). If the Mac start page asks any host for templates, add Mac to the templates paragraph. Confirm the Mac AI tab and Plugins tab match the Windows list (the Mac build copies the Windows `sdkjs-plugins`, `scripts/patch_bundle.py`) | Open |
-| P5 Android facts | The Android sentences describe the planned build (plan §2.2, §8): Keystore-encrypted token excluded from backup and device transfer, sign-in in the app, no plugins, no analytics SDK. Re-read them against the first internal-test build (M2) before publishing; Scan bullet 2C only with Scan ON | Open (no Android build yet) |
+| P4 Mac facts | A short network capture of Xrero Office for Mac at start: xrero.com only (account check + templates list). | Code read on 6 Dec (section 5): the Mac start page has the same templates request as Windows, so Mac is now in the templates paragraph; the Mac payload carries the same 10 plugins. Capture still open |
+| P5 Android facts | Re-read the Android sentences against the first internal-test build (M2) before publishing; Scan bullet 2C only with Scan ON | Code read on 6 Dec against `feat/ui` 18342be (section 5): all Android sentences match. Build check still open |
 | P6 iPhone/iPad | "required from 21.0.1" is true once 21.0.1 ships and stays true after; "earlier versions can be used without one" is true for 20.3-21.0 | OK as written |
 | P7 Delete page live | xrero.com/office/delete-account must be live in the same publish (the section names it) | Open (draft in `../delete-account/`) |
 | P8 Same publish | Section, companion edits and the delete page go live together, before the Play Data safety form is submitted | Open |
@@ -496,3 +501,42 @@ or standing before a Latin word (Latin terms follow «من» / «في» / «إل
 iPad, Android, Microsoft Store, App Store, Mac App Store, Google Play, Google, Apple, YouTube, Google Drive, GitHub
 Pages); brand «إكسريرو أوفيس», with the Latin name once in brackets at the start and as the folder name «Xrero Office»;
 tanween on the letter before the alif.
+
+---
+
+## 5. Fact check, 6 Dec 2026 (every factual sentence of 2A/2B against the code of the four apps and the live site)
+
+Read only. Sources: Windows = the reviewed FINAL text and its evidence (`v20\msix\growth-2026-11-17\drafts`, 17 Nov,
+section 6, rows 1-36), not re-read here unless named; Mac = `v20\mac\repo` (HEAD 1bf50eb) and the 21.0 payload
+`v20\mac\payload-21.0\xrero-payload.zip`; iPhone/iPad = `v20\ios-wt\account-required` at 9e58cef; Android = the pushed
+branches of xrero01/xrero-office-android fetched on 6 Dec (`feat/ui` 18342be, `feat/files` 5b8a70e, `feat/engine`
+56ecbf0, `main` c1b7b03); server = `server/office_delete_endpoint.py` (iOS repo) and the local copy of the module
+`Desktop\Xrero\xrero_office_accounts` (2 Jul; the live module has more code, see FINAL row 4); live site = fetches of
+5 Dec 2026 21:04-21:12 UTC.
+
+| # | Sentence (short) | Evidence | Result |
+|---|---|---|---|
+| F1 | Account required on Windows and Android; Mac from 20.2; iPhone/iPad from 21.0.1; earlier Mac/iPhone/iPad versions work without it | Mac `web/xr-account.js` `REQUIRED = true`, commit fbc3905, first in tag mas-20.2-r10 (20.1 had the optional account: FINAL gate G8). iOS `XreroAccount.swift` header: "REQUIRED (owner 18 Nov 2026)… users who skipped the optional account of 20.1-21.0 meet the wall". Android `feat/ui` `XreroAccount.kt`: "REQUIRED… while no account is stored the app shows the account wall" | **Changed** (Mac 20.2 added) |
+| F2 | The same account works in all apps | iOS `base` https://xrero.com + `/office/api/*`; Mac `API = 'https://xrero.com/office/api/'`; Android `HttpAccountApi(base = "https://xrero.com")`, same four paths | OK |
+| F3 | Stored per account: name, email, password hash, created, last used, status, plan (Free) | `models/office_user.py` (`generate_password_hash`, `last_active`, `status`, `plan`), FINAL rows 1-2 | OK |
+| F4 | Windows: browser sign-in page, email + password, no analytics or advertising tags | Live https://xrero.com/office/signin (5 Dec): one inline script, no `<script src>`, no stylesheet link, no tag code, no Google button (the module shows it only when `google_client_id` is set) | OK |
+| F5 | Mac, iPhone, iPad, Android: sign-in screen in the app; sends name (sign-up), email, password over HTTPS; the app does not keep the password | Mac `login()` stores the token and `{name, email}` only; iOS `finishSignIn` stores the token (Keychain) and `Info(name, email, plan)`; Android `finishSignIn` -> `remember(token, AccountInfo)`, `StoredAccount` "Never the password"; all three use `https://xrero.com` | OK |
+| F6 | Sign-in key: account number + email + signature, valid 10 years | `_issue_token` (uid, email, iat, exp, HMAC); `token_ttl_days = 3650` (FINAL row 8, server read 17 Nov) | OK (not re-read on the server) |
+| F7 | Where each app keeps the sign-in | Mac: the pages' `localStorage` (`xr-acct-token`, `xr-acct`). iOS: Keychain item with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, name/email in `UserDefaults`. Android: `FileAccountStore(noBackupFilesDir, KeystoreTokenVault)`, AES-256-GCM key generated in `AndroidKeyStore` (not exportable), app manifest `android:allowBackup="false"`; files in `noBackupFilesDir` are skipped by the platform's backup agent for cloud backup and device-to-device transfer | **Changed** ("on your phone" -> "on your device") |
+| F8 | "Sign out" deletes them | Mac `signOut()` removes the token and plan and resets `xr-acct` to `{locked: true}`; iOS `signOut` deletes the Keychain item and the `UserDefaults` entry; Android `signOut` -> `store.clear()` deletes the file | OK |
+| F9 | Check at each start; disabled or deleted -> stored sign-in removed, documents untouched | Mac `start()` -> `refresh()` on the start page, 401/403 -> `signOut()`. iOS `HomeScene` -> `refresh()`, 401/403 -> `signOut(notice:)`. Android `XreroOfficeApp` `LaunchedEffect(Unit) { services.account.refreshAtStart() }`, 401/403 -> `signOut(notice)`. Server `api_validate` answers 403 when the account is disabled or no longer exists | OK |
+| F10 | Technical details of each request | Windows: WinHTTP `User-Agent: XreroOffice/20.0` (FINAL row 10). iOS: `URLSession` default `User-Agent` (app name and build, CFNetwork and Darwin versions). Mac: `fetch` from the app's Chromium pages (browser `User-Agent` with the macOS version). Android: `HttpURLConnection` with no `User-Agent` set (`git grep -E "User-Agent|http\.agent|userAgent"` finds nothing on feat/ui, engine, files, editor-chrome, release, integration/dryrun-1), so the platform default `Dalvik/2.1.0 (Linux; U; Android <version>; <device model> Build/<id>)` is sent | **Changed** (OS version and Android device model named) |
+| F11 | Templates list at start and on a language change (Windows and Mac) | Mac 21.0 payload `login/index.html`: `window.app.controller.templates=(new ControllerTemplates).init()`, `fetch(\`${localStorage.templatesdomain?…:"https://xrero.com/office/templates"}/dashboard/api/oforms?populate=*&locale=…\`)`, `CommonEvents.on("lang:changed",…)`; `scripts/patch_bundle.py` replaces only the wall script and the convert item of that page. iOS and Android templates ship in the app (Android `templates.GalleryTemplate` -> a copy in "Xrero Office") | **Changed** (Mac added) |
+| F12 | Documents stay on the device; app folder; uninstall deletes it | iOS `.documentDirectory` (also `ScanToPDF.writePDF`); Android `files/Documents` (FileProvider paths, DocumentsProvider root "Xrero Office") in the app's internal storage, removed on uninstall | OK |
+| F13 | iPhone/iPad Scan uses Apple's document camera; PDF in the Xrero Office folder | `ScanToPDF.swift`: `VNDocumentCameraViewController`, `writePDF` -> `.documentDirectory` | OK |
+| F14 | No ads, no analytics in the apps | Android: no analytics, crash-reporting, ads or Firebase library on any branch (policy review, release run 47561445215); iOS/Mac: no such SDK in the code, FINAL row 16 | OK |
+| F15 | Links open xrero.com pages in the browser; on Android possibly a tab inside the app | Android `Links.openWeb` (`ACTION_VIEW` with Custom Tab extras); iOS SwiftUI `Link` / `openURL` (Safari); Mac `<a target="_blank">` from the editor pages | OK |
+| F16 | Share passes the document to the chosen app; Send feedback opens the email app | Android `ACTION_SEND` chooser (`LocalHomeFiles`, files `ShareOut`, engine `EditorActivity`), `ACTION_SENDTO mailto:` info@xrero.com; iOS `UIActivityViewController`, `mailto:info@xrero.com?subject=…` | OK |
+| F17 | Optional tools only on Windows and Mac | Mac 21.0 payload `sdkjs-plugins`: the same 10 entries as Windows (AI, Translator, Thesaurus, Highlight code, YouTube, OCR, Photo Editor, Send, Encryption, v1). No `sdkjs-plugins` file in the iOS repo or on Android `main` | OK |
+| F18 | In-app "Delete account" confirmed with the password (Mac, iPhone, iPad, Android) | Mac `deleteAccount(password)` -> `/office/api/delete {token, password}`; iOS `AccountView` -> `deleteAccount(password:)`; Android `AccountSheet` (`xr_acct_delete`, "Enter your password to confirm") -> `deleteAccount(password)` | OK |
+| F19 | Web deletion page works with the real API | Live probe 5 Dec 21:11 UTC with made-up values only (no account exists for them): `POST /office/api/login` -> `401 {"ok": false, "error": "Invalid email or password."}`, `POST /office/api/delete` -> `401 {"ok": false, "error": "Invalid or expired token."}`, both `application/json`, `Access-Control-Allow-Origin: *`, a `session_id` cookie. End-to-end against the local mock: `../delete-account/DELETE-ACCOUNT-PAGE.md` section 4 | OK |
+| F20 | Deletion: row removed, else anonymised and disabled | `server/office_delete_endpoint.py` (`unlink`, else name "Deleted account", email `deleted-<id>@deleted.invalid`, no password, status disabled, archived) | OK |
+| F21 | Live page structure the companion edits rely on | https://xrero.com/privacy and /ar/privacy (5 Dec, `Last-Modified: Tue, 24 Nov 2026 07:43:24 GMT`): 14 sections, "Last updated: 13 October 2026", section 12 "not directed at anyone under 18", no Xrero Office section | OK |
+
+Arabic: `python tools/check_privacy_ar.py privacy-xrero-office-EN-AR.md` re-run after these edits (PASS); the new AR
+wording keeps «و» off Latin words («وعلى Mac», «وعلى Android»).

@@ -5,7 +5,9 @@
   developer name shown on Google Play ("Xrero Technologies"), shows the steps to request deletion, and says which
   data is deleted and which is kept, and for how long.
 - No third-party script, style, font or image: every src / href that loads something is same-origin.
-- Exactly one script, the content-named /xs2/js/office-delete-account.<hash>.js, and it exists in out/.
+- Exactly one script, the content-named /xs2/js/office-delete-account.<hash>.js, and it exists in out/; no inline
+  script; the page's own <meta> Content-Security-Policy comes first in <head> (default-src 'none', script-src 'self',
+  connect-src 'self', form-action 'none', base-uri 'none') and <meta name="referrer" content="no-referrer">.
 - The form starts hidden (no dead form without JavaScript) and posts with method="post" (never the password in a URL).
 - Every element id the script uses exists in both pages.
 - Arabic page: Western digits, no «و» before a Latin word, brand «إكسريرو أوفيس», tanween before the alif.
@@ -83,6 +85,23 @@ for lang in ('en', 'ar'):
     for m in must:
         if m not in text:
             fails.append('%s text misses %r' % (where, m))
+    m = re.match(r'<!doctype html><html [^>]*><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
+                 r'content="([^"]+)">', raw)
+    if not m:
+        fails.append('%s the <meta> Content-Security-Policy is not the first thing after the charset' % where)
+    else:
+        csp = dict((d.strip().split(' ', 1) + [''])[:2] for d in m.group(1).split(';'))
+        want = {'default-src': "'none'", 'script-src': "'self'", 'connect-src': "'self'", 'form-action': "'none'",
+                'base-uri': "'none'", 'img-src': "'self'", 'font-src': "'self'"}
+        for k, v in want.items():
+            if csp.get(k) != v:
+                fails.append('%s CSP %s is %r, want %r' % (where, k, csp.get(k), v))
+        if 'unsafe-eval' in m.group(1) or "script-src 'self' 'unsafe-inline'" in m.group(1):
+            fails.append('%s CSP allows inline or eval scripts' % where)
+    if '<meta name="referrer" content="no-referrer">' not in raw:
+        fails.append('%s no <meta name="referrer" content="no-referrer">' % where)
+    if re.search(r'<script(?![^>]*\bsrc=)[^>]*>', raw):
+        fails.append('%s has an inline <script> (the CSP would block it)' % where)
     if 'subject=Delete%20my%20Xrero%20Office%20account' not in raw:
         fails.append('%s mailto subject missing' % where)
     if ('/ar/privacy#office' if lang == 'ar' else '/privacy#office') not in raw:

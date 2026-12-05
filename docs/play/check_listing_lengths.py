@@ -9,7 +9,9 @@ Checks, per locale (en-US, ar):
   - owner rule: the FIRST line of the full description says the free Xrero account is required;
   - owner rules (a short fallback list; the full gate is tools/release/check_listing.py on branch feat/qa):
     no open source / AGPL / offline / "no account" / PDF to spreadsheet / OCR / product names / print / PDF export,
-    and the title carries no "free", "no ads", "best", "#1".
+    and the title carries no "free", "no ads", "best", "#1";
+  - Arabic bidi (L-EXT-BIDI): in an Arabic field, a file extension such as .docx must follow a Latin letter, a digit
+    or a LEFT-TO-RIGHT MARK (U+200E). A bare "(.docx)" in right-to-left text shows as "(docx.)" on phones.
 
   python check_listing_lengths.py [listing.json] [--write-md]   (--write-md rewrites listing-en.md / listing-ar.md)
 Exit 0 = PASS, 1 = FAIL. Standard library only.
@@ -33,6 +35,7 @@ BANNED = [
     r'مفتوح المصدر|المصدر المفتوح|بدون إنترنت|دون إنترنت|دون اتصال|بدون حساب|دون حساب|الطباعة|طباعة|مايكروسوفت|وورد|إكسل|باوربوينت|التعرف الضوئي|الذكاء الاصطناعي',
 ]
 TITLE_BANNED = r'(?i)\bfree\b|no ads|\bbest\b|#1|number one|مجان|بلا إعلانات|بدون إعلانات|الأفضل|أفضل'
+EXT_BIDI = re.compile(r'(?<![\u200eA-Za-z0-9])\.(docx|xlsx|pptx|pdf|odt|ods|odp|rtf|csv|txt|doc|xls|ppt)\b', re.I)
 NAMES = {'en-US': 'English (United States) - en-US, the default language', 'ar': 'Arabic - ar'}
 
 
@@ -61,6 +64,12 @@ def main():
                 m = re.search(pat, v)
                 if m:
                     fails.append('%s %s: banned "%s"' % (loc, label, m.group(0)))
+        if loc == 'ar':
+            for key, label, lim in LIMITS:
+                for m in EXT_BIDI.finditer(data.get(key, '')):
+                    fails.append('ar %s: L-EXT-BIDI "%s" needs U+200E before the dot' % (label, m.group(0)))
+            for m in EXT_BIDI.finditer(scan.get('ar', '')):
+                fails.append('ar Scan bullet: L-EXT-BIDI "%s" needs U+200E before the dot' % m.group(0))
         if re.search(TITLE_BANNED, data.get('title', '')):
             fails.append('%s title carries a banned title word' % loc)
         first = data.get('full_description', '').split('\n', 1)[0]

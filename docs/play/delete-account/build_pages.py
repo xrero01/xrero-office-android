@@ -13,7 +13,7 @@ has a password field, so it loads NO third-party script at all, like /office/sig
 no analytics or advertising tags"). It still uses the site's look: the same colour tokens, Geist / Cairo fonts from
 /xs2/fonts, the logo, the breadcrumb, the docmeta pills, .btn and the numbered legal sections of /delete-account.
 
-Run: python build_pages.py [--date "5 December 2026"]   (standard library only; deterministic output)
+Run: python build_pages.py [--date 2026-12-06]   (standard library only; deterministic output)
 """
 import argparse
 import gzip
@@ -29,6 +29,10 @@ OUT = os.path.join(HERE, 'out')
 JS_SRC = os.path.join(HERE, 'src', 'office-delete-account.js')
 
 MAIL_SUBJECT = 'Delete my Xrero Office account'
+# The page's Content-Security-Policy (also in nginx/office-delete-account.locations.conf, optional there). A <meta> CSP
+# cannot carry frame-ancestors; framing is already limited by the server's X-Frame-Options: SAMEORIGIN.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; "
+       "connect-src 'self'; form-action 'none'; base-uri 'none'")
 MAILTO = 'mailto:info@xrero.com?subject=Delete%20my%20Xrero%20Office%20account'
 
 AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر',
@@ -285,6 +289,9 @@ def page(lang, js_url, d):
         art.append('<h2 id="%s"><span class="n num">%02d</span>%s</h2><ul>%s</ul>' % (k, i, esc(h), lis))
     p = []
     p.append('<!doctype html><html lang="%s" dir="%s"><head><meta charset="utf-8">' % (lang, 'rtl' if rtl else 'ltr'))
+    # the page's own Content-Security-Policy, first in <head> so it covers everything after it: no nginx header is
+    # needed (the server's own headers - X-Frame-Options SAMEORIGIN, nosniff, HSTS - still come with the page)
+    p.append('<meta http-equiv="Content-Security-Policy" content="%s">' % CSP)
     p.append('<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">')
     p.append('<title>%s</title><meta name="description" content="%s">' % (esc(t['title']), esc(t['desc'])))
     p.append('<link rel="canonical" href="%s">' % url)

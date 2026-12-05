@@ -1,7 +1,9 @@
 # DRAFT for the owner: xrero.com/office/delete-account (EN) and /ar/office/delete-account (AR)
 
 Status: **DRAFT. Nothing was published and nothing on the server was changed.** The live address
-https://xrero.com/office/delete-account answers 404 today (checked 5 Dec 2026).
+https://xrero.com/office/delete-account answers 404 today (checked 5 Dec 2026). Updated 6 Dec 2026: the page now
+carries its own Content-Security-Policy in a `<meta>` tag, it was re-tested end to end (section 4), and the publish is
+prepared and tested in `../website-deploy/` (not run).
 
 Why it is needed: Google Play asks every app that lets users create an account for a web link where a user can ask
 for the account and its data to be deleted **without the app** (Data safety, "Delete account URL"). The page must name
@@ -44,6 +46,10 @@ in one second, and the apps already do it. Self-service is faster for the user a
 - One first-party script, content-named (`/xs2/js/office-delete-account.<hash>.js`), so a strict
   Content-Security-Policy works: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
   'self'; font-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`.
+  The policy is in the page itself (`<meta http-equiv="Content-Security-Policy">`, first in `<head>`), so it does not
+  depend on an nginx change. A `<meta>` policy cannot carry `frame-ancestors`; the site already sends
+  `X-Frame-Options: SAMEORIGIN` on every page, which blocks framing by other sites. The nginx header version in
+  `nginx/office-delete-account.locations.conf` is optional hardening.
 - `fetch` with `credentials: 'omit'`: no cookie is sent or stored (the API answers with Odoo's `session_id` cookie;
   the browser ignores it). `Referrer-Policy: no-referrer`. Nothing in localStorage / sessionStorage. The token and the
   password stay in the script's memory only between step 1 and step 2 and are dropped on Cancel, after deletion and
@@ -61,20 +67,26 @@ in one second, and the apps already do it. Self-service is faster for the user a
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `out/pages/ar/office/delete-account.html` | 17397 | `07a1c5b4901284db260b13676103374fa75364d2fc17e72d61b001c3eeca213d` |
-| `out/pages/ar/office/delete-account.html.gz` | 5576 | `40af89710c5d67d804181934c92536960250678188a59ae3bdfabfd5ca3d8f67` |
-| `out/pages/en/office/delete-account.html` | 14891 | `f9c4f3cbd157eb8d00644a782b0ccc3081ec6cba3e73aff6764b7c6df7ce2457` |
-| `out/pages/en/office/delete-account.html.gz` | 5010 | `3af82cb3c3751458fa5c2a3b271a4201116f834d6b4850133982c8ade53888a0` |
+| `out/pages/ar/office/delete-account.html` | 17612 | `3d57aa18d416448e3fa7b82ed321277ab6cf134f365eccc287758b64f912e0dd` |
+| `out/pages/ar/office/delete-account.html.gz` | 5667 | `ca907325391d686e51f520bf994d29928b9b987e2cb69e536f1f00988dc3eebb` |
+| `out/pages/en/office/delete-account.html` | 15106 | `fbab17975c0add64031f6a316bae16f22550d9ddf38369355892ae11e0598130` |
+| `out/pages/en/office/delete-account.html.gz` | 5096 | `b896215453139423a1cd18c6c01b259378e08a881f31a13f457344900fe50fdb` |
 | `out/xs2/js/office-delete-account.c30629685a.js` | 9091 | `c30629685a1e78217ea2b497da5ca870767f8dba7d8c4385699f48aec608fd0c` |
 | `out/xs2/js/office-delete-account.c30629685a.js.gz` | 3220 | `3ad0d5f1dd5e2a42fb3e8aefc1914aaf746c4303bfda83f637e5305e09e25e9b` |
 
 - `out/pages/en/office/delete-account.html` (+ `.gz`)
 - `out/pages/ar/office/delete-account.html` (+ `.gz`)
 - `out/xs2/js/office-delete-account.c30629685a.js` (+ `.gz`) - source `src/office-delete-account.js`
-- `nginx/xrero-site-map.additions.conf`, `nginx/office-delete-account.locations.conf` - the nginx lines, not applied
-- "Last updated" is the build date (`--date 2026-12-05`); rebuild with the publication date.
+- `nginx/xrero-site-map.additions.conf` - the 4 map lines (the only nginx change the publish needs; not applied)
+- `nginx/office-delete-account.locations.conf` - OPTIONAL hardening (CSP as a header), not needed, not applied
+- "Last updated" is the build date (`--date 2026-12-06`); rebuild with the publication date
+  (`../website-deploy/README.md`, "Rebuild").
 
 ## 3. Exactly what would change on the server (after the owner's OK; nothing done)
+
+**The ready, tested commands are in `../website-deploy/`** (README, `deploy_office_web.sh`, `tools/remote_install.sh`,
+`MANIFEST.tsv`). They supersede the list below where they differ: the publish now changes only the map (4 lines) and
+the 10 files; step 4 (vhost) is optional because the page carries its own policy.
 
 Same deploy pattern as the 21.0 Office pages (backup folder + rollback script, then a public fetch check).
 
@@ -88,7 +100,7 @@ Same deploy pattern as the 21.0 Office pages (backup folder + rollback script, t
    `grep -rl xr_page /etc/nginx`): add the 4 lines of `nginx/xrero-site-map.additions.conf`. Also add them to the
    site source `site_redesign/live/nginx/xrero-site-map.conf` (and the generator's map list) so a later full site
    deploy keeps them.
-4. **nginx vhost** (xrero.com server block): add the 2 exact-match locations of
+4. **nginx vhost, OPTIONAL** (xrero.com server block): add the 2 exact-match locations of
    `nginx/office-delete-account.locations.conf`, after copying the server block's own `add_header` lines into them
    (nginx drops inherited `add_header` lines inside a location that sets its own).
 5. `nginx -t` (check the exit code), reload, confirm new worker PIDs and no `emerg` in the error log.
@@ -129,6 +141,23 @@ Same deploy pattern as the 21.0 Office pages (backup folder + rollback script, t
     the email field left-to-right inside the right-to-left page.
 - Not tested: the real server (by design), screen readers, and the look with the real fonts and logo (they load
   from /xs2 on xrero.com only).
+
+### Re-test on 6 Dec 2026 (the final built pages, `--date 2026-12-06`)
+
+`test/e2e_delete_page.js` drives the installed Chrome (Playwright 1.62.1, nothing installed) against
+`test/mock_office_api.py` on 127.0.0.1; every request to another host is aborted and counted as a failure. Each case
+runs in EN and AR, at 1280 px and at 375 px (phone, touch). Result in `test/e2e-results.json`: **70 cases, 716 checks,
+0 failed**. Screenshots: `v20\android\store-drafts\website-preview\e2e-shots\`.
+
+- Covered: wrong password (401), disabled account (403), rate limit (the mock answers 429 with nginx's HTML page, as
+  `limit_req_status 429` would), no connection on sign-in and on delete, sign-in expired (401 on delete), wrong
+  password on delete (403), success, Cancel, repeated delete; the message texts are read from the script source.
+- Also checked in every case: URL unchanged, no Cookie and no Referer sent, JSON bodies with only the expected keys,
+  no cookie or storage left, no CSP violation (both with the `<meta>` policy alone and with the optional header),
+  no horizontal scroll, touch targets at least 48 px, focus moves to each step's heading.
+- Note: when the API goes offline during delete, Chrome may resend the POST once on a reused connection. That is
+  harmless (a repeated delete answers 200), and the test allows 3-4 calls there.
+- `python test/static_check.py`: PASS (also checks the `<meta>` policy and that no inline script exists).
 
 ## 5. Gates before publishing (owner)
 

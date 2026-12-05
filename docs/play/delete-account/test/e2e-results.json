@@ -1,0 +1,3364 @@
+{
+ "date": "2026-12-05T21:49:47.091Z",
+ "chrome": "installed Chrome via Playwright 1.62.1",
+ "mock": "test/mock_office_api.py (127.0.0.1)",
+ "cases": 70,
+ "checks": 716,
+ "failed": 0,
+ "results": [
+  {
+   "case": "layout and page state",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "lang/dir",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    },
+    {
+     "name": "form shown, no-JS note hidden (script ran)",
+     "ok": true
+    },
+    {
+     "name": "email field is LTR",
+     "ok": true
+    },
+    {
+     "name": "touch targets >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "meta CSP present",
+     "ok": true
+    },
+    {
+     "name": "form method post",
+     "ok": true
+    },
+    {
+     "name": "step-2 buttons >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll on step 2",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no console error",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "bad email (no API call)",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: badEmail",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "empty password (no API call)",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: noPassword",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "wrong password -> 401",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "unknown email -> 401",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "disabled account -> 403",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: disabled",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited login -> 429 (nginx HTML)",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "server down -> 502 (nginx HTML)",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: generic",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on login",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: network",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success: sign in, confirm, deleted",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 2 shown",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the email",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the name",
+     "ok": true
+    },
+    {
+     "name": "focus on the step-2 heading",
+     "ok": true
+    },
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "focus on the done heading",
+     "ok": true
+    },
+    {
+     "name": "password and email fields cleared",
+     "ok": true
+    },
+    {
+     "name": "the mock deleted the account",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "deleted account cannot sign in again",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "3 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "cancel keeps the account",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "password field emptied",
+     "ok": true
+    },
+    {
+     "name": "the account still signs in",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on delete, then retry",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: deleteNetwork",
+     "ok": true
+    },
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "buttons usable again",
+     "ok": true
+    },
+    {
+     "name": "retry deleted it",
+     "ok": true
+    },
+    {
+     "name": "1 login, then the dropped delete (sent 1-2 times by the browser) and the retry",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "already deleted elsewhere (repeat after a lost answer) -> 200",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "sign-in expired before delete -> 401",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "focus on the email field",
+     "ok": true
+    },
+    {
+     "name": "message: expired",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "password changed before delete -> 403",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "nothing deleted",
+     "ok": true
+    },
+    {
+     "name": "message: wrongPassword",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited delete -> 429, account kept",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "layout and page state",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "lang/dir",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    },
+    {
+     "name": "form shown, no-JS note hidden (script ran)",
+     "ok": true
+    },
+    {
+     "name": "email field is LTR",
+     "ok": true
+    },
+    {
+     "name": "touch targets >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "meta CSP present",
+     "ok": true
+    },
+    {
+     "name": "form method post",
+     "ok": true
+    },
+    {
+     "name": "step-2 buttons >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll on step 2",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no console error",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "bad email (no API call)",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: badEmail",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "empty password (no API call)",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: noPassword",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "wrong password -> 401",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "unknown email -> 401",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "disabled account -> 403",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: disabled",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited login -> 429 (nginx HTML)",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "server down -> 502 (nginx HTML)",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: generic",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on login",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: network",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success: sign in, confirm, deleted",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 2 shown",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the email",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the name",
+     "ok": true
+    },
+    {
+     "name": "focus on the step-2 heading",
+     "ok": true
+    },
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "focus on the done heading",
+     "ok": true
+    },
+    {
+     "name": "password and email fields cleared",
+     "ok": true
+    },
+    {
+     "name": "the mock deleted the account",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "deleted account cannot sign in again",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "3 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "cancel keeps the account",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "password field emptied",
+     "ok": true
+    },
+    {
+     "name": "the account still signs in",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on delete, then retry",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "message: deleteNetwork",
+     "ok": true
+    },
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "buttons usable again",
+     "ok": true
+    },
+    {
+     "name": "retry deleted it",
+     "ok": true
+    },
+    {
+     "name": "1 login, then the dropped delete (sent 1-2 times by the browser) and the retry",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "already deleted elsewhere (repeat after a lost answer) -> 200",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "sign-in expired before delete -> 401",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "focus on the email field",
+     "ok": true
+    },
+    {
+     "name": "message: expired",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "password changed before delete -> 403",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "nothing deleted",
+     "ok": true
+    },
+    {
+     "name": "message: wrongPassword",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited delete -> 429, account kept",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "layout and page state",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "lang/dir",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    },
+    {
+     "name": "form shown, no-JS note hidden (script ran)",
+     "ok": true
+    },
+    {
+     "name": "email field is LTR",
+     "ok": true
+    },
+    {
+     "name": "touch targets >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "meta CSP present",
+     "ok": true
+    },
+    {
+     "name": "form method post",
+     "ok": true
+    },
+    {
+     "name": "step-2 buttons >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll on step 2",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no console error",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "bad email (no API call)",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: badEmail",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "empty password (no API call)",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: noPassword",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "wrong password -> 401",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "unknown email -> 401",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "disabled account -> 403",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: disabled",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited login -> 429 (nginx HTML)",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "server down -> 502 (nginx HTML)",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: generic",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on login",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: network",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success: sign in, confirm, deleted",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "step 2 shown",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the email",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the name",
+     "ok": true
+    },
+    {
+     "name": "focus on the step-2 heading",
+     "ok": true
+    },
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "focus on the done heading",
+     "ok": true
+    },
+    {
+     "name": "password and email fields cleared",
+     "ok": true
+    },
+    {
+     "name": "the mock deleted the account",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "deleted account cannot sign in again",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "3 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "cancel keeps the account",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "password field emptied",
+     "ok": true
+    },
+    {
+     "name": "the account still signs in",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on delete, then retry",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: deleteNetwork",
+     "ok": true
+    },
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "buttons usable again",
+     "ok": true
+    },
+    {
+     "name": "retry deleted it",
+     "ok": true
+    },
+    {
+     "name": "1 login, then the dropped delete (sent 1-2 times by the browser) and the retry",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "already deleted elsewhere (repeat after a lost answer) -> 200",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "sign-in expired before delete -> 401",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "focus on the email field",
+     "ok": true
+    },
+    {
+     "name": "message: expired",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "password changed before delete -> 403",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "nothing deleted",
+     "ok": true
+    },
+    {
+     "name": "message: wrongPassword",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited delete -> 429, account kept",
+   "lang": "en",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "layout and page state",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "lang/dir",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    },
+    {
+     "name": "form shown, no-JS note hidden (script ran)",
+     "ok": true
+    },
+    {
+     "name": "email field is LTR",
+     "ok": true
+    },
+    {
+     "name": "touch targets >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "meta CSP present",
+     "ok": true
+    },
+    {
+     "name": "form method post",
+     "ok": true
+    },
+    {
+     "name": "step-2 buttons >= 48 px high",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll on step 2",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no console error",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "bad email (no API call)",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: badEmail",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "empty password (no API call)",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: noPassword",
+     "ok": true
+    },
+    {
+     "name": "0 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "wrong password -> 401",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "unknown email -> 401",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "disabled account -> 403",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: disabled",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited login -> 429 (nginx HTML)",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "server down -> 502 (nginx HTML)",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: generic",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on login",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: network",
+     "ok": true
+    },
+    {
+     "name": "1 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success: sign in, confirm, deleted",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "step 2 shown",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the email",
+     "ok": true
+    },
+    {
+     "name": "step 2 shows the name",
+     "ok": true
+    },
+    {
+     "name": "focus on the step-2 heading",
+     "ok": true
+    },
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "focus on the done heading",
+     "ok": true
+    },
+    {
+     "name": "password and email fields cleared",
+     "ok": true
+    },
+    {
+     "name": "the mock deleted the account",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "deleted account cannot sign in again",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: mismatch",
+     "ok": true
+    },
+    {
+     "name": "3 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "cancel keeps the account",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "password field emptied",
+     "ok": true
+    },
+    {
+     "name": "the account still signs in",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "no connection on delete, then retry",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "message: deleteNetwork",
+     "ok": true
+    },
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "buttons usable again",
+     "ok": true
+    },
+    {
+     "name": "retry deleted it",
+     "ok": true
+    },
+    {
+     "name": "1 login, then the dropped delete (sent 1-2 times by the browser) and the retry",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "already deleted elsewhere (repeat after a lost answer) -> 200",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no error message",
+     "ok": true
+    },
+    {
+     "name": "4 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "sign-in expired before delete -> 401",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "focus on the email field",
+     "ok": true
+    },
+    {
+     "name": "message: expired",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "password changed before delete -> 403",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "back to step 1",
+     "ok": true
+    },
+    {
+     "name": "nothing deleted",
+     "ok": true
+    },
+    {
+     "name": "message: wrongPassword",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "rate limited delete -> 429, account kept",
+   "lang": "ar",
+   "size": "phone",
+   "checks": [
+    {
+     "name": "still on step 2",
+     "ok": true
+    },
+    {
+     "name": "message: tooMany",
+     "ok": true
+    },
+    {
+     "name": "2 API call(s)",
+     "ok": true
+    },
+    {
+     "name": "no Cookie and no Referer sent",
+     "ok": true
+    },
+    {
+     "name": "JSON bodies with the right keys",
+     "ok": true
+    },
+    {
+     "name": "nothing stored in the browser (storage, cookies)",
+     "ok": true
+    },
+    {
+     "name": "URL unchanged (no password in the address)",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    },
+    {
+     "name": "no request outside 127.0.0.1",
+     "ok": true
+    },
+    {
+     "name": "no horizontal scroll",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success with the optional nginx CSP header too",
+   "lang": "en",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "case": "success with the optional nginx CSP header too",
+   "lang": "ar",
+   "size": "desktop",
+   "checks": [
+    {
+     "name": "step 3 shown",
+     "ok": true
+    },
+    {
+     "name": "no CSP violation",
+     "ok": true
+    }
+   ]
+  }
+ ]
+}
