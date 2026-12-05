@@ -29,20 +29,33 @@ enum class OfficeKind(val doctype: String, val extension: String, val mime: Stri
 }
 
 /**
+ * Where an open document's bytes come from and where its saves go when the files layer decides that (the app's
+ * DocumentSession: an own file in place, another app's file in place with read-back, a read-only source copied into
+ * "Xrero Office" on the first edit). Both run off the main thread; [write] throws when nothing was written.
+ */
+interface DocumentStore {
+    fun open(): InputStream
+    fun write(bytes: ByteArray)
+}
+
+/**
  * The document an editor works on: an app file (files/Documents/...) or a document of another app (content:// from the
  * system picker or Open-in). The page reads it through /xr-io/open/<token> ([open]); a save rewrites it ([write]) and
  * reads it back: the write counts only when size and SHA-256 match (plan D "Save in place: rwt, then read back").
  * Moving bytes only: opening and saving the format itself happens in the editor (x2t WebAssembly), as on iOS.
+ *
+ * A document opened through the files layer has a [store]: every read and write goes there instead.
  */
 class EditorDocument private constructor(
     val name: String,
     val kind: OfficeKind,
     val file: File?,
     val uri: Uri?,
+    private val store: DocumentStore? = null,
 ) {
     /** the bytes as last read from / written to the document */
     fun open(resolver: ContentResolver): InputStream =
-        file?.let { FileInputStream(it) } ?: resolver.openInputStream(uri!!) ?: throw IOException("cannot open $uri")
+        store?.open() ?: file?.let { FileInputStream(it) } ?: resolver.openInputStream(uri!!) ?: throw IOException("cannot open $uri")
 
     /**
      * Writes [bytes] as the document's new content and verifies it by reading it back. App files: a temporary file
@@ -50,6 +63,10 @@ class EditorDocument private constructor(
      * rule). Throws IOException with the reason when anything differs.
      */
     fun write(resolver: ContentResolver, bytes: ByteArray) {
+        store?.let {
+            it.write(bytes)
+            return
+        }
         val want = sha256(bytes)
         if (file != null) {
             val tmp = File(file.parentFile, ".${file.name}.saving")
@@ -75,6 +92,12 @@ class EditorDocument private constructor(
             val name = title ?: file.name
             val kind = OfficeKind.ofName(file.name) ?: return null
             return EditorDocument(name, kind, file, null)
+        }
+
+        /** A document of the files layer: [name] with its extension; reads and saves go through [store]. */
+        fun ofStore(name: String, store: DocumentStore, file: File?, uri: Uri?): EditorDocument? {
+            val kind = OfficeKind.ofName(name) ?: return null
+            return EditorDocument(name, kind, file, uri, store)
         }
 
         fun ofUri(context: Context, uri: Uri, title: String? = null): EditorDocument? {

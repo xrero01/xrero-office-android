@@ -60,10 +60,12 @@ object Kit {
 
     /**
      * Opens [file] in an EditorActivity, started by the instrumentation itself (it runs as the app, so the
-     * non-exported activity starts directly; ActivityScenario would start it from the test package).
+     * non-exported activity starts directly; ActivityScenario would start it from the test package). The editor is
+     * behind the account wall: the debug-only local test session (XR_TEST_SESSION, no xrero.com account) is on.
      */
     fun open(file: File, lang: String = "en", forceBase64: Boolean = false): Doc {
         val i = EditorActivity.intent(app, file, lang).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("XR_TEST_SESSION", true)
         if (forceBase64) i.putExtra(EditorActivity.EXTRA_FORCE_BASE64, true)
         val a = inst.startActivitySync(i) as EditorActivity
         return Doc(a, file)

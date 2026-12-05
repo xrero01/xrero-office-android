@@ -1,14 +1,28 @@
 name: build
-# M0 foundation: the shared web layer's provenance, the engine contract and a debug APK with the editors inside.
-# No secrets and no signing here (debug builds only); release signing arrives with M2.
+# main's gate for the whole app (the integrated feat/engine + feat/ui + feat/editor-chrome + feat/files):
+#   checks   - the shared web layer's provenance (byte-identical to the pinned iOS commit), the generated blanks /
+#              gallery / reading fixtures, the EN + AR strings table and the strings gate, the bridge's JS half,
+#              JVM unit + Compose UI tests of every module with the EN / AR x light / dark x phone / tablet screenshots
+#              (Robolectric + Roborazzi), lint of every module
+#   apk      - the pinned editors package, the engine contract, the debug APK + test APK, an unsigned R8 release
+#              APK whose dex must not contain the test session, the APK size gate
+#   emulator - API 36 (target) + API 29 (minSdk): the engine suite (open + save through x2t, typing safety EN / AR
+#              through the test keyboard, renderer loss, ON_STOP save) and the UI + wiring suite (the account wall
+#              in front of Home, Open with and the Home screen shortcuts; Home -> the real editor)
+# No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "integrate/**"]
   pull_request:
 
 permissions:
   contents: read
+
+env:
+  # Maven Central answers shared runners with 429 at times: more, slower retries for every download (and
+  # scripts/ui/gradle-retry.sh runs a step again when a 429 still got through)
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 concurrency:
   group: build-${{ github.ref }}
@@ -16,9 +30,9 @@ concurrency:
 
 jobs:
   checks:
-    name: Provenance, templates, unit tests, lint
+    name: Provenance, templates, strings, unit + UI tests, screenshots, lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -39,6 +53,29 @@ jobs:
           python3 scripts/make_gallery_templates.py --verify
           python3 scripts/make_reading_fixtures.py --verify
 
+      - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
+        run: python3 scripts/ui/gen_strings.py --verify
+
+      - name: Strings gate (feat/qa tools/release/check_strings.py, while that branch exists)
+        run: |
+          set -euo pipefail
+          if git fetch --quiet --depth=1 origin feat/qa 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/qa"
+            for f in check_strings.py check_listing.py textfold.py; do git show FETCH_HEAD:tools/release/$f > "$RUNNER_TEMP/qa/$f"; done
+            ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
+            python3 "$RUNNER_TEMP/qa/check_strings.py" $ex ui/src/main/res app/src/main/res | tail -20
+            python3 "$RUNNER_TEMP/qa/check_strings.py" editor-chrome/src/main/res files/src/main/res | tail -8
+          else
+            echo "::warning::feat/qa not found: strings gate skipped"
+          fi
+
+      - name: JS half of the bridge (node, no browser) + the recorded keyboard calls match their generator
+        run: |
+          set -euo pipefail
+          node --check web-android/xr-bridge-android.js
+          node scripts/engine/bridge_js_test.js
+          python3 scripts/engine/make_typing_corpus.py --verify
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -48,8 +85,45 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Unit tests + lint
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint
+      - name: Unit + UI tests and screenshots (every module)
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY testDebugUnitTest
+
+      - name: Lint (every module)
+        if: ${{ always() }}
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY lint
+
+      - name: Test summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          print('### Unit + UI tests\n\n| module | tests | failures | errors | skipped |\n|---|---|---|---|---|')
+          bad = []
+          for m in ('app', 'ui', 'editor-chrome', 'files'):
+              t = f = e = s = 0
+              for p in glob.glob(f'{m}/build/test-results/testDebugUnitTest/*.xml'):
+                  r = ET.parse(p).getroot()
+                  t += int(r.get('tests', 0)); f += int(r.get('failures', 0)); e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+                  for c in r.iter('testcase'):
+                      if c.find('failure') is not None or c.find('error') is not None:
+                          bad.append(m + ': ' + c.get('classname', '') + '.' + c.get('name', ''))
+              print(f'| {m} | {t} | {f} | {e} | {s} |')
+          shots = {m: len(glob.glob(f'{m}/build/outputs/roborazzi/**/*.png', recursive=True)) for m in ('ui', 'editor-chrome')}
+          print(f'\nscreenshots: ui {shots["ui"]}, editor-chrome {shots["editor-chrome"]}\n')
+          for b in bad[:80]:
+              print(f'- FAIL `{b}`')
+          PY
+
+      - name: Screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: |
+            ui/build/outputs/roborazzi/
+            editor-chrome/build/outputs/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Reports
         if: ${{ always() }}
@@ -59,11 +133,17 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+            ui/build/reports/
+            ui/build/test-results/
+            editor-chrome/build/reports/
+            editor-chrome/build/test-results/
+            files/build/reports/
+            files/build/test-results/
           if-no-files-found: ignore
           retention-days: 14
 
   apk:
-    name: Editors, engine contract, debug APK, size report
+    name: Editors, engine contract, debug + test + release APKs, size gate
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -91,8 +171,13 @@ jobs:
           tr -d '\r' < "dl/$EDITORS_ASSET.sha256" | grep -q "^$EDITORS_SHA256 "
           echo "editors package: $EDITORS_ASSET, $EDITORS_SIZE bytes, SHA-256 $EDITORS_SHA256 (pinned = release checksum)"
 
-      - name: Assemble the web folder into the editors asset pack
-        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+      - name: Assemble the web folder into the editors asset pack (+ the Android bridge)
+        run: |
+          set -euo pipefail
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          cmp web-android/xr-bridge-android.js editors/src/main/assets/web/xr-bridge-android.js
+          cmp web/xr-host.js editors/src/main/assets/web/xr-host.js
+          test -f editors/src/main/assets/web/x2t/x2t.wasm && test ! -f editors/src/main/assets/web/x2t/x2t.wasm.br
 
       - name: Engine contract (every editor internal xr-host.js relies on is in the packaged editors)
         run: python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
@@ -106,8 +191,16 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Debug APK
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Debug APK, test APK, release APK (R8, unsigned)
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY assembleDebug assembleDebugAndroidTest assembleRelease
+
+      - name: The release dex has no test session
+        run: |
+          set -euo pipefail
+          REL=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          mkdir -p "$RUNNER_TEMP/rel" && unzip -o -q "$REL" 'classes*.dex' -d "$RUNNER_TEMP/rel"
+          if grep -q XR_TEST_SESSION "$RUNNER_TEMP"/rel/classes*.dex; then echo "::error::XR_TEST_SESSION found in the release dex"; exit 1; fi
+          echo "release dex: no test session"
 
       - name: APK gate and size report
         run: |
@@ -116,6 +209,7 @@ jobs:
             --limit-mb 190 --out size-report.md
           RC=$?
           [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
+          ( cd app/build/outputs/apk/debug && sha256sum app-debug.apk | tee app-debug.apk.sha256 ) >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
       - name: Debug APK artifact
@@ -124,6 +218,79 @@ jobs:
           name: xrero-office-debug-apk
           path: |
             app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
             size-report.md
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Test APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xrero-office-test-apk
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  emulator:
+    name: Emulator API ${{ matrix.api }} (engine + UI + wiring)
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 29]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: xrero-office-debug-apk
+          path: apks
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: xrero-office-test-apk
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Engine + UI + wiring suites on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/ci/emulator-suite.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+
+      - name: Independent check of the saved files (scripts/engine/check_engine.py)
+        if: ${{ always() }}
+        run: |
+          set +e
+          pip install --quiet pypdf
+          python3 scripts/engine/check_engine.py out/api${{ matrix.api }}/engine --md out/api${{ matrix.api }}/check.md; RC=$?
+          [ -f out/api${{ matrix.api }}/check.md ] && cat out/api${{ matrix.api }}/check.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: emulator-out-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
           retention-days: 14

@@ -5,28 +5,87 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.addCallback
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.xrero.office.BuildConfig
+import com.xrero.office.MainActivity
 import com.xrero.office.R
+import com.xrero.office.ShortcutRouter
+import com.xrero.office.account.AccountSheet
+import com.xrero.office.account.DeleteAccountDialog
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.design.XreroTheme
+import com.xrero.office.editor.chrome.DocFileInfo
+import com.xrero.office.editor.chrome.DocKind
+import com.xrero.office.editor.chrome.EditorChrome
+import com.xrero.office.editor.chrome.EditorChromeHost
+import com.xrero.office.editor.chrome.EditorChromeSession
+import com.xrero.office.editor.chrome.ReadingMemory
+import com.xrero.office.editor.chrome.ReadingModel
+import com.xrero.office.editor.chrome.rememberEditorChromeSession
+import com.xrero.office.files.CopyNotice
+import com.xrero.office.files.DocumentSession
+import com.xrero.office.files.FileRef
+import com.xrero.office.files.OfficeFormats
+import com.xrero.office.files.RecentFiles
+import com.xrero.office.files.SaveResult
+import com.xrero.office.files.ShareOut
+import com.xrero.office.files.UriAccess
+import com.xrero.office.files.XreroFiles
+import com.xrero.office.settings.AboutScreen
+import com.xrero.office.settings.AppLanguage
+import com.xrero.office.settings.LanguageChoice
+import com.xrero.office.settings.LicenceTextScreen
+import com.xrero.office.settings.Links
+import com.xrero.office.settings.Notices
+import com.xrero.office.settings.NoticesScreen
+import com.xrero.office.shell.AccountGate
+import com.xrero.office.shell.AppServices
+import com.xrero.office.shell.Routes
+import com.xrero.office.testsession.TestSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
- * One open document (plan 2.2: iOS EditorScreen + EditorWebView). M1 engine spike: the editor page full screen
- * between the system bars - the native chrome (top bar, ⋮ menu, sheets) arrives with M4 (feat/editor-chrome).
+ * One open document (plan 2.2 / 9.5 E: iOS EditorScreen + EditorWebView): the engine's WebView inside the native
+ * editor chrome (module :editor-chrome - top bar with Back, title, Undo / Redo and the save state, the ⋮ menu with
+ * Export ▸ in the formats x2t writes, the Aa sheet, the kind's bars), all of it behind the account wall: when no
+ * account is signed in the wall covers the editor (plan 8.5, iOS 21.0.1), and the document is saved first.
  *
- * Opened with [intent]: an app file ([EXTRA_FILE], files/Documents/...) or a content:// document (intent data), an
- * optional title and editor language. The manifest declares configChanges for everything that would recreate the
- * activity, so rotating, folding, resizing or switching dark mode never reloads the editor (a reload loses undo and
- * the selection; plan 2.3). The document is saved when the screen goes to the background (ON_STOP) and on Back.
+ * Opened by [AppEditorLauncher] with a files-layer session ([EXTRA_SESSION]: where the bytes come from and where every
+ * save goes - in place, or into a copy in "Xrero Office" for a read-only source), or directly with an app file
+ * ([EXTRA_FILE], files/Documents/...) or a content:// document (intent data) - the engine tests' way in, and the way
+ * back after the process was ended. The manifest declares configChanges for everything that would recreate the
+ * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
+ * reload loses undo and the selection; plan 2.3). The document is saved when the screen goes to the background
+ * (ON_STOP), on Back and before the page reopens in the other language.
  */
 class EditorActivity : ComponentActivity() {
 
@@ -38,6 +97,34 @@ class EditorActivity : ComponentActivity() {
     var editorStarted = false
         private set
 
+    private lateinit var services: AppServices
+    private val main = Handler(Looper.getMainLooper())
+    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    private var scope: CoroutineScope? = null
+
+    /** the files layer's session of this document (null on the direct ways in) and its token */
+    private var docSession: DocumentSession? = null
+    private var token: String? = null
+    private var chrome: EditorChromeSession? = null
+
+    /** "en" | "ar": the editor page's language; [switchingTo] = the language the page reopens in */
+    private var lang = "en"
+    private var switchingTo: String? = null
+
+    /** a new blank (Home's create tile, a shortcut): removed again when it is closed untouched (plan M4, iOS) */
+    private var newFile = false
+    private var edited = false
+    private var newFileStamp: LongArray? = null
+
+    /** Document info's file facts, refreshed after the open and each save (never read on the main thread's IO) */
+    @Volatile
+    private var facts: DocFileInfo? = null
+
+    // the in-editor account sheet and About & Licences (the ⋮ menu's Account / About, the page's own account entries)
+    private var accountSheet by mutableStateOf(false)
+    private var deletingAccount by mutableStateOf(false)
+    private var page by mutableStateOf<String?>(null)
+
     private var pickDone: ((Uri?) -> Unit)? = null
     private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val done = pickDone
@@ -45,17 +132,36 @@ class EditorActivity : ComponentActivity() {
         done?.invoke(uri)
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        services = MainActivity.services(this)
+        if (savedInstanceState == null) {
+            TestSession.fromIntent(intent)?.let { services.account.startLocalSession(it.name, it.email) }
+        }
+        token = intent.getStringExtra(EXTRA_SESSION)
+        docSession = token?.let { EditorSessions.get(it) }
         val doc = documentOf(intent)
         if (doc == null) {
             Toast.makeText(this, R.string.xr_editor_cannot_open, Toast.LENGTH_LONG).show()
+            token?.let { EditorSessions.remove(it) }?.let { s -> io.execute { s.close() } }
             finish()
             return
         }
-        val lang = intent.getStringExtra(EXTRA_LANG)?.takeIf { it == "ar" || it == "en" }
+        lang = savedInstanceState?.getString(STATE_LANG)
+            ?: intent.getStringExtra(EXTRA_LANG)?.takeIf { it == "ar" || it == "en" }
             ?: if (resources.configuration.locales[0].language == "ar") "ar" else "en"
+        newFile = intent.getBooleanExtra(EXTRA_NEW_FILE, false)
+        edited = savedInstanceState?.getBoolean(STATE_EDITED) ?: false
+        if (newFile) {
+            newFileStamp = savedInstanceState?.getLongArray(STATE_STAMP)
+                ?: currentFile(doc)?.let { longArrayOf(it.length(), it.lastModified()) }
+        }
+
         val forceBase64 = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_FORCE_BASE64, false)
         val e = EditorEngine(this, doc, lang, forceBase64)
         e.pickImage = { done ->
@@ -63,27 +169,67 @@ class EditorActivity : ComponentActivity() {
             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         engine = e
+        val bridge = EngineEditorBridge(e)          // before start(): it sees the first page load
         editorStarted = e.start()
+        refreshFacts()
+
+        val kind = DocKind.forExtension(doc.kind.extension) ?: DocKind.WORD
+        val fileId = (currentFile(doc)?.let { Uri.fromFile(it) } ?: doc.uri)?.toString()
+        val savedReading = savedInstanceState?.takeIf { it.containsKey(STATE_READING) }?.getBoolean(STATE_READING)
+        val reading = if (savedReading != null) {
+            ReadingModel(available = kind.hasReadingView, reading = savedReading)
+        } else {
+            // Home asks for reading view for a Recent / picked file when the setting is on; new files open for editing
+            val wanted = intent.getBooleanExtra(EXTRA_READING, false)
+            ReadingModel.forOpening(
+                kind, isNew = !wanted, settingOn = true,
+                remembered = if (wanted && fileId != null) ReadingMemory(this).reading(fileId) else null,
+            )
+        }
+        val language = AppLanguage.controller(this)
+        val host = Host(doc)
         setContent {
             XreroTheme {
-                EditorScreen(
-                    engine = e,
-                    started = editorStarted,
-                    onBack = { finish() },
-                    onShare = { share(doc) },
-                    onUpdateWebView = { openPlay(e.support) },
-                )
+                // the chrome's session lives with the activity, also while the wall covers the editor
+                val session = rememberEditorChromeSession(bridge, kind, doc.name, lang, reading, fileId)
+                SideEffect { chrome = session }
+                AccountGate(services, language) {
+                    Box(Modifier.fillMaxSize()) {
+                        if (editorStarted) {
+                            EditorChrome(session, host) { m -> EditorView(e, m) }
+                        } else {
+                            UpdateWebViewScreen(e.support.versionName.ifEmpty { "?" }, onUpdate = { openPlay(e.support) }, onBack = { finish() })
+                        }
+                        AccountAndAbout()
+                    }
+                }
             }
         }
-        // Back: save (only if something changed), then leave. M4 puts "close an open web menu first" in front of it.
-        onBackPressedDispatcher.addCallback(this) {
-            if (e.ready && !e.tooLarge.value) e.requestSave(onlyIfModified = true) { finish() } else finish()
+
+        // signed out (the sheet, the page's own Sign out, an account that went away): the document is saved, the wall
+        // covers it. Signed in again with a document waiting behind the wall: this one closes for it.
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        scope = s
+        s.launch {
+            var was = services.account.signedIn.value
+            services.account.signedIn.collect { now ->
+                if (was && !now) {
+                    accountSheet = false
+                    deletingAccount = false
+                    page = null
+                    e.hideKeyboard()
+                    if (e.ready) e.requestSave(onlyIfModified = true)
+                }
+                if (!was && now) closeForWaitingRequest()
+                was = now
+            }
         }
     }
 
     override fun onStart() {
         super.onStart()
         engine?.visible = true
+        closeForWaitingRequest()
     }
 
     override fun onStop() {
@@ -97,13 +243,70 @@ class EditorActivity : ComponentActivity() {
         engine?.onConfigurationChanged()     // light / dark without a reload
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_LANG, switchingTo ?: lang)
+        outState.putBoolean(STATE_EDITED, edited)
+        newFileStamp?.let { outState.putLongArray(STATE_STAMP, it) }
+        chrome?.let { outState.putBoolean(STATE_READING, it.reading.reading) }
+    }
+
     override fun onDestroy() {
+        scope?.cancel()
         engine?.destroy()
+        if (isFinishing) {
+            discardUntouchedNewFile()
+            val s = token?.let { EditorSessions.remove(it) }
+            if (s != null) io.execute { s.close() }
+        }
+        io.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * Another document waits (Open with / Share from another app, a Home screen shortcut) while an account is signed
+     * in: this one is saved if it changed and closed, and Home opens the new one (iOS: the newest request wins).
+     */
+    private fun closeForWaitingRequest() {
+        if (isFinishing || !services.account.signedIn.value) return
+        if (XreroFiles.held == null && ShortcutRouter.pending.value == null) return
+        Log.i(TAG, "a new document waits: closing this one")
+        val c = chrome
+        if (c != null) c.close { leave() } else leave()
+    }
+
+    /** Back to the documents (the chrome saved first): an untouched new file goes away with the editor. */
+    private fun leave() {
+        if (isFinishing) return
+        discardUntouchedNewFile()
+        finish()
+    }
+
+    private fun currentFile(doc: EditorDocument? = engine?.document): File? = docSession?.ref?.file ?: doc?.file
+
+    /** A new blank nobody typed in is removed (plan M4, iOS): only when it is still byte for byte as it was made. */
+    private fun discardUntouchedNewFile() {
+        if (!newFile || edited) return
+        val f = currentFile() ?: return
+        val stamp = newFileStamp ?: return
+        if (!f.isFile || f.length() != stamp[0] || f.lastModified() != stamp[1]) return
+        newFile = false
+        if (f.delete()) {
+            Log.i(TAG, "untouched new file removed: ${f.name}")
+            val key = docSession?.ref?.key
+            if (key != null) {
+                val app = applicationContext
+                io.execute { RecentFiles.get(app).remove(key) }
+            }
+        }
     }
 
     private fun documentOf(i: Intent): EditorDocument? {
         val title = i.getStringExtra(EXTRA_TITLE)
+        docSession?.let { s ->
+            val ref = s.ref
+            return EditorDocument.ofStore(title ?: ref.name, SessionStore(s), ref.file, ref.uri)
+        }
         val path = i.getStringExtra(EXTRA_FILE)
         if (path != null) {
             val f = File(path)
@@ -115,12 +318,209 @@ class EditorActivity : ComponentActivity() {
         return if (uri.scheme == "content") EditorDocument.ofUri(this, uri, title) else null
     }
 
-    /** Too large: hand the last saved version to another app (an app file needs the files provider: M3/M4). */
-    private fun share(doc: EditorDocument) {
-        val uri = doc.uri ?: return
-        val send = Intent(Intent.ACTION_SEND).setType(doc.kind.mime).putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, doc.name))
+    /** Saves go through the files layer: in place, or (a read-only source, a failed write) into a copy. Engine IO thread. */
+    private inner class SessionStore(private val session: DocumentSession) : DocumentStore {
+        override fun open(): InputStream = session.openInput()
+
+        override fun write(bytes: ByteArray) {
+            when (val r = session.save(bytes)) {
+                is SaveResult.Saved -> main.post { refreshFacts() }
+                is SaveResult.SavedAsCopy -> main.post { copyMade(r.ref, r.notice) }
+                is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
+            }
+        }
+    }
+
+    /** The edits now live in a copy in "Xrero Office": the title follows, Home's Recent lists it, the notice once. */
+    private fun copyMade(ref: FileRef, notice: CopyNotice?) {
+        edited = true
+        val c = chrome
+        if (c != null && c.fileName != ref.name) c.fileRenamed(ref.name)
+        if (notice != null) c?.notify(notice.title(this))
+        AppEditorLauncher.homeFile(ref)?.let { services.files.touch(it) }
+        refreshFacts()
+    }
+
+    private fun refreshFacts() {
+        val app = applicationContext
+        val doc = engine?.document ?: return
+        val session = docSession
+        io.execute {
+            facts = try {
+                val ref = session?.ref
+                val file = ref?.file ?: doc.file
+                val uri = ref?.uri ?: doc.uri
+                val name = ref?.name ?: doc.name
+                when {
+                    file != null && file.isFile -> DocFileInfo(
+                        name, file.length(), app.getString(com.xrero.office.files.R.string.files_root_title), file.lastModified(),
+                    )
+                    uri != null -> {
+                        val info = UriAccess.info(app, uri)
+                        DocFileInfo(
+                            name, info.size ?: 0L,
+                            UriAccess.sourceLabel(app, uri.authority) ?: uri.authority, info.lastModified,
+                        )
+                    }
+                    else -> null
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "file facts: $e")
+                null
+            }
+        }
+    }
+
+    private fun startSafely(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
+        }
+    }
+
+    /** What the chrome asks of the app around it (EditorChromeHost), on the main thread. */
+    private inner class Host(private val doc: EditorDocument) : EditorChromeHost {
+        override fun leave() = this@EditorActivity.leave()
+
+        /** The file as last saved (the chrome saved it first) in the share sheet. */
+        override fun shareDocument() {
+            val app = applicationContext
+            val session = docSession
+            val title = chrome?.fileName ?: doc.name
+            io.execute {
+                val intent = try {
+                    if (session != null) {
+                        ShareOut.chooserForSession(app, session, title)
+                    } else {
+                        doc.file?.let { f -> OfficeFormats.byExt(f.extension)?.let { ShareOut.chooserFor(app, f, it, title) } }
+                            ?: doc.uri?.let { uri ->
+                                Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType(doc.kind.mime).putExtra(Intent.EXTRA_STREAM, uri)
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                    title,
+                                )
+                            }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "share: $e")
+                    null
+                }
+                main.post {
+                    if (intent != null) startSafely(intent)
+                    else chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
+                }
+            }
+        }
+
+        override fun openAccount() {
+            if (services.account.signedIn.value) accountSheet = true
+        }
+
+        /** The page's own Sign out: saved first, then signed out - the wall covers the editor (iOS). */
+        override fun signOut() {
+            val e = engine
+            if (e == null || !e.ready) {
+                services.account.signOut()
+                return
+            }
+            e.hideKeyboard()
+            var done = false
+            val out = { if (!done) { done = true; services.account.signOut() } }
+            e.requestSave(onlyIfModified = true) { out() }
+            main.postDelayed({ out() }, 10_000)
+        }
+
+        override fun openAbout() {
+            page = Routes.ABOUT
+        }
+
+        /** The per-app language, then the page reopens in it (the chrome saved first). */
+        override fun switchLanguage(lang: String) {
+            switchingTo = lang
+            val before = resources.configuration.locales[0].language
+            AppLanguage.set(this@EditorActivity, if (lang == "ar") LanguageChoice.ARABIC else LanguageChoice.ENGLISH)
+            // Android 13+ re-creates the activity when the language really changes; below that set() does it
+            if (Build.VERSION.SDK_INT >= 33 && before == lang) recreate()
+        }
+
+        /** The first edit (again after each save): an untouched new file is kept; a read-only source is copied now. */
+        override fun onFirstEdit() {
+            edited = true
+            val session = docSession ?: return
+            io.execute {
+                val notice = session.noteEdited() ?: return@execute
+                main.post { copyMade(notice.copy, notice) }
+            }
+        }
+
+        /** An Export ▸ / Save As copy (directly in cacheDir/xr-export, checked by the chrome) in the share sheet. */
+        override fun shareExport(file: File) {
+            val app = applicationContext
+            val title = file.name
+            io.execute {
+                val intent = ShareOut.chooserForExport(app, file.path, title)
+                main.post {
+                    if (intent != null) startSafely(intent)
+                    else chrome?.notify(getString(com.xrero.office.editor.chrome.R.string.xrc_export_failed))
+                }
+            }
+        }
+
+        override fun fileInfo(): DocFileInfo? = facts
+    }
+
+    /** The account sheet and About & Licences over the editor (iOS: the same sheets from the editor's menu). */
+    @androidx.compose.runtime.Composable
+    private fun AccountAndAbout() {
+        val context = LocalContext.current
+        val state by services.account.state.collectAsState()
+        val info = state.info
+        page?.let { top ->
+            BackHandler { page = popPage(top) }
+            when {
+                top == Routes.ABOUT -> AboutScreen(
+                    info = services.info, outside = services.outside,
+                    onDone = { page = null }, onNotices = { page = Routes.NOTICES },
+                )
+                top == Routes.NOTICES -> NoticesScreen(onBack = { page = Routes.ABOUT }, onOpen = { page = Routes.LICENCE + it.id })
+                else -> {
+                    val id = top.removePrefix(Routes.LICENCE)
+                    LicenceTextScreen(Notices.all.firstOrNull { it.id == id } ?: Notices.all.first(), onBack = { page = Routes.NOTICES })
+                }
+            }
+        }
+        if (accountSheet && info != null) {
+            AccountSheet(
+                account = services.account,
+                info = info,
+                onDismiss = { accountSheet = false },
+                onPrivacy = { services.outside.openWeb(context, Links.PRIVACY) },
+                onAbout = {
+                    accountSheet = false
+                    page = Routes.ABOUT
+                },
+                onDelete = {
+                    accountSheet = false
+                    deletingAccount = true
+                },
+            )
+        }
+        if (deletingAccount && info != null) {
+            DeleteAccountDialog(
+                account = services.account,
+                onDismiss = {
+                    deletingAccount = false
+                    accountSheet = true
+                },
+            )
+        }
+    }
+
+    private fun popPage(top: String): String? = when {
+        top == Routes.ABOUT -> null
+        top == Routes.NOTICES -> Routes.ABOUT
+        else -> Routes.NOTICES
     }
 
     private fun openPlay(s: WebViewSupport) {
@@ -138,6 +538,8 @@ class EditorActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG = "XrEditor"
+
         /** absolute path of an app file (files/...) to open */
         const val EXTRA_FILE = "com.xrero.office.extra.FILE"
         /** the name shown and used for Save As copies (default: the file's own name) */
@@ -146,6 +548,17 @@ class EditorActivity : ComponentActivity() {
         const val EXTRA_LANG = "com.xrero.office.extra.LANG"
         /** debug builds only: send saved bytes as base64 chunks even when ArrayBuffer messages work (M1 measurement) */
         const val EXTRA_FORCE_BASE64 = "com.xrero.office.extra.FORCE_BASE64"
+        /** the files-layer session's token (AppEditorLauncher) */
+        const val EXTRA_SESSION = "com.xrero.office.extra.SESSION"
+        /** open in reading view (Home: a Recent / picked file with the "Open files in reading view" setting on) */
+        const val EXTRA_READING = "com.xrero.office.extra.READING"
+        /** a new blank: removed again when it is closed untouched */
+        const val EXTRA_NEW_FILE = "com.xrero.office.extra.NEW_FILE"
+
+        private const val STATE_LANG = "xr.editor.lang"
+        private const val STATE_EDITED = "xr.editor.edited"
+        private const val STATE_STAMP = "xr.editor.stamp"
+        private const val STATE_READING = "xr.editor.reading"
 
         fun intent(context: Context, file: File, lang: String? = null): Intent =
             Intent(context, EditorActivity::class.java).putExtra(EXTRA_FILE, file.absolutePath).apply {

@@ -42,13 +42,11 @@ enum class FileKind(
         /** The three kinds of the create row, in order. */
         val CREATABLE: List<FileKind> = entries.filter { it.creatable }
 
-        /** The kinds Browse offers in the system picker (plan 9.5 D: docx/xlsx/pptx/pdf/odt/odp/rtf). */
-        val PICKER_MIME_TYPES: Array<String> = arrayOf(
-            DOCUMENT.mime, SPREADSHEET.mime, PRESENTATION.mime, PDF.mime,
-            "application/vnd.oasis.opendocument.text",
-            "application/vnd.oasis.opendocument.presentation",
-            "application/rtf", "text/rtf",
-        )
+        /**
+         * The kinds Browse offers in the system picker: exactly what the editor opens - docx, xlsx, pptx and PDF, as
+         * iOS 21.0.1 and the files layer's Open with (OfficeFormats.openable). .odt / .odp / .rtf are Export formats only.
+         */
+        val PICKER_MIME_TYPES: Array<String> = arrayOf(DOCUMENT.mime, SPREADSHEET.mime, PRESENTATION.mime, PDF.mime)
 
         private val BY_EXT: Map<String, FileKind> = mapOf(
             "docx" to DOCUMENT, "dotx" to DOCUMENT, "odt" to DOCUMENT, "ott" to DOCUMENT, "rtf" to DOCUMENT, "doc" to DOCUMENT,

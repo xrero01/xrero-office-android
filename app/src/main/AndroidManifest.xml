@@ -8,6 +8,7 @@
          enableOnBackInvokedCallback: predictive back (API 33+; the default on API 36). The locale list
          (English + Arabic) is generated from the resources (androidResources.generateLocaleConfig). -->
     <application
+        android:name=".XreroApplication"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
@@ -23,21 +24,33 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Home screen shortcuts: New Document / New Spreadsheet / New Presentation (iOS quick actions) -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- One open document in the web editors (M1 engine spike, plan 2.2). Not exported: the app's own screens and
-             tests open it. configChanges: rotating, folding, resizing, dark mode, keyboard and font-scale changes keep
-             the WebView (a reload would lose undo and the selection; plan 2.3). adjustResize: the page shrinks above
-             the keyboard on Android 10, like the IME insets on newer versions. -->
+        <!-- The shortcuts' target: no screen; a task of its own (taskAffinity "") so the launcher's CLEAR_TASK never
+             clears the app's task with an open document. Not exported: shortcuts start it as the app itself. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/XrFiles.Invisible" />
+
+        <!-- One open document: the web editors (engine) inside the native editor chrome, behind the account wall (plan
+             2.2, 8, 9.5 E). Not exported: only the app's own launcher (AppEditorLauncher) and tests open it.
+             configChanges: rotating, folding, resizing, dark mode, keyboard and font-scale changes keep the WebView (a
+             reload would lose undo and the selection; plan 2.3); a language switch re-creates it on purpose (the page
+             reopens in the other language). adjustResize: the page shrinks above the keyboard on Android 10, like the
+             IME insets on newer versions. -->
         <activity
             android:name=".editor.EditorActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale"
             android:windowSoftInputMode="adjustResize" />
-        <!-- Home's editor until the Integrate step wires the engine (feat/engine's EditorActivity). Not exported. -->
-        <activity
-            android:name=".editor.StubEditorActivity"
-            android:exported="false" />
     </application>
 
 </manifest>

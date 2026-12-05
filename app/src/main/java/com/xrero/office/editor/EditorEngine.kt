@@ -86,6 +86,14 @@ class EditorEngine(
     /** the last saved version was reopened after a renderer loss (the screen shows it for a moment) */
     val notice = mutableStateOf<RecoveryNotice?>(null)
 
+    /**
+     * The native editor chrome's feed (EngineEditorBridge), main thread: every "state" diff exactly as the page sent
+     * it (O(changed keys) to apply), and null when a new page starts loading (the state starts again).
+     */
+    var stateDiffs: ((String?) -> Unit)? = null
+    /** The native editor chrome's feed: every event of [events], as it is emitted (main thread). */
+    var eventSink: ((EngineEvent) -> Unit)? = null
+
     /** "ready" arrived for the current page */
     var ready = false
         private set
@@ -217,6 +225,7 @@ class EditorEngine(
         openMs = -1
         loads++
         _state.value = emptyMap()
+        stateDiffs?.invoke(null)
         routes.media.clear()
         picks.clear()
         openToken = token()
@@ -263,7 +272,7 @@ class EditorEngine(
             .put("lang", lang)
             .put("title", document.name)
             .put("theme", loadedTheme)
-            .put("editMenu", "0")                // the native selection toolbar is M4: the editors' own menu until then
+            .put("editMenu", "0")                // the native selection toolbar waits for its real-device touch gate
             .put("read", "0")
             .put("origin", AssetRoutes.ORIGIN)
             .put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
@@ -390,6 +399,7 @@ class EditorEngine(
         when (c) {
             "state" -> {                         // at most one diff per frame while typing: O(changed keys)
                 applyState(p)
+                stateDiffs?.invoke(p)
                 return
             }
             "modified" -> edited = p == "1"
@@ -410,12 +420,7 @@ class EditorEngine(
                 paste()
                 return
             }
-            "saveas" -> {
-                // the format list is M4 (feat/editor-chrome): until then the copy is cancelled, so the engine's save
-                // action does not stay open
-                log("save as: formats $p - the format list is M4, cancelled")
-                call("return window.__xrSaveAs ? __xrSaveAs('') : 'no save as';")
-            }
+            // "saveas": the native chrome shows the format list and answers __xrSaveAs(ext) ('' = cancelled)
         }
         emit(c, p)
         val r = pendingRecovery
@@ -432,14 +437,18 @@ class EditorEngine(
         if (logLines.size >= MAX_LOG) logLines.subList(0, MAX_LOG / 10).clear()
         logLines += m
         if (BuildConfig.DEBUG) Log.i(TAG, m)
-        _events.tryEmit(EngineEvent("log", m))
+        val e = EngineEvent("log", m)
+        _events.tryEmit(e)
+        eventSink?.invoke(e)
     }
 
     /** the editor log so far (main thread) */
     fun logSnapshot(): List<String> = ArrayList(logLines)
 
     private fun emit(c: String, p: String) {
-        _events.tryEmit(EngineEvent(c, p))
+        val e = EngineEvent(c, p)
+        _events.tryEmit(e)
+        eventSink?.invoke(e)
     }
 
     private fun applyState(json: String) {

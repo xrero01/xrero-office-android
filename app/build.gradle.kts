@@ -14,8 +14,8 @@ android {
         // plan section 1: versionName = the engine family; versionCode scheme 2100001, 2100002, ...
         versionCode = 2100001
         versionName = "21.0"
-        // instrumented tests: engine (M1, .github/workflows/engine.yml) and UI (M2/M3, .github/workflows/ui.yml),
-        // app/src/androidTest, run on CI emulators
+        // instrumented tests (app/src/androidTest): engine (M1) and UI (M2/M3), run on CI emulators by build.yml on
+        // main (and by engine.yml / ui.yml on their feature branches)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -78,8 +78,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     // the native screens and the design system (M2 + M3): account wall, Home, templates, Settings, About
     implementation(project(":ui"))
-    // the stub editor's back arrow (version from the Compose BOM)
-    implementation("androidx.compose.material:material-icons-core")
+    // the native editor chrome around the engine's page (M4): top bar, ⋮ menu, Aa sheet, the kind's bars
+    implementation(project(":editor-chrome"))
     implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

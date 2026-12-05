@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="editor_stub_back">رجوع</string>
-    <string name="editor_stub_note">سيُفتح المحرّر هنا في الإصدار التالي.</string>
+    <string name="xr_shortcut_document_short">مستند</string>
+    <string name="xr_shortcut_document_long">مستند جديد</string>
+    <string name="xr_shortcut_spreadsheet_short">جدول بيانات</string>
+    <string name="xr_shortcut_spreadsheet_long">جدول بيانات جديد</string>
+    <string name="xr_shortcut_presentation_short">عرض تقديمي</string>
+    <string name="xr_shortcut_presentation_long">عرض تقديمي جديد</string>
 </resources>
