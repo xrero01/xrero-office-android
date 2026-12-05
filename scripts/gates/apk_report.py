@@ -7,10 +7,21 @@ Fails (exit 1) when:
     code. From M2 the G-size gate measures the release bundle with bundletool (arm64 phone download size);
   - any file of the assembled web folder is missing from the APK's assets/web/ or has another size, or the APK has
     files under assets/web/ that the folder does not have (nothing dropped by aapt's ignore rules or by Gradle);
-  - the APK contains native code (lib/**.so): plan G-native, no .so means the 16 KB page-size rule holds;
+  - native code (plan G-native): Xrero ships none of its own, so any lib/**.so must come from a dependency
+    (today androidx.graphics:graphics-path, pulled in by Compose) AND pass the 16 KB page-size check on the 64-bit
+    ABIs (arm64-v8a, x86_64): every ELF LOAD segment aligned to >= 16 KB and, when the library is stored
+    uncompressed, its data 16 KB-aligned in the zip (what `zipalign -c -P 16` checks). A library not in
+    ALLOWED_NATIVE fails, so a new native dependency is a deliberate, reviewed change;
   - the launcher activity com.xrero.office.MainActivity is not in the APK's code.
 Writes a Markdown report (size by part) to --out; CI appends it to the job summary."""
-import argparse, os, sys, zipfile
+import argparse, os, struct, sys, zipfile
+
+# Native libraries that dependencies may bring (file name -> where it comes from). Xrero has no native code.
+ALLOWED_NATIVE = {
+    "libandroidx.graphics.path.so": "androidx.graphics:graphics-path (Compose UI: Path iteration below API 34)",
+}
+ABI_64 = ("arm64-v8a", "x86_64")
+PAGE_16K = 16384
 
 PARTS = [  # (label, test on the entry name) - first match wins
     ("Web: editors / sdkjs (engines)", lambda n: n.startswith("assets/web/editors/sdkjs/")),
@@ -26,6 +37,37 @@ PARTS = [  # (label, test on the entry name) - first match wins
     ("Other", lambda n: True),
 ]
 MB = 1_000_000
+
+
+def load_aligns(elf):
+    """p_align of every PT_LOAD segment of an ELF file (32- or 64-bit, either byte order)."""
+    if elf[:4] != b"\x7fELF":
+        raise ValueError("not an ELF file")
+    bits64 = elf[4] == 2
+    end = "<" if elf[5] == 1 else ">"
+    if bits64:
+        phoff, = struct.unpack_from(end + "Q", elf, 0x20)
+        phentsize, phnum = struct.unpack_from(end + "HH", elf, 0x36)
+    else:
+        phoff, = struct.unpack_from(end + "I", elf, 0x1C)
+        phentsize, phnum = struct.unpack_from(end + "HH", elf, 0x2A)
+    out = []
+    for k in range(phnum):
+        o = phoff + k * phentsize
+        p_type, = struct.unpack_from(end + "I", elf, o)
+        if p_type == 1:  # PT_LOAD
+            align, = struct.unpack_from(end + "Q", elf, o + 48) if bits64 else struct.unpack_from(end + "I", elf, o + 28)
+            out.append(align)
+    return out
+
+
+def data_offset(apk_path, info):
+    """Offset of an entry's data in the zip file (after its local header)."""
+    with open(apk_path, "rb") as fh:
+        fh.seek(info.header_offset)
+        head = fh.read(30)
+        name_len, extra_len = struct.unpack("<HH", head[26:30])
+        return info.header_offset + 30 + name_len + extra_len
 
 
 def main():
@@ -70,9 +112,30 @@ def main():
     if not want:
         errors.append("the assembled web folder %s is empty" % a.web)
 
-    so = [i.filename for i in infos if i.filename.startswith("lib/") and i.filename.endswith(".so")]
-    for n in so:
-        errors.append("native library in the APK (plan G-native): " + n)
+    so = [i for i in infos if i.filename.startswith("lib/") and i.filename.endswith(".so")]
+    native_rows = []
+    for i in so:
+        abi, name = i.filename.split("/")[1], i.filename.split("/")[-1]
+        stored = i.compress_type == zipfile.ZIP_STORED
+        try:
+            aligns = load_aligns(z.read(i.filename))
+            seg_ok = bool(aligns) and min(aligns) >= PAGE_16K
+        except (ValueError, struct.error) as e:
+            aligns, seg_ok = [], False
+            errors.append("native library %s is not a readable ELF file (%s)" % (i.filename, e))
+        zip_ok = (not stored) or data_offset(a.apk, i) % PAGE_16K == 0
+        needs_16k = abi in ABI_64
+        ok = name in ALLOWED_NATIVE and (not needs_16k or (seg_ok and zip_ok))
+        native_rows.append("| `%s` | %s | %d | %s | %s | %s |" % (
+            i.filename, "stored" if stored else "compressed", i.file_size,
+            "%d KB" % (min(aligns) // 1024) if aligns else "?",
+            ("yes" if zip_ok else "NO") if stored else "n/a",
+            ("PASS" if ok else "FAIL") + ("" if needs_16k else " (32-bit ABI: 16 KB rule not applicable)")))
+        if name not in ALLOWED_NATIVE:
+            errors.append("native library not on the allow-list (plan G-native): " + i.filename)
+        elif needs_16k and not (seg_ok and zip_ok):
+            errors.append("native library fails the 16 KB page-size check: %s (LOAD align %s, zip-aligned %s)"
+                          % (i.filename, aligns, zip_ok))
 
     dex = b"".join(z.read(i.filename) for i in infos if i.filename.startswith("classes") and i.filename.endswith(".dex"))
     if b"Lcom/xrero/office/MainActivity;" not in dex:
@@ -103,8 +166,19 @@ def main():
         "| **Total** | **%d** | **%.1f** | **%.1f** |" % (len(infos), unpacked / MB, sum(i.compress_size for i in infos) / MB),
         "",
         "Assets check: %d files of the assembled web folder, %d under assets/web/ in the APK, %d missing, %d extra, "
-        "%d with another size. Native libraries: %d." % (len(want), len(have), len(missing), len(extra), len(resized), len(so)),
+        "%d with another size." % (len(want), len(have), len(missing), len(extra), len(resized)),
         "",
+    ]
+    if native_rows:
+        lines += [
+            "Native libraries (none are Xrero's; each must be on the allow-list and 16 KB-ready on 64-bit ABIs):",
+            "",
+            "| Library | Packed | Bytes | Min LOAD align | 16 KB zip-aligned | Result |",
+            "|---|---|---:|---:|---|---|",
+        ] + native_rows + [""]
+    else:
+        lines += ["Native libraries: none.", ""]
+    lines += [
         "Gate: " + ("**PASS**" if not errors else "**FAIL**"),
     ]
     lines += ["- " + e for e in errors]
