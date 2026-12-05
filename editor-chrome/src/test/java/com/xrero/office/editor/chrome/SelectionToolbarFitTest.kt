@@ -51,8 +51,7 @@ class SelectionToolbarFitTest {
     }
 
     /** Every action reachable (in the row, or in the overflow), each a whole 48 dp target with an uncut label. */
-    private fun everyActionFitsAndWorks(where: String) {
-        val c = rule.chrome(DocKind.WORD)
+    private fun everyActionFitsAndWorks(where: String, c: Chrome = rule.chrome(DocKind.WORD)) {
         val min = with(rule.density) { 48.dp.toPx() } - 1f
         for (a in actions) {
             c.bridge.event("editmenu", textSelection); rule.waitForIdle()
@@ -66,7 +65,7 @@ class SelectionToolbarFitTest {
             val h = maxOf(node.size.height.toFloat(), node.touchBoundsInRoot.height)
             assertTrue("$where: $t is $w x $h px, under 48 dp", w >= min && h >= min)
             for (text in texts(node)) {
-                assertTrue("$where: $t label '${text.layoutInput.text}' is cut", !text.hasVisualOverflow)
+                assertTrue("$where: $t label '${text.layoutInput.text}' is cut (${text.cutDetail()})", !text.drawnCut())
             }
             tag(t).performClick()
             assertTrue("$where: $t sends its action", c.bridge.calls.contains("return window.__xrEditMenu ? __xrEditMenu('$a') : 'no edit menu';") || a == "paste")
@@ -82,7 +81,8 @@ class SelectionToolbarFitTest {
         c.bridge.event("editmenu", textSelection); rule.waitForIdle()
         for (a in actions) assertTrue("xr-sel-$a in the row", shown("xr-sel-$a"))
         assertTrue("no overflow when everything fits", !shown("xr-sel-more"))
-        everyActionFitsAndWorks("411 dp")
+        c.session.editMenu = null; rule.waitForIdle()
+        everyActionFitsAndWorks("411 dp", c)
     }
 
     @Config(qualifiers = "w360dp-h740dp-xhdpi")

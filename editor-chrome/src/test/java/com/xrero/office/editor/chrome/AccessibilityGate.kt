@@ -81,11 +81,22 @@ abstract class AccessibilityGate(private val lang: String, private val where: St
         val cut = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
             .fetchSemanticsNodes()
             .mapNotNull { n -> n.textLayout()?.let { n to it } }
-            .filter { (_, l) -> l.size.height + 0.5f < l.multiParagraph.height || l.didOverflowWidth || l.multiParagraph.didExceedMaxLines }
+            .filter { (_, l) -> l.drawnCut() }
         assertTrue(
-            "$at: text drawn cut: " + cut.joinToString { (n, l) -> "'${l.layoutInput.text}' (${name(n)}) ${l.size} of ${l.multiParagraph.width.toInt()}x${l.multiParagraph.height.toInt()}" },
+            "$at: text drawn cut: " + cut.joinToString { (n, l) -> "'${l.layoutInput.text}' (${name(n)}) ${l.cutDetail()}" },
             cut.isEmpty(),
         )
+        // the file name and its status line stay inside the top bar's 56 dp row (the row the 48 dp Back sits centred in)
+        if (shown("xr-bar-title") && shown("xr-bar-back")) {
+            val back = tag("xr-bar-back").fetchSemanticsNode().let { it.positionInRoot.y + it.size.height / 2f }
+            val half = with(rule.density) { 28.dp.toPx() } + 0.5f
+            for (t in listOf("xr-bar-title", "xr-bar-status").filter { shown(it) }) {
+                val n = tag(t).fetchSemanticsNode()
+                val top = n.positionInRoot.y
+                val bottom = top + n.size.height
+                assertTrue("$at: $t ($top..$bottom px) spills out of the 56 dp bar (${back - half}..${back + half})", top >= back - half && bottom <= back + half)
+            }
+        }
         if (atf) rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks()
     }
 

@@ -3,6 +3,7 @@ package com.xrero.office.editor.chrome
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,11 +28,17 @@ class LargeFontTest {
     private fun titleAndStatusWhole(lang: String) {
         assertEquals("the test runs at font size 200 %", 2f, rule.density.fontScale, 0.01f)
         rule.chrome(DocKind.WORD, fileName = if (lang == "ar") "خطاب العرض.docx" else "Offer letter.docx", lang = lang, ready = false)
+        // the bar's 56 dp row: the 48 dp Back button sits centred in it
+        val back = tag("xr-bar-back").fetchSemanticsNode().let { it.positionInRoot.y + it.size.height / 2f }
+        val half = with(rule.density) { 28.dp.toPx() } + 0.5f
         for (t in listOf("xr-bar-title", "xr-bar-status")) {
             val n = tag(t).fetchSemanticsNode()
             val l = checkNotNull(n.textLayout())
-            assertFalse("$lang $t: drawn shorter than its line (${l.size.height} px of ${l.multiParagraph.height})", l.didOverflowHeight)
+            assertFalse("$lang $t: drawn cut (${l.cutDetail()})", l.drawnCut())
             assertTrue("$lang $t: cut by the bar (${n.boundsInRoot.height} px visible of ${n.size.height})", n.boundsInRoot.height >= n.size.height - 1f)
+            val top = n.positionInRoot.y
+            val bottom = top + n.size.height
+            assertTrue("$lang $t ($top..$bottom px) spills out of the 56 dp bar (${back - half}..${back + half})", top >= back - half && bottom <= back + half)
         }
     }
 
@@ -47,7 +54,7 @@ class LargeFontTest {
             val texts = rule.textsUnder(t)
             assertTrue("$lang $t has a label", texts.isNotEmpty())
             for ((_, l) in texts) {
-                assertFalse("$lang $t: '${l.layoutInput.text}' is cut", l.hasVisualOverflow || l.multiParagraph.didExceedMaxLines)
+                assertFalse("$lang $t: '${l.layoutInput.text}' is cut (${l.cutDetail()})", l.drawnCut())
             }
         }
     }
