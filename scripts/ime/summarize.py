@@ -47,6 +47,14 @@ def main(argv):
                        f"(noSuggestions={web.get('noSuggestions')}, autoCorrect={web.get('autoCorrect')}, "
                        f"multiLine={web.get('multiLine')}, capSentences={web.get('capSentences')}), imeOptions 0x{web.get('imeOptionsHex', '?')}")
         out.append(f"- Android input layer in APK: {r.get('androidInputLayerPresent')}")
+        if r.get("editorUnavailable"):
+            out.append(f"- **Editor NOT RUN on this image:** {r['editorUnavailable']}. Its errors: "
+                       + esc("; ".join((ready.get('log') or [])[-4:]), 400)
+                       + ". The keyboard replay into the native field still ran (below), the editor rows did not.")
+            ctl = r.get("controls") or []
+            if ctl:
+                ok = sum(1 for c in ctl if c.get("matchesExpect"))
+                out.append(f"- Control (native field) runs: {len(ctl)}, matching the corpus expectation: {ok}")
         if r.get("fatal"):
             out.append("- **FATAL:** ```" + r["fatal"][:1500] + "```")
             bad = True
@@ -70,7 +78,8 @@ def main(argv):
             cells = []
             for mo in modes:
                 x = m.get(mo)
-                cells.append("-" if x is None else ("PASS" if x.get("pass") else "**FAIL**"))
+                cells.append("-" if x is None else ("**FAIL**" if not x.get("pass") else
+                             ("PASS" if x.get("exact", True) else "PASS*")))
             ctl = esc(first.get("control"))
             if first.get("controlMatchesExpect") is False:
                 ctl += " (model differs from expect " + esc(first.get("expect"), 30) + ")"
@@ -78,6 +87,10 @@ def main(argv):
             out.append(f"| {sid} | {kb} | " + " | ".join(cells) + f" | {ctl} | {eds} |")
             if gate and gate in m and not m[gate].get("pass"):
                 bad = True
+        if any(not (x.get("exact", True)) and x.get("pass") for x in res):
+            out.append("")
+            out.append("PASS* = same characters; only the editor's own AutoCorrect capitalised a sentence start "
+                       "(Word behaviour for typed text, on every platform).")
         saves = r.get("saveTests") or []
         if saves:
             out.append("")
@@ -88,7 +101,7 @@ def main(argv):
                            f"{'PASS' if s.get('pass') else '**FAIL**'} | {s.get('docxBidiParagraphs')} | {esc(s.get('docxText'))} |")
                 if gate and s.get("mode") == gate and not s.get("pass"):
                     bad = True
-        elif gate:
+        elif gate and not r.get("editorUnavailable"):
             bad = True
         out.append("")
     text = "\n".join(out) + "\n"

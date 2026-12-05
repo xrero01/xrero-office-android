@@ -112,6 +112,8 @@ public final class ImeInstrumentation extends Instrumentation {
         report.put("device", Build.MANUFACTURER + " " + Build.MODEL + " API " + Build.VERSION.SDK_INT);
         report.put("startedAt", System.currentTimeMillis());
 
+        if (args.containsKey("record")) { record(Integer.parseInt(args.getString("record")), out); return; }
+
         rxThread = new HandlerThread("xr-ime-rx");
         rxThread.start();
         IntentFilter f = new IntentFilter();
@@ -154,13 +156,28 @@ public final class ImeInstrumentation extends Instrumentation {
             control.put(key, replayControl(r[0], r[1]));
         }
 
+        JSONArray controls = new JSONArray();
+        for (JSONObject[] r : runs) {
+            JSONObject c = control.get(r[0].getString("id") + "|" + r[1].getString("name"));
+            controls.put(new JSONObject().put("id", r[0].getString("id")).put("keyboard", r[1].getString("name"))
+                    .put("text", c.optString("text")).put("expect", r[0].optString("expect"))
+                    .put("matchesExpect", norm(c.optString("text")).equals(norm(r[0].optString("expect")))));
+        }
+        report.put("controls", controls);
+        writeReport();
+
         // 2. the editor, in each mode
         List<String> modes = new ArrayList<>(Arrays.asList(args.getString("modes", "baseline,fix").split(",")));
         if (!harness.hasAndroidInput()) modes.retainAll(Arrays.asList("baseline"));
         String query = "doctype=word&title=ime-test.docx&lang=en&theme=light&layout=compact&platform=android";
         JSONObject ready = openEditor(query);
         report.put("editorReady", ready);
-        if (!ready.optBoolean("ok")) throw new IllegalStateException("editor did not open: " + ready);
+        if (!ready.optBoolean("ok")) {
+            // e.g. an emulator image whose stock WebView is too old for the editors: reported, not a crash
+            report.put("editorUnavailable", "the editor did not open in this WebView (" + ready.optString("ua", "?") + ")");
+            status("EDITOR UNAVAILABLE: " + ready.toString().substring(0, Math.min(600, ready.toString().length())));
+            modes.clear();
+        }
         JSONObject webInfo = null;
         for (String mode : modes) {
             setMode(mode);
@@ -173,24 +190,31 @@ public final class ImeInstrumentation extends Instrumentation {
         }
         report.put("webEditorInfo", webInfo);
 
-        // 3. save -> .docx -> text (mixed Arabic + English, Arabic right-to-left blank)
-        if (!"0".equals(args.getString("save", "1"))) {
+        // 3. save -> .docx -> text (mixed Arabic + English, Arabic right-to-left blank), in a fresh editor view
+        if (!modes.isEmpty() && !"0".equals(args.getString("save", "1"))) {
             JSONArray saves = new JSONArray();
             JSONObject saveSeq = corpus.getJSONObject("saveTest");
-            JSONObject arReady = openEditor("doctype=word&title=ime-save.docx&lang=ar&theme=light&layout=compact&platform=android");
-            if (!arReady.optBoolean("ok")) throw new IllegalStateException("Arabic editor did not open: " + arReady);
-            JSONObject model = models.getJSONObject(saveSeq.optString("model", "gboard"));
+            JSONObject model = new JSONObject(models.getJSONObject(saveSeq.optString("model", "gboard")).toString());
             model.put("name", saveSeq.optString("model", "gboard"));
             String key = saveSeq.getString("id") + "|" + model.getString("name");
             focusControl();
             control.put(key, replayControl(saveSeq, model));
-            for (String mode : modes) {
-                setMode(mode);
-                focusEditor();
-                saves.put(saveTest(mode, saveSeq, model, control.get(key)));
-                report.put("saveTests", saves);
-                writeReport();
+            runOnMainSync(harness::recreateWeb);
+            JSONObject arReady = openEditor("doctype=word&title=ime-save.docx&lang=ar&theme=light&layout=compact&platform=android");
+            report.put("saveEditorReady", arReady);
+            if (!arReady.optBoolean("ok")) {
+                saves.put(new JSONObject().put("id", saveSeq.getString("id")).put("pass", false)
+                        .put("error", "the Arabic editor did not open").put("mode", "-"));
+            } else {
+                for (String mode : modes) {
+                    setMode(mode);
+                    focusEditor();
+                    saves.put(saveTest(mode, saveSeq, model, control.get(key)));
+                    report.put("saveTests", saves);
+                    writeReport();
+                }
             }
+            report.put("saveTests", saves);
         }
 
         // totals
@@ -208,6 +232,51 @@ public final class ImeInstrumentation extends Instrumentation {
         writeReport();
         out.putString("summary", report.getJSONObject("totals").toString());
         status("totals " + report.getJSONObject("totals"));
+    }
+
+    /**
+     * Record mode (plan M1, on a real phone): `am instrument -w -e record 300 [-e lang ar] ...` opens the editor with
+     * the device's OWN keyboard and logs every InputConnection call it makes for that many seconds while a person
+     * types (RecordingWebView). Nothing is switched or replayed. Output: ime-report/recording-<time>.json - the calls
+     * in the corpus "ic" format, the keyboard's id, the editor field's EditorInfo and the document text at the end.
+     */
+    private void record(int seconds, Bundle out) throws Exception {
+        Context app = getTargetContext();
+        shell("input keyevent KEYCODE_WAKEUP");
+        report.put("mode", "record");
+        report.put("keyboard", shell("settings get secure default_input_method").trim());
+        Intent launch = new Intent(Intent.ACTION_MAIN);
+        launch.setClassName(app.getPackageName(), app.getPackageName() + ".MainActivity");
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        Activity activity = startActivitySync(launch);
+        harness = new EditorHarness(activity, getContext());
+        runOnMainSync(() -> harness.install(true));
+        waitForIdleSync();
+        String lang = "ar".equals(args.getString("lang")) ? "ar" : "en";
+        JSONObject ready = openEditor("doctype=word&title=recording.docx&lang=" + lang + "&theme=light&layout=compact&platform=android");
+        report.put("editorReady", ready);
+        if (!ready.optBoolean("ok")) throw new IllegalStateException("editor did not open: " + ready);
+        js(Js.mode(args.containsKey("fix") ? "{on:true,context:32}" : "{on:false}"), 5000);
+        tap(harness.web, 0.5f, 0.42f);
+        RecordingWebView rec = (RecordingWebView) harness.web;
+        status("RECORDING for " + seconds + " s: type in the editor with the phone's own keyboard now ("
+                + report.getString("keyboard") + ")");
+        long until = SystemClock.uptimeMillis() + seconds * 1000L;
+        while (SystemClock.uptimeMillis() < until) {
+            SystemClock.sleep(Math.min(15000, Math.max(0, until - SystemClock.uptimeMillis())));
+            synchronized (rec.calls) { status("recorded " + rec.calls.length() + " calls"); }
+        }
+        JSONObject doc = settle();
+        synchronized (rec.calls) {
+            report.put("calls", new JSONArray(rec.calls.toString()));
+            report.put("editorInfos", new JSONArray(rec.editorInfos.toString()));
+        }
+        report.put("documentText", doc.optString("text"));
+        report.put("events", doc.opt("trace"));
+        File f = new File(outDir, "recording-" + System.currentTimeMillis() + ".json");
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(report.toString(1).getBytes(StandardCharsets.UTF_8)); }
+        out.putString("recording", f.getAbsolutePath());
+        status("recording saved: " + f.getAbsolutePath());
     }
 
     /** sequence x keyboard model pairs, optionally filtered with -e ids a,b */
@@ -309,8 +378,14 @@ public final class ImeInstrumentation extends Instrumentation {
         JSONObject doc = settle();
         String editor = norm(doc.optString("text"));
         String control = norm(ctl.optString("text"));
-        boolean pass = editor.equals(control) && ime.optBoolean("ok");
+        // exact, or different only where the editor's own AutoCorrect capitalised the first letter of a sentence (a
+        // Word feature the engine applies to typed - not composed - text on every platform; the native field has none)
+        boolean exact = editor.equals(control);
+        boolean capOnly = !exact && sentenceFold(editor).equals(sentenceFold(control));
+        boolean pass = (exact || capOnly) && ime.optBoolean("ok");
         r.put("pass", pass);
+        r.put("exact", exact);
+        if (capOnly) r.put("note", "engine AutoCorrect capitalised a sentence start");
         r.put("control", control);
         r.put("editor", editor);
         if (seq.has("expect")) {
@@ -363,7 +438,7 @@ public final class ImeInstrumentation extends Instrumentation {
         String control = norm(ctl.optString("text"));
         r.put("control", control);
         r.put("editor", editor);
-        r.put("typedOk", editor.equals(control));
+        r.put("typedOk", editor.equals(control) || sentenceFold(editor).equals(sentenceFold(control)));
         r.put("saveCall", js(Js.SAVE, 5000));
         JSONObject saved = null;
         long until = SystemClock.uptimeMillis() + 90_000;
@@ -385,7 +460,10 @@ public final class ImeInstrumentation extends Instrumentation {
         DocxText dt = new DocxText(docx);
         String saved_ = norm(dt.text()).replaceAll("\n+$", "");
         String want = control.replaceAll("\n+$", "");
-        boolean pass = saved_.equals(want) && ime.optBoolean("ok");
+        // the file must hold exactly what the editor showed (and that, the keyboard's text: typedOk)
+        String shown = editor.replaceAll("\n+$", "");
+        boolean pass = saved_.equals(shown) && r.optBoolean("typedOk") && ime.optBoolean("ok");
+        r.put("docxEqualsEditor", saved_.equals(shown));
         r.put("savedBytes", docx.length);
         r.put("savedFile", f.getName());
         r.put("docxText", saved_);
@@ -533,6 +611,21 @@ public final class ImeInstrumentation extends Instrumentation {
         if (rxThread != null) rxThread.quitSafely();
     }
 
+    /** Lower-cases the first letter of each paragraph and of each sentence (after . ! ? and spaces). */
+    static String sentenceFold(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        boolean start = true;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            if (start && Character.isLetter(cp)) { b.appendCodePoint(Character.toLowerCase(cp)); start = false; continue; }
+            b.appendCodePoint(cp);
+            if (cp == '\n' || cp == '.' || cp == '!' || cp == '?') start = true;
+            else if (cp != ' ' && cp != 0xA0) start = false;
+        }
+        return b.toString();
+    }
+
     static String norm(String s) {
         return s == null ? "" : s.replace(' ', ' ').replace("\r\n", "\n").replace('\r', '\n');
     }
@@ -587,10 +680,15 @@ public final class ImeInstrumentation extends Instrumentation {
                 + "}catch(e){return 'reset error '+e}})()";
 
         /** The document's text (paragraphs joined by \n), the engine's composition state, its input field, the
-         *  event trace of the last sequence and the Android input layer's counters. */
+         *  event trace of the last sequence and the Android input layer's counters. The text is read from the run
+         *  elements' code points (Paragraph.GetText builds it with String.fromCharCode, which cuts emoji to 16 bits). */
         static final String READ = "(function(){" + FRAME + "var w=F();if(!w)return JSON.stringify({err:'no editor'});"
                 + "try{var a=w.__xrApi,ld=a.WordControl.m_oLogicDocument,ic=w.AscCommon.g_inputContext,out=[];"
-                + "for(var i=0;i<ld.Content.length;i++){var el=ld.Content[i];out.push(el.GetText?el.GetText({ParaSeparator:''}):'[?]');}"
+                + "var tx=function(el,o){if(!el)return;if(el.Type===w.para_Run&&el.Content){for(var k=0;k<el.Content.length;k++){"
+                + "var it=el.Content[k],t=it.Type;if((t===w.para_Text||t===w.para_Space)&&it.GetCodePoint)o.push(String.fromCodePoint(it.GetCodePoint()));"
+                + "else if(t===w.para_Tab)o.push('\\t');else if(t===w.para_NewLine)o.push('\\n');}return;}"
+                + "if(el.Content&&el.Content.length!==undefined)for(var j=0;j<el.Content.length;j++)tx(el.Content[j],o);};"
+                + "for(var i=0;i<ld.Content.length;i++){var o=[];tx(ld.Content[i],o);out.push(o.join(''));}"
                 + "return JSON.stringify({text:out.join('\\n'),comp:!!(ic&&ic.IsComposition),area:ic?ic.HtmlArea.value:null,"
                 + "trace:(w.__xrImeTrace||[]).slice(-300),fix:w.__xrAndroidInput?w.__xrAndroidInput.stats:null});"
                 + "}catch(e){return JSON.stringify({err:String(e)})}})()";

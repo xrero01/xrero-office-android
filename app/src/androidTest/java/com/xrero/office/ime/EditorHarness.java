@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.ConsoleMessage;
+import android.webkit.JsResult;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -63,6 +64,8 @@ final class EditorHarness {
     private final AssetManager appAssets, testAssets;
     WebView web;
     EditText control;
+    private LinearLayout root;
+    private boolean recording;
     final StringBuilder console = new StringBuilder();
     private final boolean hasAndroidInput;
 
@@ -78,8 +81,11 @@ final class EditorHarness {
     boolean hasAndroidInput() { return hasAndroidInput; }
 
     /** Main thread. */
-    @SuppressLint("SetJavaScriptEnabled")
-    void install() {
+    void install() { install(false); }
+
+    /** Main thread. recording = wrap the WebView's InputConnection and log every keyboard call (record mode). */
+    void install(boolean recording) {
+        this.recording = recording;
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
@@ -93,15 +99,54 @@ final class EditorHarness {
         root.addView(control, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110)));
 
         WebView.setWebContentsDebuggingEnabled(true);
-        web = new WebView(activity);
-        WebSettings s = web.getSettings();
+        web = buildWeb();
+        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        this.root = root;
+        activity.setContentView(root);
+    }
+
+    /** Main thread. A fresh editor WebView in place of the old one (a second document, nothing left of the first). */
+    void recreateWeb() {
+        WebView old = web;
+        root.removeView(old);
+        old.destroy();
+        web = buildWeb();
+        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView buildWeb() {
+        WebView w = recording ? new RecordingWebView(activity) : new WebView(activity);
+        WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setTextZoom(100);
         s.setMediaPlaybackRequiresUserGesture(true);
-        web.setWebChromeClient(new WebChromeClient() {
+        w.setWebChromeClient(new WebChromeClient() {
+            // the editors ask "leave this page?" when a changed document is unloaded; a dialog would block the
+            // page's thread, so the harness answers yes (and to any alert / confirm)
+            @Override
+            public boolean onJsBeforeUnload(WebView v, String url, String message, JsResult result) {
+                result.confirm();
+                return true;
+            }
+
+            @Override
+            public boolean onJsAlert(WebView v, String url, String message, JsResult result) {
+                Log.i(TAG, "alert: " + message);
+                result.confirm();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String message, JsResult result) {
+                Log.i(TAG, "confirm: " + message);
+                result.confirm();
+                return true;
+            }
+
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 String line = m.messageLevel() + " " + m.message() + " @" + m.sourceId() + ":" + m.lineNumber();
@@ -112,7 +157,7 @@ final class EditorHarness {
                 return true;
             }
         });
-        web.setWebViewClient(new WebViewClient() {
+        w.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 return serve(req.getUrl());
@@ -123,8 +168,7 @@ final class EditorHarness {
                 return !HOST.equals(req.getUrl().getHost());
             }
         });
-        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        activity.setContentView(root);
+        return w;
     }
 
     /** Main thread. query = the launcher's query string (doctype, title, lang, theme, layout, platform). */

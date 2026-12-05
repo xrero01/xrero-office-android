@@ -68,7 +68,7 @@
     { "id": "en-digits", "what": "digits (Gboard: KEYCODE_0..9 key events, S1 sendKeyCodePoint; Samsung: text)",
       "keys": [{ "type": "Room 42 is free" }], "expect": "Room 42 is free", "keyboards": ["gboard", "samsung"] },
     { "id": "en-punct-after-pick", "what": "comma after a picked suggestion: the auto space moves after the comma (S1 trySwapSwapperAndSpace)",
-      "keys": [{ "type": "hel" }, { "pick": "hello" }, { "type": ", there" }], "expect": "hello, there", "keyboards": ["gboard"] },
+      "keys": [{ "type": "hel" }, { "pick": "hello" }, { "type": ",there" }], "expect": "hello, there", "keyboards": ["gboard"] },
     { "id": "en-long-word", "what": "136 characters without a space (sdkjs empties its field after 100)",
       "keys": [{ "delay": 40 }, { "type": "supercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocious" }],
       "expect": "supercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocioussupercalifragilisticexpialidocious",
