@@ -2,7 +2,12 @@ name: store-graphics
 # Google Play store graphics (ANDROID-PLAN-2026-12-05 section 11.2): feature graphic EN + AR, the 512 px hi-res icon,
 # framed phone / 7" / 10" screenshots EN + AR (from PLACEHOLDER raws until the release-config build exists).
 # Rendered with the runner's own Google Chrome (headless) + Pillow. No secrets; nothing leaves the run except the
-# workflow artifact. Runs only when store/graphics or this file changes.
+# workflow artifacts. Runs only when store/graphics or this file changes.
+#
+# One source for every shared rule (store/graphics/upstream.py): the word rules and Play image rules come from
+# tools/release (feat/qa), the control keys from docs/qa/controls.json (feat/qa), the launcher icon the store icon is
+# compared with from app/src/main/res/mipmap-xxxhdpi (feat/ui). While those branches are not merged, they are checked
+# out read-only at the pinned commits below (the same values as upstream.PIN_QA / PIN_UI; a self-test compares them).
 on:
   workflow_dispatch:
   push:
@@ -13,10 +18,15 @@ on:
 
 permissions:
   contents: read
+  actions: read        # gh api .../actions/runs/<this run>: the provenance self-test compares GitHub's own record
 
 concurrency:
   group: store-graphics-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  PIN_QA: cbf2115167bcca0b4b94e8eb64444bed7a4dd712
+  PIN_UI: e2ae72a5e6eaf1b7a035cc00f93661e9262a1212
 
 jobs:
   graphics:
@@ -29,8 +39,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Shared release gates (feat/qa tools/release + docs/qa, pinned) - only while not merged
+        if: ${{ hashFiles('tools/release/check_listing.py') == '' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN_QA }}
+          path: .upstream/qa
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+            docs/qa
+
+      - name: Launcher icon layers (feat/ui, pinned) - only while not merged
+        if: ${{ hashFiles('app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.webp') == '' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN_UI }}
+          path: .upstream/ui
+          persist-credentials: false
+          sparse-checkout: |
+            app/src/main/res/mipmap-xxxhdpi
+
       - name: Paths
-        run: echo "FRESH=$RUNNER_TEMP/store-graphics" >> "$GITHUB_ENV"
+        run: |
+          echo "FRESH=$RUNNER_TEMP/store-graphics" >> "$GITHUB_ENV"
+          echo "REPORTS=$RUNNER_TEMP/reports" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/reports"
+          if [ -d .upstream/qa/tools/release ]; then
+            echo "XR_RELEASE_TOOLS=$GITHUB_WORKSPACE/.upstream/qa/tools/release" >> "$GITHUB_ENV"
+            echo "XR_CONTROLS=$GITHUB_WORKSPACE/.upstream/qa/docs/qa/controls.json" >> "$GITHUB_ENV"
+          fi
+          if [ -d .upstream/ui/app ]; then
+            echo "XR_UI_ROOT=$GITHUB_WORKSPACE/.upstream/ui" >> "$GITHUB_ENV"
+          fi
+          git -C .upstream/qa log -1 --format='feat/qa %H %s' 2>/dev/null || echo "tools/release: in this checkout"
+          git -C .upstream/ui log -1 --format='feat/ui %H %s' 2>/dev/null || echo "launcher layers: in this checkout"
 
       - uses: actions/setup-python@v7
         with:
@@ -42,25 +85,36 @@ jobs:
       - name: Headless Chrome on the runner
         run: google-chrome --version
 
-      - name: Words gate (banned claims EN + folded AR, Arabic typography, self-test)
+      - name: GitHub's record of this run (for the provenance self-test)
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/this-run.json"
+          echo "XR_THIS_RUN_FACTS=$RUNNER_TEMP/this-run.json" >> "$GITHUB_ENV"
+
+      - name: Gate self-tests (words, provenance, placeholders, icon parity)
+        run: python -m unittest discover -s store/graphics/tests -v 2>&1 | tee "$REPORTS/self-tests.txt"
+
+      - name: Words gate (rules from tools/release + graphics rows, Arabic typography, claim keys)
         working-directory: store/graphics
-        run: python check_graphics.py --copy-only
+        run: python check_graphics.py --copy-only | tee "$REPORTS/words.txt"
 
       - name: Render everything (placeholder raws for the screenshots)
         working-directory: store/graphics
-        run: python build.py --out "$FRESH" --work "$RUNNER_TEMP/store-graphics-work"
+        run: python build.py --out "$FRESH" --work "$RUNNER_TEMP/store-graphics-work" | tee "$REPORTS/render.txt"
 
-      - name: Gate on the fresh render (sizes, aspect, alpha, file size, manifest)
+      - name: Gate on the fresh render (sizes, alpha, stamp pixels, icon parity, listing-images, manifest)
         working-directory: store/graphics
-        run: python check_graphics.py --out "$FRESH" | tee "$RUNNER_TEMP/check-fresh.txt"
+        run: python check_graphics.py --out "$FRESH" | tee "$REPORTS/check-fresh.txt"
 
       - name: Gate on the committed outputs (same gate + same pixels as the fresh render)
         working-directory: store/graphics
         run: |
           if [ -f out/manifest.json ]; then
-            python check_graphics.py --out out --compare "$FRESH" | tee "$RUNNER_TEMP/check-committed.txt"
+            python check_graphics.py --out out --compare "$FRESH" | tee "$REPORTS/check-committed.txt"
           else
-            echo "::warning::store/graphics/out has no committed outputs yet" | tee "$RUNNER_TEMP/check-committed.txt"
+            echo "::warning::store/graphics/out has no committed outputs yet" | tee "$REPORTS/check-committed.txt"
           fi
 
       - name: Job summary
@@ -69,11 +123,14 @@ jobs:
           {
             echo "### Store graphics"
             echo '```'
-            cat "$RUNNER_TEMP/check-fresh.txt" 2>/dev/null || echo "(no fresh-render check)"
+            tail -n 4 "$REPORTS/self-tests.txt" 2>/dev/null || echo "(no self-tests)"
+            echo '```'
+            echo '```'
+            cat "$REPORTS/check-fresh.txt" 2>/dev/null || echo "(no fresh-render check)"
             echo '```'
             echo "#### Committed outputs"
             echo '```'
-            cat "$RUNNER_TEMP/check-committed.txt" 2>/dev/null || echo "(no committed-output check)"
+            cat "$REPORTS/check-committed.txt" 2>/dev/null || echo "(no committed-output check)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -82,5 +139,13 @@ jobs:
         with:
           name: store-graphics
           path: ${{ env.FRESH }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: store-graphics-reports
+          path: ${{ env.REPORTS }}
           if-no-files-found: warn
           retention-days: 30

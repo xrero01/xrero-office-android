@@ -19,8 +19,8 @@ import argparse, pathlib
 
 from PIL import Image
 
-from common import (HERE, OUT_DEFAULT, CANVAS, DEVICES, LANGS, KIND, PLACEHOLDER_KEY, TEAL_TEXT, TEAL_DARK, ON_SURFACE,
-                    ON_SURFACE_VARIANT, font_css, is_placeholder, load_copy, render, rich, esc, sha256)
+from common import (HERE, OUT_DEFAULT, CANVAS, DEVICES, LANGS, KIND, PLACEHOLDER_KEY, STAMP, TEAL_TEXT, TEAL_DARK,
+                    ON_SURFACE, ON_SURFACE_VARIANT, font_css, is_placeholder, load_copy, render, rich, esc, sha256)
 
 
 def frame_geometry(device, rw, rh, box_w, box_h):
@@ -85,6 +85,7 @@ def page(device, lang, screen, raw_path, placeholder):
     hole = (f'<i class="cam" style="width:{0.032*dw}px;height:{0.032*dw}px;top:{bez + 0.022*dw}px"></i>'
             if device == "phone" and orient == "portrait" else "")
     stamp = (f'<div class="stamp">PLACEHOLDER</div>' if placeholder else "")
+    st = STAMP                                        # the same geometry check_graphics.py scans for
     css = f"""{font_css()}
 html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden}}
 body{{position:relative;font-family:XCairo,sans-serif;background:{bg};color:{ink}}}
@@ -99,8 +100,9 @@ h1{{margin:{30*u}px 0 0;font-weight:700;font-size:{70*u}px;line-height:{hl_lh*u}
   border-radius:{rad_out}px;background:#0C1416;box-shadow:{shadow},0 0 0 {max(1.5, 2*u)}px rgba(255,255,255,{.10 if dark else .55}) inset}}
 .dev img{{display:block;width:{dw - 2*bez}px;height:{dh - 2*bez}px;border-radius:{max(rad_out - bez, 4)}px}}
 .cam{{position:absolute;left:50%;transform:translateX(-50%);border-radius:50%;background:#0C1416;display:block}}
-.stamp{{position:absolute;top:{24*u}px;{'left' if rtl else 'right'}:{24*u}px;font-weight:700;font-size:{26*u}px;line-height:{34*u}px;
-  color:#BA1A1A;background:#fff;border:{3*u}px solid #BA1A1A;border-radius:{10*u}px;padding:{4*u}px {14*u}px;direction:ltr}}
+.stamp{{position:absolute;top:{st['inset']*u}px;{'left' if rtl else 'right'}:{st['inset']*u}px;font-weight:700;
+  font-size:{st['font']*u}px;line-height:{st['line']*u}px;color:#BA1A1A;background:#fff;border:{st['border']*u}px solid #BA1A1A;
+  border-radius:{10*u}px;padding:{st['pad_v']*u}px {st['pad_h']*u}px;direction:ltr}}
 """
     body = f"""<div class="cap" style="{cap_css}" data-box>
   <span class="eb" data-fit="eyebrow"><i></i>{rich(cap['eyebrow'], rtl)}</span>
@@ -126,11 +128,11 @@ def compose(raw_dir, out_dir, work, devices=DEVICES, langs=LANGS):
                 ph = is_placeholder(raw)
                 html, size, orient = page(device, lang, screen, raw, ph)
                 dst = out_dir / "screens" / device / lang / f"{screen['id']}.png"
-                render(html, dst, size, work, mode="RGB",
-                       text={PLACEHOLDER_KEY: "1" if ph else "0", "Source": f"{raw.name} sha256 {sha256(raw)}"})
+                rep = render(html, dst, size, work, mode="RGB", lang=lang,
+                             text={PLACEHOLDER_KEY: "1" if ph else "0", "Source": f"{raw.name} sha256 {sha256(raw)}"})
                 entries.append({"path": dst.relative_to(out_dir).as_posix(), "type": device, "lang": lang,
                                 "screen": screen["id"], "size": list(size), "orientation": orient,
-                                "placeholder": ph, "raw_sha256": sha256(raw)})
+                                "placeholder": ph, "raw_sha256": sha256(raw), "lines": rep.get("breaks", {})})
                 print(f"{'PLACEHOLDER ' if ph else ''}{dst.relative_to(out_dir).as_posix()} {size[0]}x{size[1]}")
     return entries
 

@@ -52,8 +52,50 @@ LANGS = ("en", "ar")
 PLACEHOLDER_KEY = "xrero-placeholder"
 
 
+def set_copy(path):
+    """use another copy.json (self-tests); every script reads the words through load_copy()"""
+    global COPY
+    COPY = pathlib.Path(path).resolve()
+
+
 def load_copy():
     return json.loads(COPY.read_text(encoding="utf-8"))
+
+
+# The red PLACEHOLDER stamp the composer draws on screenshots made from placeholder raws (compose_screens.py), and
+# the corner areas check_graphics.py scans for it. One geometry for both, in units of u = short side / 1080.
+STAMP = {"inset": 24, "font": 26, "line": 34, "border": 3, "pad_v": 4, "pad_h": 14}
+STAMP_RGB = (0xBA, 0x1A, 0x1A)
+
+
+def stamp_regions(W, H):
+    """the two top corners (x0, y0, x1, y1) where a stamp can be; real compositions only show background there"""
+    u = min(W, H) / 1080
+    i = round(STAMP["inset"] * u)
+    h = round((STAMP["line"] + 2 * STAMP["pad_v"] + 2 * STAMP["border"] + 10) * u)
+    w = round(380 * u)
+    return [(max(0, i - 2), max(0, i - 2), i + w, i + h), (W - i - w, max(0, i - 2), min(W, W - i + 2), i + h)]
+
+
+# Words that must not end a line of a caption (they belong to the next word): prepositions and particles in Arabic,
+# articles and short prepositions in English. Two words that have to stay on one line (a fixed term, or a preposition
+# and its noun) are joined in copy.json with U+00A0, the no-break space (written there as a JSON escape).
+WEAK_LINE_END = {
+    "ar": {"من", "إلى", "في", "على", "عن", "مع", "و", "أو", "ثم", "حتى", "منذ", "عبر", "بين", "دون", "بدون", "لدى"},
+    "en": {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "into", "as"},
+}
+
+
+def weak_line_ends(breaks, lang):
+    """[(block, line, word)] for every line (but the last) of a text block that ends with a WEAK_LINE_END word"""
+    bad = []
+    weak = WEAK_LINE_END.get(lang, set())
+    for name, lines in (breaks or {}).items():
+        for i, line in enumerate(lines[:-1]):
+            last = line.split(" ")[-1].strip("\u060c,:\u061b;.!\u061f?\u00ab\u00bb()")
+            if last.lower() in weak:
+                bad.append((name, i + 1, last))
+    return bad
 
 
 def sha256(path):
@@ -109,6 +151,27 @@ REPORT_JS = r"""
         r.top < c.top - 1 || r.bottom > c.bottom + 1)
       rep.overflow.push([el.dataset.fit, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]);
   }
+  rep.breaks = {};
+  for (const el of document.querySelectorAll('[data-max-lines]')) {
+    const lh = parseFloat(getComputedStyle(el).lineHeight), words = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) {
+      const re = /[^ \t\n\r]+/g;                       // U+00A0 keeps two words together: one token
+      for (let m; (m = re.exec(n.data));) {
+        const r = document.createRange();
+        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        const b = r.getClientRects()[0];
+        if (b) words.push([m[0], b.top + b.height / 2]);
+      }
+    }
+    const lines = [];
+    let y0 = null;
+    for (const [w, y] of words) {
+      if (y0 === null || Math.abs(y - y0) > lh / 2) { lines.push([]); y0 = y; }
+      lines[lines.length - 1].push(w);
+    }
+    rep.breaks[el.dataset.name || el.className] = lines.map(l => l.join(' '));
+  }
   rep.ok = !rep.fontError && rep.fonts.length > 0 && rep.fonts.every(f => f[2] === 'loaded') &&
            !rep.lines.length && !rep.overflow.length;
   const o = document.createElement('pre');
@@ -148,8 +211,10 @@ def _chrome(args, timeout=180):
         shutil.rmtree(profile, ignore_errors=True)
 
 
-def render(page_html, out_png, size, work, mode="RGB", text=None):
-    """page_html -> out_png at exactly `size`. Raises SystemExit on a font / fit problem or a wrong size."""
+def render(page_html, out_png, size, work, mode="RGB", text=None, lang=None):
+    """page_html -> out_png at exactly `size`. Raises SystemExit on a font / fit problem, a caption line that ends
+    with a dangling word (WEAK_LINE_END, when `lang` is given) or a wrong size. Returns the layout report (fonts,
+    line breaks per text block)."""
     W, H = size
     work = pathlib.Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -165,6 +230,10 @@ def render(page_html, out_png, size, work, mode="RGB", text=None):
     rep = json.loads(html.unescape(m.group(1)))
     if not rep.get("ok"):
         raise SystemExit(f"{out_png.name}: layout / font check failed: {json.dumps(rep, ensure_ascii=False)}")
+    bad = weak_line_ends(rep.get("breaks"), lang) if lang else []
+    if bad:
+        raise SystemExit(f"{out_png}: caption line ends with a word that belongs to the next line "
+                         f"(join the two with U+00A0 in copy.json): {bad} in {json.dumps(rep['breaks'], ensure_ascii=False)}")
     shot = work / (page.stem + ".shot.png")
     if shot.exists():
         shot.unlink()

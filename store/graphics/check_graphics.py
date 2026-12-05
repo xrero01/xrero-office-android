@@ -1,171 +1,167 @@
 """check_graphics.py - gate for the Google Play store graphics of Xrero Office for Android.
 
-1. Words (copy.json, every string that is drawn into a graphic), English and Arabic:
-   - banned claims (owner rules + ANDROID-PLAN-2026-12-05 sections 11.1 / 11.2): open source / AGPL (owner decision
-     D), offline, "no account", PDF to spreadsheet, OCR, print / PDF export, price and promotion ("free", "no ads"),
-     superlatives, AI / cloud / co-authoring, other product and platform names, calls to action, font names;
-   - Arabic is matched FOLDED (fold() / fold_rx() are copies of v20/office-pages-2009/golive-21.0/tools/
-     check_pages.py round 11: no diacritics, tatweel, hamza forms, ta marbuta, invisible format characters), so
-     «مفتوحُ المصدرِ», «مفتـوح المصدر» or «بدون الإنترنت» cannot slip through;
-   - Arabic typography: Western digits only, tanween before the alif («أولًا», not «أولاً»), no «و» glued to a Latin
-     word, the brand spelled «إكسريرو أوفيس» (no Latin "Xrero" in Arabic text);
+Single sources (upstream.py): the banned-word rows, the Arabic folding, the Arabic brand / digit / waw / tanween rules,
+the Play image specs, the release-build + 7-day screenshot rule and the claim map are the release gate's own
+(tools/release/textfold.py + check_listing.py, feat/qa); the control keys are docs/qa/controls.json (feat/qa); the
+launcher icon is app/src/main/res/mipmap-xxxhdpi/ic_launcher_* (feat/ui). This file adds only what is specific to
+pictures, and none of its rows repeats a check_listing.py row.
+
+1. Words (copy.json: every string drawn into a graphic), English and Arabic:
+   - check_listing.run_rules() + check_arabic() on each string; for pictures a check_listing WARN is a failure;
+   - graphics-only rows (GFX_ANY / GFX_AR): price and promotion words ("free", "no ads"), superlatives, cloud / sync,
+     platform names, calls to action, unlimited-format claims, font names, and offline phrasings the listing rows do
+     not catch yet («بدون حاجة للإنترنت», "no Wi-Fi needed"; proposed upstream, see the README);
+   - layout typography: no double / edge spaces, U+00A0 (no-break space) only between two words, Latin "Xrero" never
+     inside Arabic text, no Arabic letters in an English string;
    - a self-test runs first: known-bad probes must hit and known-good phrases must not.
-2. Images (an output folder of build.py):
-   - feature graphic: 1024 x 500, PNG or JPEG, no alpha channel, <= 1 MB, EN + AR;
-   - hi-res icon: 512 x 512, 32-bit PNG, fully opaque full square, <= 1 MB;
-   - screenshots per device and language: one per copy.json screen, PNG / JPEG without alpha, exactly 9:16 or 16:9,
-     <= 8 MB, sides within Play's limits (phone and 7" tablet 320-3840, 10" tablet 1080-7680; phone >= 1080 for
-     promotion);
-   - manifest.json matches the files (SHA-256) and the current inputs (copy.json, scripts, fonts, icon source):
-     stale outputs fail.
-   - placeholders (tEXt xrero-placeholder=1) are reported; --release fails on any placeholder and on any screen whose
-     claim is not yet verified (copy.json screens[].verified_by empty).
+2. Claims: every screen lists requires_controls (control keys that must exist in docs/qa/controls.json);
+   verified_by = '<https://github.com/xrero01/xrero-office-android/actions/runs/N> key,key,...' must name all of them.
+3. Images (an output folder of build.py):
+   - listing-images.json must equal what outputs.listing_images() derives from manifest.json + copy.json, and passes
+     check_listing.check_images(): Play sizes / alpha / aspect / counts, the word gates on every image's caption,
+     and for screenshots build "release" + captured at most 7 days ago (placeholders: reported, not failed, unless
+     --release);
+   - graphics-only: the exact composer canvas per device, screenshots <= 8 MB, feature graphic <= 1 MB, the icon is a
+     fully opaque full square, one screenshot per copy.json screen, manifest.json SHA-256 of every file and the inputs
+     digest (stale outputs fail);
+   - placeholders: tEXt xrero-placeholder=1 AND the red PLACEHOLDER stamp found by its pixels (so a placeholder whose
+     metadata was stripped by an optimiser or a JPEG conversion is still caught);
+   - the 512 icon and the launcher icon layers show the same artwork (pixel comparison at the same framing).
+4. --release, in addition (plan M8, nothing typed by hand can pass):
+   - no placeholder, every claim verified (2.) and, with --matrix-report, PASS in that report;
+   - screenshot provenance: manifest.json carries the capture job's captures.json (record_captures.py; copied to
+     out/captures.json, SHA-256 linked); it names a CI run of this repository at a 40-hex commit from an allowed
+     capture workflow, build type "release"; every screenshot was composed from a raw whose SHA-256 is on that list;
+     with --raw DIR the raws themselves match; --run-facts DIR holds GitHub's own record of each run
+     (`gh api repos/xrero01/xrero-office-android/actions/runs/<id>` saved as <id>.json): the capture run must be this
+     repository's, at that commit, from that workflow file, concluded "success"; every verified_by run must be this
+     repository's and concluded "success";
+   - the launcher icon layers must be present for the icon comparison.
 
 Usage:
     python check_graphics.py                       words + store/graphics/out
     python check_graphics.py --copy-only           words only
-    python check_graphics.py --out DIR [--release]
+    python check_graphics.py --out DIR [--release --run-facts DIR [--raw DIR] [--matrix-report FILE]]
     python check_graphics.py --out out --compare FRESH_DIR    committed outputs = a fresh render (CI)
+    python check_graphics.py --out DIR --list-runs  the run ids whose GitHub records --release needs
 Exit code 1 on any error.
 """
-import argparse, json, pathlib, re, sys, unicodedata
+import argparse, datetime, json, pathlib, re, sys, types
 
+import numpy as np
 from PIL import Image
 
-from common import (HERE, OUT_DEFAULT, PLAY, DEVICES, LANGS, KIND, PLACEHOLDER_KEY, load_copy, sha256)
+import common
+import outputs
+import upstream
+from common import (OUT_DEFAULT, PLAY, CANVAS, DEVICES, LANGS, KIND, PLACEHOLDER_KEY, STAMP_RGB, load_copy, sha256,
+                    stamp_regions)
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-# ---------------------------------------------------------------------------------------------------------------------
-# fold() / fold_rx(): copied from check_pages.py (round 11) so Arabic variants match one folded pattern.
-_FOLD_LETTERS = str.maketrans({
-    'ٱ': 'ا', 'ٲ': 'ا', 'ٳ': 'ا', 'ٵ': 'ا',
-    'ى': 'ي', 'ی': 'ي',
-    'ة': 'ه', 'ە': 'ه', 'ہ': 'ه', 'ھ': 'ه',
-    'ک': 'ك', 'ڪ': 'ك', 'گ': 'ك',
-    'پ': 'ب', 'ڤ': 'ف', 'چ': 'ج', 'ژ': 'ز',
-})
-_FOLD_DROP = frozenset((0x0640, 0x0674))   # tatweel, high hamza
+TF, L = upstream.release_tools()          # tools/release/textfold.py, tools/release/check_listing.py
+fold, fold_rx = TF.fold, TF.fold_rx
 
-
-def _fold_chars(s):
-    s = unicodedata.normalize('NFKD', s)
-    s = ''.join(c for c in s if ord(c) not in _FOLD_DROP and unicodedata.category(c)[0] != 'M'
-                and unicodedata.category(c) != 'Cf')
-    return s.translate(_FOLD_LETTERS)
-
-
-def fold(s):
-    s = ''.join('-' if c == '−' or unicodedata.category(c) in ('Pd', 'Pc') else c for c in _fold_chars(s))
-    return re.sub(r' ?-[ -]*', '-', re.sub(r'\s+', ' ', s))
-
-
-def fold_rx(rx):
-    return _fold_chars(rx).replace(' ', '[ -]?')
-
+REPO_SLUG = "xrero01/xrero-office-android"
+RUN_URL = re.compile(r"^https://github\.com/xrero01/xrero-office-android/actions/runs/(\d+)$")
+# workflows whose jobs may record store captures (record_captures.py): the store capture workflow (plan 7.4) and the
+# emulator test workflows (screenshot tests, control matrix). The capture must still say build "release".
+CAPTURE_WORKFLOWS = {".github/workflows/store-shots.yml", ".github/workflows/ui.yml",
+                     ".github/workflows/qa-gates-selftest.yml"}
+CAPTURES_SCHEMA = "xrero-store-captures/1"
+STAMP_MIN_PIXELS = 150                    # a real stamp has > 1000 stamp-red pixels; real backgrounds have none
+# feat/ui scripts/ui/make_icons.py (at upstream.PIN_UI): the 108 dp launcher layer is the square of AppIcon-1024
+# centred at (x, y) with this side, in source pixels (measured by running its layer_square()). The store icon is the
+# full 1024 square of the same artwork, so the launcher layers are cut to that square and compared.
+LAUNCHER_FRAME = (499.0, 506.0, 1324.7230304626007)
+ICON_PARITY_MAX = (3.0, 20.0)             # mean |diff| and 99th percentile of the per-pixel max |diff| (0-255)
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Banned claims. ANY runs on English AND Arabic strings (Arabic copy carries Latin terms too); AR only on Arabic.
-# All rows run on folded text with folded patterns.
-D_ANY = r'(?i)AGPL|Affero|\bL?GPL(?:v?\d|\b)|open[\s-]?source|source[\s-]code|free software|/office/source'
-# owner decision D, Arabic part: the same list as check_pages.py D_AR
-D_AR = r'مفتوح المصدر|مفتوحة المصدر|المصدر المفتوح|مصدر مفتوح|الشيفرة المصدرية|الكود المصدري|شيفرة المصدر|الشفرة المصدرية|شفرة المصدر|كود مصدري|التعليمات البرمجية المصدر|البرمجيات الحرة|برمجيات حرة|شيفرة مصدرية|شفرة مصدرية|مصادر مفتوحة|المصادر المفتوحة|مفتوحة المصادر|مفتوح المصادر|البرمجيات الحرّة|برمجيات حرّة|للمصدر المفتوح|للمصادر المفتوحة|للكود المصدري|للبرمجيات الحرة|للبرمجيات الحرّة|مصدره مفتوح|مصدرها مفتوح|شيفرته المصدرية|شيفرتها المصدرية|شفرته المصدرية|شفرتها المصدرية|كوده المصدري|كودها المصدري|البرامج الحرة|برامج حرة|البرامج الحرّة|برامج حرّة|كود المصدر|أكواد مصدرية|الأكواد المصدرية|شيفرات المصدر|الشيفرات المصدرية|شفرات المصدر|الشفرات المصدرية|أوبن سورس|اوبن سورس|سورس كود|\b[وفبلك]?[جغ]نو\b|(?i:\bGNU\b)|AGPL'
-
-BAN_ANY = [
-    (D_ANY, 'owner decision D: no open-source / AGPL wording'),
-    (r'(?i)off-?line|without (an )?internet|no internet|no connection|no network', 'no offline claims'),
-    (r'(?i)no account|without (an )?account|account (is )?(not required|not needed|optional)|no sign-?(in|up)|'
-     r'no log-?in|no registration|without sign', 'a Xrero account is required (iOS 21.0.1 parity)'),
-    (r'(?i)PDF\s*(to|→|->|into)\s*(an? )?(editable )?(Excel|spreadsheets?|sheets?|\.?xlsx)|'
-     r'convert\w* (a )?PDFs? (in)?to (an? )?(Excel|spreadsheet)', 'no PDF to spreadsheet'),
-    (r'(?i)\bOCR\b|text recognition|optical character|recogni[sz]e text|scan(ned)? to text', 'no OCR in the Android app'),
-    (r'(?i)\bprint(s|ing|ed)?\b|export(s|ing)? (to |as )?PDF|save (it |them )?as (a )?PDF|PDF export',
-     'Print and PDF export are not offered (plan 9.5 E)'),
-    (r'(?i)\bfree\b|no ads|ad-free|without ads|\bads?\b|\bsale\b|discount|\boffer\b|\$|\bAED\b|price',
-     'no price / promotional wording in store graphics'),
-    (r"(?i)\b(best|fastest|#\s?1|number one|perfect(ly)?|leading|ultimate|top-rated|award\w*|editors'? choice)\b|#1",
-     'no ranking or superlatives'),
-    (r'(?i)\bAI\b|artificial intelligence|co-?author|collaborat|real-time|cloud|\bsync', 'no AI / co-authoring / cloud'),
-    (r'(?i)Microsoft|\bExcel\b|PowerPoint|Office 365|LibreOffice|OnlyOffice|\bWPS\b|Google (Docs|Sheets|Slides|Drive)|'
-     r'Keynote|iWork', 'no other product names (extensions only)'),
-    (r'\bWord\b|\bDocs\b|\bSheets\b|\bSlides\b', 'no product words (capitalised Word / Docs / Sheets / Slides)'),
-    (r'(?i)iPhone|iPad|\biOS\b|macOS|\bMac\b|Windows|Apple|App Store|Google Play|Play Store',
-     'no other platforms or store programmes'),
-    (r'(?i)download now|install now|get it now|try it now|tap here|click here', 'no calls to action'),
-    (r'(?i)every (format|file)|all (formats|file types|your files)|any (file|format|PDF)', 'no unlimited format claims'),
-    (r'(?i)\b(Cairo|Tajawal|Amiri|Noto)\b', 'font names are not promised in graphics'),
+# Graphics-only rows (all run on folded text with folded patterns). Pictures carry no price, promotion, platform,
+# font or call-to-action words, even where the listing text may (e.g. "A free Xrero account is required").
+GFX_ANY = [
+    ("G-OFFLINE", r"(?i)\bwi-?fi\b|no network|without (a )?network", "no offline claims"),
+    ("G-PRICE", r"(?i)\bfree\b|no ads|ad-free|without ads|\bads?\b|\bsale\b|discount|\boffer\b|\$|\bAED\b|price",
+     "no price / promotional wording in store graphics"),
+    ("G-SUPERLATIVE", r"(?i)\b(best|fastest|#\s?1|number one|perfect(ly)?|leading|ultimate|top-rated|award\w*|"
+                      r"editors'? choice)\b|#1", "no ranking or superlatives"),
+    ("G-CLOUD", r"(?i)cloud|\bsync|real-time", "no cloud / sync"),
+    ("G-PRODUCT", r"(?i)Keynote|iWork", "no other product names (extensions only)"),
+    ("G-PRODUCT", r"\bDocs\b|\bSheets\b|\bSlides\b", "no capitalised product words (Docs / Sheets / Slides)"),
+    ("G-PLATFORM", r"(?i)iPhone|iPad|\biOS\b|macOS|\bMac\b|Windows|Apple|App Store|Google Play|Play Store",
+     "no other platforms or store programmes"),
+    ("G-CTA", r"(?i)download now|install now|get it now|try it now|tap here|click here", "no calls to action"),
+    ("G-UNLIMITED", r"(?i)every (format|file)|all (formats|file types|your files)|any (file|format|PDF)",
+     "no unlimited format claims"),
+    ("G-FONT", r"(?i)\b(Cairo|Tajawal|Amiri|Noto)\b", "font names are not promised in graphics"),
 ]
-BAN_AR = [
-    (D_AR, 'owner decision D: no open-source / AGPL wording'),
-    (r'دون (ال)?إنترنت|بدون (ال)?إنترنت|بلا (ال)?إنترنت|دون اتصال|بدون اتصال|بلا اتصال|غير متصل|أوف ?لاين|'
-     r'دون شبكة|بدون شبكة', 'no offline claims'),
-    (r'بدون حساب|بلا حساب|دون حساب|(لا|ولا) (يحتاج|يتطلب|تحتاج|تتطلب) (إلى )?حساب|دون تسجيل|بدون تسجيل|بلا تسجيل',
-     'a Xrero account is required'),
-    (r'(PDF|ملفات PDF|ملف PDF)\s*(إلى|←|->)\s*(Excel|جدول|جداول|إكسل)|تحويل (ملفات |ملف )?PDF (إلى|ل) ?(جدول|جداول|إكسل)',
-     'no PDF to spreadsheet'),
-    (r'التعرف الضوئي|التعرف على (النصوص|النص|الحروف)|استخراج (النص|النصوص)|تمييز (النص|النصوص|الحروف)', 'no OCR'),
-    (r'طباعة|اطبع|تصدير (إلى |ك|بصيغة )?PDF|حفظ (ك|بصيغة )PDF', 'no print / PDF export'),
-    (r'مجاني|مجانا|بالمجان|إعلان|خصم|عرض خاص|\bدرهم|\bسعر|أسعار', 'no price / promotional wording'),
-    (r'الأفضل|الأسرع|الأقوى|رقم ?1|الأول عالميا|الأول في|مثالي|جائزة', 'no superlatives'),
-    (r'الذكاء الاصطناعي|مزامنة|التحرير المشترك|تعاون|السحابة|سحابي', 'no AI / sync / cloud'),
-    (r'ويندوز|مايكروسوفت|آيفون|ايفون|آيباد|ايباد|\bماك\b|\bآبل\b|\bأبل\b|\bوورد\b|إكسل|اكسل|باوربوينت|بوربوينت|أوفيس ?365|'
-     r'جوجل|غوغل|قوقل|ليبر ?أوفيس|أونلي ?أوفيس|متجر بلاي|آب ستور', 'no other product / platform names'),
-    (r'حمل الآن|نزل الآن|ثبت الآن|جربه الآن|اضغط هنا', 'no calls to action'),
-    (r'كل الصيغ|جميع الصيغ|أي ملف|جميع ملفاتك|كل ملفاتك', 'no unlimited format claims'),
-    (r'القاهرة|تجوّل|أميري|نوتو', 'font names are not promised in graphics'),
+GFX_AR = [
+    ("G-OFFLINE", r"(دون|بدون|بلا|من غير) (ال)?حاجة (إلى (ال)?|لل|ل)(إنترنت|اتصال|شبكة)|(دون|بدون|بلا) الإنترنت|"
+                  r"(دون|بدون|بلا) (ال)?شبكة|أوف ?لاين|واي ?فاي", "no offline claims"),
+    ("G-NOACCOUNT", r"(لا|ولا) (يحتاج|يتطلب|تحتاج|تتطلب) (إلى )?حساب", "a Xrero account is required"),
+    ("G-OCR", r"التعرف الضوئي|استخراج (النص|النصوص)|تمييز (النص|النصوص|الحروف)", "no OCR"),
+    ("G-PRICE", r"مجاني|مجانا|بالمجان|إعلان|خصم|عرض خاص|\bدرهم|\bسعر|أسعار", "no price / promotional wording"),
+    ("G-SUPERLATIVE", r"الأفضل|الأسرع|الأقوى|رقم ?1|الأول عالميا|الأول في|مثالي|جائزة", "no superlatives"),
+    ("G-CLOUD", r"مزامنة|تعاون|السحابة|سحابي", "no sync / cloud"),
+    ("G-PLATFORM", r"ويندوز|آيفون|ايفون|آيباد|ايباد|\bماك\b|\bآبل\b|\bأبل\b|بوربوينت|جوجل|غوغل|قوقل|متجر بلاي|آب ستور",
+     "no other product / platform names"),
+    ("G-CTA", r"حمل الآن|نزل الآن|ثبت الآن|جربه الآن|اضغط هنا", "no calls to action"),
+    ("G-UNLIMITED", r"كل الصيغ|جميع الصيغ|أي ملف|جميع ملفاتك|كل ملفاتك", "no unlimited format claims"),
+    ("G-FONT", r"القاهرة|تجوّل|أميري|نوتو", "font names are not promised in graphics"),
 ]
-# typography rules on the raw (unfolded) Arabic text
+NBSP_RULE = (r"\s | \s", "U+00A0 (no-break space) only between two words")
 TYPO_AR = [
-    (r'[٠-٩۰-۹]', 'Western digits only (ar-AE-u-nu-latn)'),
-    (r'اً', 'tanween goes on the letter before the alif («أولًا», not «أولاً»)'),
-    (r'(?:^|[\s(«])و\s?[A-Za-z.]', 'no «و» directly before a Latin word («وملفات PDF», not «وPDF»)'),
-    (r'(?i)xrero', 'the brand is «إكسريرو أوفيس» in Arabic text'),
-    (r'اكسريروا|إكسريروا', 'old brand spelling'),
-    (r'  |^\s|\s$', 'double or edge spaces'),
+    (r"(?i)xrero", "the brand is «إكسريرو أوفيس» in Arabic text (no Latin Xrero)"),
+    (r"  |^\s|\s$", "double or edge spaces"),
+    NBSP_RULE,
 ]
 TYPO_EN = [
-    (r'\b(?!Xrero\b)[Xx][Rr][Ee][Rr][Oo]', 'brand casing is "Xrero"'),
-    (r'  |^\s|\s$', 'double or edge spaces'),
-    (r'[\u0600-\u06FF]', 'Arabic letters in an English string'),
+    (r"\b(?!Xrero\b)[Xx][Rr][Ee][Rr][Oo]", 'brand casing is "Xrero"'),
+    (r"  |^\s|\s$", "double or edge spaces"),
+    NBSP_RULE,
+    (r"[؀-ۿ]", "Arabic letters in an English string"),
 ]
 
 PROBES_HIT = {
     "en": ["Works offline", "Free and open source", "Open-Source", "AGPLv3", "No account needed", "PDF to Excel",
            "Convert PDFs to spreadsheets", "Arabic OCR", "Print your files", "Export to PDF", "The best office app",
            "#1 editor", "AI writing", "Microsoft Word files", "Google Sheets", "Download now", "100% free",
-           "Edit Word documents", "Works on iPhone", "Cairo font"],
+           "Edit Word documents", "Works on iPhone", "Cairo font", "No Wi-Fi needed", "Works without WiFi",
+           "Scan to PDF", "Cloud sync"],
     "ar": ["يعمل دون إنترنت", "بدون الإنترنت", "مجاني ومفتوح المصدر", "مفتوحُ المصدرِ", "مفتـوح المصدر",
-           "مفتوح\u200cالمصدر", "بلا حساب", "تحويل PDF إلى جداول", "التعرّف الضوئي على الحروف", "اطبع مستنداتك",
+           "مفتوح‌المصدر", "بلا حساب", "تحويل PDF إلى جداول", "التعرّف الضوئي على الحروف", "اطبع مستنداتك",
            "الأفضل للمستندات", "ملفات مايكروسوفت وورد", "بلا إعلانات", "حمّل الآن", "٣ قوالب", "عاماً", "وPDF",
-           "Xrero أوفيس", "اوبن سورس", "مزامنة سحابية"],
+           "Xrero أوفيس", "اوبن سورس", "مزامنة سحابية", "اكسريرو أوفيس", "إكسريرو اوفيس", "دون الحاجة إلى الإنترنت",
+           "بدون حاجة للإنترنت", "بلا حاجة إلى اتصال", "يعمل من غير حاجة للاتصال", "لا يحتاج إلى واي فاي",
+           "من  اليمين", "لا يتطلب حسابا"],
 }
 PROBES_OK = {
     "en": ["Edit cells, formulas and sheets in .xlsx files", "Edit slides, then present", "word count",
-           "excellent layout", "Your Xrero account is only your name and email", "Fill in PDF forms and sign"],
-    "ar": ["المنطقة الحرة", "قابلة للتعديل", "مصمَّم للعربية أولًا", "جداول بمعادلات حقيقية", "مقابل", "أماكن",
-           "حسابك في إكسريرو هو اسمك وبريدك الإلكتروني فقط", "مستندات وجداول وعروض تقديمية وملفات PDF"],
+           "excellent layout", "Signing up asks only for your name, email and a password", "Fill in PDF forms and sign",
+           "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget", "Aa"],
+    "ar": ["المنطقة الحرة", "قابلة للتعديل", "مصمَّم للعربية أولًا، من اليمين إلى اليسار", "جداول ومعادلات",
+           "مقابل", "أماكن", "لإنشاء حسابك نطلب اسمك وبريدك الإلكتروني وكلمة مرور فقط",
+           "مستندات وجداول وعروض تقديمية وملفات PDF", "إكسريرو أوفيس",
+           "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية"],
 }
 
 
 def word_hits(text, lang):
-    """list of (rule, why, matched text) for one visible string"""
-    hits = []
+    """[(rule id, message)] for one visible string: check_listing's rows (FAIL and WARN), then the graphics rows"""
+    rep = L.Report()
+    L.run_rules(rep, text, "", False, False)            # scan_ships=False (Scan is off in this build), ocr_ships=False
+    if lang == "ar":
+        L.check_arabic(rep, text, "", "caption")
+    hits = [(i["id"], i["msg"]) for i in rep.items]
     f = fold(text)
-    rows = BAN_ANY + (BAN_AR if lang == "ar" else [])
-    for pat, why in rows:
+    for cid, pat, why in GFX_ANY + (GFX_AR if lang == "ar" else []):
         m = re.search(fold_rx(pat), f)
         if m:
-            hits.append(("banned", why, m.group(0)))
+            hits.append((cid, f"{why}: {m.group(0)!r}"))
     for pat, why in (TYPO_AR if lang == "ar" else TYPO_EN):
         m = re.search(pat, text)
         if m:
-            hits.append(("typography", why, m.group(0)))
-    if lang == "ar":
-        n_fold = len(re.findall("اكسريرو", f))
-        if n_fold != text.count("إكسريرو"):
-            hits.append(("typography", "brand spelled «إكسريرو» with hamza", text))
-        if len(re.findall("اكسريرو[ -]?اوفيس", f)) != text.count("إكسريرو أوفيس"):
-            hits.append(("typography", "brand spelled «إكسريرو أوفيس»", text))
+            hits.append(("G-TYPO", f"{why}: {m.group(0)!r}"))
     return hits
 
 
@@ -194,6 +190,7 @@ def visible_strings(copy):
             out.append((f"feature_graphic.{lang}.chips[{i}]", "en", ch))   # file extensions: Latin by design
     for k, v in copy["illustration"]["ar"].items():
         out.append((f"illustration.ar.{k}", "ar", v))
+    out.append(("illustration.button", "en", copy["illustration"]["button"]))
     for s in copy["screens"]:
         for lang in LANGS:
             for k in ("eyebrow", "headline", "subline"):
@@ -204,23 +201,54 @@ def visible_strings(copy):
 LIMITS = {"headline": 48, "subline": 90, "eyebrow": 24, "brand": 24}
 
 
-def check_copy(copy, release):
+def control_keys(path):
+    if not path or not pathlib.Path(path).exists():
+        return None
+    doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    return {c["key"] for c in doc.get("controls", [])} | {g["key"] for g in doc.get("dynamic_groups", [])}
+
+
+def check_copy(copy, release, keys):
+    """keys: the control keys of docs/qa/controls.json, or None when that file is not available"""
     errs, warns = [], []
+    strict = errs if release else warns
     screens = copy.get("screens", [])
     ids = [s.get("id") for s in screens]
     if len(screens) != 6:
         errs.append(f"copy.json: {len(screens)} screens, the plan asks for 6 (11.2)")
     if len(set(ids)) != len(ids):
         errs.append("copy.json: duplicate screen ids")
+    if keys is None:
+        strict.append("docs/qa/controls.json not found (merge feat/qa or set XR_CONTROLS): claim keys not checked")
     for s in screens:
-        if not re.fullmatch(r"\d\d-[a-z0-9-]+", s.get("id", "")):
-            errs.append(f"copy.json: bad screen id {s.get('id')!r}")
+        sid = s.get("id")
+        if not re.fullmatch(r"\d\d-[a-z0-9-]+", sid or ""):
+            errs.append(f"copy.json: bad screen id {sid!r}")
         if s.get("kind") not in KIND:
-            errs.append(f"copy.json: {s.get('id')}: kind must be one of {sorted(KIND)}")
+            errs.append(f"copy.json: {sid}: kind must be one of {sorted(KIND)}")
         if s.get("theme") not in ("light", "dark"):
-            errs.append(f"copy.json: {s.get('id')}: theme must be light or dark")
-        if not s.get("verified_by"):
-            (errs if release else warns).append(f"claim not yet verified: {s['id']} needs {s.get('requires')}")
+            errs.append(f"copy.json: {sid}: theme must be light or dark")
+        need = s.get("requires_controls") or []
+        if not need:
+            errs.append(f"copy.json: {sid}: requires_controls is empty (the control keys that prove this claim)")
+        if keys is not None:
+            for k in need:
+                if k not in keys:
+                    errs.append(f"copy.json: {sid}: requires_controls {k!r} is not a key of docs/qa/controls.json")
+        parsed = outputs.parse_verified_by(s.get("verified_by"))
+        if parsed is None:
+            errs.append(f"copy.json: {sid}: verified_by {s.get('verified_by')!r} is not '<https://github.com/"
+                        f"xrero01/xrero-office-android/actions/runs/N> key,key,...'")
+        elif not parsed[0]:
+            strict.append(f"claim not yet verified: {sid} needs {need} ({s.get('requires')})")
+        else:
+            cited = set(parsed[1])
+            if keys is not None:
+                for k in sorted(cited - keys):
+                    errs.append(f"copy.json: {sid}: verified_by cites {k!r}, not a key of docs/qa/controls.json")
+            missing = [k for k in need if k not in cited]
+            if missing:
+                errs.append(f"copy.json: {sid}: verified_by does not cover requires_controls {missing}")
     for where, lang, text in visible_strings(copy):
         if not text or not text.strip():
             errs.append(f"{where}: empty")
@@ -228,100 +256,205 @@ def check_copy(copy, release):
         key = where.rsplit(".", 1)[-1]
         if key in LIMITS and len(text) > LIMITS[key]:
             errs.append(f"{where}: {len(text)} characters (limit {LIMITS[key]})")
-        for kind, why, hit in word_hits(text, lang):
-            errs.append(f"{where}: {kind}: {why}: {hit!r} in {text!r}")
+        for cid, why in word_hits(text, lang):
+            errs.append(f"{where}: [{cid}] {why} in {text!r}")
     return errs, warns
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-def has_alpha(im):
-    return im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info) or "transparency" in im.info
+def stamp_pixels(path):
+    """the number of PLACEHOLDER-stamp red pixels in the busier top corner of a composed screenshot"""
+    best = 0
+    with Image.open(path) as im:
+        for box in stamp_regions(*im.size):
+            r = np.asarray(im.crop(box).convert("RGB")).astype(np.int16)
+            best = max(best, int((np.abs(r - np.array(STAMP_RGB, dtype=np.int16)).max(axis=2) <= 40).sum()))
+    return best
 
 
-def image_facts(p):
-    im = Image.open(p)
-    return im, im.format, im.size, p.stat().st_size
+def icon_parity(icon_path):
+    """(mean, p99) |difference| between icon-512.png and the launcher icon layers cut to the same square of the
+    artwork, or None when the layers are not available"""
+    layers = upstream.launcher_layers()
+    if not layers:
+        return None
+    bg, fg = (Image.open(p).convert("RGBA") for p in layers)
+    launcher = Image.alpha_composite(bg, fg).convert("RGB")
+    cx, cy, side = LAUNCHER_FRAME
+    k = launcher.width / side
+    x0, y0 = (side / 2 - cx - 0.5) * k, (side / 2 - cy - 0.5) * k   # make_icons samples pixel centres: +0.5
+    n = round(1024 * k)
+    a = np.asarray(launcher.resize((n, n), Image.LANCZOS, box=(x0, y0, x0 + 1024 * k, y0 + 1024 * k))).astype(float)
+    b = np.asarray(Image.open(icon_path).convert("RGB").resize((n, n), Image.LANCZOS)).astype(float)
+    d = np.abs(a - b)
+    return float(d.mean()), float(np.percentile(d.max(axis=2), 99))
 
 
-def check_feature(p, errs):
+def load_facts(facts_dir, run_id):
+    if not facts_dir or run_id is None:
+        return None
+    p = pathlib.Path(facts_dir) / f"{run_id}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def check_provenance(out, man, raw_dir, facts_dir):
+    """problems with the capture provenance of the screenshots (empty list = proven)"""
+    prov = man.get("provenance")
+    if prov is None or prov.get("placeholder"):
+        return ["no capture provenance: the screenshots are not built from a CI capture job's raws "
+                "(record_captures.py -> captures.json -> build.py --raw)"]
+    probs = []
+    cap_path = out / "captures.json"
+    if not cap_path.exists():
+        return [f"{cap_path.name} missing next to manifest.json"]
+    if sha256(cap_path) != prov.get("captures_sha256"):
+        probs.append("captures.json is not the one these graphics were built from (SHA-256 differs from manifest.json)")
+    caps = json.loads(cap_path.read_text(encoding="utf-8"))
+    if {k: v for k, v in caps.items() if k != "files"} != {k: v for k, v in prov.items() if k != "captures_sha256"}:
+        probs.append("manifest.json provenance differs from captures.json")
+    run_id, commit, workflow = caps.get("run_id"), caps.get("commit") or "", caps.get("workflow")
+    if caps.get("schema") != CAPTURES_SCHEMA:
+        probs.append(f"captures.json schema {caps.get('schema')!r}, expected {CAPTURES_SCHEMA!r}")
+    if caps.get("ci") is not True:
+        probs.append("captures were not recorded in GitHub Actions (ci != true)")
+    if caps.get("repo") != REPO_SLUG:
+        probs.append(f"captures come from {caps.get('repo')!r}, not {REPO_SLUG}")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        probs.append(f"captures name no commit (got {commit!r})")
+    m = RUN_URL.match(caps.get("run_url") or "")
+    if not isinstance(run_id, int) or not m or int(m.group(1)) != run_id:
+        probs.append(f"run_url {caps.get('run_url')!r} is not this repository's run {run_id}")
+    if workflow not in CAPTURE_WORKFLOWS:
+        probs.append(f"workflow {workflow!r} is not a capture workflow ({sorted(CAPTURE_WORKFLOWS)})")
+    if caps.get("build_type") != "release":
+        probs.append(f"build type {caps.get('build_type')!r}: plan M8 needs captures from the release-config build")
+    if not isinstance(caps.get("version_code"), int) or caps["version_code"] <= 0:
+        probs.append(f"version_code {caps.get('version_code')!r} is not a positive integer")
+    recorded = {f["path"]: f["sha256"] for f in caps.get("files", [])}
+    for e in man["files"]:
+        if e["type"] in DEVICES:
+            key = f"{e['type']}/{e['lang']}/{e['screen']}.png"
+            if recorded.get(key) != e.get("raw_sha256"):
+                probs.append(f"{e['path']}: composed from raw {str(e.get('raw_sha256'))[:12]}, the capture list has "
+                             f"{(recorded.get(key) or 'nothing')[:12]} for {key}")
+    if raw_dir:
+        for key, h in recorded.items():
+            p = pathlib.Path(raw_dir) / key
+            if not p.exists() or sha256(p) != h:
+                probs.append(f"{p}: missing or not the recorded capture")
+    facts = load_facts(facts_dir, run_id)
+    if facts is None:
+        probs.append(f"no GitHub record of capture run {run_id} (--run-facts DIR with {run_id}.json from "
+                     f"`gh api repos/{REPO_SLUG}/actions/runs/{run_id}`)")
+    else:
+        if facts.get("id") != run_id or (facts.get("repository") or {}).get("full_name") != REPO_SLUG:
+            probs.append(f"GitHub run record {facts.get('id')} is not run {run_id} of {REPO_SLUG}")
+        if facts.get("head_sha") != commit:
+            probs.append(f"capture run {run_id} ran at {str(facts.get('head_sha'))[:12]}, captures.json says {commit[:12]}")
+        if facts.get("path") != workflow:
+            probs.append(f"capture run {run_id} is {facts.get('path')!r}, captures.json says {workflow!r}")
+        if facts.get("conclusion") != "success":
+            probs.append(f"capture run {run_id} concluded {facts.get('conclusion')!r}, not success")
+    return probs
+
+
+def claim_runs(copy):
+    runs = set()
+    for s in copy["screens"]:
+        parsed = outputs.parse_verified_by(s.get("verified_by"))
+        if parsed and parsed[0]:
+            runs.add(int(RUN_URL.match(parsed[0]).group(1)))
+    return sorted(runs)
+
+
+def check_claim_runs(copy, facts_dir):
+    probs = []
+    for run_id in claim_runs(copy):
+        facts = load_facts(facts_dir, run_id)
+        if facts is None:
+            probs.append(f"no GitHub record of verified_by run {run_id} (--run-facts)")
+        elif (facts.get("repository") or {}).get("full_name") != REPO_SLUG or facts.get("conclusion") != "success":
+            probs.append(f"verified_by run {run_id}: {(facts.get('repository') or {}).get('full_name')} "
+                         f"concluded {facts.get('conclusion')!r} (must be this repository's and success)")
+    return probs
+
+
+def check_listing_images(out, copy, man, release, today, controls, matrix):
+    """listing-images.json is derived again and must match; then check_listing.check_images (+ check_claims)"""
+    errs, warns = [], []
+    want = outputs.listing_images(copy, man)
+    p = out / "listing-images.json"
     if not p.exists():
-        errs.append(f"missing {p.name}")
-        return
-    im, fmt, (w, h), n = image_facts(p)
-    rule = PLAY["feature"]
-    if (w, h) != rule["size"]:
-        errs.append(f"{p.name}: {w}x{h}, Play needs 1024x500")
-    if fmt not in ("PNG", "JPEG"):
-        errs.append(f"{p.name}: format {fmt}, Play needs PNG or JPEG")
-    if has_alpha(im) or im.mode != "RGB":
-        errs.append(f"{p.name}: mode {im.mode}{' with transparency' if 'transparency' in im.info else ''}, "
-                    f"Play needs 24-bit without alpha")
-    if n > rule["max_bytes"]:
-        errs.append(f"{p.name}: {n} bytes > 1 MB")
+        return ["listing-images.json missing (run build.py)"], warns
+    if json.loads(p.read_text(encoding="utf-8")) != want:
+        errs.append("listing-images.json differs from what manifest.json + copy.json + captures.json give "
+                    "(edited by hand, or copy.json changed: run build.py)")
+    opts = types.SimpleNamespace(today=today, require_images=True, scan_ships=False, ocr_ships=False,
+                                 require_claims=release, controls=controls, matrix_report=matrix)
+    rep = L.Report()
+    L.check_images(rep, want, str(out), opts, list(outputs.LOCALE.values()))
+    if release:
+        L.check_claims(rep, want, opts)
+    unproven = {i["path"] for i in want["images"] if i.get("build") in ("placeholder", "unrecorded")}
+    deferred = 0
+    for i in rep.items:
+        path = i["where"].split(" ")[-1]
+        if not release and i["id"] in ("L-IMG-BUILD", "L-IMG-AGE") and path in unproven:
+            deferred += 1
+            continue
+        errs.append(f"check_listing [{i['id']}] {i['where']}: {i['msg']}")
+    if deferred:
+        warns.append(f"check_listing: {deferred} release-build / capture-date failures on placeholder or unrecorded "
+                     f"screenshots (--release fails them)")
+    return errs, warns
 
 
-def check_icon(p, errs):
-    if not p.exists():
-        errs.append(f"missing {p.name}")
-        return
-    im, fmt, (w, h), n = image_facts(p)
-    if (w, h) != PLAY["icon"]["size"]:
-        errs.append(f"{p.name}: {w}x{h}, Play needs 512x512")
-    if fmt != "PNG" or im.mode != "RGBA":
-        errs.append(f"{p.name}: {fmt} {im.mode}, Play needs a 32-bit PNG")
-    elif im.getchannel("A").getextrema() != (255, 255):
-        errs.append(f"{p.name}: not fully opaque; the Play icon is a full square (Play applies its own mask)")
-    if n > PLAY["icon"]["max_bytes"]:
-        errs.append(f"{p.name}: {n} bytes > 1 MB")
-
-
-def check_screen(p, device, errs):
-    im, fmt, (w, h), n = image_facts(p)
-    rule = PLAY[device]
-    lo, hi = min(w, h), max(w, h)
-    if fmt not in ("PNG", "JPEG"):
-        errs.append(f"{p}: format {fmt}")
-    if has_alpha(im) or im.mode != "RGB":
-        errs.append(f"{p}: mode {im.mode}, Play screenshots are 24-bit without alpha")
-    if lo < rule["min_side"] or hi > rule["max_side"]:
-        errs.append(f"{p}: {w}x{h} outside {rule['min_side']}-{rule['max_side']} px")
-    if hi > 2 * lo:
-        errs.append(f"{p}: {w}x{h} longer side more than twice the shorter")
-    if not (w * 16 == h * 9 or w * 9 == h * 16):
-        errs.append(f"{p}: {w}x{h} is not exactly 9:16 or 16:9")
-    if device == "phone" and lo < rule["promo_min_side"]:
-        errs.append(f"{p}: {w}x{h} below 1080 px (not eligible for promotion)")
-    if n > rule["max_bytes"]:
-        errs.append(f"{p}: {n} bytes > 8 MB")
-    return im.text.get(PLACEHOLDER_KEY) == "1" if hasattr(im, "text") else False
-
-
-def inputs_digest():
-    """SHA-256 over everything the outputs are made from (text files with LF line ends, so a Windows checkout with
-    CRLF gives the same digest as CI)"""
-    import hashlib
-    h = hashlib.sha256()
-    files = sorted([HERE / "copy.json", *HERE.glob("*.py"), *(HERE / "fonts").glob("*"), *(HERE / "src").glob("*")])
-    for f in files:
-        if f.name == "check_graphics.py":
-            continue                       # the gate itself does not change any pixel
-        b = f.read_bytes()
-        if f.suffix in (".py", ".json", ".txt", ".md"):
-            b = b.replace(b"\r\n", b"\n")
-        h.update(f.relative_to(HERE).as_posix().encode() + b"\0" + b + b"\0")
-    return h.hexdigest()
-
-
-def check_images(out, copy, release):
+def check_images(out, copy, release, today=None, raw_dir=None, facts_dir=None, controls=None, matrix=None):
     errs, warns, rows = [], [], []
+    strict = errs if release else warns
     out = pathlib.Path(out)
     if not out.exists():
         return [f"{out}: no such folder (run build.py)"], warns, rows
+    man_path = out / "manifest.json"
+    if not man_path.exists():
+        return ["manifest.json missing (run build.py)"], warns, rows
+    man = json.loads(man_path.read_text(encoding="utf-8"))
+    if man.get("inputs_sha256") != outputs.inputs_digest():
+        errs.append("outputs are stale: copy.json / scripts / fonts / icon changed since build.py ran")
+    listed = set()
+    for e in man.get("files", []):
+        p = out / e["path"]
+        listed.add(e["path"])
+        if not p.exists():
+            errs.append(f"manifest lists a missing file: {e['path']}")
+        elif sha256(p) != e["sha256"]:
+            errs.append(f"{e['path']}: SHA-256 differs from manifest.json (edited after the build?)")
+    on_disk = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.suffix in (".png", ".jpg")
+               and not p.name.startswith("preview-")}
+    for extra in sorted(on_disk - listed):
+        errs.append(f"{extra}: not in manifest.json")
+    if errs:
+        return errs, warns, rows
+
+    # graphics-only image rules (the Play rules themselves run in check_listing.check_images below)
     for lang in LANGS:
-        check_feature(out / f"feature-graphic-{lang}.png", errs)
-    check_icon(out / "icon-512.png", errs)
+        p = out / f"feature-graphic-{lang}.png"
+        if p.stat().st_size > PLAY["feature"]["max_bytes"]:
+            errs.append(f"{p.name}: {p.stat().st_size} bytes > 1 MB")
+    icon = out / "icon-512.png"
+    with Image.open(icon) as im:
+        if im.mode != "RGBA" or im.getchannel("A").getextrema() != (255, 255):
+            errs.append(f"{icon.name}: {im.mode}, not a fully opaque full square (Play applies its own mask)")
+    par = icon_parity(icon)
+    if par is None:
+        strict.append("launcher icon layers not found (merge feat/ui or set XR_UI_ROOT): icon parity not checked")
+    else:
+        rows.append(("icon-512.png vs launcher layers", f"mean {par[0]:.2f}", f"p99 {par[1]:.0f}", ""))
+        if par[0] > ICON_PARITY_MAX[0] or par[1] > ICON_PARITY_MAX[1]:
+            errs.append(f"icon-512.png and the launcher icon (ic_launcher_* layers) show different artwork: mean "
+                        f"{par[0]:.2f} / p99 {par[1]:.0f} > {ICON_PARITY_MAX} (rebuild one from the other's change)")
     ids = [s["id"] for s in copy["screens"]]
-    n_ph = 0
+    flagged = stamped = 0
     for device in DEVICES:
         for lang in LANGS:
             d = out / "screens" / device / lang
@@ -330,31 +463,29 @@ def check_images(out, copy, release):
             if names != ids:
                 errs.append(f"screens/{device}/{lang}: {names} != copy.json screens {ids}")
             for f in files:
-                ph = check_screen(f, device, errs)
-                n_ph += ph
-                w, h = Image.open(f).size
-                rows.append((f.relative_to(out).as_posix(), f"{w}x{h}", f.stat().st_size, "PLACEHOLDER" if ph else ""))
-    if n_ph:
-        (errs if release else warns).append(f"{n_ph} screenshots are built from PLACEHOLDER raws (not for upload)")
-    man = out / "manifest.json"
-    if not man.exists():
-        errs.append("manifest.json missing (run build.py)")
-    else:
-        m = json.loads(man.read_text(encoding="utf-8"))
-        if m.get("inputs_sha256") != inputs_digest():
-            errs.append("outputs are stale: copy.json / scripts / fonts / icon changed since build.py ran")
-        listed = set()
-        for e in m.get("files", []):
-            p = out / e["path"]
-            listed.add(e["path"])
-            if not p.exists():
-                errs.append(f"manifest lists a missing file: {e['path']}")
-            elif sha256(p) != e["sha256"]:
-                errs.append(f"{e['path']}: SHA-256 differs from manifest.json (edited after the build?)")
-        on_disk = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file() and p.suffix in (".png", ".jpg")
-                   and not p.name.startswith("preview-")}
-        for extra in sorted(on_disk - listed):
-            errs.append(f"{extra}: not in manifest.json")
+                with Image.open(f) as im:
+                    w, h = im.size
+                    ph = getattr(im, "text", {}).get(PLACEHOLDER_KEY) == "1"
+                st = stamp_pixels(f)
+                flagged += ph
+                stamped += st >= STAMP_MIN_PIXELS
+                if st >= STAMP_MIN_PIXELS and not ph:
+                    errs.append(f"{f.relative_to(out).as_posix()}: carries the red PLACEHOLDER stamp ({st} px) but no "
+                                f"placeholder flag: its metadata was stripped; it is NOT a real screenshot")
+                if (w, h) not in (CANVAS[(device, "portrait")], CANVAS[(device, "landscape")]):
+                    errs.append(f"{f}: {w}x{h} is not the composer canvas for {device}")
+                if f.stat().st_size > PLAY[device]["max_bytes"]:
+                    errs.append(f"{f}: {f.stat().st_size} bytes > 8 MB")
+                rows.append((f.relative_to(out).as_posix(), f"{w}x{h}", f.stat().st_size,
+                             "PLACEHOLDER" if ph or st >= STAMP_MIN_PIXELS else ""))
+    if flagged or stamped:
+        strict.append(f"{max(flagged, stamped)} screenshots are built from PLACEHOLDER raws (not for upload)")
+    e, w = check_listing_images(out, copy, man, release, today, controls, matrix)
+    errs += e
+    warns += w
+    if not (flagged or stamped) or release:
+        for p in check_provenance(out, man, raw_dir, facts_dir) + (check_claim_runs(copy, facts_dir) if release else []):
+            strict.append(f"provenance: {p}")
     return errs, warns, rows
 
 
@@ -364,7 +495,6 @@ def compare(out, fresh, tol_mean=1.0, tol_share=0.03):
     The tolerance absorbs text anti-aliasing drift between Chrome builds (measured 5 Dec 2026: Windows Chrome vs the
     CI's Linux Chrome 158 = worst mean 0.68, worst share 2.2 %); the same runner image gives 0. The inputs digest in
     manifest.json is the primary staleness check."""
-    import numpy as np
     errs = []
     out, fresh = pathlib.Path(out), pathlib.Path(fresh)
     m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -387,28 +517,58 @@ def compare(out, fresh, tol_mean=1.0, tol_share=0.03):
     return errs
 
 
+def run(out, copy, release=False, copy_only=False, today=None, raw_dir=None, facts_dir=None, controls=None,
+        matrix=None):
+    """the whole gate; returns (errors, warnings, rows)"""
+    errs = self_test()
+    e, warns = check_copy(copy, release, control_keys(controls))
+    errs += e
+    rows = []
+    if not copy_only:
+        e, w, rows = check_images(out, copy, release, today, raw_dir, facts_dir, controls, matrix)
+        errs += e
+        warns += w
+    return errs, warns, rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(OUT_DEFAULT))
+    ap.add_argument("--copy", default=None, help="another copy.json (gate self-tests)")
     ap.add_argument("--copy-only", action="store_true")
-    ap.add_argument("--release", action="store_true", help="also fail on placeholders and unverified claims")
+    ap.add_argument("--release", action="store_true", help="placeholders, unverified claims, unproven captures fail")
     ap.add_argument("--compare", metavar="FRESH_DIR", help="also require the same pixels as a fresh build.py output")
+    ap.add_argument("--raw", default=None, help="the raw captures (artifact store-raw): must match captures.json")
+    ap.add_argument("--run-facts", default=None, help="folder of <run id>.json = gh api .../actions/runs/<id>")
+    ap.add_argument("--controls", default=None, help="docs/qa/controls.json (default: repo, or XR_CONTROLS)")
+    ap.add_argument("--matrix-report", default=None, help="tools/qa/matrix_report.py JSON: claims must be PASS")
+    ap.add_argument("--today", default=None, help="ISO date for the 7-day capture rule (default: today, UTC)")
+    ap.add_argument("--list-runs", action="store_true", help="print the run ids --run-facts must cover, then exit")
     a = ap.parse_args()
+    if a.copy:
+        common.set_copy(a.copy)
     copy = load_copy()
-    errs = self_test()
-    e, warns = check_copy(copy, a.release)
-    errs += e
-    print(f"words: {len(visible_strings(copy))} strings checked (EN + AR, folded), "
-          f"{sum(len(v) for v in PROBES_HIT.values())} bad probes caught" if not errs else "words: FAIL")
+    out = pathlib.Path(a.out)
+    if a.list_runs:
+        runs = set(claim_runs(copy))
+        cap = out / "captures.json"
+        if cap.exists():
+            rid = json.loads(cap.read_text(encoding="utf-8")).get("run_id")
+            if isinstance(rid, int):
+                runs.add(rid)
+        print("\n".join(str(r) for r in sorted(runs)))
+        return
+    today = a.today or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    controls = a.controls or upstream.controls_path()
+    errs, warns, rows = run(out, copy, a.release, a.copy_only, today, a.raw, a.run_facts, controls, a.matrix_report)
+    print(f"words: {len(visible_strings(copy))} strings checked (EN + AR, folded; rules: {upstream.release_tools_dir()} "
+          f"+ graphics rows), {sum(len(v) for v in PROBES_HIT.values())} bad probes caught")
     if not a.copy_only:
-        e, w, rows = check_images(a.out, copy, a.release)
-        errs += e
-        warns += w
         for r in rows:
-            print(f"  {r[0]:<52} {r[1]:>10} {r[2]:>9} B  {r[3]}")
-        print(f"images: {a.out}: {len(rows)} screenshots + 2 feature graphics + icon")
-        if a.compare and (pathlib.Path(a.out) / "manifest.json").exists():
-            errs += compare(a.out, a.compare)
+            print(f"  {r[0]:<52} {r[1]:>10} {r[2]:>9}  {r[3]}")
+        print(f"images: {out}: {sum(1 for r in rows if r[0].startswith('screens/'))} screenshots + 2 feature graphics + icon")
+        if a.compare and (out / "manifest.json").exists():
+            errs += compare(out, a.compare)
     for w in warns:
         print("WARN ", w)
     for e in errs:

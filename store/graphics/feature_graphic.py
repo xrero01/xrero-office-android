@@ -4,7 +4,8 @@ ANDROID-PLAN-2026-12-05 section 11.2: "Teal brand panel + phone frame showing an
 Arabic headline". Brand tokens of section 9.2 (teal #1F7A8C / #5CB8C9, the four kind colours as accents only).
 The mark is the Play icon (icon-512.png from build_icon.py: the iOS clay artwork without the word "Office").
 The phone is a drawing of an Arabic letter (not a screenshot), with the spreadsheet / presentation / PDF cards
-behind it. Every word comes from copy.json (feature_graphic + illustration), so check_graphics.py sees all of it.
+behind it. Every word comes from copy.json (feature_graphic + illustration, including the drawn "Aa" button), so
+check_graphics.py sees all of it.
 The Arabic version is the same page mirrored (dir="rtl").
 
 Usage: python feature_graphic.py [--out DIR] [--icon PATH]
@@ -110,7 +111,7 @@ h1{{margin:22px 0 0;font-weight:700;font-size:40px;line-height:48px;letter-spaci
      <line x1="4" y1="50" x2="84" y2="50" stroke="#E3C9C9" stroke-width="2"/></svg></div>
   <div class="phone"><div class="scr"><div class="cam"></div>
     <div class="bar"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="{ON_SURFACE_VARIANT}" stroke-width="2.4"
-      stroke-linecap="round" stroke-linejoin="round"/></svg><span dir="rtl">{esc(ill['title'])}</span><span class="aa">Aa</span></div>
+      stroke-linecap="round" stroke-linejoin="round"/></svg><span dir="rtl">{esc(ill['title'])}</span><span class="aa">{esc(c['illustration']['button'])}</span></div>
     <div class="pg" lang="ar" dir="rtl"><h2>{esc(ill['title'])}</h2><p>{esc(ill['greeting'])}</p>
       <p>{esc(ill['body'])}<span class="caret"></span></p><div class="bars">{bars}</div></div>
     {keyboard()}
@@ -130,10 +131,13 @@ def main():
     icon = pathlib.Path(a.icon) if a.icon else out / "icon-512.png"
     if not icon.exists():
         raise SystemExit(f"{icon} missing: run build_icon.py first")
+    lines = {}
     for lang in ("en", "ar"):
         dst = out / f"feature-graphic-{lang}.png"
-        render(page(lang, icon.resolve().as_uri()), dst, SIZE, a.work, mode="RGB")
+        rep = render(page(lang, icon.resolve().as_uri()), dst, SIZE, a.work, mode="RGB", lang=lang)
+        lines[lang] = rep.get("breaks", {})
         print("feature graphic:", dst, dst.stat().st_size, "bytes")
+    return lines
 
 
 if __name__ == "__main__":

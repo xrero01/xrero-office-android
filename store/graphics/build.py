@@ -1,22 +1,28 @@
 """build.py - build every Google Play store graphic of Xrero Office for Android in one go.
 
     python store/graphics/build.py                    placeholders for the screenshots (until real captures exist)
-    python store/graphics/build.py --raw DIR          real raw screenshots: DIR/<device>/<lang>/<screen id>.png
+    python store/graphics/build.py --raw DIR          real raw screenshots: DIR/<device>/<lang>/<screen id>.png and
+                                                      DIR/captures.json (record_captures.py, written by the CI job
+                                                      that captured them)
     python store/graphics/check_graphics.py           the gate (add --release before uploading to Play)
 
 Steps: hi-res icon (build_icon.py) -> feature graphics EN + AR (feature_graphic.py) -> raw screenshots (DIR, or
 PLACEHOLDERS from make_placeholders.py) -> framed screenshots for phone, 7" and 10" tablet, EN + AR
-(compose_screens.py) -> manifest.json (sizes, SHA-256, placeholder flags, input digest) -> preview-en.png /
-preview-ar.png contact sheets (review only, not for upload).
+(compose_screens.py) -> manifest.json (sizes, SHA-256, placeholder flags, raw SHA-256, caption line breaks, input
+digest, capture provenance) + captures.json (the capture job's hash list, copied) + listing-images.json (the
+images[] / claims[] input of tools/release/check_listing.py) -> preview-en.png / preview-ar.png contact sheets
+(review only, not for upload).
+A raw folder with a captures.json must match it exactly (every raw listed, same SHA-256), else the build stops.
 Needs: Python 3.10+, Pillow, numpy, and Google Chrome / Chromium (headless). Nothing else is installed.
 """
 import argparse, datetime, json, pathlib, shutil, subprocess, sys
 
 from PIL import Image
 
+import common
 import build_icon, compose_screens, feature_graphic, make_placeholders
-from check_graphics import inputs_digest
-from common import HERE, OUT_DEFAULT, DEVICES, LANGS, find_chrome, sha256
+from common import HERE, OUT_DEFAULT, DEVICES, LANGS, find_chrome, load_copy, sha256
+from outputs import inputs_digest, listing_images
 
 
 def chrome_version():
@@ -62,22 +68,49 @@ def preview(out, lang, entries, dst, row_h=560, gap=24, max_w=4200):
     sheet.save(dst, "PNG", optimize=True)
 
 
+def capture_provenance(raw, entries, out):
+    """the provenance block of manifest.json. Placeholders: {"placeholder": true}. Real raws: the capture job's
+    captures.json (record_captures.py) is checked against every raw used and copied to <out>/captures.json; without it
+    the provenance is null and check_graphics.py --release refuses the screenshots."""
+    if raw is None:
+        return {"placeholder": True}
+    capf = raw / "captures.json"
+    if not capf.exists():
+        print(f"WARN {capf} missing: these screenshots have no recorded capture provenance (not for upload)")
+        return None
+    caps = json.loads(capf.read_text(encoding="utf-8"))
+    recorded = {f["path"]: f["sha256"] for f in caps.get("files", [])}
+    for e in entries:
+        key = f"{e['type']}/{e['lang']}/{e['screen']}.png"
+        if recorded.get(key) != e["raw_sha256"]:
+            raise SystemExit(f"{raw / key}: SHA-256 {e['raw_sha256'][:12]} is not the one recorded in {capf} "
+                             f"({(recorded.get(key) or 'not listed')[:12]}): the raw was changed after the capture job")
+    shutil.copyfile(capf, out / "captures.json")
+    prov = {k: v for k, v in caps.items() if k != "files"}
+    prov["captures_sha256"] = sha256(out / "captures.json")
+    return prov
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(OUT_DEFAULT))
-    ap.add_argument("--raw", default=None, help="real raw screenshots; default: generate placeholders")
+    ap.add_argument("--raw", default=None, help="real raw screenshots (+ captures.json); default: placeholders")
     ap.add_argument("--work", default=str(HERE / "build"))
+    ap.add_argument("--copy", default=None, help="another copy.json (gate self-tests)")
     a = ap.parse_args()
+    if a.copy:
+        common.set_copy(a.copy)
     out, work = pathlib.Path(a.out).resolve(), pathlib.Path(a.work).resolve()
     if (out / "screens").exists():
         shutil.rmtree(out / "screens")
-    for old in list(out.glob("*.png")) + list(out.glob("manifest.json")):
-        old.unlink()
+    for old in [*out.glob("*.png"), *(out / n for n in ("manifest.json", "captures.json", "listing-images.json"))]:
+        if old.exists():
+            old.unlink()
     out.mkdir(parents=True, exist_ok=True)
 
     sys.argv = [sys.argv[0], "--out", str(out), "--work", str(work)]
     build_icon.main()
-    feature_graphic.main()
+    fg_lines = feature_graphic.main()
     if a.raw:
         raw = pathlib.Path(a.raw).resolve()
     else:
@@ -87,13 +120,22 @@ def main():
         made = make_placeholders.make(raw, work)
         print(f"{len(made)} PLACEHOLDER raw screenshots (no real captures given)")
     entries = compose_screens.compose(raw, out, work)
+    provenance = capture_provenance(raw if a.raw else None, entries, out)
+    manifest = finish(out, entries, provenance, fg_lines, chrome_version())
+    for lang in LANGS:
+        preview(out, lang, entries, out / f"preview-{lang}.png")
+    print(f"done: {len(manifest['files'])} graphics in {out} ({manifest['placeholders']} from placeholders) "
+          f"+ preview-en/ar.png")
 
+
+def finish(out, entries, provenance, fg_lines=None, chrome="unknown"):
+    """manifest.json + listing-images.json for the graphics in `out` (feature graphics, icon, composed `entries`)"""
     files = []
     for name, kind, lang in [("feature-graphic-en.png", "feature", "en"), ("feature-graphic-ar.png", "feature", "ar"),
                              ("icon-512.png", "icon", "")]:
-        im = Image.open(out / name)
-        files.append({"path": name, "type": kind, "lang": lang, "size": list(im.size), "mode": im.mode,
-                      "placeholder": False})
+        with Image.open(out / name) as im:
+            files.append({"path": name, "type": kind, "lang": lang, "size": list(im.size), "mode": im.mode,
+                          "placeholder": False, **({"lines": (fg_lines or {}).get(lang, {})} if kind == "feature" else {})})
     files += entries
     for f in files:
         p = out / f["path"]
@@ -103,15 +145,20 @@ def main():
         "about": "Google Play store graphics for Xrero Office for Android (com.xrero.office). Built by "
                  "store/graphics/build.py; checked by store/graphics/check_graphics.py.",
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "chrome": chrome_version(),
+        "chrome": chrome,
         "inputs_sha256": inputs_digest(),
         "placeholders": sum(1 for f in files if f.get("placeholder")),
+        "provenance": provenance,
         "files": files,
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    for lang in LANGS:
-        preview(out, lang, entries, out / f"preview-{lang}.png")
-    print(f"done: {len(files)} graphics in {out} ({manifest['placeholders']} from placeholders) + preview-en/ar.png")
+    write_json(out / "manifest.json", manifest)
+    write_json(out / "listing-images.json", listing_images(load_copy(), manifest))
+    return manifest
+
+
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
 if __name__ == "__main__":
