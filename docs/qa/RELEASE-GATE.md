@@ -60,8 +60,15 @@ instead of any editor, which is the intended behaviour. `controls.json` therefor
 `editor: false` (`webview_major: 74`):
 
 - controls that need a running editor (an editor screen, doc types, a result checked in the saved file, or
-  `needs_editor: true`) are not required there; the 72 native controls (account wall, account sheet and delete,
-  Home menus, Settings, About, template filters, the forbidden list) are;
+  `needs_editor: true`, e.g. both "Open files in reading view" switches) are not required there; 81 rows are: 71
+  native controls (account wall, account sheet and delete, Home menus, Settings, About, template filters, the Files
+  provider root) and the 10 forbidden rows;
+- a row required there must not need the editor by its own text (`controls_lib.py` validation): no `REG-NORELOAD` /
+  `REG-TYPING` probe, and verify / save-reopen / regression text that opens a document, the editor, reading view,
+  the ribbon or Espresso-Web must name `pixel4a-api29` and say what it shows instead. So the account sheet's close
+  over the editor (no reload) is checked by `editor_menu.account` on the editor profiles, `files.provider_root`
+  expects the Update-WebView screen on API 29, and the forbidden rows check the native menus there and the engine
+  ribbon only on the editor profiles;
 - `editor_lifecycle.webview_update` is required there and must PASS on the real old WebView, with no debug flag
   (on the API 36 profiles the debug flag forces the same screen);
 - the dynamic groups (engine ribbon, status bar) are enumerated on the three API 36 profiles.

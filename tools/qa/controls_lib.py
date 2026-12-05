@@ -31,6 +31,14 @@ LAYERS = ('native', 'web', 'system', 'any')
 LAYER_OF_PREFIX = {'xr': 'native', 'web': 'web', 'sys': 'system', 'absent': 'any'}
 ARABIC = re.compile(r'[؀-ۿ]')
 LATIN = re.compile(r'[A-Za-z]')
+# What only a running editor can do. A row required on a profile without the editor (old WebView) must not need it:
+# these probes always run, and this text in verify / persistence / regression must say what that profile shows.
+EDITOR_PROBES = ('REG-NORELOAD', 'REG-TYPING')
+EDITOR_TEXT = re.compile(
+    r'(?i)\beditor (opens|is open|mode)\b|\b(opens?|opened|opening) (in )?the editor\b'
+    r'|\b(in|over|from|into) the (open )?editor\b|\breading view\b'
+    r'|\bopen(s|ed|ing)?\b(?: (?:a|an|the|it|its|this))?(?: fixture)? (?:docx|xlsx|pptx|pdf|document|file)\b'
+    r'|espresso-web|\bribbon\b|\bengine undo\b|\bwebview (instance )?id\b')
 
 
 def load(path=None):
@@ -97,6 +105,32 @@ def group_profiles(doc, group):
     profile that runs the editor and whose layout the group covers."""
     return sorted(p for p, v in doc.get('profiles', {}).items()
                   if v['layout'] in group.get('layouts', LAYOUTS) and profile_runs_editor(v))
+
+
+def editor_text_problems(doc, ctl):
+    """Why a row required on a profile without the editor cannot PASS there as written: a probe that needs the editor
+    (REG-NORELOAD, REG-TYPING), or verify / persistence / regression text that needs it (opens a document, the
+    editor, reading view, the ribbon, Espresso-Web, the WebView id) without naming that profile and what it shows
+    instead. Fix: needs_editor true (not required there), move the editor part into an editor-only row, or name the
+    profile in the text (e.g. 'pixel4a-api29: the Update-WebView screen')."""
+    profiles = doc.get('profiles', {})
+    no_editor = [p for p in required_profiles(doc, ctl) if not profile_runs_editor(profiles[p])]
+    if not no_editor:
+        return []
+    out = []
+    probes = [p for p in ctl.get('regression', {}).get('probes', []) if p in EDITOR_PROBES]
+    if probes:
+        out.append('probe %s needs a running editor but the row is required on %s (no editor): set needs_editor '
+                   'true or move that check into an editor-only row' % (', '.join(probes), ', '.join(no_editor)))
+    text = ' '.join((ctl.get('verify', {}).get('how', ''), ctl.get('persistence', {}).get('check', ''),
+                     ctl.get('regression', {}).get('check', '')))
+    m = EDITOR_TEXT.search(text)
+    silent = [p for p in no_editor if p not in text]
+    if m and silent:
+        out.append('"%s" needs a running editor but the row is required on %s (no editor): set needs_editor true, '
+                   'or say in verify / persistence / regression what %s shows instead'
+                   % (m.group(0), ', '.join(silent), ', '.join(silent)))
+    return out
 
 
 def transitional_tags(doc):
@@ -208,6 +242,9 @@ def validate(doc):
             errs.append('%s: needs_editor must be true or false' % where)
         elif profiles and c.get('persistence') and not required_profiles(doc, c):
             errs.append('%s: no emulator profile covers this control (layouts %s)' % (where, c.get('layouts')))
+        elif profiles and isinstance(c.get('persistence'), dict) and isinstance(c.get('verify'), dict) \
+                and isinstance(c.get('regression'), dict):
+            errs += ['%s: %s' % (where, e) for e in editor_text_problems(doc, c)]
         if scr not in screens:
             errs.append('%s: unknown screen %s' % (where, scr))
         st = c['status']

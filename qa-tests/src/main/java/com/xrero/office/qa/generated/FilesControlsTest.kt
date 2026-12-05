@@ -25,7 +25,9 @@ class FilesControlsTest {
      *   The system picker and Files app show a root "Xrero Office" listing the app's documents (new, template and
      *   scanned files).
      * Save + reopen (control_still_works):
-     *   Create a file → relaunch → still listed; open it from the root → editor opens it.
+     *   Create a file → relaunch → still listed; open it from the root → the app opens it: the editor on the editor
+     *   profiles, the Update-WebView screen (xr-webview-update) on pixel4a-api29 (WebView 74); the file is unchanged
+     *   (SHA-256).
      * Regression (REG-FILES):
      *   Other controls on the screen keep their state.
      */

@@ -1018,7 +1018,7 @@
     "ar": "إغلاق"
    },
    "status": "required",
-   "expected": "Swipe down or back closes the sheet and returns to the screen below unchanged (Home or the open editor).",
+   "expected": "Swipe down or back closes the sheet and returns to the screen below (Home or Settings) unchanged. Over the editor the same close is checked by editor_menu.account (editor profiles only).",
    "verify": {
     "tool": "uiautomator",
     "how": "swipe down on the drag handle; pressBack → sheet gone, previous screen state identical."
@@ -1029,10 +1029,9 @@
    },
    "regression": {
     "probes": [
-     "REG-SCREEN",
-     "REG-NORELOAD"
+     "REG-SCREEN"
     ],
-    "check": "Opened over the editor: the document is not reloaded."
+    "check": "The screen below (Home or Settings) is unchanged: same rows, scroll position and selection."
    },
    "layouts": [
     "phone",
@@ -2799,7 +2798,7 @@
    },
    "persistence": {
     "type": "control_still_works",
-    "check": "Create a file → relaunch → still listed; open it from the root → editor opens it."
+    "check": "Create a file → relaunch → still listed; open it from the root → the app opens it: the editor on the editor profiles, the Update-WebView screen (xr-webview-update) on pixel4a-api29 (WebView 74); the file is unchanged (SHA-256)."
    },
    "regression": {
     "probes": [
@@ -3070,7 +3069,8 @@
     "foldable"
    ],
    "plan_ref": "§9.5 G",
-   "milestone": "M3"
+   "milestone": "M3",
+   "needs_editor": true
   },
   {
    "key": "settings.about",
@@ -4529,10 +4529,10 @@
     "ar": "الحساب"
    },
    "status": "required",
-   "expected": "Opens the account sheet over the editor (no reload).",
+   "expected": "Opens the account sheet over the editor (no reload); swipe down or Back closes it and the same editor is shown again, not reloaded.",
    "verify": {
     "tool": "compose",
-    "how": "click → xr-acct-sheet displayed; WebView id unchanged."
+    "how": "click → xr-acct-sheet displayed; WebView id unchanged → swipe down on the drag handle (then again with pressBack) → sheet gone, the same WebView instance id and engine undo depth."
    },
    "persistence": {
     "type": "control_still_works",
@@ -4542,7 +4542,7 @@
     "probes": [
      "REG-NORELOAD"
     ],
-    "check": "Other controls on the screen keep their state."
+    "check": "Opened and closed over the editor: the document is not reloaded (WebView instance id and engine undo depth unchanged)."
    },
    "layouts": [
     "phone",
@@ -9869,11 +9869,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no Print (engine limit, plan §9.1 (9))).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -9912,11 +9912,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no PDF export (x2t exit 80, plan risk 18)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -9954,11 +9954,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no TXT export (Arabic limits, plan §9.5 E)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -9996,11 +9996,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no CSV export).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10037,11 +10037,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no ODS export).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10078,11 +10078,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (no Google sign-in (plan §8.3)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10119,11 +10119,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (the wall has no skip or close (plan §8.2)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10161,11 +10161,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (appearance follows the system; no theme picker (plan §9.5 G)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10202,11 +10202,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (sdkjs-plugins stay out (plan §4)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [
@@ -10243,11 +10243,11 @@
    "expected": "NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon (All tools) or the context menu, for every doc type, EN and AR (hidden web chrome list (plan §9.5 E, same as iOS xr-host CSS)).",
    "verify": {
     "tool": "uiautomator",
-    "how": "UI dump (uiautomator dump + Espresso-Web DOM query) of every menu / sheet / ribbon tab → no node whose tag, text or content-desc matches the forbidden labels."
+    "how": "UI dump (uiautomator dump) of every native menu / sheet / dialog on every profile, plus the Espresso-Web DOM query of every ribbon tab (All tools) and the context menu on the editor profiles (pixel4a-api29 runs no editor: its native screens and the Update-WebView screen) → no node whose tag, text or content-desc matches the forbidden labels."
    },
    "persistence": {
     "type": "absent",
-    "check": "After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has no matching tag or label, EN and AR)."
+    "check": "Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29: after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching tag or label, EN and AR)."
    },
    "regression": {
     "probes": [

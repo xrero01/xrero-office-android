@@ -6,7 +6,7 @@ package com.xrero.office.qa.generated
 /** Every control of docs/qa/controls.json and the generated test that covers it. */
 object GeneratedInventory {
     /** SHA-256 of the controls.json these tests were generated from. */
-    const val CONTROLS_SHA256 = "47e1f72b5113718fc958f33dea619b4eb48585f51ec6602e57affa16995096a2"
+    const val CONTROLS_SHA256 = "cbbad1e44d2000b5cf40b92b427451455e59d909a7b24fa7698ed5a0217b8a3a"
 
     const val COUNT = 263
 

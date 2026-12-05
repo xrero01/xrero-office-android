@@ -160,12 +160,14 @@ class EditorMenuControlsTest {
     /**
      * editor_menu.account - tag xr-nav-account - menu_item - required (word, cell, slide, pdf)
      * Visible:
-     *   Opens the account sheet over the editor (no reload).
+     *   Opens the account sheet over the editor (no reload); swipe down or Back closes it and the same editor is shown
+     *   again, not reloaded.
      * Save + reopen (control_still_works):
      *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
      *   is still shown and a second tap gives the same visible result.
      * Regression (REG-NORELOAD):
-     *   Other controls on the screen keep their state.
+     *   Opened and closed over the editor: the document is not reloaded (WebView instance id and engine undo depth
+     *   unchanged).
      */
     @Test
     @Ignore("UNTESTED: screen not built yet - Editor ⋮ menu (plan §9.5 E, milestone M4)")

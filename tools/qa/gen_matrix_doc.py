@@ -60,7 +60,11 @@ def render(doc):
         out.append('Editor minimum: System WebView (Chromium) **%d**. %s A profile that does not run the editor is '
                    'not needed by controls that need one (an editor screen, doc types, a result checked in the saved '
                    'file, or `needs_editor: true`); there the Update-WebView screen (`needs_editor: false`) must PASS '
-                   'instead.' % (doc['webview_min_major'], cell(doc.get('webview_min_major_source', ''))))
+                   'instead. A row that is required there must not need the editor anyway (validation): no %s probe, '
+                   'and verify / save-reopen / regression text that opens a document, the editor, reading view, the '
+                   'ribbon or Espresso-Web must say what that profile shows instead.'
+                   % (doc['webview_min_major'], cell(doc.get('webview_min_major_source', '')),
+                      ' / '.join(cl.EDITOR_PROBES)))
         out.append('')
     for sid, s in doc['screens'].items():
         rows = [c for c in ctl if c['screen'] == sid]

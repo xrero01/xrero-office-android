@@ -145,6 +145,34 @@ class ValidateTest(unittest.TestCase):
         d.pop('webview_min_major')
         self.assertTrue(any('webview_min_major is required' in e for e in cl.validate(d)))
 
+    # ---- rows required on the no-editor profile must not need the editor by their own text (round-2 finding 2)
+
+    def test_api29_row_with_an_editor_probe_is_invalid(self):
+        """Round-1 account_sheet.dismiss: required on API 29 with REG-NORELOAD (WebView id + engine undo depth)."""
+        d = copy.deepcopy(DOC)
+        next(c for c in d['controls'] if c['key'] == 'account_sheet.dismiss')['regression']['probes'].append(
+            'REG-NORELOAD')
+        errs = cl.validate(d)
+        self.assertTrue(any('account_sheet.dismiss: probe REG-NORELOAD needs a running editor but the row is required '
+                            'on pixel4a-api29' in e for e in errs), errs)
+
+    def test_api29_row_opening_a_document_is_invalid(self):
+        """The round-1 settings.reading (no needs_editor) and files.provider_root texts."""
+        d = copy.deepcopy(DOC)
+        by = {c['key']: c for c in d['controls']}
+        by['settings.reading'].pop('needs_editor')
+        by['files.provider_root']['persistence']['check'] = ('Create a file → relaunch → still listed; open it from '
+                                                             'the root → editor opens it.')
+        errs = cl.validate(d)
+        self.assertTrue(any('settings.reading: "open fixture docx" needs a running editor' in e for e in errs), errs)
+        self.assertTrue(any('files.provider_root: "editor opens" needs a running editor' in e for e in errs), errs)
+
+    def test_api29_row_saying_what_api29_shows_is_valid(self):
+        d = copy.deepcopy(DOC)
+        next(c for c in d['controls'] if c['key'] == 'settings.back')['verify']['how'] += (
+            ' Then open a document: the editor opens (pixel4a-api29: xr-webview-update).')
+        self.assertEqual(cl.validate(d), [])
+
     def test_needs_editor_must_be_bool(self):
         d = copy.deepcopy(DOC)
         next(c for c in d['controls'] if c['key'] == 'recent.open')['needs_editor'] = 'yes'
@@ -280,8 +308,39 @@ class RequiredProfilesTest(unittest.TestCase):
 
     def test_editor_controls_are_not_required_on_api29(self):
         for key in ('word_format.bold', 'editor_bar.undo', 'editor_lifecycle.system_back', 'home.new_word',
-                    'home.browse', 'templates.tpl_cv', 'recent.open', 'home_menu.reading', 'language_confirm.cancel'):
+                    'home.browse', 'templates.tpl_cv', 'recent.open', 'home_menu.reading', 'language_confirm.cancel',
+                    'settings.reading', 'editor_menu.account'):
             self.assertEqual(self.need(key), self.API36, key)
+
+    def test_api29_rows_need_no_editor(self):
+        """Round-2 finding 2: settings.reading (opens a docx for reading view), files.provider_root (editor opens the
+        file) and account_sheet.dismiss (REG-NORELOAD over the editor) were required on API 29, where WebView 74 shows
+        the Update-WebView screen instead of any editor."""
+        on29 = [c for c in DOC['controls'] if 'pixel4a-api29' in cl.required_profiles(DOC, c)]
+        self.assertEqual((len(on29), sum(1 for c in on29 if c['status'] == 'forbidden')), (81, 10))  # RELEASE-GATE §3
+        for c in on29:
+            self.assertEqual(cl.editor_text_problems(DOC, c), [], c['key'])
+            self.assertFalse(set(c['regression']['probes']) & set(cl.EDITOR_PROBES), c['key'])
+        self.assertIs(self.BY['settings.reading']['needs_editor'], True)
+        self.assertEqual(self.need('files.provider_root'), self.ALL)
+        pers = self.BY['files.provider_root']['persistence']['check']
+        self.assertIn('pixel4a-api29', pers)
+        self.assertIn('xr-webview-update', pers)
+        self.assertEqual(self.need('account_sheet.dismiss'), self.ALL)
+        self.assertEqual(self.BY['account_sheet.dismiss']['regression']['probes'], ['REG-SCREEN'])
+        acct = self.BY['editor_menu.account']   # the over-the-editor close moved here (editor profiles only)
+        self.assertIn('REG-NORELOAD', acct['regression']['probes'])
+        self.assertIn('pressBack', acct['verify']['how'])
+        self.assertIn('undo depth', acct['verify']['how'])
+        for c in on29:
+            if c['status'] == 'forbidden':
+                self.assertIn('pixel4a-api29', c['verify']['how'], c['key'])
+                self.assertIn('pixel4a-api29', c['persistence']['check'], c['key'])
+
+    def test_update_webview_screen_is_required_on_api29(self):
+        """The real old WebView on API 29 is what proves the Update-WebView path (not only the debug flag)."""
+        self.assertEqual(self.need('editor_lifecycle.webview_update'), self.ALL)
+        self.assertIn('pixel4a-api29', self.BY['editor_lifecycle.webview_update']['verify']['how'])
 
     def test_update_webview_screen_is_required_on_api29(self):
         """The real old WebView on API 29 is what proves the Update-WebView path (not only the debug flag)."""

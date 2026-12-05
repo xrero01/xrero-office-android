@@ -25,8 +25,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no Print (engine limit, plan §9.1 (9))).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -40,8 +41,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no PDF export (x2t exit 80, plan risk 18)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -55,8 +57,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no TXT export (Arabic limits, plan §9.5 E)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -70,8 +73,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no CSV export).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -85,8 +89,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no ODS export).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -100,8 +105,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (no Google sign-in (plan §8.3)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -115,8 +121,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (the wall has no skip or close (plan §8.2)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -131,8 +138,9 @@ class ForbiddenControlsTest {
      *   (All tools) or the context menu, for every doc type, EN and AR (appearance follows the system; no theme picker
      *   (plan §9.5 G)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -146,8 +154,9 @@ class ForbiddenControlsTest {
      *   NOT shown anywhere: no tag, label or engine button for it in any native menu, sheet, dialog, the engine ribbon
      *   (All tools) or the context menu, for every doc type, EN and AR (sdkjs-plugins stay out (plan §4)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */
@@ -162,8 +171,9 @@ class ForbiddenControlsTest {
      *   (All tools) or the context menu, for every doc type, EN and AR (hidden web chrome list (plan §9.5 E, same as
      *   iOS xr-host CSS)).
      * Save + reopen (absent):
-     *   After save → close → reopen, and in every menu / sheet / dialog of every doc type: still absent (UI dump has
-     *   no matching tag or label, EN and AR).
+     *   Editor profiles: after save → close → reopen, in every menu / sheet / dialog of every doc type; pixel4a-api29:
+     *   after am force-stop + relaunch, in every native menu / sheet / dialog: still absent (UI dump has no matching
+     *   tag or label, EN and AR).
      * Regression (REG-SCREEN):
      *   Removing it did not hide any allowed control (the allowed list of the same menu is complete).
      */

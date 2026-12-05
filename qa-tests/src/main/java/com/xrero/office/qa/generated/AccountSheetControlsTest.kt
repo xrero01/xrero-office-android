@@ -92,12 +92,13 @@ class AccountSheetControlsTest {
     /**
      * account_sheet.dismiss - tag xr-acct-sheet - gesture - required
      * Visible:
-     *   Swipe down or back closes the sheet and returns to the screen below unchanged (Home or the open editor).
+     *   Swipe down or back closes the sheet and returns to the screen below (Home or Settings) unchanged. Over the
+     *   editor the same close is checked by editor_menu.account (editor profiles only).
      * Save + reopen (control_still_works):
      *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
      *   is still shown and a second tap gives the same visible result.
-     * Regression (REG-SCREEN, REG-NORELOAD):
-     *   Opened over the editor: the document is not reloaded.
+     * Regression (REG-SCREEN):
+     *   The screen below (Home or Settings) is unchanged: same rows, scroll position and selection.
      */
     @Test
     @Ignore("UNTESTED: screen not built yet - Account sheet (plan §8.4, §9.5 F, milestone M2)")
