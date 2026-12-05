@@ -119,6 +119,8 @@ class WebProbeTest {
         report("android.sdk", android.os.Build.VERSION.SDK_INT)
         report("android.abis", android.os.Build.SUPPORTED_ABIS.joinToString(","))
         report("android.64bitAbis", android.os.Build.SUPPORTED_64_BIT_ABIS.joinToString(",").ifEmpty { "(none)" })
+        report("app.process.is64Bit", android.os.Process.is64Bit())   // facts.platform = the renderer's ("Linux i686" = 32-bit)
+        report("app.nativeLibraryDir", inst.targetContext.applicationInfo.nativeLibraryDir)
         report("webview.package", WebView.getCurrentWebViewPackage()?.let { "${it.packageName} ${it.versionName}" })
         report("facts", js(w, "return facts();"))
 
@@ -137,6 +139,17 @@ class WebProbeTest {
         report("clip.exec.tap", clipTest(w, "tap-exec") { tap(w, "b-exec"); poll(w, "exec-tap", 10_000) })
         report("clip.async.tap", clipTest(w, "tap-async") { tap(w, "b-async"); poll(w, "async-tap", 10_000) })
         report("clip.item.tap", clipTest(w, "tap-item") { tap(w, "b-item"); poll(w, "item-tap", 10_000) })
+
+        // ---- clipboard the way the native selection toolbar calls it (feat/editor-chrome SelectionToolbar: a
+        // non-focusable Popup, so the page keeps its focus): the page focused by an earlier touch on it (the selection),
+        // the toolbar's Copy tapped later, the copy run through evaluateJavascript. 1 s after the touch (inside the
+        // browser's 5 s user-activation window) and 6 s after it (outside).
+        for (delay in longArrayOf(1_000, 6_000)) {
+            val s = "f${delay / 1000}s"
+            report("clip.exec.focused$s", clipTest(w, "$s-exec") { tap(w, "t"); SystemClock.sleep(delay); js(w, "return execCopy('$s');") })
+            report("clip.async.focused$s", clipTest(w, "$s-async") { tap(w, "t"); SystemClock.sleep(delay); js(w, "asyncCopy('$s'); return 'started';"); poll(w, "async-$s", 10_000) })
+            report("clip.item.focused$s", clipTest(w, "$s-item") { tap(w, "t"); SystemClock.sleep(delay); js(w, "itemCopy('$s'); return 'started';"); poll(w, "item-$s", 10_000) })
+        }
 
         // ---- x2t in a dedicated worker on this origin (before the memory probe: no address space taken by it)
         val docs = (testAssets.list("probe-docs") ?: emptyArray()).sorted()

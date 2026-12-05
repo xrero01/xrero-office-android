@@ -23,7 +23,7 @@ window.__r = {};
 function put(k, v) { window.__r[k] = v; }
 function errText(e) { return e ? ((e.name || '') + ': ' + (e.message || String(e))) : 'null'; }
 function act() {
-  try { return navigator.userActivation ? { isActive: navigator.userActivation.isActive, hasBeenActive: navigator.userActivation.hasBeenActive } : 'no userActivation API'; }
+  try { return navigator.userActivation ? { isActive: navigator.userActivation.isActive, hasBeenActive: navigator.userActivation.hasBeenActive, hasFocus: document.hasFocus() } : 'no userActivation API'; }
   catch (e) { return errText(e); }
 }
 function facts() {
@@ -146,13 +146,25 @@ function x2tProbe(name) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.arrayBuffer();
   }).then(function (buf) {
-    var id = ++seq;
+    var id = ++seq, inBytes = buf.byteLength;
     var h = function (e) {
       if (!e.data || e.data.id !== id) return;
       worker.removeEventListener('message', h);
-      put('x2t-' + name, { ok: e.data.ok, error: e.data.error || null, inBytes: buf.byteLength,
+      var open = { ok: e.data.ok, error: e.data.error || null, inBytes: inBytes,
         outBytes: e.data.data ? e.data.data.byteLength : 0, pictures: (e.data.media || []).length,
-        convertMs: e.data.ms, totalMs: Date.now() - t0, heapMB: e.data.heapMB });
+        convertMs: e.data.ms, totalMs: Date.now() - t0, heapMB: e.data.heapMB };
+      if (!e.data.ok || !e.data.data) { put('x2t-' + name, { open: open }); return; }
+      // the save direction too (Editor.bin -> .docx), as the app's Save runs it
+      var id2 = ++seq, t1 = Date.now();
+      var h2 = function (e2) {
+        if (!e2.data || e2.data.id !== id2) return;
+        worker.removeEventListener('message', h2);
+        put('x2t-' + name, { open: open, save: { ok: e2.data.ok, error: e2.data.error || null,
+          outBytes: e2.data.data ? e2.data.data.byteLength : 0, convertMs: e2.data.ms, totalMs: Date.now() - t1, heapMB: e2.data.heapMB } });
+      };
+      worker.addEventListener('message', h2);
+      var bin = e.data.data;
+      worker.postMessage({ id: id2, name: 'Editor.bin', data: bin, to: 'out.docx', media: e.data.media || [], changes: [], fromChanges: false, fonts: null, formatTo: 0 }, [bin]);
     };
     worker.addEventListener('message', h);
     worker.postMessage({ id: id, name: name, data: buf, to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 }, [buf]);
