@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import com.xrero.office.design.XreroTheme
 import com.xrero.office.settings.AboutScreen
@@ -44,6 +45,7 @@ class AccessibilityTest(private val arabic: Boolean) {
         val nodes = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
         assertTrue("$screen: no controls", nodes.isNotEmpty())
         val problems = mutableListOf<String>()
+        val screen = compose.onAllNodes(isRoot()).fetchSemanticsNodes().first().boundsInRoot
         for (n in nodes) {
             val label = labelOf(n)
             val tag = n.config.getOrNull(SemanticsProperties.TestTag)
@@ -55,7 +57,11 @@ class AccessibilityTest(private val arabic: Boolean) {
             val touch = n.touchBoundsInRoot
             val w = maxOf(n.size.width.toFloat(), touch.width) / density
             val h = maxOf(n.size.height.toFloat(), touch.height) / density
-            if (w < 47.5f || h < 47.5f) problems += "smaller than 48 dp (%.0f x %.0f): tag=$tag label=$label".format(w, h)
+            // a control cut by the bottom of the screen (the next list row) is measured where it is fully shown
+            val cut = n.boundsInRoot.bottom > screen.bottom - 8 * density || n.boundsInRoot.height + 1 < n.size.height
+            if (!cut && (w < 47.5f || h < 47.5f)) {
+                problems += "smaller than 48 dp (${w.toInt()} x ${h.toInt()}): tag=$tag label=$label"
+            }
             if (arabic && !latinOk && label.isNotBlank() && !editable && label !in LATIN_OK && !label.any { it in '؀'..'ۿ' }) {
                 problems += "not Arabic: \"$label\" tag=$tag"
             }

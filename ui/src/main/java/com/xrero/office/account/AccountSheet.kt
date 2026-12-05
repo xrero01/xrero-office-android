@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,7 +24,8 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PrivacyTip
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -44,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -209,20 +211,53 @@ private fun SheetRow(
  * Delete account (plan 8.5): the password, then "Delete permanently" -> /office/api/delete. Success: signed out,
  * the wall says the account was deleted. 401: signed out, the wall says nothing was deleted. 403: "That password
  * isn't right." here, still signed in. "Delete permanently" stays off until a password is typed.
+ * A Material 3 alert dialog ([BasicAlertDialog] + the alert surface) around [DeleteAccountForm].
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+    BasicAlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        modifier = Modifier.testTag(SheetTags.DELETE_DIALOG),
+    ) {
+        Surface(
+            shape = AlertDialogDefaults.shape,
+            color = AlertDialogDefaults.containerColor,
+            tonalElevation = AlertDialogDefaults.TonalElevation,
+        ) {
+            DeleteAccountForm(account = account, onCancel = onDismiss, onBusy = { busy = it })
+        }
+    }
+}
+
+/**
+ * The delete dialog's content (also tested on its own): icon, title, message, the password, the answer, Cancel and
+ * "Delete permanently". [onBusy] tells the dialog when a request is under way (no dismissing then).
+ */
+@Composable
+fun DeleteAccountForm(
+    account: XreroAccount,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    onBusy: (Boolean) -> Unit = {},
+) {
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<AccountProblem?>(null) }
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
 
-    // [focus] is the dialog window's own focus manager: the field gives up focus (and the keyboard) before the request,
-    // as on the wall, so nothing is typed into a field that is about to be cleared or to go away with the sheet
-    fun confirm(focus: FocusManager) {
+    fun working(b: Boolean) {
+        busy = b
+        onBusy(b)
+    }
+
+    // the field gives up focus (and the keyboard) before the request, as on the wall
+    fun confirm() {
         if (busy || password.isEmpty()) return
         focus.clearFocus()
-        busy = true
+        working(true)
         problem = null
         scope.launch {
             try {
@@ -230,59 +265,76 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
             } catch (e: AccountException) {
                 problem = e.problem
             } finally {
-                busy = false
+                working(false)
                 password = ""
             }
         }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        modifier = Modifier.testTag(SheetTags.DELETE_DIALOG),
-        icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
-        title = { Text(stringResource(R.string.xr_acct_delete_title)) },
-        text = {
-            val focus = LocalFocusManager.current
-            Column {
-                Text(stringResource(R.string.xr_acct_delete_message), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(XrSpace.l))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; problem = null },
-                    label = { Text(stringResource(R.string.xr_acct_password)) },
-                    singleLine = true,
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { confirm(focus) }),
-                    shape = XrShape.Control,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(SheetTags.DELETE_PASSWORD)
-                        .semantics { contentType = ContentType.Password },
+    Column(modifier.widthIn(min = 280.dp, max = 560.dp).padding(24.dp)) {
+        Icon(
+            Icons.Rounded.DeleteOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(R.string.xr_acct_delete_title),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(R.string.xr_acct_delete_message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(XrSpace.l))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; problem = null },
+            label = { Text(stringResource(R.string.xr_acct_password)) },
+            singleLine = true,
+            enabled = !busy,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { confirm() }),
+            shape = XrShape.Control,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(SheetTags.DELETE_PASSWORD)
+                .semantics { contentType = ContentType.Password },
+        )
+        problem?.let { p ->
+            Spacer(Modifier.height(XrSpace.s))
+            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = XrShape.Control) {
+                Text(
+                    stringResource(p.textRes),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(XrSpace.m).testTag(SheetTags.DELETE_ERROR),
                 )
-                problem?.let { p ->
-                    Spacer(Modifier.height(XrSpace.s))
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = XrShape.Control) {
-                        Text(
-                            stringResource(p.textRes),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(XrSpace.m).testTag(SheetTags.DELETE_ERROR),
-                        )
-                    }
-                }
             }
-        },
-        confirmButton = {
-            val canDelete = password.isNotEmpty() && !busy
-            val focus = LocalFocusManager.current
+        }
+        Spacer(Modifier.height(24.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(XrSpace.s, Alignment.End),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             TextButton(
-                onClick = { confirm(focus) },
+                onClick = onCancel,
+                enabled = !busy,
+                modifier = Modifier.heightIn(min = XrSpace.touch).testTag(SheetTags.DELETE_CANCEL),
+            ) { Text(stringResource(R.string.xr_cancel)) }
+            val canDelete = password.isNotEmpty() && !busy
+            TextButton(
+                onClick = { confirm() },
                 enabled = canDelete,
                 modifier = Modifier.heightIn(min = XrSpace.touch).testTag(SheetTags.DELETE_CONFIRM),
             ) {
@@ -295,13 +347,6 @@ fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
                     color = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                 )
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !busy,
-                modifier = Modifier.heightIn(min = XrSpace.touch).testTag(SheetTags.DELETE_CANCEL),
-            ) { Text(stringResource(R.string.xr_cancel)) }
-        },
-    )
+        }
+    }
 }

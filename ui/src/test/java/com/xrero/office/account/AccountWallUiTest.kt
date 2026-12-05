@@ -3,6 +3,11 @@ package com.xrero.office.account
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.material3.Surface
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.test.platform.app.InstrumentationRegistry
+import com.xrero.office.design.XreroTheme
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -118,56 +123,81 @@ class AccountWallUiTest {
         assertFalse(account.signedIn.value)
     }
 
+    /** The delete dialog's content in the activity's own window (its answers to 403 / 401 / 200). */
+    private fun deleteForm(account: XreroAccount, onCancel: () -> Unit = {}) =
+        compose.showIn(phone) { XreroTheme { Surface { DeleteAccountForm(account, onCancel) } } }
+
     @Test
     fun deleteWithAWrongPasswordSaysSoAndKeepsTheAccount() {
         val api = FakeApi(AccountApi.DELETE to FakeApi.error(403, "Wrong password."))
         val account = signedInAccount(api)
-        wallUp(account)
-        compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
-        compose.onNodeWithTag(SheetTags.DELETE).performClick()
+        deleteForm(account)
         compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("not-my-password")
         compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(SheetTags.DELETE_ERROR)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText(str(R.string.xr_acct_err_wrong_password))).assertExists()
         assertTrue(account.signedIn.value)
         assertEquals("not-my-password", api.called(AccountApi.DELETE).single()["password"])
+        assertEquals("stored-token", api.called(AccountApi.DELETE).single()["token"])
     }
 
     @Test
-    fun deleteWithAnExpiredSignInDeletesNothingAndSaysSoOnTheWall() {
+    fun deleteWithAnExpiredSignInSignsOutAndDeletesNothing() {
         val api = FakeApi(AccountApi.DELETE to FakeApi.error(401, "Invalid or expired token."))
         val account = signedInAccount(api)
-        wallUp(account)
-        compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
-        compose.onNodeWithTag(SheetTags.DELETE).performClick()
+        deleteForm(account)
         compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("my-password")
         compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(WallTags.WALL)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText(str(R.string.xr_acct_notice_expired_delete))).assertExists()
+        compose.waitUntil(10_000) { !account.signedIn.value }
+        assertEquals(AccountNotice.EXPIRED_DURING_DELETE, account.state.value.notice)
     }
 
     @Test
-    fun deletingTheAccountShowsTheWallWithTheDeletedNotice() {
+    fun deleteNeedsThePasswordThenSignsOutWithTheDeletedNotice() {
         val api = FakeApi(AccountApi.DELETE to FakeApi.ok("deleted" to true))
         val account = signedInAccount(api)
+        var cancelled = 0
+        deleteForm(account) { cancelled++ }
+        // nothing is sent before a password is typed and confirmed
+        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsNotEnabled().performClick()
+        assertTrue(api.called(AccountApi.DELETE).isEmpty())
+        compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
+        assertEquals(1, cancelled)
+        compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("my-password")
+        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsEnabled().performClick()
+        compose.waitUntil(10_000) { !account.signedIn.value }
+        assertEquals(AccountNotice.DELETED, account.state.value.notice)
+        assertEquals("my-password", api.called(AccountApi.DELETE).single()["password"])
+    }
+
+    @Test
+    fun afterADeleteTheWallSaysWhatHappened() {
+        for (notice in listOf(AccountNotice.DELETED, AccountNotice.EXPIRED_DURING_DELETE)) {
+            val account = signedInAccount().also { it.signOut(notice) }
+            val scenario = wallUp(account)
+            compose.onNodeWithTag(WallTags.WALL).assertExists()
+            compose.onNode(hasText(str(notice.textRes))).assertExists()
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun theSheetsDeleteOpensTheDialogAndCancelGoesBackToTheSheet() {
+        // Robolectric starts outside touch mode, where an opening dialog moves focus to its first field (whose
+        // cursor then blinks for ever); a phone is in touch mode
+        runCatching { InstrumentationRegistry.getInstrumentation().setInTouchMode(true) }
+        val account = signedInAccount()
         wallUp(account)
         compose.onNodeWithTag(HomeTags.ACCOUNT).performClick()
         compose.onNode(hasText(Fixed.account.name)).assertExists()
         compose.onNodeWithTag(SheetTags.DELETE).performClick()
-        // nothing is sent before a password is typed and confirmed
-        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
-        assertTrue(api.called(AccountApi.DELETE).isEmpty())
-        // Cancel goes back to the account sheet, still signed in
+        compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertExists()
+        compose.onNodeWithTag(SheetTags.SHEET).assertDoesNotExist() // one window at a time
+        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).assertIsNotEnabled()
         compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
         compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertDoesNotExist()
         compose.onNodeWithTag(SheetTags.SHEET).assertExists()
         assertTrue(account.signedIn.value)
-        compose.onNodeWithTag(SheetTags.DELETE).performClick()
-        compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("my-password")
-        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(WallTags.WALL)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText(str(R.string.xr_acct_notice_deleted))).assertExists()
-        assertFalse(account.signedIn.value)
     }
 
     @Test
