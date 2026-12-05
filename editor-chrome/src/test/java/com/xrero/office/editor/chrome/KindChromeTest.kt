@@ -200,6 +200,24 @@ class KindChromeTest {
         assertEquals(false, c.session.pdfModel.hasMySignature)
     }
 
+    @Test fun my_signature_is_kept_on_this_device_and_inserted_in_two_taps() {
+        val c = rule.chrome(DocKind.PDF)
+        tag("xr-pdf-mode-fill").performClick()
+        tag("xr-pdf-signature").performClick()
+        tag("xr-sig-source-1").performClick()
+        tag("xr-sig-name").performTextInput("Moustafa")
+        tag("xr-sig-insert").performClick()                // "My signature" is the default owner
+        assertTrue(c.session.pdfModel.hasMySignature)
+        c.bridge.clear()
+        tag("xr-pdf-signature").performClick()
+        tag("xr-pdf-sig-mine").performClick()
+        assertTrue(c.bridge.calls.any { it.startsWith("return window.__xrPdfPlace ? __xrPdfPlace('signature',45.0,") })
+        assertEquals("signature.png", c.bridge.staged.last().first)
+        tag("xr-pdf-signature").performClick()
+        tag("xr-pdf-sig-delete").performClick()
+        assertEquals(false, c.session.pdfModel.hasMySignature)
+    }
+
     @Test fun pdf_place_failure_drops_the_staged_picture() {
         val c = rule.chrome(DocKind.PDF)
         c.bridge.reply("__xrPdfPlace", "no pdf editor")
@@ -236,7 +254,7 @@ class KindChromeTest {
         assertEquals(true, c.session.readingMemory?.reading("content://test/Letter.docx"))
     }
 
-    @Test fun page_capsule_and_go_to_page_with_arabic_digits() {
+    @Test fun page_capsule_opens_go_to_page() {
         val c = rule.chrome(DocKind.WORD, reading = true)
         assertEquals(0, count("xr-read-page"))              // no count yet: no made-up "1 / 1"
         rule.mainClock.autoAdvance = false                  // the capsule fades on a timer: drive the clock by hand
@@ -244,12 +262,21 @@ class KindChromeTest {
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("3 / 12", useUnmergedTree = true).assertIsDisplayed()
         tag("xr-read-page").performClick()
-        rule.mainClock.advanceTimeBy(200)
-        tag("xr-read-page-field").performTextInput("\u0665")       // ٥ (Arabic-Indic 5)
-        rule.mainClock.advanceTimeBy(100)
-        tag("xr-read-page-go").performClick()
-        rule.mainClock.advanceTimeBy(300)
-        assertTrue(c.bridge.calls.contains("return window.__xrReadGoTo ? __xrReadGoTo(4) : 'no reading view';"))
+        assertTrue(c.session.goToPageShown)
+        rule.mainClock.autoAdvance = true
+        tag("xr-read-page-field").assertExists()
+        tag("xr-read-page-go").performClick()               // nothing typed: no jump, the dialog closes
+        assertTrue(c.bridge.callsTo("__xrReadGoTo(").isEmpty())
+        assertEquals(false, c.session.goToPageShown)
+    }
+
+    @Test fun go_to_page_reads_any_digits_and_clamps() {
+        assertEquals(4, com.xrero.office.editor.chrome.ui.goToPageIndex("٥", 12))      // Arabic-Indic 5
+        assertEquals(4, com.xrero.office.editor.chrome.ui.goToPageIndex("۵", 12))      // Persian 5
+        assertEquals(11, com.xrero.office.editor.chrome.ui.goToPageIndex("99", 12))
+        assertEquals(6, com.xrero.office.editor.chrome.ui.goToPageIndex("7", 0))            // count not known yet
+        assertEquals(null, com.xrero.office.editor.chrome.ui.goToPageIndex("abc", 12))
+        assertEquals(null, com.xrero.office.editor.chrome.ui.goToPageIndex("0", 12))
     }
 
     @Test fun page_capsule_fades_after_scrolling() {

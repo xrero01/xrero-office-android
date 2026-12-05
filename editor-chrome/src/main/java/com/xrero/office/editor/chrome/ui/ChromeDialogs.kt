@@ -94,8 +94,7 @@ internal fun RenameDialog(current: String, onRename: (String) -> Unit, onDismiss
 internal fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     val go = {
-        val n = pageNumber(text)
-        if (n >= 1) onGo(if (pages > 0) minOf(n, pages) - 1 else n - 1)
+        goToPageIndex(text, pages)?.let(onGo)
         onDismiss()
     }
     AlertDialog(
@@ -123,6 +122,13 @@ internal fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onDismiss: () -> Un
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.xrc_cancel)) } },
     )
+}
+
+/** The 0-based page to go to for what was typed, clamped to a known count; null for no number. */
+internal fun goToPageIndex(text: String, pages: Int): Int? {
+    val n = pageNumber(text)
+    if (n < 1) return null
+    return if (pages > 0) minOf(n, pages) - 1 else n - 1
 }
 
 /** The page number typed, from any decimal digits (Western or Arabic-Indic), at most 6 of them; 0 for none. */

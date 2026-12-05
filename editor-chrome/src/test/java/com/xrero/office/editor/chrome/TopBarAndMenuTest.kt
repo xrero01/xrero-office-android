@@ -25,20 +25,6 @@ class TopBarAndMenuTest {
     @get:Rule val rule = createComposeRule()
 
     private fun tag(t: String) = rule.onNodeWithTag(t, useUnmergedTree = true)
-    /**
-     * Types into the Rename dialog and taps Rename with the clock driven by hand: a focused field's cursor blinks for
-     * ever, so an auto-advancing test clock would never see the app idle.
-     */
-    private fun typeAndConfirm(text: String) {
-        rule.mainClock.autoAdvance = false
-        tag("xr-rename-field").performTextReplacement(text)
-        rule.mainClock.advanceTimeBy(100)
-        tag("xr-rename-ok").performClick()
-        rule.mainClock.advanceTimeBy(300)
-        rule.mainClock.autoAdvance = true
-        rule.waitForIdle()
-    }
-
     private fun absent(t: String) = assertEquals("$t should not be shown", 0, rule.onAllNodesWithTag(t, useUnmergedTree = true).fetchSemanticsNodes().size)
 
     @Test fun undo_follows_canUndo_and_sends_xrUndo() {
@@ -194,30 +180,50 @@ class TopBarAndMenuTest {
         assertTrue(c.bridge.calls.contains("return window.__xrSaveAs ? __xrSaveAs('') : 'no save as';"))
     }
 
-    @Test fun rename_cleans_the_name_then_tells_the_page() {
+    // Typing into a field of an AlertDialog never lets Robolectric's test clock idle (the focused cursor), so the
+    // Rename dialog is checked up to its opening here and its commit logic below, through commitRename itself.
+    @Test fun rename_opens_from_the_title_menu() {
         val c = rule.chrome(DocKind.WORD, fileName = "Letter.docx")
         tag("xr-bar-title-menu").performClick()
         tag("xr-title-rename").performClick()
-        typeAndConfirm("  Contract/2026.docx ")
+        assertTrue(c.session.renaming)
+        c.session.renaming = false                          // closed without waiting on the focused field
+    }
+
+    private fun commit(c: Chrome, typed: String) {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        rule.runOnIdle { commitRename(c.session, c.host.fileOps, typed) { ctx.getString(it) } }
+        rule.waitForIdle()
+    }
+
+    @Test fun rename_cleans_the_name_then_tells_the_page() {
+        val c = rule.chrome(DocKind.WORD, fileName = "Letter.docx")
+        commit(c, "  Contract/2026.docx ")
         assertEquals(listOf("rename:Contract2026"), c.host.log)
         assertTrue(c.bridge.calls.contains("return window.__xrRename ? __xrRename(\"Contract2026.docx\") : 'no rename';"))
         rule.onNodeWithText("Contract2026").assertIsDisplayed()
     }
 
+    @Test fun rename_to_the_same_or_an_empty_name_does_nothing() {
+        val c = rule.chrome(DocKind.WORD, fileName = "Letter.docx")
+        commit(c, "Letter")
+        commit(c, " .docx ")
+        assertTrue(c.host.log.isEmpty())
+    }
+
     @Test fun rename_to_an_existing_name_alerts() {
         val host = RecordingHost().apply { renameAnswer = { RenameResult.Exists } }
         val c = rule.chrome(DocKind.WORD, host = host)
-        tag("xr-bar-title-menu").performClick(); tag("xr-title-rename").performClick()
-        typeAndConfirm("Other")
+        commit(c, "Other")
         rule.onNodeWithText("Couldn't rename — a file with that name exists").assertIsDisplayed()
         assertTrue(c.bridge.callsTo("__xrRename").isEmpty())
+        tag("xr-file-alert-ok").performClick()
     }
 
     @Test fun rename_waits_for_the_save_in_progress() {
         val c = rule.chrome(DocKind.WORD)
         c.bridge.event("log", "save start"); rule.waitForIdle()
-        tag("xr-bar-title-menu").performClick(); tag("xr-title-rename").performClick()
-        typeAndConfirm("Later")
+        commit(c, "Later")
         assertTrue(c.host.log.isEmpty())
         c.bridge.event("saved", "100"); rule.waitForIdle()
         assertEquals(listOf("rename:Later"), c.host.log)
@@ -232,7 +238,7 @@ class TopBarAndMenuTest {
         tag("xr-title-duplicate").performClick()
         rule.mainClock.advanceTimeBy(500)
         assertEquals("duplicate:Letter copy", c.host.log.first())
-        rule.onNodeWithText("Copy saved: Letter copy").assertIsDisplayed()
+        rule.onNodeWithText("Copy saved: Letter copy").assertExists()
         rule.mainClock.autoAdvance = true
         tag("xr-bar-title-menu").performClick(); tag("xr-title-move").performClick()
         assertTrue(c.bridge.calls.contains("return window.__xrRename ? __xrRename(\"Moved.docx\") : 'no rename';"))

@@ -18,6 +18,7 @@ import com.xrero.office.editor.chrome.ui.AndroidChromeClipboard
 import com.xrero.office.editor.chrome.ui.ChromeClipboard
 import com.xrero.office.editor.chrome.ui.EditMenuRequest
 import com.xrero.office.editor.chrome.pdf.PdfToolModel
+import com.xrero.office.editor.chrome.pdf.SignatureStore
 import com.xrero.office.editor.chrome.slides.SlidesModel
 
 /**
@@ -239,7 +240,11 @@ fun rememberEditorChromeSession(
         EditorChromeSession(
             bridge = bridge, kind = kind, fileName = fileName, lang = lang, reading = reading,
             readingMemory = ReadingMemory(context), fileId = fileId,
-            pdfModel = PdfToolModel(context.getSharedPreferences(ReadingMemory.PREFS, Context.MODE_PRIVATE)),
+            pdfModel = PdfToolModel(
+                context.getSharedPreferences(ReadingMemory.PREFS, Context.MODE_PRIVATE),
+                // "My signature": app-private no-backup storage (never in cloud backup or device transfer)
+                SignatureStore(context.noBackupFilesDir),
+            ),
             formulaKeyRow = formulaKeyRow,
         ).also { it.clipboard = AndroidChromeClipboard(context) }
     }

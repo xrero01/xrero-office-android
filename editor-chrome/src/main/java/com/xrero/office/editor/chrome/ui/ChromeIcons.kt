@@ -38,7 +38,7 @@ import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -123,9 +123,10 @@ object ChromeIcons {
     val Visible: ImageVector get() = Icons.Rounded.Visibility
     val Hidden: ImageVector get() = Icons.Rounded.VisibilityOff
     // pdf
-    val Highlight: ImageVector get() = Icons.Rounded.Highlight
+    // a marker over a line (Material's "highlight" glyph is a torch, wrong for a highlighter)
+    val Highlight: ImageVector get() = Icons.Rounded.BorderColor
     val Pen: ImageVector get() = Icons.Rounded.Edit
-    val Eraser: ImageVector get() = Icons.Rounded.BorderColor
+    @Suppress("DEPRECATION") val Eraser: ImageVector get() = Icons.Rounded.Backspace
     val Note: ImageVector get() = Icons.Rounded.ModeComment
     val Text: ImageVector get() = Icons.Rounded.TextFields
     val Date: ImageVector get() = Icons.Rounded.CalendarToday

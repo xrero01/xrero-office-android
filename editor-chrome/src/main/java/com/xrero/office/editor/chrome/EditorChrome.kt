@@ -210,7 +210,7 @@ fun EditorChrome(
                 current = FileNames.baseName(session.fileName),
                 onRename = { typed ->
                     session.renaming = false
-                    rename(session, fileOps, typed, res::getString)
+                    commitRename(session, fileOps, typed, res::getString)
                 },
                 onDismiss = { session.renaming = false },
             )
@@ -241,7 +241,7 @@ fun EditorChrome(
 }
 
 /** Rename: the cleaned name, after the save in progress (the file is never moved from under a write). */
-private fun rename(session: EditorChromeSession, ops: FileOps?, typed: String, str: (Int) -> String) {
+internal fun commitRename(session: EditorChromeSession, ops: FileOps?, typed: String, str: (Int) -> String) {
     ops ?: return
     val ext = FileNames.extension(session.fileName)
     val name = FileNames.clean(typed, ext)
