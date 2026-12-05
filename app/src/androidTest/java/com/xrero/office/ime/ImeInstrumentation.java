@@ -939,6 +939,7 @@ public final class ImeInstrumentation extends Instrumentation {
         JSONObject r = new JSONObject().put("op", op).put("target", target);
         boolean page = !"control".equals(target);
         int n = Math.max(1, step.optInt("n", 1));
+        if (page) r.put("waitedForCompositionEnd", awaitCompositionEnd());
         switch (op) {
             case "undo":
                 for (int k = 0; k < n; k++) {
@@ -980,6 +981,31 @@ public final class ImeInstrumentation extends Instrumentation {
         if (step.has("shot") && page) r.put("shot", screenshot(step.optString("shot") + "-" + target + "-" + currentMode));
         if ("editor".equals(target)) lastSnapshot = r.optJSONObject("snapshot");
         return r;
+    }
+
+    /**
+     * The keyboard model ends its word (finishComposingText) right before a host step, as the tap that starts the
+     * step does; the editor gets that composition end asynchronously. A person cannot tap a menu item in the same
+     * millisecond (and on Android the touch itself ends the editor's composition first), but the test can. In
+     * select-all-replace with the Gboard model the next letter was then added after the word instead of replacing
+     * the selection ("hellox"), in both modes, 4 of 12 runs (CI runs 47573262848 / 47577795516 / 47581660745), with
+     * identical textarea events in passing and failing runs. Likely cause (sdkjs code, not proven): a compositionend
+     * that arrives after Select All makes CTextInput2.onInput replace the composed word again, which shrinks the
+     * selection to the paragraph mark.
+     * So the step waits until the editor has closed the composition (at most 3 s). Returns the ms waited, -1 if the
+     * composition was still open after 3 s.
+     */
+    private long awaitCompositionEnd() throws Exception {
+        long t0 = SystemClock.uptimeMillis();
+        while (SystemClock.uptimeMillis() - t0 < 3000) {
+            if ("false".equals(js(Js.call("AscCommon.g_inputContext.IsComposition"), 3000))) {
+                long waited = SystemClock.uptimeMillis() - t0;
+                SystemClock.sleep(100);
+                return waited;
+            }
+            SystemClock.sleep(50);
+        }
+        return -1;
     }
 
     /**
