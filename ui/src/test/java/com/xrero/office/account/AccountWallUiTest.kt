@@ -1,6 +1,9 @@
 package com.xrero.office.account
 
 import android.content.Context
+import android.os.Looper
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.material3.Surface
@@ -201,8 +204,12 @@ class AccountWallUiTest {
         assertTrue(account.signedIn.value)
     }
 
-    private fun frames(n: Int = 30) {
-        repeat(n) { compose.mainClock.advanceTimeByFrame() }
+    /** [n] frames by hand: Compose's clock and the main looper's (where the dialog window is attached and laid out). */
+    private fun frames(n: Int = 10) {
+        repeat(n) {
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        }
     }
 
     @Test
