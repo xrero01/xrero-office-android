@@ -1,0 +1,28 @@
+# Gradle / Android Studio
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.cxx/
+.externalNativeBuild/
+.DS_Store
+
+# the assembled web folder (scripts/assemble_web.sh, filled by CI; never committed)
+editors/src/main/assets/*
+!editors/src/main/assets/.gitkeep
+
+# downloads, outputs and Python caches
+/dl/
+/out/
+harness/out/
+__pycache__/
+*.pyc
+
+# signing material never lives in this repo
+*.jks
+*.keystore
+*.p12
+*.pem

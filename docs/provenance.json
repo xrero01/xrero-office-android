@@ -1,0 +1,876 @@
+{
+ "source": {
+  "repo": "xrero01/xrero-office-ios",
+  "branch": "xr/ios-account-required",
+  "commit": "9e58cef0e4bb00e31081a673f23f2c4f632fe23c",
+  "shipped_21_0": "47e95bff752f19963957395716ea612a4314b828"
+ },
+ "files": [
+  {
+   "path": "LICENSE",
+   "size": 37800,
+   "sha256": "3a9b4b6ab698d668dcedcda1c2da598f4ca9789a0d8b4aefb90e00e2cb425040",
+   "git_blob": "53bc62cde3c705aa2d03b895b966bd6250f389ae"
+  },
+  {
+   "path": "fonts-gen/AllFonts.js",
+   "size": 22306,
+   "sha256": "947a614b3e5d336e4654bed9b5a03a67d312aaa7de29a79fd58a2ff7bfe0d43d",
+   "git_blob": "7cb51b1611b5162c0f080f22c6c53480fedd1813"
+  },
+  {
+   "path": "fonts-gen/AllFonts.native.js",
+   "size": 27141,
+   "sha256": "6623f751490a6e9f03d283033b482f7c257d0ab0c31d21c3689e78149c33de57",
+   "git_blob": "cd3433932b27066c93c74d313124dbed12b7faf9"
+  },
+  {
+   "path": "fonts-gen/font_selection.bin",
+   "size": 18616,
+   "sha256": "e6cfdfe18d9cc88a01d55c5601290f37e6afa1f49b57a6138ee5e8edb3a4c956",
+   "git_blob": "12be2d3a8ac78e92567191422314fecaa6700f88"
+  },
+  {
+   "path": "fonts-gen/fonts.log",
+   "size": 5267,
+   "sha256": "7d287cace9a12dc9f6b37f465ed82eb45e967320e5b7b43a5675e942131feeeb",
+   "git_blob": "d4273794b38dad96b5fbca195a1863f635edd62a"
+  },
+  {
+   "path": "fonts-gen/fonts/000",
+   "size": 6868,
+   "sha256": "35ff902a3b9c9254ce3c57d610dad9e57008b8a3351691c463bee775644c1e18",
+   "git_blob": "c33b59e7065328b1931888877a7c06b22eacc3bc"
+  },
+  {
+   "path": "fonts-gen/fonts/001",
+   "size": 413480,
+   "sha256": "cfccb794268e7d573d857e6d6a67f89cf8a053e8ffd85dfa0c8ec1bb36fc4827",
+   "git_blob": "017afa9adb8ce417b08796d22d9204569ad211c7"
+  },
+  {
+   "path": "fonts-gen/fonts/002",
+   "size": 409692,
+   "sha256": "241300e2dcb2c541ac3617872960d99683d261e4f526dc4691d0727e7bef130b",
+   "git_blob": "9ddad061cf954ec089fe45f386c772fc16c297dc"
+  },
+  {
+   "path": "fonts-gen/fonts/003",
+   "size": 428532,
+   "sha256": "770e4da44d0459c0ddd6484483d475b95f2d088dd27ce472427624081eb68c70",
+   "git_blob": "df72bf385ad8229c4e5c9103603d148358e76f32"
+  },
+  {
+   "path": "fonts-gen/fonts/004",
+   "size": 431116,
+   "sha256": "ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7",
+   "git_blob": "14dfa0d6c80db50460d23daa306a7ac92e74676f"
+  },
+  {
+   "path": "fonts-gen/fonts/005",
+   "size": 164600,
+   "sha256": "3ce2f9088e004b5c7d46df80e5e08b208e7b90069ab9b5c4ae34a48f7ba7f945",
+   "git_blob": "073edcfbbc86f3ec8cd853f3ac65d6a76d481edb"
+  },
+  {
+   "path": "fonts-gen/fonts/006",
+   "size": 164464,
+   "sha256": "917eeae04f47f34e03c5663826f42be520cb26c093de3869c21df332e6a2a160",
+   "git_blob": "628e6e49463d8e455ed5499986bb7ce5af5ee0c9"
+  },
+  {
+   "path": "fonts-gen/fonts/007",
+   "size": 84492,
+   "sha256": "ae3cb2dcbc925809dd29d2a44e9802211cab66be541bacbfc9c08c74b27c3742",
+   "git_blob": "a4a9703fbce8958e5dc141a5b498255d9e7a3d97"
+  },
+  {
+   "path": "fonts-gen/fonts/008",
+   "size": 83356,
+   "sha256": "ccabaa7b7e2fdf253d2b1a5fa699dd8a3df8d835a9eb285ad82631a677eb76c0",
+   "git_blob": "a9bb487022313de900d5c665baf9ebb166d38c84"
+  },
+  {
+   "path": "fonts-gen/fonts/009",
+   "size": 83780,
+   "sha256": "4359a8e24f748b6447b1ff6d7a174febe70961d29f8bb8634b56dacd740a3deb",
+   "git_blob": "2c910c61f92637fd3ec1332340f14f80a0f82573"
+  },
+  {
+   "path": "fonts-gen/fonts/010",
+   "size": 81600,
+   "sha256": "f1e899278b7b4491aba5b6a8253c4b04c050cc59b21865be5c37559a775153cd",
+   "git_blob": "a490e8f0ee259187614fb36ff3e6fae98dc5b355"
+  },
+  {
+   "path": "fonts-gen/fonts/011",
+   "size": 690516,
+   "sha256": "0f62ab34ad5d079a0a28fac01bcf7c7a724a4db4d6cb99cab9cabff382fbb80f",
+   "git_blob": "b29a5905114f808d2585cfc7e1b1f40354ea0ed2"
+  },
+  {
+   "path": "fonts-gen/fonts/012",
+   "size": 816716,
+   "sha256": "380764b6898d7b73ceae6384b2958b196d2a0428962ef3adf138d27947228666",
+   "git_blob": "0eaa04ec7cad6f5936d4109b66d493c7997497d7"
+  },
+  {
+   "path": "fonts-gen/fonts/013",
+   "size": 623416,
+   "sha256": "718a0663864d37a4868220a19b9668a5fe10a46197f6df367b4c2c30c04c026c",
+   "git_blob": "64df01ed6bddcb3f897cf6044299d4ee9337600e"
+  },
+  {
+   "path": "fonts-gen/fonts/014",
+   "size": 635996,
+   "sha256": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131",
+   "git_blob": "6b7e0e38e9c12b895ddb308e866b8c8b7b3bae24"
+  },
+  {
+   "path": "fonts-gen/fonts/015",
+   "size": 705684,
+   "sha256": "aa2ebed70cf6a389400a49feeb976c785de411f387d0cff998472590760cc2b6",
+   "git_blob": "1a302a04a2a0ecc1ca23ca36adab379fb31d18a8"
+  },
+  {
+   "path": "fonts-gen/fonts/016",
+   "size": 643292,
+   "sha256": "f715b7441a52ea3ddfdcebefe26579d6ef9980b7ab477793af2a93bf4a580ab0",
+   "git_blob": "2585ea4d82f6d5eaf73aae0d522219dfaeaccbd1"
+  },
+  {
+   "path": "fonts-gen/fonts/017",
+   "size": 757076,
+   "sha256": "437a5ecec2ec177cba9284cbffc56055311347f3e9fe4f2b4b40323d0290a6db",
+   "git_blob": "725d11748a4b21c56750abe5603a854ca4ca4f04"
+  },
+  {
+   "path": "fonts-gen/fonts/018",
+   "size": 680264,
+   "sha256": "d3da4739efdbe6c878444e2a4faafa3310742d7b6ae012ff211422641b91d5b6",
+   "git_blob": "5885460cd44e819de4a138073cf22d3b3a82ee73"
+  },
+  {
+   "path": "fonts-gen/fonts/019",
+   "size": 665028,
+   "sha256": "8efbc4cb2a90574bbab2d2f03a6e511c05887c74027b79412cc90c8a4c706c85",
+   "git_blob": "fcb320c7dae3062db26d3f83bfaf4c0361623025"
+  },
+  {
+   "path": "fonts-gen/fonts/020",
+   "size": 611836,
+   "sha256": "89c83c661b8ce5a718200cb9fbea877d5f69d81b33bc7c39ed6ee5309b2c7b8c",
+   "git_blob": "0a6eaffa6c9f0484bdc34a3721cb2a718da745f2"
+  },
+  {
+   "path": "fonts-gen/fonts/021",
+   "size": 599292,
+   "sha256": "ef032849feee651612b628df70f525effe89d724809849ca32713bf6b3c046ac",
+   "git_blob": "cc2d9f9db2bf470de9180e6e4874a39c44abbdc1"
+  },
+  {
+   "path": "fonts-gen/fonts/022",
+   "size": 355380,
+   "sha256": "b5957b620d38b22caa0d45ec58a064f9836aca2a563c7bc21996c4b3b1422d2c",
+   "git_blob": "d744f60442beca3998b6af3197b95fda84873e49"
+  },
+  {
+   "path": "fonts-gen/fonts/023",
+   "size": 635416,
+   "sha256": "4d68313de1145b81d211276cbfda9cefa4c0bfc306a2f9792a6eab5295936be2",
+   "git_blob": "30900b5f115834e6d4a1789a73952643032ee679"
+  },
+  {
+   "path": "fonts-gen/fonts/024",
+   "size": 331992,
+   "sha256": "cdad31bd653b7e7f14cc0671de5c05ec91661f2fa8ba9d4ed3c2c511c6a3ed03",
+   "git_blob": "1ad83dd3b02920a55c449408da976e43c3257474"
+  },
+  {
+   "path": "fonts-gen/fonts/025",
+   "size": 253580,
+   "sha256": "c573d926c29f29291b5fac21d0f5b683660316e64a7419697be67bedbe41f83b",
+   "git_blob": "7a3c7748e5674f5b2ba1634cef3213c742f422f9"
+  },
+  {
+   "path": "fonts-gen/fonts/026",
+   "size": 340712,
+   "sha256": "8c8b4894c328236143c9f57f690e2199482e0a4bed2567747e99ffbbf84ca3af",
+   "git_blob": "f4b1bf8fee5e62342e42f77369aafddbf25504ef"
+  },
+  {
+   "path": "fonts-gen/fonts/027",
+   "size": 251932,
+   "sha256": "52ce1f8900041f63ba8545c6bd1b1029b8b7858027e713d28ae7758e9a90f5bc",
+   "git_blob": "5e23539d36291b9c44e03c44de0405c3f563a03e"
+  },
+  {
+   "path": "fonts-gen/fonts/028",
+   "size": 356088,
+   "sha256": "328cb91ee147f88ee4817173189a28907838a7dcd5e78799dfab7628821da3fa",
+   "git_blob": "c5bc32b8f41f6f97ebbe3506e246df705bda44e0"
+  },
+  {
+   "path": "fonts-gen/fonts/029",
+   "size": 347460,
+   "sha256": "294910c9efc27d3cd5bcf313248090dce70b895b4ab9dc34e315b4021350d5f6",
+   "git_blob": "ac23bc3c8fcf1ec7d3f4a6bfdd28a8fdcb2e5c6a"
+  },
+  {
+   "path": "fonts-gen/fonts/030",
+   "size": 380132,
+   "sha256": "59f23d4b8983a0cd08ad33a4b12ff27dc588c325ccc4d881cc0f522f530f3b93",
+   "git_blob": "3cdea3135d8edd1ff5ce0aa53df556576c9616ab"
+  },
+  {
+   "path": "fonts-gen/fonts/031",
+   "size": 346664,
+   "sha256": "a7b80f2258055c5709754216fad1acc0504d1c095d3d6bc9545919a60a4efda2",
+   "git_blob": "9019a7f4096120dbcda66f7895a199ddd853e003"
+  },
+  {
+   "path": "fonts-gen/fonts/032",
+   "size": 331244,
+   "sha256": "4189c4967fef8007f16455d6c4c76718fa6ea7ba88b5bcd9af11d5eb99f9bb26",
+   "git_blob": "30d3cf71c079cd2eed955f7e066166a4fe9c0f2c"
+  },
+  {
+   "path": "fonts-gen/fonts/033",
+   "size": 346508,
+   "sha256": "7021f2507ab797c520516ec4e4a5ca32043226d8eb527491da55d6d78e81dad8",
+   "git_blob": "fdb200dd09885095505fd21628c67e13797a1b5b"
+  },
+  {
+   "path": "fonts-gen/fonts/034",
+   "size": 345324,
+   "sha256": "185dab9914eacea267d4cbc23e6e6482321263491b2ce6a83952dab8865f7c7f",
+   "git_blob": "2ba11a5103593ea30418391761f455ec097d1b7e"
+  },
+  {
+   "path": "fonts-gen/fonts/035",
+   "size": 345996,
+   "sha256": "aed5352136c89836191ff84111b24a387e379e0e653bf739ebfa568825b6db34",
+   "git_blob": "d26418d3bee95294bef23343de21be52916138d2"
+  },
+  {
+   "path": "fonts-gen/fonts/036",
+   "size": 105460,
+   "sha256": "1e81c74bfaf93ce724e3c2118f085c84ee9f9aa7a56bfe4e87d7746863c4ab95",
+   "git_blob": "7873126647f66331e19a6ad37197c1b25c7a6702"
+  },
+  {
+   "path": "fonts-gen/fonts/037",
+   "size": 118296,
+   "sha256": "319157f5d824ede8ce397e46d65d1fbd4d01c3699a903fff73c5a17ec120f5d9",
+   "git_blob": "7d06eca4e5aed25a413593b509baf54654562382"
+  },
+  {
+   "path": "fonts-gen/fonts/038",
+   "size": 124012,
+   "sha256": "00b76b2717491709a2c7f8dfacfebeeee12cdce06fb8a95b0dd8836033a432af",
+   "git_blob": "6a6b19fa0da883afc6fd83d067dd52032cdc85e9"
+  },
+  {
+   "path": "fonts-gen/fonts/039",
+   "size": 108172,
+   "sha256": "5738bfd34fac3e9454281b3ebdff6ba64f0558fac3dad4c7da22aae21a05fc1e",
+   "git_blob": "eac3fb59d810b04b34e8b1f35a24efa122c89780"
+  },
+  {
+   "path": "fonts-gen/fonts/040",
+   "size": 137052,
+   "sha256": "e32256f280c7ffeb29f9b8da6ceb64781c440ccd683b5fcc9c22646ffec019c5",
+   "git_blob": "78b03f9f41b29287293b42aeca6e589c7893808d"
+  },
+  {
+   "path": "fonts-gen/fonts/041",
+   "size": 135124,
+   "sha256": "a3dbf57c98a0a6ec8fc7a10301f2f4440dbb171c90a3b5ab48b05622469bb9ce",
+   "git_blob": "6e71293c61e17935a869dd991297d1ab7c794a80"
+  },
+  {
+   "path": "fonts-gen/fonts/042",
+   "size": 162036,
+   "sha256": "0f9b08355791c08e7e704063d56971f72b31fde0bffe63a57f5683779ff9db8b",
+   "git_blob": "7318e98a513ba242bb335d05780210f43b859358"
+  },
+  {
+   "path": "fonts-gen/fonts/043",
+   "size": 139512,
+   "sha256": "d44ef4341131f4f9bc7d336e0d5c479fe6ecf15a183e6b5a4e88289dd2d333d6",
+   "git_blob": "7ed29ed328220959aa383efe2bb9af79cd67924b"
+  },
+  {
+   "path": "fonts-gen/fonts/044",
+   "size": 110252,
+   "sha256": "5ff9217a6a7cd6cccdca8fd436e3d8a7bbb075e7f6c009f8809480dc5349e2e6",
+   "git_blob": "b69e2fff09affce7183840dcbd757eee86e59791"
+  },
+  {
+   "path": "fonts-gen/fonts/045",
+   "size": 128468,
+   "sha256": "ceac79459f017d19275118fc27fbffb2924c2dd6645d362b0afece16026d98ec",
+   "git_blob": "cbaf2734d955f86a008e37bb9d981b6d1d93fd7f"
+  },
+  {
+   "path": "fonts-gen/fonts/046",
+   "size": 132452,
+   "sha256": "f1d1465feb4ab621b9eadc42a722b5895944debd0aab96ef197e9ae3ab609c55",
+   "git_blob": "33bf372b2bbf1c7061a8bd91de76ee412d6abc2a"
+  },
+  {
+   "path": "fonts-gen/fonts/047",
+   "size": 113028,
+   "sha256": "31de1a7adf5eb3e01a3d2319cae80ede2379a09cbbf692eb56f7024bfb0c8237",
+   "git_blob": "61cdf12852afb556a03f1574aa2a4fcd996ed18d"
+  },
+  {
+   "path": "fonts-gen/fonts/048",
+   "size": 147132,
+   "sha256": "0755523e1bf3f40612a563c0f5f4ce2e97110a9f5900b15b3dd598185f138ecb",
+   "git_blob": "0c6f7b78a51a9a3a3f1c4c7764453744978623cf"
+  },
+  {
+   "path": "fonts-gen/fonts/049",
+   "size": 151452,
+   "sha256": "a9ddeee9ca1ec9138d9fef5e6103f84e9113d1f1f34f97db61e1cd034150f722",
+   "git_blob": "6ccc467ea49ce61ebaa8f294c010c6670e45713d"
+  },
+  {
+   "path": "fonts-gen/fonts/050",
+   "size": 145028,
+   "sha256": "758024be56a69ac7222e41ea441c4a3bc2fef8386c27506afa0e52473a5df19d",
+   "git_blob": "eea3056f8e18ea822a73dac0bb82f1d5089a2510"
+  },
+  {
+   "path": "fonts-gen/fonts/051",
+   "size": 152408,
+   "sha256": "44c68d8acbf7314226592d30b50caf3832aaa81ab63b40f60cd11369618a613a",
+   "git_blob": "4480530a0ce7566cf980365ec1d7128c162d833a"
+  },
+  {
+   "path": "fonts-gen/fonts/052",
+   "size": 261588,
+   "sha256": "c4c8cb572a5a2c43d78b3701f4b2349684e6ca4d1557e469af6065b1e099c26c",
+   "git_blob": "9a425b9a626ff7524a091e6a1f14ba200ffc4b16"
+  },
+  {
+   "path": "fonts-gen/fonts/053",
+   "size": 263192,
+   "sha256": "81ebc3916b524007b756d91d9df13c7673ec401161f2cad161662d08dcf1cc72",
+   "git_blob": "2a2b2aaa67884c57c8e83921345ce852b7c7dbea"
+  },
+  {
+   "path": "fonts-gen/fonts/054",
+   "size": 224128,
+   "sha256": "f61cabfecaa1b80f9b8778e6b099ca1fa73b64cb9944119596b749f2e55b6a98",
+   "git_blob": "649ea052e9453ba1e8e4d0859c3b281f90b73536"
+  },
+  {
+   "path": "fonts-gen/fonts/055",
+   "size": 255280,
+   "sha256": "6b999662f669b2c9b00c10ce4a110b6f5179c20f3f77e5ccb897e3ab965cf9f5",
+   "git_blob": "ee6cdaa35bc0ef86c1183726f9867655b0b1aef6"
+  },
+  {
+   "path": "fonts-gen/fonts/056",
+   "size": 241108,
+   "sha256": "dac0eae9f48ef7a599a78e2f7d46dc466ce2074d8879d036d0f1067775afc329",
+   "git_blob": "6626e2300ab26820e109a38c25b84dea9279d84a"
+  },
+  {
+   "path": "fonts-gen/fonts/057",
+   "size": 256116,
+   "sha256": "70371dbcd82aacd736b89fac7336a55fe760575e965873fc6f179705319be6ea",
+   "git_blob": "67713c697e513ae29307d6508f75659b8f6ce916"
+  },
+  {
+   "path": "fonts-gen/fonts/058",
+   "size": 224592,
+   "sha256": "5894a3649b213cf5b2d673b6e7a871815fd1d120fa68a463592f27db14eae323",
+   "git_blob": "fd79d43bea0293ac1b20e8aca1142627983d2c07"
+  },
+  {
+   "path": "fonts-gen/fonts/059",
+   "size": 222584,
+   "sha256": "0fcbdb5cbeea00ae532352c7c94a7d288ebc911ba85f4d595012032dcab64ba8",
+   "git_blob": "21f6f84a0799946fc4ae02c52b27e61c3762c745"
+  },
+  {
+   "path": "fonts-gen/fonts/060",
+   "size": 222412,
+   "sha256": "cf5f5184c1441a1660aa52526328e9d5c2793e77b6d8d3a3ad654bdb07ab8424",
+   "git_blob": "0d381897da20345fa63112f19042561f44ee3aa0"
+  },
+  {
+   "path": "fonts-gen/fonts/061",
+   "size": 217360,
+   "sha256": "e64e508b2aa2880f907e470c4550980ec4c0694d103a43f36150ac3f93189bee",
+   "git_blob": "db433349b7047f72f40072630c1bc110620bf09e"
+  },
+  {
+   "path": "fonts-gen/fonts/062",
+   "size": 221328,
+   "sha256": "aa3b0ef53db12e3d45094030cac0e69d384e44cc5978643dd4390041cad546e2",
+   "git_blob": "1a7679e3949fb045f152f456bc4adad31e8b9f55"
+  },
+  {
+   "path": "fonts-gen/fonts/063",
+   "size": 471760,
+   "sha256": "464b4afcc2f464a3d3a76c4dbeb86f3718f8d10e3ecdded96368abf7d63f1fb8",
+   "git_blob": "277b5aeb95c74f0e8ad576e89ae5ebf9f301f654"
+  },
+  {
+   "path": "fonts-gen/fonts/064",
+   "size": 469544,
+   "sha256": "2f420c946304315909c1672b14cb4343a3d70c45879c39b85d2345a75850c287",
+   "git_blob": "307a18c18a43bf56f81cff4d9d4c06a694725547"
+  },
+  {
+   "path": "fonts-gen/fonts/065",
+   "size": 59988,
+   "sha256": "0342ab6b74b6bd1b4b5bf7beda45a9734a2b3147a31e8a3a45b6a3417a52d9d7",
+   "git_blob": "71e1488e90215abcc8aedc541d94a2bcbec574f3"
+  },
+  {
+   "path": "fonts-gen/fonts/066",
+   "size": 61864,
+   "sha256": "ab26ed3e0c5af2c71b469b5780decff8088d290ab91aa29b07321580136e813a",
+   "git_blob": "a3daa165de91c30fb649e41e82120ed52a7fb44a"
+  },
+  {
+   "path": "fonts-gen/fonts/067",
+   "size": 62280,
+   "sha256": "1ff8bd943a261c9dd7906bdb1993cab87b6d925a7fb5f848cdb51ed301531090",
+   "git_blob": "96dee5410d185adfa57475bb02695c11f8836208"
+  },
+  {
+   "path": "fonts-gen/fonts/068",
+   "size": 60364,
+   "sha256": "6882892da3e03527d5db2bbab3b48bde6ef2e878a43f522d1a4eebda90010a19",
+   "git_blob": "d23d25b8b68db86d5b727d181c2008fd874216eb"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail.png",
+   "size": 37200,
+   "sha256": "541a5cac3671f21e14e7bb9bff649017d41de76c898fcbf608801c521c04e587",
+   "git_blob": "e4e5a95688923cdd6513767a02f553ce62fff394"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail.png.bin",
+   "size": 30272,
+   "sha256": "b07dfb56cdc35fe05edfd11dc4da1c531944022a3492cd2fa35fa730ff57ad7c",
+   "git_blob": "fcced405693493bd18b64ad659748f9b2cb316ae"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.25x.png",
+   "size": 49442,
+   "sha256": "ba6109e83a8e98e1d6c2e357b499db0a9fad1ae7dc78a550c4d946817e26a294",
+   "git_blob": "782c7db90103c1ee17aed7944b11f4e087831021"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.25x.png.bin",
+   "size": 42700,
+   "sha256": "333e1a50d79a5f472a7936f1386bed9826b68cd04fea5a18eed37c2063cd3c41",
+   "git_blob": "e87eb97d97e017435e63d367aacd62d7622f8b17"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.5x.png",
+   "size": 62470,
+   "sha256": "74513b71d5dd0f329877df568892cf6a86609042c6029703f5fab5be9a247e93",
+   "git_blob": "8f054159db889062e36d082173c5b88e24e76e0f"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.5x.png.bin",
+   "size": 56373,
+   "sha256": "e6f2a0d969ffddc713043e95e1162d855ad41025bdc6a50afd58ed422bdc260a",
+   "git_blob": "5f268fd21dc4b9580bc764c4e3258451c1dd2f64"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.75x.png",
+   "size": 76900,
+   "sha256": "de4614c80184dd37cab000bcfc9da5aeeeddb66ccee7f276b3dece891b7f5ea1",
+   "git_blob": "edef118bfab4604eeeb5d1f4248449720b2bee51"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@1.75x.png.bin",
+   "size": 73518,
+   "sha256": "5346e5ccdd098c1157c92a14d54f6152b45ba5835576ff4fd0b417007f7a37da",
+   "git_blob": "a0219c1c3b1ca135144c8cf934d142ce69e8f015"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@2x.png",
+   "size": 89031,
+   "sha256": "bb7a894dc72f9fdddcbae4bc7d2dee6e93b8704436f174f5be08b83444abf225",
+   "git_blob": "1e4093f2a9a1f03a4f29531eb9a89353956a6ace"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail@2x.png.bin",
+   "size": 88191,
+   "sha256": "0048b96d40b5ef735b778e50a813d6a7ce76c8cd1f9c9ec3b07c2f0d6d0f5afb",
+   "git_blob": "d3b5adc4c5ce2b6ae455abe124e409c1af178274"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea.png",
+   "size": 37200,
+   "sha256": "541a5cac3671f21e14e7bb9bff649017d41de76c898fcbf608801c521c04e587",
+   "git_blob": "e4e5a95688923cdd6513767a02f553ce62fff394"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea.png.bin",
+   "size": 30272,
+   "sha256": "b07dfb56cdc35fe05edfd11dc4da1c531944022a3492cd2fa35fa730ff57ad7c",
+   "git_blob": "fcced405693493bd18b64ad659748f9b2cb316ae"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.25x.png",
+   "size": 49442,
+   "sha256": "ba6109e83a8e98e1d6c2e357b499db0a9fad1ae7dc78a550c4d946817e26a294",
+   "git_blob": "782c7db90103c1ee17aed7944b11f4e087831021"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.25x.png.bin",
+   "size": 42700,
+   "sha256": "333e1a50d79a5f472a7936f1386bed9826b68cd04fea5a18eed37c2063cd3c41",
+   "git_blob": "e87eb97d97e017435e63d367aacd62d7622f8b17"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.5x.png",
+   "size": 62470,
+   "sha256": "74513b71d5dd0f329877df568892cf6a86609042c6029703f5fab5be9a247e93",
+   "git_blob": "8f054159db889062e36d082173c5b88e24e76e0f"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.5x.png.bin",
+   "size": 56373,
+   "sha256": "e6f2a0d969ffddc713043e95e1162d855ad41025bdc6a50afd58ed422bdc260a",
+   "git_blob": "5f268fd21dc4b9580bc764c4e3258451c1dd2f64"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.75x.png",
+   "size": 76900,
+   "sha256": "de4614c80184dd37cab000bcfc9da5aeeeddb66ccee7f276b3dece891b7f5ea1",
+   "git_blob": "edef118bfab4604eeeb5d1f4248449720b2bee51"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@1.75x.png.bin",
+   "size": 73518,
+   "sha256": "5346e5ccdd098c1157c92a14d54f6152b45ba5835576ff4fd0b417007f7a37da",
+   "git_blob": "a0219c1c3b1ca135144c8cf934d142ce69e8f015"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@2x.png",
+   "size": 89031,
+   "sha256": "bb7a894dc72f9fdddcbae4bc7d2dee6e93b8704436f174f5be08b83444abf225",
+   "git_blob": "1e4093f2a9a1f03a4f29531eb9a89353956a6ace"
+  },
+  {
+   "path": "fonts-gen/images/fonts_thumbnail_ea@2x.png.bin",
+   "size": 88191,
+   "sha256": "0048b96d40b5ef735b778e50a813d6a7ce76c8cd1f9c9ec3b07c2f0d6d0f5afb",
+   "git_blob": "d3b5adc4c5ce2b6ae455abe124e409c1af178274"
+  },
+  {
+   "path": "fonts-src/LICENSES.md",
+   "size": 1755,
+   "sha256": "f66bcecb16b3ecb5b9a01014c503d43548e360df74cf804dd9e2095373074f03",
+   "git_blob": "ae53d26a7b4dac501577a1a3e5a92bc495512c84"
+  },
+  {
+   "path": "fonts-src/OFL-Amiri.txt",
+   "size": 4389,
+   "sha256": "72de68e5954f4fdd24702292ef5a32f003ca960ec9330dc86e5eefb5dffb9b22",
+   "git_blob": "a6051797e5f1910347b586dc06d4c1130f00da28"
+  },
+  {
+   "path": "fonts-src/OFL-Cairo.txt",
+   "size": 4380,
+   "sha256": "ce39edb04b690f144cd40dc59a1be26dcb089e539c8118289d1081cde4449d6f",
+   "git_blob": "d9712a6630a8f28c6a10ea11099a759ced7a86b5"
+  },
+  {
+   "path": "harness/harness-host.js",
+   "size": 2249,
+   "sha256": "ea34bd5a948609616da9fdedc13d4bfeff72e305b66db78c1f098e89395c8b17",
+   "git_blob": "7af0869d296ef503cb06f9b8fb9e49644848ccaf"
+  },
+  {
+   "path": "harness/serve.py",
+   "size": 5899,
+   "sha256": "5cf7bc01b2050325623c5e82dbd3bb03db1b158c264f1675200f93040703d3cf",
+   "git_blob": "6abd94c2bf140fc740df62ee3486961d63816b77"
+  },
+  {
+   "path": "harness/x2t_node_test.js",
+   "size": 2566,
+   "sha256": "2148bcb4e80cf2ee4824b3649eb42cc61121dbdb6a8227d894c1c8ca31bdeed2",
+   "git_blob": "f42b604fd11817853b891f22ddf8a756eb71b4ef"
+  },
+  {
+   "path": "licenses/AGPL-3.0.txt",
+   "size": 37800,
+   "sha256": "3a9b4b6ab698d668dcedcda1c2da598f4ca9789a0d8b4aefb90e00e2cb425040",
+   "git_blob": "53bc62cde3c705aa2d03b895b966bd6250f389ae"
+  },
+  {
+   "path": "licenses/Apache-2.0.txt",
+   "size": 11357,
+   "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+   "git_blob": "7a4a3ea2424c09fbe48d455aed1eaa94d9124835"
+  },
+  {
+   "path": "licenses/DejaVu.txt",
+   "size": 8815,
+   "sha256": "e84d0b1b9b76ade93fc62b604857210205a10c1036c69ead08474c7c82fc3eb0",
+   "git_blob": "f074e24a82fcdc20930e05a74bec7f8ef899e312"
+  },
+  {
+   "path": "licenses/GPL-2.0.txt",
+   "size": 17992,
+   "sha256": "e7431ac20e815b6797369e802f9e4bb1b0082485060d8b096235f035d741bd89",
+   "git_blob": "a8cab0356b0b9656dd1a988d524772166016c4ec"
+  },
+  {
+   "path": "licenses/OFL-1.1.txt",
+   "size": 4129,
+   "sha256": "f05e84c3000faf09cf8e445d35018b01fc0d6026953840e9398aeab501b86da2",
+   "git_blob": "ad1f9ac76140a440d2271ac800794aa72926b044"
+  },
+  {
+   "path": "scripts/check_contract.py",
+   "size": 2463,
+   "sha256": "cc4ba36944eab5dce5957846c4c33005c0d8b34c78aa66b5cf5aebbadb8bbb23",
+   "git_blob": "f2a7a0e6147afdd58edfe896ded65365eba1079b"
+  },
+  {
+   "path": "scripts/check_saved.py",
+   "size": 62806,
+   "sha256": "709b559843e4708b8a41c87c41e216f534206203f836bcfd94eb276f1f917278",
+   "git_blob": "cc165930e4a53b688bd9be0a6eb045affcf38b64"
+  },
+  {
+   "path": "scripts/make_blank_templates.py",
+   "size": 22631,
+   "sha256": "555f5ccdadc5d88e718e039f5db50131a76b8e112f88da4cbf5852c11512be41",
+   "git_blob": "3c933df7be21bd9304d7b1dfe8563440cbe28e1b"
+  },
+  {
+   "path": "scripts/make_editors_zip.py",
+   "size": 3350,
+   "sha256": "75edf48b8356c54b546fc3d4d716e50db6434a77e596282e4617771958b78a95",
+   "git_blob": "3d644ccecf5d7cb4038b4ee7d0f3f36722a821fc"
+  },
+  {
+   "path": "scripts/make_gallery_templates.py",
+   "size": 42197,
+   "sha256": "5550d9de5f3042e8bcb88dff33636cc79b72a89a525c92c778db0e9cd71eb626",
+   "git_blob": "46b76cb7cbd1be16bc88357a4335cc3d1d28bbe5"
+  },
+  {
+   "path": "scripts/make_reading_fixtures.py",
+   "size": 5970,
+   "sha256": "c81e6598268047c0beac4e02103eab6ca7dd3be24453a0ace23fccfe87794913",
+   "git_blob": "3cca0858a7c1c835e5dc0e0ac25a3f56a5543aac"
+  },
+  {
+   "path": "scripts/patch_amd_deps.py",
+   "size": 1849,
+   "sha256": "d229c49e7d97c7ac219d4622ae52ffa5eb73d2ec0b71e95e520a891985c7f37d",
+   "git_blob": "3ac2226ced29df95985b63b099a8ac451643fe6a"
+  },
+  {
+   "path": "scripts/patch_field_ap_ios.py",
+   "size": 2038,
+   "sha256": "98c021a787bd89637ce523e3b48d32e5795c073650ecd285f1bd41d67b85c3ac",
+   "git_blob": "471fa2343204d694123b51d990575360394e8da1"
+  },
+  {
+   "path": "tests/ar_booking_form.pdf",
+   "size": 44345,
+   "sha256": "ef7ded94e635cd637d8e4d4e4c1b229341d0904776e9cd5383bbf3a97e550d21",
+   "git_blob": "977f75f2228d7ce3fa98139ea27881877e59a0bb"
+  },
+  {
+   "path": "tests/ar_form_embedded.pdf",
+   "size": 149206,
+   "sha256": "d2f59f839ff1207632bbf7a15e82062577681dd01fc22f22ab8235066466d6d1",
+   "git_blob": "f9873c0e8f66f1c6985136ab85de0b19ef2eb2ec"
+  },
+  {
+   "path": "tests/ar_letter.docx",
+   "size": 37153,
+   "sha256": "b9511b7181197f2fe83d19f84982ebc470d6ff3977645dafc0ee2dcf2975df19",
+   "git_blob": "1ba9de11afb8aa7a85f3d1932b41a550c9209c91"
+  },
+  {
+   "path": "tests/ar_letter.pdf",
+   "size": 20685,
+   "sha256": "0a4c5b2937f64ec0c6edd2dff0db228a9cfd7f301eab55937ef7901fd5f74955",
+   "git_blob": "008a2f96adfd8bf8c436030926e816b2eabe88a8"
+  },
+  {
+   "path": "tests/reading_6p.docx",
+   "size": 36139,
+   "sha256": "2c37ff34307c8465199694f2d3a8f5e977e6ea47a4575a65238c3c668b294c2f",
+   "git_blob": "54374e53845af3cda7210f144d0053b7a8d9da35"
+  },
+  {
+   "path": "tests/reading_6p.pdf",
+   "size": 4246,
+   "sha256": "4c4bba288673ab6be6eb8693b7cb6bb17d228988aa5389afe777f764f72cb66e",
+   "git_blob": "e7a20e2409f077320a2d71049279eed52f3bcc03"
+  },
+  {
+   "path": "tests/report_en.pdf",
+   "size": 35452,
+   "sha256": "2a7ad8a6a5eb05a7a1df0b9f3738962407582cce9cc88e39d2e438d9b8ee3607",
+   "git_blob": "1507f67e7f87ab81b7e139b026fdab067df91b59"
+  },
+  {
+   "path": "vendor/x2t-wasm/x2t.js",
+   "size": 140773,
+   "sha256": "e2f79cf6b71d10a7b5db695dcb4043afb1c5e0412520201bf71d6f12f97648d7",
+   "git_blob": "1c44f3715abc5f2d73e5470d0e6fd012f557af65"
+  },
+  {
+   "path": "vendor/x2t-wasm/x2t.js.br",
+   "size": 33400,
+   "sha256": "e8f1ebbe466ffc2553c93a0a9c59a93099d505b8e477c543a28e8af8f1c702a7",
+   "git_blob": "ab60f46ad5d7a7699e02b7dd57cb95a9855b64ef"
+  },
+  {
+   "path": "vendor/x2t-wasm/x2t.wasm",
+   "size": 38768424,
+   "sha256": "d5e67dec96ad28f0057818cc6f4faf599f1bc982e150efb44e1605dd23a655c2",
+   "git_blob": "6dc38342e5044dcb4a0417f3e994cf9d84462345"
+  },
+  {
+   "path": "vendor/x2t-wasm/x2t.wasm.br",
+   "size": 6963072,
+   "sha256": "25cb1248d7c6d7475a262d10d2df5bb9657e713ee8e771cc9165b7aba6c9f2dd",
+   "git_blob": "dceb5b4691b57e149808f8d611512d2e3279371d"
+  },
+  {
+   "path": "vendor/x2t-wasm/x2t.zip.sha512",
+   "size": 138,
+   "sha256": "36acbb56212cc3811662ecb6ba4d5304f6fa5c10af29b2ff8eee656df3009588",
+   "git_blob": "10f41d69c1c05ca5e7e35e1a5d7f8c4fb45433ab"
+  },
+  {
+   "path": "web/templates/ar/gallery/budget.xlsx",
+   "size": 3704,
+   "sha256": "fa60b9abe7682c2a10e0a06c9e3b530b44183282a2e6fb130d3d4db6f66b03ea",
+   "git_blob": "052873e306011a28e374ae2913243db1e90b721c"
+  },
+  {
+   "path": "web/templates/ar/gallery/cv.docx",
+   "size": 4391,
+   "sha256": "2a39a92f7504eace8d8973e1bdb9de144e95b5d3ec42f43063145b90997210cc",
+   "git_blob": "9233b055985a80fd14c8e8186a0d4abb6503ab15"
+  },
+  {
+   "path": "web/templates/ar/gallery/invoice.xlsx",
+   "size": 3994,
+   "sha256": "4080b0d4539d9f91d7dbc2c2bb6a2c8ac8011636580b28dd7e2a1ab3b10095e1",
+   "git_blob": "81bb00c155dd5d3b598627d22afe0e568c91dfd5"
+  },
+  {
+   "path": "web/templates/ar/gallery/letter.docx",
+   "size": 3786,
+   "sha256": "2a162205e78f9d5818925e3c71820633d9762271d09bd644c53917f515db903f",
+   "git_blob": "04660af5ad6e2e04ac58b6b0a18cc87b409e1a25"
+  },
+  {
+   "path": "web/templates/ar/gallery/minutes.docx",
+   "size": 4112,
+   "sha256": "777b6a4ac4ea8066a2cb905f007204bedd220fb23a0e4bf5938b0252a94af4f0",
+   "git_blob": "846fc8ed6c7b3ccf4656d2b86732c8ccb165e744"
+  },
+  {
+   "path": "web/templates/ar/new.docx",
+   "size": 2901,
+   "sha256": "be32c5a0298fa466e5f278c5d4487695ec456f9fe5fc7767f2d5a32284a5103e",
+   "git_blob": "7500cf4f76121cc3a403a0e25f61bfb448749cf3"
+  },
+  {
+   "path": "web/templates/ar/new.pptx",
+   "size": 9589,
+   "sha256": "46a9542d724380fed3c4379d6fc1e6477a96578f139b745a8a5068ae0b8ba9b4",
+   "git_blob": "b705239af57a5d3e44b8adbf7939af996802c5af"
+  },
+  {
+   "path": "web/templates/ar/new.xlsx",
+   "size": 2171,
+   "sha256": "307b265be38d92ea2cb3570845eb1a139d92db75ebc83319a96496d3dc341119",
+   "git_blob": "12fb349a4136dee8f0c6779f70e044f66b195cc4"
+  },
+  {
+   "path": "web/templates/en/gallery/budget.xlsx",
+   "size": 3549,
+   "sha256": "e43b8e66d91e80e15643338dc282f1aae654bc4701d983afec9ab9d0da2e9453",
+   "git_blob": "f217924dc102b9e4ae2dcb35b3be9e1b7a0d9abb"
+  },
+  {
+   "path": "web/templates/en/gallery/cv.docx",
+   "size": 4176,
+   "sha256": "a3fece0b53f1af92884b72f89953961afad0671fe3d678803eb5568ba8dcbe93",
+   "git_blob": "004206b9efe5f480f2bf97b21fce9224aad5f6e6"
+  },
+  {
+   "path": "web/templates/en/gallery/invoice.xlsx",
+   "size": 3794,
+   "sha256": "d8d6664d5e8492ab9c6e0ecaeea2c7a8925f07775fc3883162d42d7d87993b02",
+   "git_blob": "03058b29344813517e1a357efc919904144eb405"
+  },
+  {
+   "path": "web/templates/en/gallery/letter.docx",
+   "size": 3587,
+   "sha256": "8266c25f79b66e5024900f6db9d12ad41d59dc3a0b75bfe100acbec08ddf1213",
+   "git_blob": "93f24a7f6bb136ca0785393832daf819f122ea90"
+  },
+  {
+   "path": "web/templates/en/gallery/minutes.docx",
+   "size": 3948,
+   "sha256": "4aec5ed453e982026171843914e5df0060e43186785f98d4cda3ea3ce9d80826",
+   "git_blob": "d03961b7eccad8a75585461d66e625ff0f4bf936"
+  },
+  {
+   "path": "web/templates/gallery.json",
+   "size": 2157,
+   "sha256": "60da224f806c7e174fe31db550e0de988f2970b008562a409b8ad3171fe6e0c7",
+   "git_blob": "a16a25220950a715cae21e9be2ccc7687358c725"
+  },
+  {
+   "path": "web/x2t-worker.js",
+   "size": 4693,
+   "sha256": "aad3c42d69179d74364ca3eed9d1ce3e146542165b90b17ab9bff18d47c40e24",
+   "git_blob": "22399d6d5c87a2933bef9b252c94d608adae500c"
+  },
+  {
+   "path": "web/xr-contract.json",
+   "size": 34497,
+   "sha256": "3b7993b37219b693e93987b6265650979cd484bd8d4a12ace622838a1f05b981",
+   "git_blob": "53c65f9166f9d6e478663cf4499311d6d80bf5ca"
+  },
+  {
+   "path": "web/xr-editor.html",
+   "size": 5701,
+   "sha256": "2248bf478a1471d9a385cec64740e4d61d24210e430ea9614705958cfe4a9f5f",
+   "git_blob": "d69b967a7c396172229d6960d76f3729f4017544"
+  },
+  {
+   "path": "web/xr-host.js",
+   "size": 134445,
+   "sha256": "a44d16058bcd67c53869cdf93e924dd32f98d2c9751a541fd71b375cf0244366",
+   "git_blob": "50858f19b2da3ba1ed753579963b83e4e7354e16"
+  }
+ ],
+ "adapted": [
+  {
+   "path": "scripts/assemble_web.sh",
+   "ios_sha256": "7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea",
+   "ios_git_blob": "1fc028aeee9c56b9329de15489f886b3a71ccccb",
+   "why": "Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present."
+  }
+ ]
+}

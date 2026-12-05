@@ -1,0 +1,9 @@
+# The editors package: ONLYOFFICE 21.0 web editors (Xrero payload subset: web-apps + sdkjs, Writer/Calc/Slides/PDF).
+# The same file the iOS app ships (built by scripts/make_editors_zip.py). Not committed here (110 MB): CI downloads it
+# from the iOS repo's release and refuses any file whose size or SHA-256 differs from these values.
+# Read by .github/workflows/build.yml as shell variables.
+EDITORS_REPO=xrero01/xrero-office-ios
+EDITORS_TAG=ios-editors-21.0
+EDITORS_ASSET=ios-editors-21.0.zip
+EDITORS_SIZE=109970406
+EDITORS_SHA256=38be0a1efd92041efc36938dbae1b72aa0eaf8ea9970ba5c2d7d7418274bfb36
