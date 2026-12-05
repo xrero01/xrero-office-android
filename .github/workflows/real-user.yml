@@ -180,6 +180,9 @@ jobs:
 
       - name: Real-user flow on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # = the -gpu of emulator-options: a software GPU, so the frame numbers are reported, not judged
+          XR_EMULATOR_GPU: swiftshader_indirect
         with:
           api-level: 36
           target: google_apis

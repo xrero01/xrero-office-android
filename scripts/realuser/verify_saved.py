@@ -111,13 +111,31 @@ class Checks:
         self.rows.append({"id": id_, "title": title, "status": "FAIL", "detail": f"{os.path.basename(path)} was not saved / pulled"})
 
 
-def headings(doc_xml):
+def style_names(styles_xml):
+    """styleId -> style name (an editor may renumber the ids on save - OnlyOffice writes "1375" for "heading 1" -
+    while the names stay)"""
+    if not styles_xml:
+        return {}
+    root = ET.fromstring(styles_xml)
+    out = {}
+    for st in root.iter(W + "style"):
+        nm = st.find(W + "name")
+        out[st.get(W + "styleId", "")] = nm.get(W + "val", "") if nm is not None else ""
+    return out
+
+
+def headings(doc_xml, styles_xml=None):
+    """paragraphs whose style is Heading 1 / Heading 2, by the style's NAME (its id is looked up in styles.xml)"""
+    names = style_names(styles_xml)
     root = ET.fromstring(doc_xml)
     n = 0
     for p in root.iter(W + "p"):
         ps = p.find(W + "pPr")
         st = ps.find(W + "pStyle") if ps is not None else None
-        if st is not None and re.match(r"(?i)heading ?[12]$", st.get(W + "val", "")):
+        if st is None:
+            continue
+        sid = st.get(W + "val", "")
+        if re.match(r"(?i)heading ?[12]$", names.get(sid, sid)):
             n += 1
     return n
 
@@ -147,7 +165,8 @@ def check_200p(c, orig, saved):
           f"{len(want)} paragraphs expected, {len(ts)} saved, {len(diffs)} difference(s)"
           + (": " + json.dumps(diffs[:4], ensure_ascii=False)[:600] if diffs else ""))
     so, ss = structure(po), structure(ps)
-    ho, hs = headings(do), headings(ds)
+    ho = headings(do, po.get("word/styles.xml"))
+    hs = headings(ds, ps.get("word/styles.xml"))
     keep = all(ss[k] == so[k] for k in ("tables", "pictures", "footnotes")) and ss["media"] >= so["media"] \
         and ss["headerText"] and ss["footerPage"] and ss["tocField"] and ss["rtlParagraphs"] >= so["rtlParagraphs"] * 0.95 \
         and hs == ho

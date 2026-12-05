@@ -12,6 +12,7 @@
 # Exit 1 when any test failed or crashed (each test fails when one of its steps did).
 set -uo pipefail
 APP="$1"; TEST="$2"; FX="$3"; OUT="$4"
+GPU="${XR_EMULATOR_GPU:-swiftshader_indirect}"   # the emulator's -gpu mode (software: jank is reported, not judged)
 PKG=com.xrero.office
 RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
 mkdir -p "$OUT"
@@ -48,6 +49,21 @@ adb shell ls -l /sdcard/Download | tee "$OUT/downloads.txt"
 adb shell content query --uri content://media/external/file --projection _display_name:relative_path:_size \
   --where "_display_name LIKE 'real-%' OR _display_name LIKE 'report-%'" 2>&1 | tee "$OUT/mediastore.txt" || true
 
+# calibration for the frame numbers: the same finger swipes on the system Settings list of this emulator
+SIZE=$(adb shell wm size | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tail -1)
+SW=${SIZE%x*}; SH=${SIZE#*x}
+adb shell am start -W -a android.settings.SETTINGS > /dev/null 2>&1 || true
+sleep 3
+adb shell dumpsys gfxinfo com.android.settings reset > /dev/null 2>&1 || true
+for i in $(seq 1 10); do
+  adb shell input swipe $((SW / 2)) $((SH * 3 / 4)) $((SW / 2)) $((SH * 7 / 20)) 300
+  adb shell input swipe $((SW / 2)) $((SH * 7 / 20)) $((SW / 2)) $((SH * 3 / 4)) 300
+done
+adb shell "dumpsys gfxinfo com.android.settings > /data/local/tmp/xr-calib-gfx.txt" || true
+adb shell cat /data/local/tmp/xr-calib-gfx.txt > "$OUT/calibration-gfxinfo-settings.txt" 2>/dev/null || true
+grep -E "Total frames|Janky frames|50th|90th" "$OUT/calibration-gfxinfo-settings.txt" | head -4
+adb shell input keyevent KEYCODE_HOME || true
+
 adb shell ime enable $PKG.test/com.xrero.office.engine.ScriptIme || true
 adb shell ime list -s | tee "$OUT/ime-list.txt"
 adb logcat -c || true
@@ -57,7 +73,7 @@ run() {
   local name="$1"
   adb shell am force-stop $PKG
   echo "== $name"
-  timeout 3600 adb shell am instrument -w -r -e class "com.xrero.office.realuser.RealUserFlowTest#$name" $RUNNER \
+  timeout 3600 adb shell am instrument -w -r -e gpu "$GPU" -e class "com.xrero.office.realuser.RealUserFlowTest#$name" $RUNNER \
     > "$OUT/instrument-$name.txt" 2>&1
   grep -E "^(OK|FAILURES|Tests run|INSTRUMENTATION_RESULT|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE)|Process crashed|shortMsg" \
     "$OUT/instrument-$name.txt" | head -10

@@ -314,8 +314,30 @@ class Ed(val activity: EditorActivity, val how: String) {
         return r as T
     }
 
+    /** ms from the open (tap / Open with / intent) until the document was on screen (no skeleton, no loading mask) */
+    var shownMs = -1L
+
+    /** what was on screen when "ready" came (the web layer's skeleton / "Loading document" mask still up?) */
+    var atReady: JSONObject = JSONObject()
+
     val name: String get() = main { it.engine?.document?.name ?: "?" }
     fun ready(): Boolean = main { it.engine?.ready == true }
+
+    /**
+     * Waits until the document is really on screen: the engine's "ready" (asc_onDocumentContentReady) can come while
+     * the web layer still shows its skeleton page and the "Loading document: N %" mask (seen in run 47570694437).
+     * Sets [shownMs] (from [t0]) and [atReady]; false after [timeoutMs].
+     */
+    fun waitShown(t0: Long, timeoutMs: Long = 180_000): Boolean {
+        atReady = try { jsJson(Probes.SHOWN) } catch (e: AssertionError) { JSONObject().put("err", e.message) }
+        var last = JSONObject()
+        val ok = poll(timeoutMs, 200) {
+            last = try { jsJson(Probes.SHOWN, 10_000) } catch (e: AssertionError) { JSONObject() }
+            !last.optBoolean("skeleton", true) && !last.optBoolean("mask", true) && last.optInt("pages", 0) >= 1
+        }
+        if (ok) shownMs = now() - t0
+        return ok
+    }
     fun openMs(): Long = main { it.engine?.openMs ?: -1L }
     fun log(): List<String> = main { it.engine?.logSnapshot() ?: emptyList() }
 
@@ -416,6 +438,28 @@ class Ed(val activity: EditorActivity, val how: String) {
 
 /** Engine probes (run in the editor frame through EditorEngine.call). */
 object Probes {
+    /** the web layer's skeleton page (#loading-mask) and its "Loading document" mask (.asc-loadmask-body), page count */
+    const val SHOWN = "function v(e){if(!e)return false;var c=getComputedStyle(e);" +
+        "return c.display!=='none'&&c.visibility!=='hidden'&&e.getClientRects().length>0;}" +
+        "var m=document.getElementById('loading-mask'),b=document.querySelector('.asc-loadmask-body')," +
+        "t=document.getElementById('loadmask-text')||document.querySelector('.asc-loadmask-title');" +
+        "var a=window.__xrApi,n=-1;try{n=a.getCountPages()|0;}catch(e){}" +
+        "return JSON.stringify({skeleton:v(m),mask:v(b),maskText:t?String(t.textContent||'').trim():'',pages:n});"
+
+    /** the status bar's page pill ("Page X of Y", web-apps #label-pages; the phone pill is the same label restyled) */
+    const val PILL = "var l=document.querySelector('#statusbar #label-pages')||document.getElementById('label-pages');" +
+        "return l?String(l.textContent||'').trim():'';"
+
+    /**
+     * TEST-ONLY injection of the fix proposed for the page pill (web/xr-host.js): after every scroll of the page view,
+     * report the page in view as the current page (sdkjs sends asc_onCurrentPage on scroll only in its mobile / view
+     * modes, HtmlPage.js "only in the mobile version"; in edit mode the pill follows the caret).
+     */
+    const val PILL_FIX = "var a=window.__xrApi,wc=a&&a.WordControl;if(!wc||!wc.OnScroll)return 'no api';" +
+        "if(wc.__xrPillFix)return 'already';var o=wc.OnScroll,last=-1;" +
+        "wc.OnScroll=function(){var r=o.apply(this,arguments);try{var p=a.GetCurrentVisiblePage();" +
+        "if(p!==last){last=p;a.sendEvent('asc_onCurrentPage',p);}}catch(e){}return r;};wc.__xrPillFix=true;return 'ok';"
+
     const val FOCUS = "var c=window.AscCommon&&AscCommon.g_inputContext,A=c&&c.HtmlArea;" +
         "return JSON.stringify({focus:!!A&&document.activeElement===A});"
 

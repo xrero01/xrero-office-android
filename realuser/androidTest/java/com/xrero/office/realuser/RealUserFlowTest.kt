@@ -108,8 +108,10 @@ class RealUserFlowTest {
                     "files layer: accepted=${incomingAccepted()}, held request=${heldRequest()}", ms, shots)
             return null
         }
-        Report.step("$id.3", "the document opens in the editor", "PASS", "ready ${ms} ms after Open with " +
-            "(engine open ${ed!!.openMs()} ms)", ms, shots)
+        val shown = ed!!.waitShown(t0)
+        if (shown) shots += Report.shot("on-screen-$name")
+        Report.step("$id.3", "the document opens in the editor", if (shown) "PASS" else "FAIL", "ready ${ms} ms after Open with " +
+            "(engine open ${ed!!.openMs()} ms); " + shownText(ed!!), if (shown) ed!!.shownMs else ms, shots)
         return ed
     }
 
@@ -120,12 +122,14 @@ class RealUserFlowTest {
         val ed = openDirect(f, lang)
         val ok = poll(240_000, 300) { ed.ready() }
         val ms = now() - t0
-        val s = Report.shot("open-direct-$name")
-        Report.step(id, "engine-direct open of $name (EditorActivity on the app file)", if (ok) "PASS" else "FAIL",
-            if (ok) "ready in $ms ms (engine: ${ed.openMs()} ms)" else "not ready in 240 s: " + ed.log().takeLast(8),
-            ms, listOf(s))
+        val shots = mutableListOf(Report.shot("open-direct-$name"))
+        val shown = ok && ed.waitShown(t0)
+        if (shown) shots += Report.shot("on-screen-$name")
+        Report.step(id, "engine-direct open of $name (EditorActivity on the app file)", if (shown) "PASS" else "FAIL",
+            if (ok) "ready in $ms ms (engine: ${ed.openMs()} ms); " + shownText(ed) else "not ready in 240 s: " + ed.log().takeLast(8),
+            if (shown) ed.shownMs else ms, shots)
         if (!ok) throw AssertionError("engine-direct open of $name failed")
-        return ed to ms
+        return ed to (if (shown) ed.shownMs else ms)
     }
 
     private fun open(id: String, name: String, realTimeoutMs: Long): Pair<Ed, Long> {
@@ -136,23 +140,50 @@ class RealUserFlowTest {
 
     private fun page(ed: Ed): JSONObject = ed.jsJson(Probes.PAGE)
 
-    /** the page on screen after a jump has settled */
-    private fun pageAfterJump(ed: Ed): Int {
-        sleep(900)
-        return page(ed).optInt("page", -1)
+    /** what the user saw when the engine said "ready", and when the document was really on screen */
+    private fun shownText(ed: Ed): String {
+        val r = ed.atReady
+        val at = if (r.has("err")) "on screen at ready: ? (${r.optString("err").take(80)})"
+        else "at ready: skeleton page ${if (r.optBoolean("skeleton")) "up" else "gone"}, loading mask " +
+            (if (r.optBoolean("mask")) "up ('${r.optString("maskText")}')" else "gone") + ", ${r.optInt("pages")} page(s) laid out"
+        return at + "; " + (if (ed.shownMs >= 0) "the document was on screen (no skeleton, no mask) after ${ed.shownMs} ms"
+        else "the document was NOT on screen within 180 s")
     }
 
+    /** the status bar's page indicator ("Page X of Y") and the X in it */
+    private fun pill(ed: Ed): Pair<String, Int> {
+        val t = (try { ed.js(Probes.PILL) } catch (e: AssertionError) { null })?.toString().orEmpty()
+        return t to (Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1)
+    }
+
+    /** the emulator renders with a software GPU (run-real-user.sh passes `-e gpu <emulator -gpu mode>`) */
+    private val softwareGpu: Boolean
+        get() = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("gpu", "").let {
+            it.contains("swiftshader") || it == "guest"
+        }
+
+    /**
+     * One search as Find does it. The row PASSES when the match count and the selection are right AND the view shows
+     * the match's page. Returns whether the right text is selected (the flow goes on with it even when the view did
+     * not move, so one defect does not hide the next steps).
+     */
     private fun findRow(ed: Ed, id: String, title: String, text: String, fromStart: Boolean, wantPage: Int,
                         wantCount: Int = 1): Boolean {
         val r = ed.jsJson(Probes.find(text, fromStart))
-        val p = pageAfterJump(ed)
+        sleep(900)                                  // the view settles after the jump
+        val pg = page(ed)
+        val p = pg.optInt("page", -1)
+        val (pillText, _) = pill(ed)
         val s = Report.shot("find-${id.lowercase()}")
-        val ok = r.optInt("n", -1) == wantCount && r.optString("sel") == text && abs(p - wantPage) <= 1
+        val selOk = r.optInt("n", -1) == wantCount && r.optString("sel") == text
+        val ok = selOk && abs(p - wantPage) <= 1
         Report.step(id, title, if (ok) "PASS" else "FAIL",
-            "matches ${r.optInt("n", -1)} (want $wantCount), selected '${r.optString("sel")}', on page $p (want $wantPage)," +
-                " search ${r.optInt("ms", -1)} ms" + if (r.has("inTable")) ", in a table: ${r.opt("inTable")}" else "",
+            "matches ${r.optInt("n", -1)} (want $wantCount), selected '${r.optString("sel")}', page on screen $p (want $wantPage)," +
+                " page indicator '$pillText', pages laid out ${pg.optInt("pages")}, search ${r.optInt("ms", -1)} ms" +
+                (if (r.has("inTable")) ", in a table: ${r.opt("inTable")}" else "") +
+                (if (selOk && !ok) " - the match is selected but the view did not go to it" else ""),
             r.optLong("ms", -1), listOf(s))
-        return ok
+        return selOk
     }
 
     private fun count(ed: Ed, text: String): Int = (ed.js(Probes.count(text)) as? Number)?.toInt() ?: -1
@@ -221,6 +252,12 @@ class RealUserFlowTest {
         val (ed0, openMs) = open("B1", DOCX, 60_000)
         var ed = ed0
         Report.metric("path", ed.how)
+        Report.metric("open.atReady", ed.atReady)
+        // B1.5: Find as soon as the document is on screen, while its pages are still being laid out (a user who
+        // searches right away); B4.1 repeats the same search after all pages are laid out
+        val early = page(ed).optInt("pages", -1)
+        findRow(ed, "B1.5", "find 'Zanzibar' as soon as the document is on screen ($early page(s) laid out so far): " +
+            "3 matches, the view goes to page 30", "Zanzibar", true, 30, 3)
         // B2: pagination of all 200 pages
         val t0 = now()
         var pages = -1
@@ -235,8 +272,8 @@ class RealUserFlowTest {
         val s0 = Report.shot("page-001")
         Report.step("B2", "opened and paginated (${ed.how})",
             if (laidOut && openMs <= READY_BUDGET_MS && layoutMs <= LAYOUT_BUDGET_MS) "PASS" else "FAIL",
-            "ready $openMs ms (budget $READY_BUDGET_MS), engine open ${ed.openMs()} ms, all pages counted after " +
-                "$layoutMs ms more (budget $LAYOUT_BUDGET_MS)", openMs, listOf(s0))
+            "on screen $openMs ms after the open (budget $READY_BUDGET_MS), engine 'ready' ${ed.openMs()} ms, all pages " +
+                "counted after $layoutMs ms more (budget $LAYOUT_BUDGET_MS)", openMs, listOf(s0))
         Report.step("B2.1", "page count", if (pages == PAGES) "PASS" else "FAIL", "the engine counts $pages pages (want $PAGES)")
         memRow("B2.2", "memory after open")
 
@@ -280,11 +317,20 @@ class RealUserFlowTest {
                 (if (stuck >= 6) "the view stopped moving" else "end reached") + "), ${seen.size} distinct pages seen",
             scrollMs, shots)
         val jank = g.optDouble("jankyPct", -1.0)
-        Report.step("B3.1", "scroll smoothness (dumpsys gfxinfo, CI emulator)",
-            if (jank in 0.0..JANK_BUDGET_PCT) "PASS" else "FAIL",
-            "frames ${g.optInt("frames")}, janky ${g.optInt("janky")} (${jank}%, budget $JANK_BUDGET_PCT%), p50 " +
+        // the same swipes on the system Settings list of this emulator (run-real-user.sh, before the tests)
+        val cal = gfx(Kit.shell("cat /data/local/tmp/xr-calib-gfx.txt"))
+        Report.metric("scroll.calibrationSettings", cal)
+        Report.step("B3.1", "scroll smoothness (dumpsys gfxinfo" + (if (softwareGpu) ", software-GPU emulator: numbers only" else "") + ")",
+            if (softwareGpu) "INFO" else if (jank in 0.0..JANK_BUDGET_PCT) "PASS" else "FAIL",
+            "frames ${g.optInt("frames")}, janky ${g.optInt("janky")} (${jank}%, budget $JANK_BUDGET_PCT% on a hardware GPU), p50 " +
                 "${g.optInt("p50Ms")} ms, p90 ${g.optInt("p90Ms")} ms, p95 ${g.optInt("p95Ms")} ms, p99 ${g.optInt("p99Ms")} ms; " +
-                "${if (swipes > 0) scrollMs / swipes else 0} ms per swipe")
+                "${if (swipes > 0) scrollMs / swipes else 0} ms per swipe. The system Settings list on this emulator: " +
+                "${cal.optInt("frames")} frames, janky ${cal.optDouble("jankyPct", -1.0)}%, p50 ${cal.optInt("p50Ms")} ms, " +
+                "p90 ${cal.optInt("p90Ms")} ms")
+        val (pillText, pillPage) = pill(ed)
+        Report.step("B3.3", "the page indicator shows the page on screen after scrolling",
+            if (pillPage > 0 && abs(pillPage - p.optInt("page")) <= 1) "PASS" else "FAIL",
+            "indicator '$pillText', page on screen ${p.optInt("page")}", shots = listOf(Report.shot("page-indicator-after-scroll")))
         memRow("B3.2", "memory after scrolling 200 pages")
 
         // B4: find a word (the editor's search; first match, then Find next twice)
@@ -386,6 +432,26 @@ class RealUserFlowTest {
         Report.step("B11", "after reopening: every edit is there", if (typoGone && cell && boldOk && pagesAfter == PAGES) "PASS" else "FAIL",
             "typo fixed: $typoGone; table cell typed: $cell; Arabic phrase bold: $boldOk; pages: $pagesAfter",
             shots = listOf(Report.shot("reopened-page-075")))
+
+        // B12: the page indicator with the fix proposed for web/xr-host.js, injected here only (the app is unchanged)
+        repeat(8) { ed.swipeUp(300); sleep(150) }
+        sleep(1000)
+        val (beforeText, beforePage) = pill(ed)
+        val onScreenBefore = page(ed).optInt("page")
+        val shotBefore = Report.shot("page-indicator-without-fix")
+        val inj = ed.js(Probes.PILL_FIX)
+        repeat(8) { ed.swipeUp(300); sleep(150) }
+        sleep(1000)
+        val (afterText, afterPage) = pill(ed)
+        val onScreenAfter = page(ed).optInt("page")
+        val fixWorks = afterPage > 0 && abs(afterPage - onScreenAfter) <= 1
+        Report.step("B12", "page indicator with the fix proposed for web/xr-host.js (injected by the test only)", "INFO",
+            "without: indicator '$beforeText' while page $onScreenBefore is on screen (matches: " +
+                "${beforePage > 0 && abs(beforePage - onScreenBefore) <= 1}); injection: $inj; with it: indicator '$afterText' " +
+                "while page $onScreenAfter is on screen (fix works: $fixWorks)",
+            shots = listOf(shotBefore, Report.shot("page-indicator-with-fix")))
+        Report.metric("pillFix", JSONObject().put("before", beforeText).put("pageBefore", onScreenBefore)
+            .put("after", afterText).put("pageAfter", onScreenAfter).put("works", fixWorks))
         ed.close()
         end()
     }
