@@ -1,0 +1,129 @@
+name: build
+# M0 foundation: the shared web layer's provenance, the engine contract and a debug APK with the editors inside.
+# No secrets and no signing here (debug builds only); release signing arrives with M2.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Provenance, templates, unit tests, lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shared web layer is byte-identical to the pinned iOS commit
+        run: |
+          set -euo pipefail
+          COMMITS=$(python3 -c "import json; s = json.load(open('docs/provenance.json'))['source']; print(s['commit'], s['shipped_21_0'])")
+          # trees only (no file contents): enough to compare every git blob id; the adapted file's original is
+          # fetched on demand for the diff report
+          git clone -q --filter=blob:none --no-checkout https://github.com/xrero01/xrero-office-ios.git "$RUNNER_TEMP/ios"
+          git -C "$RUNNER_TEMP/ios" fetch -q --filter=blob:none origin $COMMITS
+          python3 scripts/sync_from_ios.py --check --ios-git "$RUNNER_TEMP/ios"
+
+      - name: Arabic blanks, template gallery and reading fixtures are the generated ones
+        run: |
+          set -euo pipefail
+          python3 scripts/make_blank_templates.py --verify
+          python3 scripts/make_gallery_templates.py --verify
+          python3 scripts/make_reading_fixtures.py --verify
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit tests + lint
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  apk:
+    name: Editors, engine contract, debug APK, size report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package from the iOS release and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET.sha256" "$URL/$EDITORS_ASSET.sha256"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          # the release's own checksum file names the same value
+          tr -d '\r' < "dl/$EDITORS_ASSET.sha256" | grep -q "^$EDITORS_SHA256 "
+          echo "editors package: $EDITORS_ASSET, $EDITORS_SIZE bytes, SHA-256 $EDITORS_SHA256 (pinned = release checksum)"
+
+      - name: Assemble the web folder into the editors asset pack
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - name: Engine contract (every editor internal xr-host.js relies on is in the packaged editors)
+        run: python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: APK gate and size report
+        run: |
+          set +e
+          python3 scripts/gates/apk_report.py app/build/outputs/apk/debug/app-debug.apk editors/src/main/assets/web \
+            --limit-mb 190 --out size-report.md
+          RC=$?
+          [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - name: Debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xrero-office-debug-apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            size-report.md
+          if-no-files-found: error
+          retention-days: 14
