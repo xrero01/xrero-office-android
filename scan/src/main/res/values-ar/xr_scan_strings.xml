@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scan to PDF (iOS ScanText, AR). -->
+<resources>
+    <string name="xr_scan_row_title">مسح إلى PDF</string>
+    <string name="xr_scan_row_detail">صوّر الورق بالكاميرا واحفظه ملف PDF</string>
+    <string name="xr_scan_row_hint">مسح الصفحات بالكاميرا</string>
+    <string name="xr_scan_saving">جارٍ حفظ المسح</string>
+    <string name="xr_scan_unavailable_title">المسح غير متاح</string>
+    <string name="xr_scan_unavailable_message">لا يمكن مسح المستندات على هذا الجهاز الآن. يمكنك فتح ملف PDF موجود بدلًا من ذلك.</string>
+    <string name="xr_scan_failed_title">تعذّر حفظ المسح</string>
+    <string name="xr_scan_failed_message">تعذّر حفظ الصفحات الممسوحة كملف PDF. حاول المسح مرة أخرى.</string>
+    <string name="xr_scan_ok">حسنًا</string>
+    <!-- أول كلمة في اسم ملف المسح: «مسح 2026-12-05.pdf» -->
+    <string name="xr_scan_file_prefix">مسح</string>
+</resources>
