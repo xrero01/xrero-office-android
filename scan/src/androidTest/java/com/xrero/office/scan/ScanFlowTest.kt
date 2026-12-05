@@ -164,7 +164,8 @@ class ScanFlowTest {
         // A's pages come back after the sign-out: saved in the folder (nothing lost), opened for nobody
         val pagesA = TestPages.make(context, 1)
         compose.runOnUiThread { engine.finish(ScanOutcome.Pages(pagesA)) }
-        compose.waitUntil(20_000) { sink.announced.size == 1 }
+        // the saving spinner goes in the same main-thread step that would open the PDF: after it, nothing is pending
+        compose.waitUntil(20_000) { sink.announced.size == 1 && !compose.onAllNodesWithTagExists(ScanTags.SAVING) }
         compose.waitForIdle()
         assertEquals("Scan $today.pdf", sink.announced.single().name)
         assertTrue(sink.announced.single().isFile)

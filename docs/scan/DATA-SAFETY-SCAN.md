@@ -76,8 +76,12 @@ app's own folder. Photos/files are therefore not "collected".
   button). On: the ML Kit engine and the Home entry.
 - **Flow** (iOS `ScanToPDF.swift` parity): Home "Scan to PDF" / «مسح إلى PDF» -> `AccountGate.runWhenSignedIn`
   (waits behind the account wall) -> ML Kit scanner (no gallery import, crop/rotate/filters mode, JPEG pages) -> one PDF
-  "Scan 2026-12-05.pdf" / «مسح 2026-12-05.pdf» (Latin digits; "… 2.pdf" for the second scan of the day) in
-  `files/Documents` -> `EditorLauncher.openPdf(file)`. Pages: 595 pt wide (A4 width) with the image's proportions,
+  "Scan 2026-12-05.pdf" / «مسح 2026-12-05.pdf» (Latin digits; "… 2.pdf" for the second scan of the day; a name taken
+  in another letter case counts as taken) in the files layer's "Xrero Office" folder (`DocumentsSink`: its folder,
+  its free name, then `notifyChanged` so the Files app and open pickers list it) -> `EditorLauncher.openPdf(file)`.
+  The wall is `ScanWall` on the files layer's one signed-in flag: a scan asked for behind the wall starts after
+  sign-in; a scan still running at sign-out (scanner open, PDF being saved) is saved but not opened, and shows no
+  alert, for the next person. Pages: 595 pt wide (A4 width) with the image's proportions,
   JPEG quality 75, longest side 2000 px; Title + Creator "Xrero Office" in the PDF info. The scanner's page images
   are deleted from the cache afterwards. Honest alerts: "Scanning isn't available" (no Play services, low-RAM
   device) and "Couldn't save the scan". No OCR (iOS has none).
@@ -95,17 +99,30 @@ available" alert. A real camera scan still needs a real phone (plan M7 done-test
 
 ## 4. Wiring (for the lead, when Home and the editor land)
 
+`:scan` does not depend on `:files` (feat/files is not on this branch, and the two stay separate modules merged into
+`:app`); the app joins them in two places. Nothing in Scan keeps account state or writes the folder on its own.
+
 ```kotlin
+// Application.onCreate, next to XreroFiles.install(this, accountGate) (feat/files docs/FILES.md)
+ScanStorage.install(object : DocumentsSink {
+    override fun root() = XreroDocuments.root(app)                         // "Xrero Office" (files/Documents)
+    override fun freeFile(name: String) = XreroDocuments.freeFile(app, name) // FileNames.free, case-insensitive
+    override fun changed(file: File) = XreroDocuments.notifyChanged(app)     // Files app + open pickers refresh
+})
+
 // high in MainActivity's content, above the account-wall / Home switch
 val scan = rememberScanController(
-    gate = AccountGate { action -> accountWall.runWhenSignedIn(action) },   // feat/ui
-    editor = EditorLauncher { pdf -> editorLauncher.open(pdf) },              // feat/engine (PDF editor + Recent)
+    gate = rememberScanWall(accountGate.signedIn),                            // the files layer's AccountGate flag
+    editor = EditorLauncher { pdf -> XreroFiles.openOwn(ctx, pdf) },          // behind the wall, listed in Recent
 )
 // in Home's "Open" section, after Browse / Open a PDF
 ScanHomeEntry(scan)
 ScanAlerts(scan)
 // a Scan app shortcut (only when ScanFeature.mlKitShipped): call scan.start()
 ```
+
+`XreroFiles.clearHeld()` at sign-out covers an opened scan still waiting for Home; `ScanWall` covers a scan still
+running at sign-out (its session changes, so the controller does not hand the PDF to `openPdf`).
 
 Release AAB with the scanner: `./gradlew bundleRelease -Pxr.scan.mlkit=true` (only after the owner's decision and the
 Data safety form update). Without the flag nothing about Scan is in the app.

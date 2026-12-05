@@ -21,7 +21,8 @@ enum class ScanAlert { Unavailable, Failed }
 
 /**
  * Scan to PDF, start to finish: account wall -> scanner -> one PDF in the documents folder -> the PDF editor.
- * Create it with [rememberScanController]; Home shows it with [ScanHomeEntry] and [ScanAlerts].
+ * Create it with [rememberScanController]; Home shows it with [ScanHomeEntry] and [ScanAlerts]. A scan that is still
+ * running when the account signs out is saved but neither opened nor reported ([AccountGate.session]).
  */
 @Stable
 class ScanController internal constructor(
@@ -54,6 +55,9 @@ class ScanController internal constructor(
 
     private var busy = false
 
+    /** The account session the running scan started in ([AccountGate.session]). */
+    private var startedIn = 0L
+
     /** Home's Scan entry and the Scan shortcut. Behind the account wall the scan waits until sign-in. */
     fun start() {
         if (!available || busy) return
@@ -72,6 +76,7 @@ class ScanController internal constructor(
             return
         }
         busy = true
+        startedIn = gate.session()
         try {
             engine.start(host, launch = { launchScanner(it) }, outcome = ::onOutcome)
         } catch (e: RuntimeException) {
@@ -96,12 +101,12 @@ class ScanController internal constructor(
             is ScanOutcome.Unavailable -> {
                 Log.w(TAG, "scan unavailable: ${outcome.reason}")
                 busy = false
-                alert = ScanAlert.Unavailable
+                if (stillSignedInAsAtStart()) alert = ScanAlert.Unavailable
             }
             is ScanOutcome.Failed -> {
                 Log.w(TAG, "scan failed: ${outcome.reason}")
                 busy = false
-                alert = ScanAlert.Failed
+                if (stillSignedInAsAtStart()) alert = ScanAlert.Failed
             }
             is ScanOutcome.Pages -> {
                 if (outcome.uris.isEmpty()) {
@@ -116,6 +121,12 @@ class ScanController internal constructor(
                     withContext(io) { runCatching { discard(outcome.uris) } }
                     saving = false
                     busy = false
+                    if (!stillSignedInAsAtStart()) {
+                        // signed out while scanning: the PDF stays in the folder, nothing opens for the next person
+                        val what = saved.fold({ "${it.name} saved" }, { "nothing saved" })
+                        Log.i(TAG, "signed out during the scan: $what, not opened")
+                        return@launch
+                    }
                     saved.onSuccess { editor.openPdf(it) }
                         .onFailure {
                             Log.w(TAG, "scan save failed", it)
@@ -125,6 +136,8 @@ class ScanController internal constructor(
             }
         }
     }
+
+    private fun stillSignedInAsAtStart() = gate.session() == startedIn
 
     private companion object {
         const val TAG = "XrScan"
