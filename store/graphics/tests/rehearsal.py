@@ -81,7 +81,8 @@ def check_log(text, run_id):
             probs.append(f"artifact {name} was not fetched and digest-checked")
     if "RESULT: FAIL" not in text:
         probs.append("the --release gate did not run to its result line (or passed, which a push run cannot)")
-    fails = [ln[5:] for ln in text.splitlines() if ln.startswith("FAIL ")]
+    # check_graphics.py prints print("FAIL ", e): "FAIL" + two spaces + the problem
+    fails = [m.group(1) for m in (re.match(r"^FAIL\s+(.*)$", ln) for ln in text.splitlines()) if m]
     want = expected_failures(run_id)
     for w in want:
         n = sum(1 for f in fails if f.startswith(w))

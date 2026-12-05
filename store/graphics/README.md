@@ -97,7 +97,10 @@ the run's listing), re-renders, and requires the `--release` gate to fail on exa
 (`tests/test_gate.py`) build complete synthetic output folders and show that every gap above fails and the full
 positive case passes; one test records captures in the real GitHub Actions environment and checks them against
 GitHub's record of that run. No real capture job or control-matrix PASS exists yet, so the positive `--release` path
-has not run on real screenshots, and the release job has not passed.
+has not run on real screenshots, and the release job has not passed. Two limits remain: the gate checks the capture
+run's workflow file name, not its branch, so a capture workflow edited on a side branch could upload any pictures
+(use a capture run on `main`: see `head_branch` in `facts/<id>.json`); and the control-matrix run is not tied to the
+capture commit (both runs must be read together, by a person, before upload).
 
 ## Captions (6 pairs, EN + AR)
 

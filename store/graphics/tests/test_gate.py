@@ -459,8 +459,9 @@ class GateTest(unittest.TestCase):
         rid = 123
         ok = "\n".join([f"artifact {n} of run {rid}: 9 files, zip sha256:{'a' * 64} = GitHub's digest"
                         for n in ("store-raw-rehearsal", "control-matrix-report-rehearsal")]
-                       + ["FAIL " + w + " (details)" for w in R.expected_failures(rid)] + ["RESULT: FAIL"])
-        self.assertEqual(R.check_log(ok, rid), [])
+                       + [f"FAIL  {w} (details)" for w in R.expected_failures(rid)] + ["RESULT: FAIL"])
+        self.assertEqual(R.check_log(ok, rid), [])                    # the gate's own format: print("FAIL ", e)
+        self.assertEqual(R.check_log(ok.replace("FAIL  ", "FAIL "), rid), [])
         self.assertTrue(R.check_log(ok + "\nFAIL provenance: something else", rid))
         self.assertTrue(R.check_log(ok.replace("RESULT: FAIL", "RESULT: PASS"), rid))
         self.assertTrue(R.check_log(ok.replace("= GitHub's digest", ""), rid))
