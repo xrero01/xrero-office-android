@@ -1,0 +1,219 @@
+name: real-user
+# Tier 3 on Android - the 200-page real-user flow (branch test/real-user; docs/qa/REAL-USER-200P.md).
+#   fixtures  a realistic 200-page bilingual .docx (TOC, tables, pictures, footnotes, header, page-number footer),
+#             a 30-sheet .xlsx and a 60-slide .pptx, generated here (scripts/realuser/make_fixtures.py); the .docx
+#             pages are counted independently with LibreOffice
+#   build     the debug APK of the app commit under test (input app_ref: integration/dryrun-1 until main is
+#             integrated; the exact commit is recorded) with the real editors, + its androidTest APK with
+#             RealUserFlowTest copied in (and UiAutomator for the system Files app, chooser and Home)
+#   emulator  API 36 phone + tablet: the files pushed to Downloads, opened from the system Files app with Open with,
+#             every page scrolled, find, edits on pages 50 / 75 / 100, save, Back, reopen from Recent, the 60-second
+#             flow, the workbook and the deck; then the saved files are checked in python (scripts/realuser/verify_saved.py)
+# A workflow_dispatch-only file cannot be started from a branch that is not the default one: it also runs on pushes
+# to test/real-user (documentation-only pushes excepted). No secrets, debug builds only, no xrero.com account.
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: App branch / commit under test
+        default: integration/dryrun-1
+  push:
+    branches: [test/real-user]
+    paths-ignore: ["docs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-user-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_REF: ${{ inputs.app_ref || 'integration/dryrun-1' }}
+  # Maven Central answers 429 when many builds start at once: longer download back-off (same as integration-dryrun)
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+jobs:
+  fixtures:
+    name: Real-user documents (200-page docx, 30-sheet xlsx, 60-slide pptx) + LibreOffice page count
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Generator libraries
+        run: pip install --quiet pillow openpyxl python-pptx pypdf
+
+      - name: Generate the documents
+        run: python3 scripts/realuser/make_fixtures.py out/fixtures
+
+      - name: Count the pages of the .docx with LibreOffice (independent of the app)
+        run: |
+          set -uo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libreoffice-writer-nogui fonts-crosextra-carlito \
+            fonts-liberation2 fonts-noto-core > /dev/null || sudo apt-get install -y -qq libreoffice-writer > /dev/null
+          mkdir -p out/lo
+          timeout 600 soffice --headless --convert-to pdf --outdir out/lo out/fixtures/real-200p.docx
+          N=$(python3 -c "from pypdf import PdfReader;print(len(PdfReader('out/lo/real-200p.pdf').pages))")
+          echo "$N pages (LibreOffice $(soffice --version | head -1 | cut -d' ' -f2))" | tee out/fixtures/libreoffice-pages.txt
+          echo "real-200p.docx in LibreOffice: $N pages (want 200)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: realuser-fixtures
+          path: out/
+          retention-days: 14
+
+  build:
+    name: Debug APK + androidTest APK of ${{ inputs.app_ref || 'integration/dryrun-1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    outputs:
+      commit: ${{ steps.src.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: rt
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.APP_REF }}
+          path: src
+
+      - name: Record the commit under test
+        id: src
+        run: |
+          C=$(git -C src rev-parse HEAD)
+          echo "commit=$C" >> "$GITHUB_OUTPUT"
+          echo "App under test: \`$APP_REF\` @ \`$C\` ($(git -C src log -1 --format=%s | cut -c1-100))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: RealUserFlowTest into the app's androidTest + UiAutomator (CI build only, nothing committed there)
+        run: |
+          set -euo pipefail
+          D=src/app/src/androidTest/java/com/xrero/office/realuser
+          mkdir -p "$D"
+          cp rt/realuser/androidTest/java/com/xrero/office/realuser/*.kt "$D/"
+          test -f src/app/src/androidTest/java/com/xrero/office/engine/EngineKit.kt || { echo "the app commit has no engine test kit (EngineKit.kt / ScriptIme): RealUserFlowTest needs it"; exit 1; }
+          printf '\n// test/real-user (CI only): UiAutomator drives the system Files app, the chooser and Home\ndependencies {\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n}\n' >> src/app/build.gradle.kts
+          tail -5 src/app/build.gradle.kts
+
+      - name: Editors package pin (the app's scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' src/scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: src/dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        working-directory: src
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder (the app's own script)
+        working-directory: src
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK + androidTest APK
+        working-directory: src
+        run: ./gradlew --no-daemon --stacktrace $RETRY :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: realuser-apks
+          path: |
+            src/app/build/outputs/apk/debug/app-debug.apk
+            src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  emulator:
+    name: Real-user flow API 36 ${{ matrix.name }}
+    needs: [fixtures, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: phone, profile: pixel_6 }
+          - { name: tablet, profile: pixel_tablet }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: realuser-apks
+          path: apks
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: realuser-fixtures
+          path: fx
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Real-user flow on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/realuser/run-real-user.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" fx/fixtures out/${{ matrix.name }}
+
+      - name: The saved files, checked in python
+        if: ${{ always() }}
+        run: |
+          set +e
+          pip install --quiet openpyxl python-pptx
+          python3 scripts/realuser/verify_saved.py fx/fixtures out/${{ matrix.name }}/realuser-out \
+            --json out/${{ matrix.name }}/verify.json --md out/${{ matrix.name }}/verify.md
+          echo "verify exit $?"
+
+      - name: Report
+        if: ${{ always() }}
+        run: |
+          python3 scripts/realuser/report.py out/${{ matrix.name }} --profile "API 36 ${{ matrix.name }} (${{ matrix.profile }})" \
+            --app-ref "$APP_REF" --app-commit "${{ needs.build.outputs.commit }}" --fixtures fx/fixtures \
+            --verify out/${{ matrix.name }}/verify.json --md out/${{ matrix.name }}/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          # the run fails when the python check of the saved files failed (the device steps already failed the run above)
+          python3 -c "import json,sys;r=json.load(open('out/${{ matrix.name }}/verify.json'));sys.exit(1 if any(x['status']=='FAIL' for x in r) else 0)"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: realuser-${{ matrix.name }}
+          path: out/${{ matrix.name }}
+          retention-days: 14
