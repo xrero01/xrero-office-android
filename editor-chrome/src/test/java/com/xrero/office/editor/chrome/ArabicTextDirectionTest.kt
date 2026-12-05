@@ -51,6 +51,30 @@ class ArabicTextDirectionTest {
         }
     }
 
+    /** A negative total keeps its minus sign in front ("-15", not "15-"), in the capsule and in the Sum sheet. */
+    @Test fun negative_total_keeps_its_minus_sign_in_front() {
+        rule.chrome(DocKind.CELL, lang = "ar", state = EditorState(cell = "B2:B3", math = SelectionMath.fromWire("2|2|-15|-7.5|-20|5")))
+        fun minusFirst(where: String, l: androidx.compose.ui.text.TextLayoutResult) {
+            val s = l.layoutInput.text.text
+            assertEquals("$where '$s' paragraph", ResolvedTextDirection.Ltr, l.getParagraphDirection(0))
+            val minus = s.indexOf('-')
+            val one = s.indexOf('1')
+            assertTrue("$where: '-' drawn left of '1' in '$s'", l.getBoundingBox(minus).left < l.getBoundingBox(one).left)
+        }
+        minusFirst("capsule", rule.textsUnder("xr-sum").map { it.second }.first { it.layoutInput.text.text.contains('-') })
+        tag("xr-sum").performClick()
+        minusFirst("Sum sheet", tag("xr-sum-value-sum").textLayout())
+    }
+
+    /** The reading view's page capsule reads "3 / 12" (page, then the count), not "12 / 3". */
+    @Test fun page_capsule_reads_page_then_count() {
+        val c = rule.chrome(DocKind.WORD, lang = "ar", reading = true)
+        c.bridge.diff("""{"pages":12,"page":2}"""); rule.waitForIdle()
+        val l = rule.onNodeWithText("3 / 12", useUnmergedTree = true).textLayout()
+        assertEquals(ResolvedTextDirection.Ltr, l.getParagraphDirection(0))
+        assertTrue("'3' drawn left of '12'", l.getBoundingBox(0).left < l.getBoundingBox(4).left)
+    }
+
     @Test fun latin_file_name_reads_left_to_right_in_the_arabic_title() {
         rule.chrome(DocKind.WORD, fileName = "Report (1).docx", lang = "ar")
         val l = tag("xr-bar-title").textLayout()

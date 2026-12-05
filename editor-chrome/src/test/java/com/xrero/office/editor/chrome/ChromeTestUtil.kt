@@ -74,3 +74,27 @@ fun Color.hex(): String = String.format(
     java.util.Locale.ROOT, "#%06X",
     ((red * 255 + 0.5).toInt() shl 16) or ((green * 255 + 0.5).toInt() shl 8) or (blue * 255 + 0.5).toInt(),
 )
+
+/**
+ * Every window's root view (the activity, popups, dialogs): WindowManagerGlobal's own list, the one Espresso reads.
+ * Robolectric runs the real framework class, so popups (menus, the selection toolbar) and dialogs are in it.
+ */
+@Suppress("UNCHECKED_CAST")
+fun rootViews(): List<android.view.View> {
+    val wmg = Class.forName("android.view.WindowManagerGlobal")
+    val instance = wmg.getMethod("getInstance").invoke(null)
+    val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
+    return (field.get(instance) as List<android.view.View>).toList()
+}
+
+/**
+ * Google's Accessibility Test Framework on every shown window, called directly (Compose's
+ * enableAccessibilityChecks hook does nothing under Robolectric). An ERROR result throws.
+ */
+fun atfCheckAllWindows() {
+    val validator = com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator()
+        .setRunChecksFromRootView(true)
+    val main = android.os.Looper.getMainLooper()
+    check(android.os.Looper.myLooper() == main) { "on the main looper (Robolectric's test thread)" }
+    for (v in rootViews()) if (v.isShown) validator.check(v)
+}
