@@ -1,0 +1,498 @@
+# DRAFT for the owner: "Xrero Office" section for xrero.com/privacy (EN + AR), all four apps
+
+Status: **DRAFT. Not published.** A privacy policy is a public legal notice, so the owner approves it and says when
+it goes live. Nothing on xrero.com was changed. Prepared 5 Dec 2026.
+
+What it is: one section "Xrero Office" for https://xrero.com/privacy and https://xrero.com/ar/privacy that covers
+the Windows, Mac, iPhone/iPad and Android apps. Google Play needs it before the Android app can be reviewed (plan
+§11.3 and Q2), and the App Store and Microsoft Store listings already link to the same page.
+
+Based on:
+- the owner's draft `v20\msix\growth-2026-11-17\drafts\privacy-xrero-office-windows-EN-AR.md` and its reviewed
+  final form `privacy-xrero-office-windows-FINAL-EN-AR.md` (5 review rounds, 17 Nov). Every Windows sentence below
+  is the reviewed FINAL wording ("Variant A", true today), unless the platform text needed a change;
+- the iPhone/iPad code `v20\ios-wt\account-required` at 9e58cef (`App/XreroAccount.swift`, `App/AccountView.swift`);
+- the Mac code `v20\mac\repo\web\xr-account.js` (sign-in in the app, token in the app's local storage, in-app
+  "Delete account"), and `scripts/patch_bundle.py` (the Mac app ships the same `sdkjs-plugins` as Windows);
+- the Android plan `v20\android\ANDROID-PLAN-2026-12-05.md` (§2.2, §4, §8) and the scan branch's
+  `docs/scan/DATA-SAFETY-SCAN.md` (Scan is OFF in the default Android build);
+- the account server API used by all apps (`server/office_delete_endpoint.py` in the iOS repo).
+
+Changes from the reviewed Windows FINAL text, in one list:
+1. The section is called "Xrero Office" (not "... for Windows") and names the four apps and their stores.
+2. The account paragraph says which apps require the account (Windows, Mac, Android, and iPhone/iPad from 21.0.1).
+3. A paragraph for signing in inside the app (Mac, iPhone, iPad, Android), and where each app keeps the sign-in.
+4. "Deleting your data" gains the in-app route (Mac, iPhone, iPad, Android) and the new web page
+   **xrero.com/office/delete-account** (draft in `../delete-account/`), and says that uninstalling does not delete
+   the account.
+5. The optional online tools are said to be in the Windows and Mac apps only (the phone and tablet apps ship no
+   plugins).
+6. A short "App stores" paragraph for the App Store and Google Play next to the Microsoft Store one.
+7. A minimum age: 13 (owner decision of 5 Dec 2026, Play target audience 13+).
+8. Arabic: the brand is «إكسريرو أوفيس» with the Latin name once in brackets (owner rule), store and system names in
+   Latin script.
+
+---
+
+## 1. Where it goes on the page (same place the reviewed Windows text was planned)
+
+- Insert as a **new section 4, right after section 3 "The Xrero app"** (EN) / «تطبيق Xrero» (AR). Every later
+  section moves down by one (live 4-14 become 5-15). Section anchor: `office` (the page builder uses the section key
+  as the anchor), so the deep links are https://xrero.com/privacy#office and https://xrero.com/ar/privacy#office.
+- The text refers to "section 7" / «البند 7» (Cookies and analytics after the renumbering).
+- Companion edits in the same publish (section 3 of this file). Without them the rest of the page contradicts the
+  new section (for example "not directed at anyone under 18").
+- "Last updated" on both pages = the publication date.
+
+---
+
+## 2A. English text (insert as section 4)
+
+### Xrero Office
+
+Xrero Office is our free office suite for documents, spreadsheets, presentations and PDF files. It is available for
+Windows (from the Microsoft Store or from xrero.com), for Mac (from the Mac App Store or from xrero.com), for iPhone
+and iPad (from the App Store) and for Android phones and tablets (from Google Play, where our developer name is Xrero
+Technologies). This section describes how these apps handle your data. The rest of this policy also applies. Where
+the apps differ, the text says which app it means.
+
+**The free account.** You need a free Xrero Office account to use Xrero Office on Windows, Mac and Android, and on
+iPhone and iPad from version 21.0.1; earlier iPhone and iPad versions can also be used without one. The same account
+works in all of these apps. There is no charge for the account or for the apps. For each account we keep:
+- your name and email address;
+- your password, stored only as a one-way hash, so we cannot read it;
+- the date the account was created, the time it was last used (your last sign-in or the app's last account check),
+  its status (active or disabled) and its plan, which is Free for everyone.
+
+The Xrero Office account is separate from Xrero business workspaces. It is kept in its own records and is not
+linked to any company workspace.
+
+To stop automated sign-ups, each time someone creates an account or tries to, we record the IP address, the name
+and email address entered, and the result of the check in a security log. We use this log to protect the sign-up
+page. It is not deleted automatically at present.
+
+Xrero Office accounts are for people aged 13 and over. If we learn that an account belongs to a child under 13, we
+delete it.
+
+**Signing in.**
+- **Windows:** the first time you start Xrero Office, it shows a sign-in screen. "Sign in with xrero.com" opens
+  xrero.com/office/signin in your web browser. There you create the account or sign in with your email address and
+  password. The app never sees your password, and the sign-in page loads no analytics or advertising tags. After you
+  sign in, the website passes a sign-in key to the app through an xrero-office:// link.
+- **Mac, iPhone, iPad and Android:** you create the account or sign in on the app's own sign-in screen. The app
+  sends what you enter (your name when you create an account, your email address and your password) to xrero.com
+  over an encrypted connection (HTTPS), and receives a sign-in key. The app does not keep your password.
+
+The sign-in key contains your account number and email address with our signature, but not your password. It is
+valid for 10 years. Signing out removes it from your device (on Windows, see the exception below), and our server
+rejects it if the account is disabled or deleted.
+
+**What the app keeps on your device.** The app keeps your name, email address and sign-in key on your device so
+that you stay signed in:
+- **Windows:** in your Windows user profile, with your plan and the time of the last successful account check. One
+  exception: if Xrero Office version 19 or earlier was used on the same Windows account, it may have left its own
+  copy of the sign-in in the folder %APPDATA%\Xrero Office (file account.json). "Sign out" does not delete that copy.
+  If its sign-in key is still valid, the app uses it to sign you in again the next time it starts. To remove it,
+  delete that file.
+- **Mac:** in the app's own storage on your Mac.
+- **iPhone and iPad:** the sign-in key in the iOS Keychain, on this device only, and your name and email address in
+  the app's settings.
+- **Android:** the sign-in key encrypted with a key that the Android Keystore holds on your phone, and your name and
+  email address in the app's own storage. The app excludes them from Android backups and from transfers to a new
+  device.
+
+"Sign out" in the account menu deletes them from the device (on Windows, except the copy described above).
+
+**The account check.** Each time Xrero Office starts, it checks with xrero.com that your account is still active,
+over an encrypted connection (HTTPS). For this, the app sends its sign-in key. Our server answers with your name,
+email address and plan, and updates the account's "last used" time. As with any web request, our server also sees
+your device's IP address and the technical details sent with every request, such as the app's version label and, on
+some devices, the version of the operating system. Our servers record these requests, with the IP address, in their
+logs. Our web server deletes its logs after 90 days. The log of the software that runs our accounts is not deleted
+on a fixed schedule at present. The check does not include your documents, your file names or what you do in the
+app.
+
+If the check shows that the account has been disabled or deleted, the app removes the stored sign-in from the device
+and asks you to sign in again. Your documents are not affected.
+
+**The templates list (Windows).** Each time Xrero Office for Windows starts, and when you switch the interface
+language, its start screen asks xrero.com for a list of online templates and sends your interface language with the
+request. Our web server logs this request with your IP address, as described above. We do not publish online
+templates at the moment, so the app shows only the templates stored on your PC. The templates in the iPhone, iPad and
+Android apps are part of the app.
+
+**What stays on your device.**
+- Your documents. Xrero Office opens and saves files on your device or wherever you choose to save them. We do not
+  receive your documents or their names. On iPhone, iPad and Android, new documents and documents made from
+  templates are kept in the app's own Xrero Office folder on the device; uninstalling the app deletes that folder.
+- Opening, editing, saving and converting files run on your device, in the document engine and converter that are
+  part of the app. Your files are not uploaded to open, convert or save them. On Windows this includes converting a
+  PDF into a .docx document, with text recognition (OCR) for scanned Arabic pages.
+- Recovery copies of unsaved work, your recent-files list, your settings, spelling dictionaries, templates,
+  presentation designs and the signature you draw for PDF forms stay on your device.
+- Scan to PDF on iPhone and iPad uses Apple's document camera on the device; the scanned pages are saved as a PDF in
+  the Xrero Office folder.
+- No ads and no analytics. The apps themselves contain no advertising or analytics service. Content that an optional
+  tool loads from another company, such as a YouTube video, comes under that company's own terms (see below).
+
+**App stores.** If you install from the Microsoft Store, Microsoft handles the download and installation under its
+own terms. Microsoft gives us totals, such as the number of installs per country. It also gives us crash and usage
+counts, and technical details about some crashes, from devices whose Windows diagnostic data settings allow it.
+Apple (App Store and Mac App Store) and Google (Google Play) handle the download and installation of their versions
+under their own terms. They give us totals, such as the number of installs per country, and crash reports from
+devices whose owners have agreed to share diagnostic data with app developers. These reports do not tell us who you
+are. A rating or review you write in a store is public, with the name the store shows, and we may reply to it
+publicly.
+
+**Links that open other apps.** The help, support, feature-suggestion, privacy and account links in the apps open
+xrero.com pages in your web browser (on Android, possibly in a browser tab shown inside the app). The rest of this
+policy applies there, including section 7 (cookies and analytics) for pages of our public website. "Share" passes
+the document to the app you choose (on Windows it opens your email app with a new message, and the "Send" plugin
+attaches the open document to one), and "Send feedback" opens your email app with a new message to us; we do not see
+these messages until you send one to us.
+
+**Optional tools that use other services (Windows and Mac).** The AI tab and the Plugins tab of the Windows and Mac
+apps include tools that work with services run by other companies. The iPhone, iPad and Android apps do not include
+these tools. The tools send nothing until you open or use them. When you do, the service receives what is listed
+below, together with your IP address, under its own privacy terms. We do not receive this data.
+- AI (the AI tab, "AI" in the right-click menu, the AI button in the Macros window, Ctrl+/ and the AI function in
+  spreadsheets): does not contact any AI service until you set up an AI provider in its "Settings". We do not
+  supply a provider or a key: you choose the provider and, for an online provider, enter a key from your own
+  account with it. While you set it up, the app asks the selected provider for its list of models and sends your
+  key with that request if you have entered it. After that, each AI command you use sends its request from your
+  computer to that provider (or to the web address you enter for it), not to us. What a request contains depends on
+  the command:
+  - the text you select or type (or the word at the cursor), and a picture you select (for example with "Image to
+    Text"). In the PDF editor, "OCR" in the AI tab sends a picture of the current page;
+  - in a spreadsheet, a formula that uses the AI function (=AI(…)) sends its prompt, including the values of any
+    cells the formula uses, each time the cell is calculated; the AI button in the Macros window ("Create from
+    description", "Convert from VBA") sends the description or the macro code you enter there;
+  - some commands send more than a selection: "Check all" in "Grammar & Spelling" sends every paragraph of the
+    document; "Generate Document", shown while you fill in a form, sends the form's text with your entries; an AI
+    assistant that you create sends, when you switch it on, the paragraphs you have selected or, if nothing is
+    selected, every paragraph of the document, and then each paragraph you change, for as long as it is switched
+    on;
+  - the Chatbot sends your messages and any text you attach (Ctrl+/ opens a small box, and what you type there is
+    sent to the Chatbot). It can also have the app read the open document, spreadsheet or presentation, for
+    example by running a macro, and the app sends what it reads to the provider. The app does this without asking
+    you first, so any content of the open file can reach the provider while you use the Chatbot.
+
+  With a provider that runs on your own computer (Ollama, LM Studio or GPT4All), the requests stay on your computer.
+  With Together AI, requests whose answer appears word by word as it is written (such as the Chatbot's), including
+  the text and your Together AI key, pass through a relay server run by Ascensio System SIA, the developer of the
+  document engine that Xrero Office is built on. Your provider settings and key, the AI assistants you create and
+  the open Chatbot conversation are stored on your computer, in your user profile; the app does not encrypt them
+  separately. The conversation is deleted when you close the Chatbot, or otherwise the next time you open a file. We
+  do not receive or store any of this. "Show hyperlink content" in the AI right-click menu does not use the
+  provider: it opens the linked web page inside the app, and that website receives the request as it would in your
+  browser.
+- Translator: loads Google's translation script and the jQuery library from code.jquery.com when you open it, and
+  sends the text you select to Google's translation service.
+- Thesaurus: sends the word you look up to Big Huge Thesaurus (words.bighugelabs.com).
+- YouTube: loads YouTube's player script when you open it, and the video's preview picture from YouTube when you
+  add a video. To show a video, it opens a player page that Ascensio System SIA publishes on onlyoffice.github.io
+  (GitHub Pages); that page receives the video link and plays the video from YouTube.
+- OCR (text in pictures): downloads its recognition program and language data from the jsDelivr network
+  (cdn.jsdelivr.net) when you open it. Your picture is recognised on your computer.
+- Photo Editor: loads its logo picture from uicdn.toast.com when you open it. Your picture is edited on your
+  computer.
+- Thesaurus and Highlight code also load an icon font from Google Fonts when you open them.
+
+**Deleting your data.**
+- "Sign out" removes the stored sign-in from your device (on Windows, except a copy left by version 19 or earlier,
+  see above). Your documents stay where they are.
+- **In the app:** in Xrero Office for Mac, iPhone, iPad and Android, open your account, choose "Delete account" and
+  confirm with your password. The account is deleted at once.
+- **On the web, without the app:** on xrero.com/office/delete-account, sign in with the account's email address and
+  password and confirm. The account is deleted at once. This works for every Xrero Office account, including one you
+  use only on Windows.
+- **By email:** if you cannot sign in, email info@xrero.com from the account's email address with the subject
+  "Delete my Xrero Office account". We contact you to confirm the request, delete the account within 30 days and
+  reply when it is done.
+- We delete the account record: your name, email address, password hash, last-used time and status. If the record
+  cannot be removed completely for technical reasons, we remove your name, email address and password from it and
+  disable it.
+- After the deletion, Xrero Office on your other devices asks you to sign in again the next time it checks the
+  account. Your documents are not affected. Uninstalling an app does not delete your account.
+- Kept after the deletion:
+  - our web server's logs for up to 90 days, and the log of the software that runs our accounts, which is not
+    deleted on a fixed schedule at present;
+  - the sign-up security log, which is not deleted automatically at present;
+  - backups. Newer backups replace them automatically, so the account normally leaves them within about a week.
+    A copy made by hand before maintenance work is not deleted automatically at present;
+  - if you asked us not to email you, your email address on our do-not-email list, so that we do not email you
+    again;
+  - copies of emails between you and us, such as your deletion request.
+
+**Email.** We use your email address to identify your account when you sign in, and to reply when you write to us,
+for example about deleting your account. Having a Xrero Office account does not put your address on any mailing
+list, and we do not use account addresses to send newsletters, offers or requests for ratings. On 17 October 2026,
+before this section was published, we sent account holders one email asking them to rate the app in the Microsoft
+Store; we have stopped sending such emails. If you get an email from us that you do not want, write to
+info@xrero.com and we will stop sending it.
+
+**Where the data is kept.** Account data is stored on our servers in the United Arab Emirates. Encrypted backup
+copies are also kept on Google Drive, which may store them outside the UAE, and on a company computer. The backups
+are encrypted on our server before they are copied, and the encryption key is not stored on Google Drive.
+
+---
+
+## 2B. Arabic text (insert as البند 4)
+
+### إكسريرو أوفيس
+
+إكسريرو أوفيس (Xrero Office) حزمتنا المكتبية المجانية للمستندات وجداول البيانات والعروض التقديمية وملفات PDF. ويتوفر
+لنظام Windows (من Microsoft Store أو من موقع xrero.com)، ولأجهزة Mac (من Mac App Store أو من موقع xrero.com)، ولأجهزة
+iPhone أو iPad (من App Store)، ولهواتف Android وأجهزته اللوحية (من Google Play، باسم المطوّر Xrero Technologies).
+ويوضّح هذا البند كيف تتعامل هذه التطبيقات مع بياناتك، وتنطبق أيضًا بقية بنود هذه السياسة. وحين تختلف التطبيقات في أمر
+ما، يذكر النص التطبيق المقصود.
+
+**الحساب المجاني.** تحتاج إلى حساب مجاني في إكسريرو أوفيس لاستخدامه على Windows أو Mac أو Android، وعلى iPhone أو iPad
+ابتداءً من الإصدار 21.0.1، أما إصدارات iPhone أو iPad السابقة فيمكن استخدامها أيضًا دون حساب. ويعمل الحساب نفسه في كل
+هذه التطبيقات، ولا يُفرض أي رسم على الحساب ولا على التطبيقات. ونحتفظ لكل حساب بما يلي:
+- اسمك وعنوان بريدك الإلكتروني؛
+- كلمة المرور، وتُخزَّن في صورة تجزئة (hash) أحادية الاتجاه فقط، فلا يمكننا قراءتها؛
+- تاريخ إنشاء الحساب، ووقت آخر استخدام له (آخر تسجيل دخول أو آخر تحقق من الحساب أجراه التطبيق)، وحالته (نشط أو
+  معطّل)، وخطته، وهي الخطة المجانية للجميع.
+
+حساب إكسريرو أوفيس منفصل عن مساحات عمل Xrero للشركات: يُحفظ في سجلات خاصة به، ولا يرتبط بأي مساحة عمل لشركة.
+
+ولمنع التسجيل الآلي، نسجّل في سجل أمني، عند كل إنشاء لحساب أو محاولة لإنشائه، عنوان IP والاسم وعنوان البريد
+الإلكتروني المُدخلين ونتيجة الفحص. ونستخدم هذا السجل لحماية صفحة التسجيل، ولا يُحذف تلقائيًا في الوقت الحالي.
+
+حسابات إكسريرو أوفيس مخصّصة لمن بلغوا 13 عامًا فأكثر. وإذا علمنا أن حسابًا يخص طفلًا دون 13 عامًا، نحذفه.
+
+**تسجيل الدخول.**
+- **على Windows:** عند تشغيل إكسريرو أوفيس أول مرة تظهر شاشة تسجيل الدخول. ويفتح زر «تسجيل الدخول عبر xrero.com»
+  صفحة xrero.com/office/signin في متصفح الويب، حيث تنشئ الحساب أو تسجّل الدخول ببريدك الإلكتروني وكلمة المرور. ولا
+  يطّلع التطبيق على كلمة المرور أبدًا، ولا تحمّل صفحة تسجيل الدخول أي أدوات تحليلات أو إعلانات. وبعد تسجيل الدخول،
+  يسلّم الموقع التطبيقَ مفتاح دخول عبر رابط يبدأ بـ xrero-office://.
+- **على Mac أو iPhone أو iPad أو Android:** تنشئ الحساب أو تسجّل الدخول في شاشة تسجيل الدخول داخل التطبيق نفسه.
+  ويرسل التطبيق ما تُدخله (اسمك عند إنشاء الحساب، وعنوان بريدك الإلكتروني، وكلمة المرور) إلى xrero.com عبر اتصال
+  مشفّر (HTTPS)، ويتلقى مفتاح دخول. ولا يحتفظ التطبيق بكلمة المرور.
+
+ويتضمن مفتاح الدخول رقم حسابك وعنوان بريدك الإلكتروني مع توقيعنا، ولا يتضمن كلمة المرور، ومدة صلاحيته 10 سنوات.
+ويحذفه تسجيل الخروج من جهازك (على Windows مع الاستثناء الموضّح أدناه)، ويرفضه خادمنا إذا عُطّل الحساب أو حُذف.
+
+**ما يحفظه التطبيق على جهازك.** يحفظ التطبيق اسمك وعنوان بريدك الإلكتروني ومفتاح الدخول على جهازك حتى يبقى دخولك
+قائمًا:
+- **على Windows:** داخل ملف تعريف المستخدم في Windows، مع خطتك ووقت آخر تحقق ناجح من الحساب. مع استثناء واحد: إذا
+  استُخدم الإصدار 19 أو ما قبله من إكسريرو أوفيس على حساب Windows نفسه، فربما ترك نسخته الخاصة من بيانات الدخول في
+  المجلد %APPDATA%\Xrero Office (الملف account.json). ولا يحذف الأمر «تسجيل الخروج» هذه النسخة، وإذا كان مفتاح الدخول
+  فيها ما زال صالحًا، يستخدمها التطبيق لتسجيل دخولك من جديد عند تشغيله في المرة التالية. ولإزالتها، احذف ذلك الملف.
+- **على Mac:** في مساحة التخزين الخاصة بالتطبيق على جهاز Mac.
+- **على iPhone أو iPad:** يُحفظ مفتاح الدخول في سلسلة مفاتيح iOS ‏(Keychain) على هذا الجهاز وحده، ويُحفظ اسمك وبريدك
+  الإلكتروني في إعدادات التطبيق.
+- **على Android:** يُحفظ مفتاح الدخول مشفّرًا بمفتاح يحتفظ به Android Keystore على هاتفك، ويُحفظ اسمك وبريدك
+  الإلكتروني في مساحة التخزين الخاصة بالتطبيق. ويستثنيها التطبيق من النسخ الاحتياطي في Android ومن النقل إلى جهاز
+  جديد.
+
+ويحذفها الأمر «تسجيل الخروج» في قائمة الحساب من الجهاز (على Windows باستثناء النسخة الموضّحة أعلاه).
+
+**التحقق من الحساب.** في كل مرة يُشغَّل فيها إكسريرو أوفيس، يتحقق التطبيق لدى xrero.com، عبر اتصال مشفّر (HTTPS)،
+من أن الحساب ما زال نشطًا، ويرسل لذلك مفتاح الدخول. فيردّ خادمنا باسمك وعنوان بريدك الإلكتروني وخطتك، ويحدّث وقت آخر
+استخدام للحساب. وكأي طلب على الإنترنت، يرى خادمنا أيضًا عنوان IP لجهازك والتفاصيل التقنية التي تُرسل مع كل طلب، مثل
+رمز إصدار التطبيق، وعلى بعض الأجهزة إصدار نظام التشغيل. وتسجّل خوادمنا هذه الطلبات مع عنوان IP في سجلاتها: يحذف
+خادم الويب لدينا سجلاته بعد 90 يومًا، أما سجل البرنامج الذي يدير الحسابات لدينا فلا يُحذف وفق جدول زمني محدد في
+الوقت الحالي. ولا يتضمن التحقق مستنداتك ولا أسماء ملفاتك ولا ما تفعله في التطبيق.
+
+وإذا تبيّن من التحقق أن الحساب عُطّل أو حُذف، يحذف التطبيق بيانات الدخول المخزّنة من الجهاز ويطلب منك تسجيل الدخول
+من جديد. ولا تتأثر مستنداتك.
+
+**قائمة القوالب (على Windows).** في كل مرة يُشغَّل فيها إكسريرو أوفيس على Windows، وعند تغيير لغة الواجهة، تطلب شاشة
+البدء من xrero.com قائمة القوالب المتاحة عبر الإنترنت، وترسل لغة الواجهة مع الطلب. ويسجّل خادم الويب لدينا هذا الطلب
+مع عنوان IP، كما هو موضّح أعلاه. ولا ننشر حاليًا قوالب عبر الإنترنت، فلا تظهر لك إلا القوالب الموجودة على جهازك. أما
+القوالب في تطبيقات iPhone أو iPad أو Android فهي جزء من التطبيق نفسه.
+
+**ما يبقى على جهازك.**
+- مستنداتك: يفتح التطبيق الملفات ويحفظها على جهازك أو في المكان الذي تختاره، ولا نتلقى مستنداتك ولا أسماءها. وعلى
+  iPhone أو iPad أو Android تُحفظ المستندات الجديدة والمستندات المنشأة من القوالب في مجلد «Xrero Office» الخاص
+  بالتطبيق على الجهاز، ويؤدي حذف التطبيق إلى حذف هذا المجلد.
+- يجري فتح الملفات وتحريرها وحفظها وتحويلها على جهازك، داخل محرك المستندات وبرنامج التحويل المدمجين في التطبيق، ولا
+  تُرفع ملفاتك لفتحها أو تحويلها أو حفظها. ويشمل ذلك على Windows تحويل ملف PDF إلى مستند بصيغة docx، مع التعرف الضوئي
+  على الحروف (OCR) في الصفحات العربية الممسوحة ضوئيًا.
+- تبقى على جهازك نسخ الاسترداد للعمل غير المحفوظ، وقائمة الملفات الأخيرة، والإعدادات، وقواميس التدقيق الإملائي،
+  والقوالب، وتصاميم العروض التقديمية، والتوقيع الذي ترسمه لنماذج PDF.
+- تستخدم ميزة المسح إلى PDF على iPhone أو iPad كاميرا المستندات من Apple على الجهاز نفسه، وتُحفظ الصفحات الممسوحة في
+  ملف PDF داخل مجلد «Xrero Office».
+- لا إعلانات ولا تحليلات: لا تحتوي التطبيقات نفسها على أي خدمة إعلانات أو تحليلات. أما المحتوى الذي تحمّله أداة
+  اختيارية من شركة أخرى، مثل مقطع فيديو من YouTube، فيخضع لشروط تلك الشركة (انظر أدناه).
+
+**متاجر التطبيقات.** عند التثبيت من Microsoft Store، تتولى Microsoft التنزيل والتثبيت وفق شروطها، وتزوّدنا بأرقام
+إجمالية، مثل عدد عمليات التثبيت في كل دولة، وبأعداد الأعطال والاستخدام وتفاصيل تقنية عن بعض الأعطال، من الأجهزة التي
+تسمح إعدادات بيانات التشخيص في Windows بإرسالها. وتتولى Apple ‏(App Store أو Mac App Store)، وكذلك Google ‏(Google
+Play)، تنزيل نسخهما وتثبيتها وفق شروطهما، وتزوّداننا بأرقام إجمالية، مثل عدد عمليات التثبيت في كل دولة، وبتقارير الأعطال من
+الأجهزة التي وافق أصحابها على مشاركة بيانات التشخيص مع مطوّري التطبيقات. ولا تكشف لنا هذه التقارير هويتك. أما
+التقييم أو المراجعة التي تكتبها في أي متجر فتظهر للجميع مع الاسم الذي يعرضه المتجر، وقد نردّ عليها علنًا.
+
+**الروابط التي تفتح تطبيقات أخرى.** تفتح روابط المساعدة والدعم واقتراح الميزات والخصوصية والحساب في التطبيقات صفحاتٍ
+من xrero.com في متصفح الويب (على Android ربما في نافذة متصفح تظهر داخل التطبيق)، وتنطبق عليها بقية هذه السياسة، بما
+فيها البند 7 (ملفات تعريف الارتباط والتحليلات) لصفحات موقعنا العام. ويسلّم زر «مشاركة» المستند إلى التطبيق الذي
+تختاره (وعلى Windows يفتح تطبيق البريد الإلكتروني برسالة جديدة، وتُرفق إضافة Send المستند المفتوح برسالة جديدة)،
+ويفتح زر «إرسال ملاحظات» تطبيق البريد الإلكتروني برسالة جديدة موجّهة إلينا، ولا نطّلع على هذه الرسائل إلا إذا
+أرسلت إلينا إحداها.
+
+**الأدوات الاختيارية التي تستخدم خدمات أخرى (على Windows أو Mac).** يضم تبويب AI وتبويب «الإضافات» في تطبيق Windows
+وتطبيق Mac أدوات تعمل مع خدمات تديرها شركات أخرى، ولا تتضمن تطبيقات iPhone أو iPad أو Android هذه الأدوات. ولا ترسل هذه
+الأدوات شيئًا قبل أن تفتحها أو تستخدمها. وعند استخدامها تتلقى الخدمة ما هو مذكور أدناه، إضافةً إلى عنوان IP لجهازك،
+وفق شروط الخصوصية الخاصة بها. ولا نتلقى نحن هذه البيانات.
+- أداة الذكاء الاصطناعي (تبويب AI، والأمر AI في القائمة التي تظهر بالنقر بزر الماوس الأيمن، وزر الذكاء الاصطناعي في
+  نافذة «وحدات الماكرو»، والاختصار Ctrl+/‏، والدالة AI في جداول البيانات): لا تتصل بأي خدمة ذكاء اصطناعي قبل أن
+  تُعدّ مزوّد ذكاء اصطناعي في «الإعدادات». ولا نوفّر نحن مزوّدًا ولا مفتاحًا، فأنت تختار المزوّد، وإذا كان يعمل عبر
+  الإنترنت تُدخل مفتاحًا من حسابك لديه. وأثناء الإعداد يطلب التطبيق من المزوّد المحدد قائمة نماذجه، ويُرسل مع هذا
+  الطلب مفتاحك إن كنت قد أدخلته. وبعد ذلك يرسل كل أمر ذكاء اصطناعي تستخدمه طلبه من جهازك إلى ذلك المزوّد (أو إلى
+  عنوان الويب الذي تُدخله له)، لا إلينا. ويتوقف محتوى الطلب على الأمر:
+  - النص الذي تحدده أو تكتبه (أو الكلمة عند المؤشر)، والصورة التي تحددها (مثلًا عند استخدام «تحويل الصورة إلى نص»).
+    وفي محرر PDF يرسل زر «التعرّف الضوئي على الحروف» في تبويب AI صورةً للصفحة الحالية؛
+  - في جداول البيانات ترسل الصيغة التي تستخدم الدالة AI ‏(=AI(…)) نص طلبها، بما في ذلك قيم الخلايا التي تستخدمها
+    الصيغة، في كل مرة تُحسب فيها الخلية؛ ويرسل زر الذكاء الاصطناعي في نافذة «وحدات الماكرو»، عند إنشاء ماكرو من وصف
+    أو تحويل ماكرو من VBA، الوصف أو شيفرة الماكرو التي تُدخلها فيها؛
+  - ترسل بعض الأوامر أكثر من التحديد: يرسل «تدقيق الكل» في «النحو والإملاء» كل فقرات المستند، ويرسل «إنشاء مستند»،
+    الذي يظهر أثناء تعبئة نموذج، نص النموذج مع ما أدخلته فيه، ويرسل مساعد الذكاء الاصطناعي الذي تنشئه، عند تفعيله،
+    الفقرات التي حددتها، أو كل فقرات المستند إن لم تحدد شيئًا، ثم كل فقرة تغيّرها ما دام مفعّلًا؛
+  - يرسل «روبوت المحادثة» رسائلك وأي نص ترفقه بها (ويفتح الاختصار Ctrl+/‏ مربعًا صغيرًا يُرسَل ما تكتبه فيه إلى
+    «روبوت المحادثة»). ويمكنه أيضًا أن يطلب من التطبيق قراءة المستند أو جدول البيانات أو العرض التقديمي المفتوح،
+    مثلًا بتشغيل ماكرو، فيرسل التطبيق ما قرأه إلى المزوّد. ويفعل التطبيق ذلك دون أن يستأذنك، لذا قد يصل أي محتوى من
+    الملف المفتوح إلى المزوّد أثناء استخدامك «روبوت المحادثة».
+
+  ومع مزوّد يعمل على جهازك نفسه (Ollama أو LM Studio أو GPT4All) تبقى الطلبات على جهازك. أما مع Together AI فتمر
+  الطلبات التي تظهر إجابتها كلمة بكلمة أثناء كتابتها (مثل طلبات «روبوت المحادثة»)، بما فيها النص ومفتاحك لدى
+  Together AI، عبر خادم وسيط تديره شركة Ascensio System SIA، مطوّرة محرك المستندات الذي بُني عليه إكسريرو أوفيس.
+  وتُخزَّن إعدادات المزوّد ومفتاحك، ومساعدو الذكاء الاصطناعي الذين تنشئهم، والمحادثة المفتوحة في «روبوت المحادثة»
+  على جهازك داخل ملف تعريف المستخدم، ولا يشفّرها التطبيق تشفيرًا إضافيًا. وتُحذف المحادثة عند إغلاق «روبوت المحادثة»،
+  وإلا فعند فتحك ملفًا في المرة التالية. ولا نتلقى نحن شيئًا من ذلك ولا نخزّنه. أما الأمر «عرض محتوى الرابط» في قائمة
+  AI فلا يستخدم المزوّد، بل يفتح صفحة الويب المرتبطة داخل التطبيق، فيتلقى ذلك الموقع الطلب كما لو فتحت الرابط في
+  متصفحك.
+- المترجم (Translator): يحمّل عند فتحه شيفرة الترجمة من Google ومكتبة jQuery من code.jquery.com، ويرسل النص الذي
+  تحدده إلى خدمة الترجمة من Google.
+- قاموس المرادفات (Thesaurus): يرسل الكلمة التي تبحث عنها إلى خدمة Big Huge Thesaurus ‏(words.bighugelabs.com).
+- أداة YouTube: تحمّل شيفرة مشغّل YouTube عند فتحها، والصورة المصغّرة للفيديو من YouTube عند إضافة فيديو. ولعرض
+  الفيديو تفتح صفحة مشغّل تنشرها شركة Ascensio System SIA على onlyoffice.github.io ‏(GitHub Pages)، وتتلقى هذه
+  الصفحة رابط الفيديو وتشغّله من YouTube.
+- التعرف الضوئي على الحروف في الصور (OCR): تنزّل برنامج التعرف وبيانات اللغة من شبكة jsDelivr ‏(cdn.jsdelivr.net)
+  عند فتحها، ويجري التعرف على الصورة في جهازك.
+- محرّر الصور (Photo Editor): يحمّل صورة شعاره من uicdn.toast.com عند فتحه، ويجري تعديل صورتك على جهازك.
+- تحمّل أداتا قاموس المرادفات (Thesaurus) وتلوين الشيفرة (Highlight code) أيضًا خط أيقونات من Google Fonts عند
+  فتحهما.
+
+**حذف بياناتك.**
+- يحذف الأمر «تسجيل الخروج» بيانات الدخول المخزّنة من جهازك (على Windows باستثناء النسخة التي قد يتركها الإصدار 19 أو
+  ما قبله، انظر أعلاه)، وتبقى مستنداتك في مكانها.
+- **من داخل التطبيق:** في إكسريرو أوفيس على Mac أو iPhone أو iPad أو Android، افتح حسابك واختر «حذف الحساب» ثم أكّد
+  بكلمة المرور، فيُحذف الحساب فورًا.
+- **من الموقع دون التطبيق:** في صفحة xrero.com/office/delete-account، سجّل الدخول بالبريد الإلكتروني وكلمة المرور
+  الخاصين بالحساب ثم أكّد الحذف، فيُحذف الحساب فورًا. وتصلح هذه الطريقة لكل حسابات إكسريرو أوفيس، ومنها الحساب الذي
+  تستخدمه على Windows وحده.
+- **بالبريد الإلكتروني:** إذا تعذّر عليك تسجيل الدخول، أرسل رسالة من عنوان البريد الإلكتروني المسجّل في الحساب إلى
+  info@xrero.com، واكتب في موضوعها: «احذف حسابي في إكسريرو أوفيس» (Delete my Xrero Office account). فنتواصل معك
+  لتأكيد الطلب، ثم نحذف الحساب خلال 30 يومًا ونردّ عليك عند اكتمال الحذف.
+- نحذف سجل الحساب: اسمك وعنوان بريدك الإلكتروني وتجزئة كلمة المرور ووقت آخر استخدام وحالة الحساب. وإذا تعذّر حذف
+  السجل بالكامل لأسباب تقنية، نحذف منه اسمك وبريدك الإلكتروني وكلمة المرور ونعطّله.
+- بعد الحذف، يطلب منك إكسريرو أوفيس على أجهزتك الأخرى تسجيل الدخول من جديد عندما يتحقق من الحساب في المرة التالية.
+  ولا تتأثر مستنداتك. ولا يؤدي حذف التطبيق من جهازك إلى حذف حسابك.
+- ما يبقى بعد الحذف:
+  - سجلات خادم الويب لدينا مدة تصل إلى 90 يومًا، وسجل البرنامج الذي يدير الحسابات لدينا، الذي لا يُحذف وفق جدول زمني
+    محدد في الوقت الحالي؛
+  - السجل الأمني للتسجيل، الذي لا يُحذف تلقائيًا في الوقت الحالي؛
+  - النسخ الاحتياطية: تحلّ محلها تلقائيًا نسخ أحدث، فيختفي الحساب منها عادةً خلال أسبوع تقريبًا، أما النسخة التي
+    تُعدّ يدويًا قبل أعمال الصيانة فلا تُحذف تلقائيًا في الوقت الحالي؛
+  - إذا طلبت منا عدم مراسلتك، يبقى عنوان بريدك الإلكتروني في قائمة عدم المراسلة لدينا، حتى لا نراسلك مجددًا؛
+  - نسخ رسائل البريد الإلكتروني المتبادلة بيننا وبينك، مثل طلب الحذف.
+
+**البريد الإلكتروني.** نستخدم عنوان بريدك الإلكتروني لتعريف حسابك عند تسجيل الدخول، وللرد عليك عندما تراسلنا، مثل
+طلب حذف الحساب. ولا يضيف حساب إكسريرو أوفيس عنوانك إلى أي قائمة مراسلات، ولا نستخدم عناوين الحسابات لإرسال نشرات
+إخبارية أو عروض أو طلبات تقييم. وقد أرسلنا في 17 أكتوبر 2026، قبل نشر هذا البند، رسالة واحدة إلى أصحاب الحسابات نطلب
+فيها تقييم التطبيق في Microsoft Store، وتوقفنا عن إرسال مثل هذه الرسائل. وإذا وصلتك منا رسالة بريد إلكتروني لا
+ترغب فيها، فاكتب إلينا على info@xrero.com وسنتوقف عن إرسالها.
+
+**مكان حفظ البيانات.** تُحفظ بيانات الحساب على خوادمنا في دولة الإمارات العربية المتحدة. وتُحفظ نسخ احتياطية مشفّرة
+منها أيضًا على Google Drive، الذي قد يخزّنها خارج الإمارات، وعلى جهاز كمبيوتر تابع للشركة. وتُشفَّر هذه النسخ على
+خادمنا قبل نسخها، ولا يُحفظ مفتاح التشفير على Google Drive.
+
+---
+
+## 2C. Optional paragraph: only if Android "Scan to PDF" ships (plan M7, owner decision)
+
+The default Android build has **no** Scan (branch `feat/scan`, `docs/scan/DATA-SAFETY-SCAN.md`). If the owner turns
+it on, add this bullet under "What stays on your device" (EN) / «ما يبقى على جهازك» (AR), right after the iPhone/iPad
+scan bullet, **and** update the Play Data safety form (see `../app-content/data-safety.md`, section C):
+
+EN:
+- Scan to PDF on Android uses Google's document scanner, which Google Play services provides on your phone. The
+  pages are processed on the phone and saved as a PDF in the Xrero Office folder. The scanner's software library
+  also sends Google diagnostic information, such as the device model, the app's name and version, identifiers of the
+  installation and performance data, under Google's terms. It does not send the scanned pages.
+
+AR:
+- تستخدم ميزة المسح إلى PDF على Android ماسح المستندات من Google، الذي توفّره خدمات Google Play على هاتفك. وتُعالَج
+  الصفحات على الهاتف نفسه وتُحفظ في ملف PDF داخل مجلد «Xrero Office». وترسل المكتبة البرمجية للماسح إلى Google أيضًا
+  معلومات تشخيصية، مثل طراز الجهاز واسم التطبيق وإصداره ومعرّفات التثبيت وبيانات الأداء، وفق شروط Google، ولا ترسل
+  الصفحات الممسوحة.
+
+---
+
+## 3. Companion edits in the same publish (EN and AR)
+
+Section numbers are the live ones, with the new number in brackets. They follow the reviewed Windows plan (FINAL,
+section 2 step 3), changed only where this section now covers four apps.
+
+1. **Hero "Applies to":** "Applies to xrero.com, the Xrero service, the Xrero app and the Xrero Office apps" /
+   «تنطبق على xrero.com وخدمة Xrero وتطبيق Xrero، وعلى تطبيقات إكسريرو أوفيس».
+2. **Dates:** "Last updated" in the hero meta, in `L.doc(updated=…)` and in the page description, both languages.
+3. **Section 1 "Who we are" (stays 1):** after "to customers in the UAE and the wider region." add "It also provides
+   the free Xrero Office apps (section 4)." / after «لعملائنا في دولة الإمارات والمنطقة.» add «كما تقدّم تطبيقات
+   إكسريرو أوفيس المجانية (البند 4).»
+4. **Section 2 "Information we collect" (stays 2):** add after "App and phone details": "<b>Xrero Office:</b> Xrero
+   Office account data and the apps' account checks (see section 4)." / «<b>إكسريرو أوفيس:</b> بيانات حساب إكسريرو
+   أوفيس وعمليات التحقق من الحساب التي تجريها التطبيقات (انظر البند 4).»
+5. **Section 6 "Cookies and analytics" (becomes 7):** after the sentence that ends "…and the app itself sets no
+   analytics or advertising cookies." add "They are also not used on the Xrero Office sign-in page and account
+   deletion page (xrero.com/office/signin and xrero.com/office/delete-account, see section 4)." / after «…ولا يضع
+   التطبيق نفسه أي ملفات تعريف ارتباط للتحليلات أو الإعلانات.» add «ولا تُستخدم كذلك في صفحة تسجيل الدخول إلى
+   إكسريرو أوفيس (xrero.com/office/signin) ولا في صفحة حذف الحساب (xrero.com/office/delete-account)، انظر البند
+   4.»
+6. **Section 7 "Sharing your data" (becomes 8):** change both references to section 6 into section 7 (EN "named in
+   section 6", "cookies and tags of section 6"; AR «المذكورة في البند 6» twice). Add before "authorities, where
+   required by law;": "the services used by the optional tools of Xrero Office for Windows and Mac, and the AI
+   provider you choose there, as described in section 4;" / before «الجهات المختصة، عند طلب القانون؛»: «الخدمات التي
+   تستخدمها الأدوات الاختيارية في إكسريرو أوفيس على Windows أو Mac، ومزوّد الذكاء الاصطناعي الذي تختاره فيه، كما هو
+   موضّح في البند 4؛». In the "independent services" sentence, add the same services exactly as the reviewed Windows
+   plan says (FINAL section 2, step 3), with "Xrero Office" changed to "Xrero Office for Windows and Mac".
+7. **Section 8 "Storage and security" (becomes 9):** the backup sentence of the reviewed Windows plan (twice-daily
+   backups, encrypted copies on Google Drive and a company computer, key not on Google Drive), EN and AR.
+8. **Section 9 "Data retention" (becomes 10):** "For Xrero Office, the periods in section 4 apply." / «أما إكسريرو
+   أوفيس فتنطبق عليه المدد المذكورة في البند 4.»
+9. **Section 11 "Your rights" (becomes 12):** "To delete an account, see section 3, section 4 (Xrero Office), Delete
+   your account, or Delete your Xrero Office account." with the last two linked to /delete-account and
+   /office/delete-account (AR: /ar/delete-account and /ar/office/delete-account) / «ولحذف حساب، راجع البند 3 أو البند
+   4 (إكسريرو أوفيس) أو صفحة حذف حسابك أو صفحة حذف حساب إكسريرو أوفيس.»
+10. **Section 12 "Children" (becomes 13):** today "Xrero is intended for businesses and is not directed at anyone under
+    18." Replace with "The Xrero business service is intended for businesses and is not directed at anyone under 18.
+    Xrero Office accounts are for people aged 13 and over (section 4)." / «خدمة Xrero للأعمال مخصّصة للشركات، ولا
+    تستهدف من هم دون 18 عامًا. أما حسابات إكسريرو أوفيس فمخصّصة لمن بلغوا 13 عامًا فأكثر (البند 4).» This makes the
+    page agree with the Play target audience (13+). Keep the legal check the Windows review asked for (UAE Federal
+    Decree-Law No. 26 of 2025 on Child Digital Safety: children under 13; see gate P3 below).
+11. The code comment "the short version restates sections 2, 6, 7 and 10" becomes "2, 7, 8 and 11"; references to
+    section 3 stay correct.
+
+---
+
+## 4. Gates before publishing (owner)
+
+| Gate | What must be true | State on 5 Dec 2026 |
+|---|---|---|
+| P1 Text | Owner approves 2A/2B (and 2C only if Android Scan ships) and the companion edits | Open |
+| P2 Windows gates | The owner's open gates from the reviewed Windows text (listed in his local FINAL file, 17 Nov) still apply to the Windows sentences | Open |
+| P3 Age 13 | Owner chose 13+ for Play (5 Dec). Before publishing, check the UAE Child Digital Safety law text (no parental-consent route exists in sign-up) | Open (legal check) |
+| P4 Mac facts | A short network capture of Xrero Office for Mac at start: only xrero.com (account check). If the Mac start page asks any host for templates, add Mac to the templates paragraph. Confirm the Mac AI tab and Plugins tab match the Windows list (the Mac build copies the Windows `sdkjs-plugins`, `scripts/patch_bundle.py`) | Open |
+| P5 Android facts | The Android sentences describe the planned build (plan §2.2, §8): Keystore-encrypted token excluded from backup and device transfer, sign-in in the app, no plugins, no analytics SDK. Re-read them against the first internal-test build (M2) before publishing; Scan bullet 2C only with Scan ON | Open (no Android build yet) |
+| P6 iPhone/iPad | "required from 21.0.1" is true once 21.0.1 ships and stays true after; "earlier versions can be used without one" is true for 20.3-21.0 | OK as written |
+| P7 Delete page live | xrero.com/office/delete-account must be live in the same publish (the section names it) | Open (draft in `../delete-account/`) |
+| P8 Same publish | Section, companion edits and the delete page go live together, before the Play Data safety form is submitted | Open |
+
+Arabic checks done on 2B (scripted, `tools/check_privacy_ar.py` in this folder): Western digits only; no «و» joined to
+or standing before a Latin word (Latin terms follow «من» / «في» / «إلى» / «عبر» / «على» / «لدى» / «مع» / «أو» /
+«مثل» / «بـ», another Arabic word or a bracket); trademarks and store names in Latin script (Windows, Mac, iPhone,
+iPad, Android, Microsoft Store, App Store, Mac App Store, Google Play, Google, Apple, YouTube, Google Drive, GitHub
+Pages); brand «إكسريرو أوفيس», with the Latin name once in brackets at the start and as the folder name «Xrero Office»;
+tanween on the letter before the alif.
