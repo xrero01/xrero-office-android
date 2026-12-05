@@ -9,7 +9,7 @@ replaces and says how the spike is tested. Results of the CI runs are in the run
 | Android | Replaces (iOS, `app/XreroOffice/Editor/`) | What it does |
 |---|---|---|
 | `app/.../bridge/AssetRoutes.kt` | `WebResources.swift` | `WebViewAssetLoader` path handlers on `https://appassets.androidplatform.net`: `/app/<path>` = assets `web/<path>`; `/app/fonts/<id>`, `/app/__fontsprite?s=`, `/app/editors/sdkjs/common/AllFonts.js` = `fonts-gen`; `/media/<name>` = the open document's pictures (memory); `/xr-io/open/<token>` and `/xr-io/pick/<token>` = bytes the app hands to the page, streamed. The iOS MIME table (`x2t.wasm` as `application/wasm`, the plain `.wasm`, no `Content-Encoding`). 404 for anything else on the host, 403 for every other host: the page reaches nothing outside the app. Never `file://`. |
-| `web-android/xr-bridge-android.js` | `EditorWebView.bridgeScript()` | The JavaScript half of `window.XreroHost`, injected at document start into every frame of the app origin (`WebViewCompat.addDocumentStartJavaScript`) with a one-line config, before `xr-host.js`. Same members as iOS (`openFile`, `saveFile`, `exportFile`, `putMedia`, `mediaUrl`, `x2tBase`, `fontUrl`, `fontsSprite`, `pickFile`, `command`, `log`, `lang`, `theme`, `title`, `editMenu`, `read`) + `platform: 'android'`. Blocks service-worker registration (as the browser harness does). |
+| `web-android/xr-bridge-android.js` | `EditorWebView.bridgeScript()` | The JavaScript half of `window.XreroHost`, injected at document start into every frame of the app origin (`WebViewCompat.addDocumentStartJavaScript`) with a one-line config, before `xr-host.js`. Same members as iOS (`openFile`, `saveFile`, `exportFile`, `putMedia`, `mediaUrl`, `x2tBase`, `fontUrl`, `fontsSprite`, `pickFile`, `command`, `log`, `lang`, `theme`, `title`, `editMenu`, `read`) + `platform: 'android'`. Blocks service-worker registration (as the browser harness does). Focus guard: skips web-apps' `#editor_sdk.focus()` while the editors' hidden text field `#area_id` has the focus (see "Typing: the input restart" below). |
 | `app/.../bridge/HostBridge.kt` | `WKScriptMessageHandlerWithReply` "xr" | `WebViewCompat.addWebMessageListener` (`window.xrNative`, origin rule = the asset host). Commands `save`, `export`, `media`, `pick`, `ui`, `log`; answers by message id to the frame that asked. Bytes up: one ArrayBuffer message `XRB1` + u32 header length + JSON header + bytes (`WEB_MESSAGE_ARRAY_BUFFER`), else base64 chunks of 4 MB. Bytes down: `fetch` of `/xr-io/...` (no base64). |
 | `app/.../bridge/WebViewSupport.kt` | - | Start-up check: `WEB_MESSAGE_LISTENER` + `DOCUMENT_START_SCRIPT` required, `WEB_MESSAGE_ARRAY_BUFFER` optional, Chromium major >= 105 (CSS `:has()` in xr-host.js; `Object.hasOwn` in web-apps needs 93; optional chaining in x2t.js needs 80). Otherwise the screen says "Update Android System WebView" with a Play link. |
 | `app/.../editor/EditorEngine.kt` | `EditorWebView.Coordinator` + `EditorController` | WebView settings (JavaScript, DOM storage, no file/content access, text zoom 100), the launcher URL `xr-editor.html?doctype&title&lang&theme&layout&platform=android` (layout `compact` under 600 dp window width, chosen at load, never reloaded on resize), `call(body)` into the editor iframe's realm, `requestSave`, the coalesced state diff (`state`), events, clipboard (copy fallback, paste on the user's tap), light / dark without a reload (`renderervars:changed`), 40 s ready watchdog (2 reloads at most). |
@@ -40,3 +40,63 @@ the M4 format list exists, an editor "Save As" is answered "cancelled".
 - **Independent check:** `scripts/engine/check_engine.py` reads the pulled files with Python (exact paragraphs, bold
   run, `w:bidi` + Cairo + `ar-AE` through `check_saved.arabic_blank_docx`, PDF page counts, xlsx/pptx right-to-left)
   and fails on any `missing AscDesktopEditor.*` line in an editor log, as `check_saved.py` does on iOS.
+- **Typing runs 3 rounds per language** (EN blank, AR blank; 6 documents per run). The test keyboard records the
+  framework's own callbacks next to its calls (`@startInput`, `@finishInput`, `@sel` = `onUpdateSelection`), and
+  `EngineSpikeTest.TRACE_JS` records the editor's side (hidden field focus / blur with the calling code, engine
+  actions, web-apps' focus calls), so a lost or doubled character can be traced to its cause.
+
+## Typing: the input restart (found and fixed in the spike)
+
+Before the fix, 5 to 6 of the 6 typing rounds per CI run doubled part of one English word ("dogdog", "ddog",
+"qquick", "brownbrown", "TThe"); the Arabic text was never affected. The traces showed one chain every time:
+
+1. web-apps hands the focus back to its document area (`DocumentHolder.focus()` -> `$('#editor_sdk').focus()`,
+   deferred 50 ms; its two callers are `onEditComplete` and `onGrabFocus` in the document editor's `Main.js`);
+2. the editors' hidden text field `#area_id`, which holds the keyboard's composition, blurs (related target
+   `editor_sdk`); sdkjs's document focus listener ends the composition and puts the focus back on `#area_id`
+   within a millisecond;
+3. Chromium restarts the keyboard's input connection in the middle of the word (`@startInput restarting=true`);
+4. the test keyboard, which replays Gboard's calls without reacting, sends the word so far again, so the part
+   already committed by step 2 appears twice.
+
+On a desktop the round trip is invisible; on Android it is a real input-connection restart mid-word. A real
+keyboard reacts to the restart in its own way (LatinIME re-reads the word around the cursor), so how often real
+Gboard / Samsung Keyboard would double is not measured here; the restart itself is the defect. Fix, Android only
+(`web-android/xr-bridge-android.js`; `xr-host.js` unchanged): `#editor_sdk.focus()` is skipped while `#area_id`
+already has the focus, because the round trip would end where it started. Any other focus is untouched (checked in
+`bridge_js_test.js`).
+
+After the fix (run 47573621148): all 6 rounds saved exactly what was typed (61 characters each, Bold run bold,
+Select All complete), zero `@startInput` in all 21 keyboard replays (typing, `ON_STOP`, recovery), zero blur of the
+hidden field while typing, and in every round the trace shows web-apps' 2 focus calls on `#editor_sdk` arriving while
+`#area_id` had the focus (skipped). The caller before `_.defer` is not visible in the stack.
+
+## Results (API 36, run 47573621148, `google_apis` x86_64 emulator, WebView 133)
+
+| What | Result |
+|---|---|
+| 7 iOS test documents + EN/AR blanks (docx, xlsx, pptx) open and save | all PASS; PDFs keep their page count; Arabic xlsx / pptx stay right-to-left |
+| Typing (EN + AR, 3 rounds each, IME path) | 6/6 exact: zero lost or doubled characters |
+| `missing AscDesktopEditor.*` in 24 editor logs | none |
+| ArrayBuffer vs base64 save of reading_6p.docx | same text; 3.1 s / 3.2 s request -> written + read back |
+| `ON_STOP` save | typed text saved |
+| Renderer kill | last saved version back on screen in 6.3 s; second kill within a minute -> "too large" screen |
+| Cold open (own process + renderer) | Word 25.6 s, Cell 25.0 s, Slides 15.0 s, PDF 10.2 s (CI emulator, KVM, software GPU `swiftshader_indirect`: not phone numbers) |
+| Warm open | 5.2 to 10.3 s |
+| Memory | app 120 to 163 MB PSS; renderer 296 to 827 MB; peak app + renderer 976 MB |
+| Debug APK | 176.6 MB (budget 190 MB) |
+| Release bundle (unsigned, R8) | 133.5 MB: `editors` asset pack 130.8 MB, base 0.8 MB |
+
+API 29 (`google_apis`, stock WebView 74): the update screen shows; the editor tests are SKIPPED there, not passed.
+
+Open points seen in these runs:
+
+- Renderer memory grows across documents opened one after another in one test process (about 370 MB after the
+  first, 800 MB+ after 12). Each document gets a new editor screen and WebView, but the app's WebViews share one
+  renderer process; the cause is not investigated. To watch on 4 GB phones (the emulator has 4 GB).
+- Every editor page logs `TypeError: child.setAttribute is not a function` once: web-apps
+  `common/main/lib/util/htmlutils.js` inlining an SVG sprite whose fetched text is not an element. No visible effect
+  in the tests (the native chrome of M4 replaces the toolbar); not investigated further in the spike.
+- The editors load the unminified `sdk-all.js` (as on iOS).
+- The emulator has a hardware keyboard, so no soft keyboard is shown: window insets above a keyboard are not tested.
+- The keyboard calls are a model of Gboard, not a recording (plan M1/Q5).
