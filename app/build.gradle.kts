@@ -56,6 +56,21 @@ android {
                 "proguard-release.pro", // WebView bridge keep rules (release track)
             )
         }
+        // CI ONLY, never uploaded: the release build exactly (R8 full mode, resource shrinking, the same keep rules,
+        // not debuggable) with the test session compiled IN, so an emulator can get past the account wall and open
+        // the editor through the R8-processed bridge (release.yml "smoke"). Its own application id (.ci) installs next
+        // to the real app and can never replace it; AGP signs its bundle with the debug key (release.yml re-signs the
+        // smoke APK with a throw-away key). src/ciRelease/ holds the test
+        // session (same code as src/debug/) and the CI smoke entry. The Play bundle stays :app:bundleRelease, and the
+        // G-testsession gate stays on that bundle.
+        create("ciRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     // Arabic and English strings stay in the base APK: the in-app language switch (per-app language, plan 9.6) must
@@ -98,12 +113,22 @@ baselineProfile {
 }
 
 // APKs installed with adb (no Play delivery) carry the same assets/web folder directly, so the AssetManager paths are
-// identical to the install-time asset pack of a Play install: debug, and the two Baseline Profile build types
-// (nonMinifiedRelease, benchmarkRelease), whose editor measurements need the editors. Release bundles keep them in the
-// "editors" pack only. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// identical to the install-time asset pack of a Play install. The folder is filled by scripts/assemble_web.sh (CI) and
+// is empty otherwise. DRY-RUN GLUE (feat/release + feat/perf):
+//  - debug: in base unless -Pxrero.noDebugWebAssets=true (feat/release: a debug BUNDLE must not hold it in base and
+//    in the editors pack - bundletool rejects one asset in two modules, release.yml run 47569344575)
+//  - nonMinifiedRelease, benchmarkRelease (feat/perf): in base, their editor measurements need the editors
+//  - release, ciRelease (feat/release) and every other type: the "editors" pack only
+val debugWebAssetsInBase: Boolean =
+    providers.gradleProperty("xrero.noDebugWebAssets").orNull.let { it == null || it.trim() == "false" }
 androidComponents {
     onVariants(selector().all()) { variant ->
-        if (variant.buildType != "release") {
+        val inBase = when (variant.buildType) {
+            "debug" -> debugWebAssetsInBase
+            "nonMinifiedRelease", "benchmarkRelease" -> true
+            else -> false
+        }
+        if (inBase) {
             variant.sources.assets?.addStaticSourceDirectory(
                 rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
             )
