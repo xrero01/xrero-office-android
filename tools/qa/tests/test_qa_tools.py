@@ -30,8 +30,9 @@ def quiet(fn, *a, **kw):
     return code, out.getvalue()
 
 
-def junit_xml(cases, suite='connected'):
-    """cases: [(classname, name, outcome, message)] -> AGP-style JUnit XML text."""
+def junit_xml(cases, suite='connected', serial='emulator-5554', timestamp='2026-12-05T20:00:00'):
+    """cases: [(classname, name, outcome, message)] -> AGP-style JUnit XML text. AGP 9.5.3 (UTP) writes the adb
+    serial as the testsuite "device" property (CI run 47574187698: value="emulator-5554"), not the AVD name."""
     rows = []
     for cls, name, outcome, msg in cases:
         inner = ''
@@ -41,10 +42,39 @@ def junit_xml(cases, suite='connected'):
             inner = '<failure message=%s>java.lang.AssertionError: %s</failure>' % (quoteattr(msg), msg)
         rows.append('<testcase name="%s" classname="%s" time="0.01">%s</testcase>' % (name, cls, inner))
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s" tests="%d" failures="0" errors="0" '
-            'skipped="0" time="1.0" timestamp="2026-12-05T20:00:00" hostname="localhost">\n<properties>'
-            '<property name="device" value="Pixel_8(AVD) - 16" /><property name="flavor" value="" />'
-            '<property name="project" value=":qa-tests" /></properties>\n%s\n</testsuite>\n'
-            % (suite, len(cases), '\n'.join(rows)))
+            'skipped="0" time="1.0" timestamp="%s" hostname="localhost">\n<properties>'
+            '<property name="device" value="%s" /></properties>\n%s\n</testsuite>\n'
+            % (suite, len(cases), timestamp, serial, '\n'.join(rows)))
+
+
+# The real device-info.pb AGP 9.5.3 wrote beside TEST-test(AVD) - 16.xml in CI run 47574187698 (artifact
+# control-matrix-report, qa-tests/build/outputs/androidTest-results/connected/debug/test(AVD) - 16/device-info.pb):
+# name "test", api_level "36", serial "emulator-5554", avd_name "test", model "sdk_gphone64_x86_64".
+REAL_DEVICE_INFO = bytes.fromhex(
+    '0a04746573741202333618e0a9bfb7092219416e64726f6964207669727475616c2070726f636573736f722a067838365f36342a0961'
+    '726d36342d7638613206476f6f676c653a0d656d756c61746f722d35353534420474657374521373646b5f6770686f6e6536345f7838'
+    '365f3634')
+ANDROID_RELEASE = {29: '10', 30: '11', 36: '16'}   # only for the AGP-style file and folder names
+
+
+def pb_field(num, text):
+    b = text.encode('utf-8')
+    return bytes([num << 3 | 2, len(b)]) + b
+
+
+def device_info_pb(avd, api, serial='emulator-5554'):
+    """AndroidTestDeviceInfo as AGP writes it: 1 name, 2 api_level, 3 ram (varint), 7 serial, 8 avd_name, 10 model."""
+    return (pb_field(1, avd) + pb_field(2, str(api)) + bytes([3 << 3, 0x80, 0x01]) + pb_field(6, 'Google')
+            + pb_field(7, serial) + pb_field(8, avd) + pb_field(10, 'sdk_gphone64_x86_64'))
+
+
+def agp_device_name(avd, api):
+    return '%s(AVD) - %s' % (avd, ANDROID_RELEASE.get(api, str(api)))
+
+
+def profile_device(prof):
+    v = DOC['profiles'][prof]
+    return v['avd'], v['api']
 
 
 def all_cases(outcome='passed', doc=DOC):
@@ -144,6 +174,24 @@ class ValidateTest(unittest.TestCase):
         d = copy.deepcopy(DOC)
         d.pop('webview_min_major')
         self.assertTrue(any('webview_min_major is required' in e for e in cl.validate(d)))
+
+    def test_profiles_name_their_avd(self):
+        """matrix_report binds a run to a profile by the AVD name + API level in AGP's device-info.pb."""
+        for name, v in DOC['profiles'].items():
+            self.assertEqual((v['avd'], type(v['api'])), (name, int), name)
+        self.assertEqual({v['avd_device'] for v in DOC['profiles'].values()},
+                         {'pixel_8', 'pixel_tablet', 'pixel_fold', 'pixel_4a'})
+
+    def test_profile_without_avd_is_invalid(self):
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel8-api36'].pop('avd')
+        self.assertTrue(any('profile pixel8-api36: avd must be' in e for e in cl.validate(d)))
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel-tablet-api36']['avd'] = 'pixel8-api36'
+        self.assertTrue(any('avd pixel8-api36 is used by another profile' in e for e in cl.validate(d)))
+        d = copy.deepcopy(DOC)
+        d['profiles']['pixel4a-api29'].pop('avd_device')
+        self.assertTrue(any('profile pixel4a-api29: avd_device must be' in e for e in cl.validate(d)))
 
     # ---- rows required on the no-editor profile must not need the editor by their own text (round-2 finding 2)
 
@@ -342,11 +390,6 @@ class RequiredProfilesTest(unittest.TestCase):
         self.assertEqual(self.need('editor_lifecycle.webview_update'), self.ALL)
         self.assertIn('pixel4a-api29', self.BY['editor_lifecycle.webview_update']['verify']['how'])
 
-    def test_update_webview_screen_is_required_on_api29(self):
-        """The real old WebView on API 29 is what proves the Update-WebView path (not only the debug flag)."""
-        self.assertEqual(self.need('editor_lifecycle.webview_update'), self.ALL)
-        self.assertIn('pixel4a-api29', self.BY['editor_lifecycle.webview_update']['verify']['how'])
-
     HW = ('ctrl_b', 'ctrl_i', 'ctrl_u', 'ctrl_z', 'ctrl_y', 'ctrl_s', 'ctrl_f', 'ctrl_a', 'context_menu')
 
     def test_hardware_keyboard_and_mouse_rows_on_the_wide_editor_profiles(self):
@@ -467,24 +510,51 @@ class MatrixReportTest(unittest.TestCase):
             fh.write(text)
         return p
 
-    def full_pass_inputs(self, cases_fn=None, extra_cases=(), dump_nodes=None, labels=None, dumps=True):
-        """Everything a READY verdict needs: one labelled JUnit run and one labelled UI dump per profile, host
-        evidence for every document row, every dynamic group enumerated on every editor profile.
-        labels: profile -> label written on the command line (None = no label, a bare path)."""
+    def write_run(self, folder, cases, avd, api, serial='emulator-5554', device_info=True):
+        """An AGP 9 connected-test result folder: TEST-<device>.xml + <device>/device-info.pb (as in CI)."""
+        dev = agp_device_name(avd, api)
+        self.runs_written = getattr(self, 'runs_written', 0) + 1   # each real run has its own timestamp
+        self.write('%s/TEST-%s.xml' % (folder, dev),
+                   junit_xml(cases, serial=serial, timestamp='2026-12-05T20:%02d:00' % self.runs_written))
+        if device_info:
+            p = os.path.join(self.d, folder, dev, 'device-info.pb')
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'wb') as fh:
+                fh.write(device_info_pb(avd, api, serial))
+        return os.path.join(self.d, folder)
+
+    def host_evidence(self, name='evidence.jsonl', profiles=None, skip=(), no_profile=False):
+        """Passing check_saved lines for every document row, one per profile that row needs."""
+        ev = []
+        for c in DOC['controls']:
+            if c['persistence']['type'] != 'document' or c['key'] in skip:
+                continue
+            for prof in ([None] if no_profile else (profiles or cl.required_profiles(DOC, c))):
+                e = {'key': c['key'], 'aspect': 'host', 'status': 'pass', 'detail': 'check_saved PASS'}
+                if prof:
+                    e['profile'] = prof
+                ev.append(e)
+        return self.write(name, '\n'.join(json.dumps(e) for e in ev))
+
+    def full_pass_inputs(self, cases_fn=None, extra_cases=(), dump_nodes=None, labels=None, dumps=True, devices=None):
+        """Everything a READY verdict needs: one labelled JUnit run from the profile's own AVD (device-info.pb) and one
+        labelled UI dump per profile, host evidence for every document row on every profile it needs, every dynamic
+        group enumerated on every editor profile.
+        labels: profile -> label written on the command line (None = no label, a bare path).
+        devices: profile -> (avd, api) the run of that profile came from (default: the profile's own)."""
         args = []
         labels = labels or {}
+        devices = devices or {}
         for prof in self.PROFILES:
             cases = cases_fn(prof) if cases_fn else all_cases('passed')
             cases = list(cases) + list(extra_cases)
-            self.write('%s/TEST-%s.xml' % (prof, prof), junit_xml(cases))
+            avd, api = devices.get(prof, profile_device(prof))
+            path = self.write_run(prof, cases, avd, api)
             lab = labels.get(prof, prof)
-            path = os.path.join(self.d, prof)
             args += ['--junit', path if lab is None else '%s=%s' % (lab, path)]
         if dumps:
             args += self.ui_dumps(dump_nodes or CLEAN_DUMP)
-        ev = [{'key': c['key'], 'aspect': 'host', 'status': 'pass', 'detail': 'check_saved PASS'}
-              for c in DOC['controls'] if c['persistence']['type'] == 'document']
-        args += ['--evidence', self.write('evidence.jsonl', '\n'.join(json.dumps(e) for e in ev))]
+        args += ['--evidence', self.host_evidence()]
         dyn = [{'group': g['key'], 'profile': prof,
                 'controls': [{'id': 'btn-bold', 'status': 'pass'}, {'id': 'btn-italic', 'status': 'pass'}]}
                for g in DOC['dynamic_groups'] for prof in self.EDITOR_PROFILES]
@@ -509,7 +579,7 @@ class MatrixReportTest(unittest.TestCase):
         """What CI sees today: every generated test is @Ignore'd -> every control UNTESTED -> NOT READY."""
         cases = all_cases('skipped') + [('com.xrero.office.qa.MatrixInventoryTest', 'everyControlHasOneGeneratedTest',
                                          'passed', '')]
-        p = self.write('run/TEST-x.xml', junit_xml(cases))
+        p = self.write_run('run', cases, *profile_device('pixel8-api36'))
         code, out, data, by = self.report(['--junit', 'pixel8-api36=' + p])
         self.assertEqual(code, 1)
         self.assertEqual(data['verdict'], 'NOT READY')
@@ -553,12 +623,27 @@ class MatrixReportTest(unittest.TestCase):
 
     def test_document_control_without_host_evidence_is_untested(self):
         args = self.full_pass_inputs()
-        ev = [{'key': c['key'], 'aspect': 'host', 'status': 'pass'} for c in DOC['controls']
-              if c['persistence']['type'] == 'document' and c['key'] != 'word_format.italic']
-        args[args.index('--evidence') + 1] = self.write('ev2.jsonl', '\n'.join(json.dumps(e) for e in ev))
+        args[args.index('--evidence') + 1] = self.host_evidence('ev2.jsonl', skip=('word_format.italic',))
         code, out, data, by = self.report(args)
         self.assertEqual(by['word_format.italic']['status'], 'UNTESTED')
         self.assertIn('host', by['word_format.italic']['detail'])
+
+    def test_host_evidence_without_profile_counts_for_no_profile(self):
+        """Negative: host check lines that name no profile used to pass a "file" row on every profile."""
+        args = self.full_pass_inputs()
+        args[args.index('--evidence') + 1] = self.host_evidence('ev-np.jsonl', no_profile=True)
+        data, by = self.assert_not_ready(args, 'control(s) UNTESTED')
+        self.assertEqual(by['word_format.bold']['status'], 'UNTESTED')
+        self.assertIn('no passing host save/reopen check on pixel-fold-api36, pixel-tablet-api36, pixel8-api36',
+                      by['word_format.bold']['detail'])
+
+    def test_host_evidence_on_one_profile_only_is_untested(self):
+        args = self.full_pass_inputs()
+        args[args.index('--evidence') + 1] = self.host_evidence('ev-1.jsonl', profiles=['pixel8-api36'])
+        data, by = self.assert_not_ready(args, 'control(s) UNTESTED')
+        self.assertEqual(by['word_format.bold']['status'], 'UNTESTED')
+        self.assertIn('pixel-tablet-api36', by['word_format.bold']['detail'])
+        self.assertNotIn('pixel8-api36', by['word_format.bold']['detail'])
 
     def test_failed_evidence_fails_control(self):
         args = self.full_pass_inputs()
@@ -598,7 +683,10 @@ class MatrixReportTest(unittest.TestCase):
         self.assertEqual(st['web_ribbon.cell'], 'UNTESTED')
         self.assertEqual(data['verdict'], 'NOT READY')
 
-    def ui_dump(self, nodes, name='dumps/menu.xml'):
+    SCREEN = {'pixel8-api36': (1080, 2400), 'pixel-tablet-api36': (2560, 1600), 'pixel-fold-api36': (2208, 1840),
+              'pixel4a-api29': (1080, 2340)}
+
+    def ui_dump(self, nodes, name='dumps/menu.xml', screen=(1080, 2400)):
         rows = ''.join('<node index="%d" text=%s resource-id=%s class="%s" package="%s" content-desc=%s '
                        'clickable="%s" visible-to-user="true" bounds="[0,0][10,10]" />'
                        % (i, quoteattr(t), quoteattr(r), cls, pkg, quoteattr(desc), 'true' if clk else 'false')
@@ -606,13 +694,15 @@ class MatrixReportTest(unittest.TestCase):
         return self.write(name, '<?xml version="1.0"?><hierarchy rotation="0"><node index="0" '
                                 'class="android.widget.FrameLayout" package="com.xrero.office" '
                                 'resource-id="" text="" content-desc="" clickable="false" '
-                                'visible-to-user="true" bounds="[0,0][1,1]">%s</node></hierarchy>' % rows)
+                                'visible-to-user="true" bounds="[0,0][%d,%d]">%s</node></hierarchy>'
+                          % (screen[0], screen[1], rows))
 
     def ui_dumps(self, nodes, profiles=None):
-        """One labelled dump per profile (the same nodes on each): ['--ui-dump', 'PROFILE=PATH', ...]."""
+        """One labelled dump per profile (the same nodes on each, on that profile's screen size, as real dumps of
+        different devices differ): ['--ui-dump', 'PROFILE=PATH', ...]."""
         args = []
         for prof in profiles or self.PROFILES:
-            args += ['--ui-dump', '%s=%s' % (prof, self.ui_dump(nodes, 'dumps/%s/screen.xml' % prof))]
+            args += ['--ui-dump', '%s=%s' % (prof, self.ui_dump(nodes, 'dumps/%s/screen.xml' % prof, self.SCREEN[prof]))]
         return args
 
     def test_unknown_visible_tag_not_ready(self):
@@ -700,7 +790,7 @@ class MatrixReportTest(unittest.TestCase):
 
     def test_one_unlabelled_run_on_one_device_cannot_pass(self):
         """Negative, the original fail-open: ONE unlabelled passing run (one device) marked all 4 profiles PASS."""
-        p = self.write('one/TEST-one.xml', junit_xml(all_cases('passed')))
+        p = self.write_run('one', all_cases('passed'), *profile_device('pixel8-api36'))
         args = ['--junit', p] + self.ui_dumps(CLEAN_DUMP) + self.full_pass_inputs()[-4:]   # evidence + dynamic
         data, by = self.assert_not_ready(args, 'without PROFILE=', 'pixel-tablet-api36')
         self.assertEqual(data['counts']['PASS'], 0)
@@ -737,6 +827,127 @@ class MatrixReportTest(unittest.TestCase):
     def test_mislabelled_ui_dump_not_ready(self):
         args = self.full_pass_inputs() + ['--ui-dump', 'pixel-8=' + self.ui_dump(CLEAN_DUMP, 'dumps/typo.xml')]
         self.assert_not_ready(args, '--ui-dump label(s) not in controls.json profiles: pixel-8')
+
+    # ---- a labelled run counts only when it came from that profile's AVD (AGP device-info.pb: avd_name + api_level)
+
+    def test_device_info_parser_reads_real_agp_output(self):
+        info = matrix_report.parse_device_info(REAL_DEVICE_INFO)
+        self.assertEqual((info['avd_name'], info['api_level'], info['serial'], info['model']),
+                         ('test', '36', 'emulator-5554', 'sdk_gphone64_x86_64'))
+        self.assertEqual(matrix_report.parse_device_info(device_info_pb('pixel8-api36', 36))['avd_name'], 'pixel8-api36')
+        for bad in (REAL_DEVICE_INFO[:-3], b'\x0a\xff'):
+            with self.assertRaises(ValueError):
+                matrix_report.parse_device_info(bad)
+
+    def junit_arg_index(self, args, prof):
+        return args.index('%s=%s' % (prof, os.path.join(self.d, prof)))
+
+    def test_phone_run_labelled_tablet_not_ready(self):
+        """Negative (round-2 finding 1): a Pixel 8 run given as pixel-tablet-api36 passed every tablet / foldable-only
+        row (editor_hw.*, home_wide.*), because nothing read which device the run came from."""
+        data, by = self.assert_not_ready(
+            self.full_pass_inputs(devices={'pixel-tablet-api36': profile_device('pixel8-api36')}),
+            "--junit pixel-tablet-api36: TEST-pixel8-api36(AVD) - 16.xml ran on avd pixel8-api36 API 36, not on the "
+            "profile's avd pixel-tablet-api36 API 36",
+            'no test run for required profile(s): pixel-tablet-api36')
+        wide_only = [c['key'] for c in DOC['controls'] if 'phone' not in c['layouts']]
+        self.assertIn('editor_hw.ctrl_b', wide_only)
+        self.assertIn('home_wide.two_pane', wide_only)
+        for key in wide_only:
+            self.assertEqual(by[key]['status'], 'UNTESTED', key)
+            self.assertIn('pixel-tablet-api36', by[key]['detail'], key)
+        self.assertEqual([w['label'] for w in data['coverage']['wrong_device_runs']], ['pixel-tablet-api36'])
+        self.assertEqual(data['coverage']['run_devices']['pixel-tablet-api36'], ['avd pixel8-api36 API 36'])
+
+    def test_api_level_mismatch_not_ready(self):
+        """The right AVD name on the wrong system image (API 30, not the minSdk 29) does not count."""
+        data, by = self.assert_not_ready(
+            self.full_pass_inputs(devices={'pixel4a-api29': ('pixel4a-api29', 30)}),
+            "ran on avd pixel4a-api29 API 30, not on the profile's avd pixel4a-api29 API 29")
+        self.assertEqual(by['account_wall.submit']['status'], 'UNTESTED')
+
+    def test_real_ci_emulator_under_a_profile_label_not_ready(self):
+        """The real device-info.pb of the CI smoke emulator (AVD "test") under the phone label."""
+        folder = os.path.join(self.d, 'ci')
+        self.write('ci/TEST-test(AVD) - 16.xml', junit_xml(all_cases('passed')))
+        os.makedirs(os.path.join(folder, 'test(AVD) - 16'))
+        with open(os.path.join(folder, 'test(AVD) - 16', 'device-info.pb'), 'wb') as fh:
+            fh.write(REAL_DEVICE_INFO)
+        args = self.full_pass_inputs()
+        args[self.junit_arg_index(args, 'pixel8-api36')] = 'pixel8-api36=' + folder
+        data, by = self.assert_not_ready(args, "ran on avd test API 36, not on the profile's avd pixel8-api36 API 36",
+                                         'no test run for required profile(s): pixel8-api36')
+        self.assertEqual(by['home.browse']['status'], 'UNTESTED')
+
+    def test_run_without_device_info_not_ready(self):
+        args = self.full_pass_inputs()
+        os.remove(os.path.join(self.d, 'pixel-fold-api36', agp_device_name(*profile_device('pixel-fold-api36')),
+                               'device-info.pb'))
+        self.assert_not_ready(args, '--junit pixel-fold-api36: TEST-pixel-fold-api36(AVD) - 16.xml device unknown: no ',
+                              'no test run for required profile(s): pixel-fold-api36')
+
+    def test_hand_written_junit_not_ready(self):
+        """A JUnit file that is not AGP's TEST-<device>.xml has no device-info.pb: it counts for no profile."""
+        args = self.full_pass_inputs()
+        args[self.junit_arg_index(args, 'pixel8-api36')] = 'pixel8-api36=' + self.write(
+            'hand/results.xml', junit_xml(all_cases('passed')))
+        self.assert_not_ready(args, 'device unknown: not an AGP TEST-<device>.xml file',
+                              'no test run for required profile(s): pixel8-api36')
+
+    def test_xml_from_another_serial_than_its_device_info_not_ready(self):
+        args = self.full_pass_inputs()
+        self.write('pixel8-api36/TEST-%s.xml' % agp_device_name(*profile_device('pixel8-api36')),
+                   junit_xml(all_cases('passed'), serial='emulator-5556', timestamp='2026-12-05T21:00:00'))
+        self.assert_not_ready(args, 'its testsuite device emulator-5556 is not the serial emulator-5554 of its '
+                                    'device-info.pb')
+
+    def test_one_run_and_one_dump_under_every_label_not_ready(self):
+        """Negative, the round-2 reproduction: ONE JUnit folder (a Pixel 8 run) and ONE one-node UI dump (only xr-home)
+        given as --junit P=X --ui-dump P=D for all four profiles, plus host evidence lines with no profile, gave
+        READY - PASS 263, exit 0."""
+        run = self.write_run('one-run', all_cases('passed'), *profile_device('pixel8-api36'))
+        dump = self.ui_dump([('xr-home', '', '', False, 'com.xrero.office', 'android.view.View')], 'one-dump/d.xml')
+        args = []
+        for prof in self.PROFILES:
+            args += ['--junit', '%s=%s' % (prof, run), '--ui-dump', '%s=%s' % (prof, dump)]
+        dyn = self.full_pass_inputs()[-2:]   # every dynamic group on every editor profile
+        args += ['--evidence', self.host_evidence('ev-any.jsonl', no_profile=True)] + dyn
+        data, by = self.assert_not_ready(
+            args, 'the same JUnit XML (same path) given under more than one label: TEST-pixel8-api36(AVD) - 16.xml as '
+                  'pixel-fold-api36, pixel-tablet-api36, pixel4a-api29, pixel8-api36',
+            'the same UI dump (same path) given under more than one label: d.xml as pixel-fold-api36, '
+            'pixel-tablet-api36, pixel4a-api29, pixel8-api36',
+            "--junit pixel-tablet-api36: TEST-pixel8-api36(AVD) - 16.xml ran on avd pixel8-api36 API 36",
+            "--junit pixel4a-api29: TEST-pixel8-api36(AVD) - 16.xml ran on avd pixel8-api36 API 36",
+            'no test run for required profile(s): pixel-fold-api36, pixel-tablet-api36, pixel4a-api29')
+        self.assertEqual(by['editor_hw.ctrl_b']['status'], 'UNTESTED')
+        self.assertEqual(by['word_format.bold']['status'], 'UNTESTED')   # no host check names a profile
+
+    def test_same_dump_bytes_under_two_labels_not_ready(self):
+        """A dump carries no device; a copy of the phone dump (other path, same bytes) given for API 29 is caught."""
+        args = self.full_pass_inputs(dumps=False) + self.ui_dumps(CLEAN_DUMP, self.PROFILES[:-1])
+        copy_path = os.path.join(self.d, 'dumps', 'copy', 'api29.xml')
+        os.makedirs(os.path.dirname(copy_path))
+        shutil.copyfile(os.path.join(self.d, 'dumps', 'pixel8-api36', 'screen.xml'), copy_path)
+        self.assert_not_ready(args + ['--ui-dump', 'pixel4a-api29=' + copy_path],
+                              'the same UI dump (same bytes) given under more than one label: api29.xml, screen.xml '
+                              'as pixel4a-api29, pixel8-api36')
+
+    def test_same_junit_bytes_under_two_labels_not_ready(self):
+        """The phone XML copied over the tablet's (the tablet keeps its own device-info.pb): caught by its bytes."""
+        args = self.full_pass_inputs()
+        shutil.copyfile(
+            os.path.join(self.d, 'pixel8-api36', 'TEST-%s.xml' % agp_device_name(*profile_device('pixel8-api36'))),
+            os.path.join(self.d, 'pixel-tablet-api36',
+                         'TEST-%s.xml' % agp_device_name(*profile_device('pixel-tablet-api36'))))
+        self.assert_not_ready(args, 'the same JUnit XML (same bytes) given under more than one label')
+
+    def test_same_file_twice_under_one_label_is_fine(self):
+        args = self.full_pass_inputs()
+        args += ['--ui-dump', 'pixel8-api36=' + os.path.join(self.d, 'dumps', 'pixel8-api36', 'screen.xml')]
+        code, out, data, by = self.report(args)
+        self.assertEqual((data['coverage']['shared_dump_files'], data['coverage']['shared_junit_files']), ([], []))
+        self.assertEqual((data['verdict'], code), ('READY', 0), data['reasons'])
 
     def test_api29_skipping_editor_controls_is_ready(self):
         """API 29 (WebView 74) shows the Update-WebView screen, so editor controls are skipped there and still READY."""
@@ -803,6 +1014,8 @@ class MatrixReportTest(unittest.TestCase):
         self.assertIn('**READY**', md)
         self.assertIn('## Account wall (M2)', md)
         self.assertIn('## Inputs per profile', md)
+        self.assertIn('| `pixel-tablet-api36` | yes | pixel-tablet-api36 API 36 | %d | avd pixel-tablet-api36 API 36 |'
+                      % (len(DOC['controls'])), md)
 
 
 class CheckTagsTest(unittest.TestCase):

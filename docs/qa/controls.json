@@ -23,29 +23,38 @@
   "pixel8-api36": {
    "layout": "phone",
    "api": 36,
+   "avd": "pixel8-api36",
+   "avd_device": "pixel_8",
    "note": "main target",
    "editor": true
   },
   "pixel-tablet-api36": {
    "layout": "tablet",
    "api": 36,
+   "avd": "pixel-tablet-api36",
+   "avd_device": "pixel_tablet",
    "note": "regular layout",
    "editor": true
   },
   "pixel-fold-api36": {
    "layout": "foldable",
    "api": 36,
+   "avd": "pixel-fold-api36",
+   "avd_device": "pixel_fold",
    "note": "fold / unfold without reload",
    "editor": true
   },
   "pixel4a-api29": {
    "layout": "phone",
    "api": 29,
+   "avd": "pixel4a-api29",
+   "avd_device": "pixel_4a",
    "editor": false,
    "webview_major": 74,
    "note": "minSdk. The API 29 emulator image ships System WebView 74 (feat/ime run 47563811934: 'Object.hasOwn is not a function', x2t SyntaxError), below webview_min_major 105, so the app shows the Update-WebView screen instead of the editor: this profile covers the native screens and the Update-WebView path only, never the editor."
   }
  },
+ "profile_identity": "A JUnit run counts for a profile only when it came from that profile's emulator: AGP writes `<device>/device-info.pb` beside each `TEST-<device>.xml` (`androidTest-results/connected/<variant>/`), and its `avd_name` and `api_level` must equal the profile's `avd` and `api` (create the emulator with `avdmanager create avd -n <avd> -d <avd_device>`, or android-emulator-runner `avd-name` + `profile`). The JUnit testsuite `device` property is only the adb serial (`emulator-5554`) and identifies nothing.",
  "screens": {
   "account_wall": {
    "name": "Account wall",

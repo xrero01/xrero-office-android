@@ -5,8 +5,11 @@ name: qa-gates-selftest
 #   aab-real-format check_aab.py against bundles built by the real Android tools (aapt2 protobuf manifest, d8 dex,
 #                   bundletool), a jarsigner-signed copy (throw-away key made and deleted in this job) and a
 #                   bundletool size CSV
-#   androidtest     the control-matrix instrumented tests compile and run on an emulator; the matrix report is
-#                   built from the real JUnit XML (today every control is UNTESTED, so the verdict must be NOT READY)
+#   androidtest     the control-matrix instrumented tests compile and run on an emulator created as the
+#                   pixel8-api36 profile (AVD pixel8-api36, hardware pixel_8, API 36); the matrix report is built from
+#                   the real JUnit XML (today every control is UNTESTED, so the verdict must be NOT READY), and the
+#                   device check is proved on the real AGP output: the run counts for pixel8-api36 and for no other
+#                   label, and the same folder under two labels is rejected
 # No secrets, no signing with real keys, nothing uploaded anywhere except the run's own artifacts.
 on:
   workflow_dispatch:
@@ -191,6 +194,21 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
+      - name: Every profile's avd_device is an avdmanager hardware id (the AVD each profile's runs must come from)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" list device -c > "$RUNNER_TEMP/devices.txt"
+          python3 - "$RUNNER_TEMP/devices.txt" <<'EOF'
+          import json, sys
+          have = {l.strip() for l in open(sys.argv[1]) if l.strip()}
+          prof = json.load(open('docs/qa/controls.json', encoding='utf-8'))['profiles']
+          for name, v in prof.items():
+              print('%-20s avd %-20s api %d  hardware %-13s %s' % (name, v['avd'], v['api'], v['avd_device'],
+                                                                   'known' if v['avd_device'] in have else 'MISSING'))
+          missing = sorted(v['avd_device'] for v in prof.values() if v['avd_device'] not in have)
+          assert not missing, 'avdmanager does not know %s' % missing
+          EOF
+
       - name: Root unit tests + lint (as build.yml runs them, now with :qa-tests included) + both APKs
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint :app:assembleDebug :qa-tests:assembleDebug
 
@@ -200,24 +218,32 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run the matrix tests (API 36 emulator)
+      - name: Run the matrix tests (API 36 emulator = the pixel8-api36 profile's AVD)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
           target: google_apis
           arch: x86_64
-          profile: pixel_6
+          avd-name: pixel8-api36
+          profile: pixel_8
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: ./gradlew --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
 
-      - name: Matrix report from the real JUnit XML (today NOT READY, every control UNTESTED)
+      - name: Matrix report from the real JUnit XML (today NOT READY, every control UNTESTED) + the device check
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          python3 tools/qa/matrix_report.py --junit ci-pixel6-api36=qa-tests/build/outputs/androidTest-results/connected \
+          RES=qa-tests/build/outputs/androidTest-results/connected
+          find "$RES" -name 'TEST-*.xml' -o -name device-info.pb
+          python3 tools/qa/matrix_report.py --junit "pixel8-api36=$RES" \
             --out-md out/qa/matrix-report.md --out-json out/qa/matrix-report.json
+          # the same real run under the tablet label, and the same folder under two labels: both must be rejected
+          python3 tools/qa/matrix_report.py --junit "pixel-tablet-api36=$RES" \
+            --out-md out/qa/mislabelled.md --out-json out/qa/mislabelled.json
+          python3 tools/qa/matrix_report.py --junit "pixel8-api36=$RES" --junit "pixel-fold-api36=$RES" \
+            --out-md out/qa/shared.md --out-json out/qa/shared.json
           python3 - <<'EOF'
           import json
           r = json.load(open('out/qa/matrix-report.json', encoding='utf-8'))
@@ -229,13 +255,27 @@ jobs:
           assert r['counts']['UNTESTED'] == n, r['counts']
           assert other and all(t['outcome'] == 'passed' for t in other), other
           assert r['verdict'] == 'NOT READY'
-          # this smoke run is a Pixel 6 image, not one of the matrix profiles: its label must count for no profile
+          # the emulator is the pixel8-api36 AVD: AGP's device-info.pb beside the XML must bind the run to that profile
           cov = r['coverage']
-          assert cov['unknown_run_labels'] == ['ci-pixel6-api36'], cov
-          assert cov['missing_runs'] == cov['required_profiles'] and cov['missing_dumps'] == cov['required_profiles'], cov
-          print('label ci-pixel6-api36 counted for no profile; missing runs and dumps: %s' % cov['missing_runs'])
+          assert cov['run_devices'] == {'pixel8-api36': ['avd pixel8-api36 API 36']}, cov['run_devices']
+          assert cov['wrong_device_runs'] == [] and 'pixel8-api36' not in cov['missing_runs'], cov
+          assert cov['missing_runs'] == sorted(p for p in cov['required_profiles'] if p != 'pixel8-api36'), cov
+          assert cov['missing_dumps'] == cov['required_profiles'], cov
+          print('real run bound to pixel8-api36 by device-info.pb (%s); still missing: runs %s, dumps %s'
+                % (cov['run_devices']['pixel8-api36'][0], cov['missing_runs'], cov['missing_dumps']))
+          m = json.load(open('out/qa/mislabelled.json', encoding='utf-8'))
+          w = m['coverage']['wrong_device_runs']
+          assert [x['label'] for x in w] == ['pixel-tablet-api36'] and 'ran on avd pixel8-api36 API 36' in w[0]['problem'], w
+          assert 'pixel-tablet-api36' in m['coverage']['missing_runs'] and not any(c['profiles'] for c in m['controls'])
+          assert m['verdict'] == 'NOT READY'
+          print('same run labelled pixel-tablet-api36: rejected - %s' % w[0]['problem'])
+          s = json.load(open('out/qa/shared.json', encoding='utf-8'))
+          sh = s['coverage']['shared_junit_files']
+          assert sh and sh[0]['labels'] == ['pixel-fold-api36', 'pixel8-api36'], sh
+          assert s['verdict'] == 'NOT READY'
+          print('same folder as pixel8-api36 and pixel-fold-api36: rejected - %s' % sh)
           EOF
-          head -20 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
+          head -24 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Reports
         if: ${{ always() }}

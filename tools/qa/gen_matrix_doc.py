@@ -48,14 +48,18 @@ def render(doc):
     out.append('')
     out.append('### Emulator profiles')
     out.append('')
-    out.append('| Profile | Layout | API | Runs the editor | Why |')
-    out.append('|---|---|---|---|---|')
+    out.append('| Profile | Layout | API | AVD (hardware) | Runs the editor | Why |')
+    out.append('|---|---|---|---|---|---|')
     for k, v in doc['profiles'].items():
         wv = (' (System WebView %s)' % v['webview_major']) if 'webview_major' in v else ''
-        out.append('| `%s` | %s | %s | %s%s | %s |' % (k, v['layout'], v['api'],
-                                                     'yes' if cl.profile_runs_editor(v) else 'no', wv,
-                                                     cell(v.get('note', ''))))
+        out.append('| `%s` | %s | %s | `%s` (`%s`) | %s%s | %s |' % (k, v['layout'], v['api'], v.get('avd', ''),
+                                                                   v.get('avd_device', ''),
+                                                                   'yes' if cl.profile_runs_editor(v) else 'no', wv,
+                                                                   cell(v.get('note', ''))))
     out.append('')
+    if doc.get('profile_identity'):
+        out.append('Which run counts for a profile: %s' % cell(doc['profile_identity']))
+        out.append('')
     if doc.get('webview_min_major'):
         out.append('Editor minimum: System WebView (Chromium) **%d**. %s A profile that does not run the editor is '
                    'not needed by controls that need one (an editor screen, doc types, a result checked in the saved '

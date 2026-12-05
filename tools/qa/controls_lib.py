@@ -31,6 +31,7 @@ LAYERS = ('native', 'web', 'system', 'any')
 LAYER_OF_PREFIX = {'xr': 'native', 'web': 'web', 'sys': 'system', 'absent': 'any'}
 ARABIC = re.compile(r'[؀-ۿ]')
 LATIN = re.compile(r'[A-Za-z]')
+AVD_RX = re.compile(r'^[A-Za-z0-9._-]+$')
 # What only a running editor can do. A row required on a profile without the editor (old WebView) must not need it:
 # these probes always run, and this text in verify / persistence / regression must say what that profile shows.
 EDITOR_PROBES = ('REG-NORELOAD', 'REG-TYPING')
@@ -173,11 +174,19 @@ def validate(doc):
         errs.append('webview_min_major must be an integer (the app\'s WebViewSupport.MIN_MAJOR)')
     elif wv_min is None and any('webview_major' in v or 'editor' in v for v in profiles.values()):
         errs.append('webview_min_major is required when a profile states its WebView or editor flag')
+    avds = [v.get('avd') for v in profiles.values()]
     for p, v in profiles.items():
         if v.get('layout') not in LAYOUTS:
             errs.append('profile %s: layout %r' % (p, v.get('layout')))
         if not isinstance(v.get('api'), int):
             errs.append('profile %s: api must be an integer' % p)
+        if not isinstance(v.get('avd'), str) or not AVD_RX.match(v['avd']):
+            errs.append('profile %s: avd must be the AVD name its runs come from (letters, digits, . _ -): '
+                        'matrix_report checks it against the device-info.pb of each JUnit run' % p)
+        elif avds.count(v['avd']) > 1:
+            errs.append('profile %s: avd %s is used by another profile' % (p, v['avd']))
+        if not isinstance(v.get('avd_device'), str) or not v['avd_device']:
+            errs.append('profile %s: avd_device must be the avdmanager hardware id (e.g. pixel_8)' % p)
         if 'editor' in v and not isinstance(v['editor'], bool):
             errs.append('profile %s: editor must be true or false' % p)
         wv = v.get('webview_major')

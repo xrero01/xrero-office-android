@@ -32,7 +32,7 @@ dead, unsupported or not in this matrix (the UI dump and `tools/qa/check_tags.py
 | One instrumented test per control (Compose + UiAutomator + Espresso-Web) | `python3 tools/qa/gen_android_tests.py` writes `qa-tests/src/main/java/com/xrero/office/qa/generated/*Test.kt` | `@Ignore` with a reason while the screen is not built |
 | Every `xr-*` / `sys-*` tag in the app code has a matrix row; every required row of a built screen exists in code; no forbidden label in `strings.xml` | `python3 tools/qa/check_tags.py` | G-promise static part |
 | Run on the emulator matrix | `./gradlew :qa-tests:connectedDebugAndroidTest` (one run per profile) | JUnit XML per profile |
-| PASS / FAIL / UNTESTED per control, READY / NOT READY | `python3 tools/qa/matrix_report.py --junit <profile>=<dir> --ui-dump <profile>=<dir> ...` (every needed profile labelled; an unlabelled or unknown label counts for nothing and makes the verdict NOT READY) | `out/qa/matrix-report.{md,json}` |
+| PASS / FAIL / UNTESTED per control, READY / NOT READY | `python3 tools/qa/matrix_report.py --junit <profile>=<dir> --ui-dump <profile>=<dir> ...` (every needed profile labelled; an unlabelled or unknown label, a run whose AGP `device-info.pb` names another AVD or API level than the profile's `avd` / `api`, a file given under two labels, or a host check that names no profile counts for nothing and makes the verdict NOT READY) | `out/qa/matrix-report.{md,json}` |
 
 ### What makes a test leave UNTESTED
 
@@ -42,7 +42,8 @@ dead, unsupported or not in this matrix (the UI dump and `tools/qa/check_tags.py
    regression parts) and register it in `ControlSteps`. Without it the test is skipped by an assumption and the
    report keeps saying UNTESTED.
 3. Document-persistence rows also need their host check: the report reads `--evidence` lines written by the
-   `check_saved.py` step; a `file` row without a passing host check stays UNTESTED even when the test passed.
+   `check_saved.py` step; a `file` row without a passing host check on every profile it needs (each line names its
+   `profile`) stays UNTESTED even when the test passed.
 
 ## Contract for the UI and engine sessions
 
@@ -146,12 +147,14 @@ dead, unsupported or not in this matrix (the UI dump and `tools/qa/check_tags.py
 
 ### Emulator profiles
 
-| Profile | Layout | API | Runs the editor | Why |
-|---|---|---|---|---|
-| `pixel8-api36` | phone | 36 | yes | main target |
-| `pixel-tablet-api36` | tablet | 36 | yes | regular layout |
-| `pixel-fold-api36` | foldable | 36 | yes | fold / unfold without reload |
-| `pixel4a-api29` | phone | 29 | no (System WebView 74) | minSdk. The API 29 emulator image ships System WebView 74 (feat/ime run 47563811934: 'Object.hasOwn is not a function', x2t SyntaxError), below webview_min_major 105, so the app shows the Update-WebView screen instead of the editor: this profile covers the native screens and the Update-WebView path only, never the editor. |
+| Profile | Layout | API | AVD (hardware) | Runs the editor | Why |
+|---|---|---|---|---|---|
+| `pixel8-api36` | phone | 36 | `pixel8-api36` (`pixel_8`) | yes | main target |
+| `pixel-tablet-api36` | tablet | 36 | `pixel-tablet-api36` (`pixel_tablet`) | yes | regular layout |
+| `pixel-fold-api36` | foldable | 36 | `pixel-fold-api36` (`pixel_fold`) | yes | fold / unfold without reload |
+| `pixel4a-api29` | phone | 29 | `pixel4a-api29` (`pixel_4a`) | no (System WebView 74) | minSdk. The API 29 emulator image ships System WebView 74 (feat/ime run 47563811934: 'Object.hasOwn is not a function', x2t SyntaxError), below webview_min_major 105, so the app shows the Update-WebView screen instead of the editor: this profile covers the native screens and the Update-WebView path only, never the editor. |
+
+Which run counts for a profile: A JUnit run counts for a profile only when it came from that profile's emulator: AGP writes `<device>/device-info.pb` beside each `TEST-<device>.xml` (`androidTest-results/connected/<variant>/`), and its `avd_name` and `api_level` must equal the profile's `avd` and `api` (create the emulator with `avdmanager create avd -n <avd> -d <avd_device>`, or android-emulator-runner `avd-name` + `profile`). The JUnit testsuite `device` property is only the adb serial (`emulator-5554`) and identifies nothing.
 
 Editor minimum: System WebView (Chromium) **105**. feat/engine app/.../bridge/WebViewSupport.kt MIN_MAJOR = 105 (CSS :has() in xr-host.js; Object.hasOwn in web-apps needs 93; optional chaining in x2t.js needs 80). Below it, or without WEB_MESSAGE_LISTENER / DOCUMENT_START_SCRIPT, the app shows the Update-WebView screen instead of an editor. A profile that does not run the editor is not needed by controls that need one (an editor screen, doc types, a result checked in the saved file, or `needs_editor: true`); there the Update-WebView screen (`needs_editor: false`) must PASS instead. A row that is required there must not need the editor anyway (validation): no REG-NORELOAD / REG-TYPING probe, and verify / save-reopen / regression text that opens a document, the editor, reading view, the ribbon or Espresso-Web must say what that profile shows instead.
 
