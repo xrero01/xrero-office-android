@@ -35,8 +35,11 @@ class RecordingHost(withFileOps: Boolean = true) : EditorChromeHost {
     override fun leave() { log += "leave" }
     override fun shareDocument() { log += "share" }
     override fun openAccount() { log += "account" }
+    override fun signOut() { log += "signout" }
     override fun openAbout() { log += "about" }
     override fun switchLanguage(lang: String) { log += "lang:$lang" }
+    override fun onFirstEdit() { log += "edited" }
+    override fun shareExport(file: java.io.File) { log += "export:" + file.path }
     override fun fileInfo(): DocFileInfo? = info
 
     override val fileOps: FileOps? = if (!withFileOps) null else object : FileOps {

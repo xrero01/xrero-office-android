@@ -16,7 +16,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** The top bar and the ⋮ menu send the right hook and show the editor's state (phone unless said otherwise). */
 @RunWith(RobolectricTestRunner::class)
@@ -254,5 +256,69 @@ class TopBarAndMenuTest {
         tag("xr-bar-back").performClick()
         assertEquals(listOf(true), c.bridge.saveRequests)
         assertEquals(listOf("leave"), c.host.log)
+    }
+
+    // ---- the editor page's own commands (iOS EditorScreen.handle): its header (Share, EN / AR, account), File ▸
+    // Close, the first edit and an exported copy, each as the page sends it
+
+    @Test fun page_close_saves_when_changed_then_leaves() {
+        val c = rule.chrome(DocKind.WORD)
+        c.bridge.event("close"); rule.waitForIdle()
+        assertEquals(listOf(true), c.bridge.saveRequests)
+        assertEquals(listOf("leave"), c.host.log)
+    }
+
+    @Test fun page_share_saves_then_shares() {
+        val c = rule.chrome(DocKind.CELL)
+        c.bridge.event("xrero:share"); rule.waitForIdle()
+        assertEquals(listOf(false), c.bridge.saveRequests)
+        assertEquals(listOf("share"), c.host.log)
+    }
+
+    @Test fun page_language_saves_then_reopens_in_it() {
+        val c = rule.chrome(DocKind.WORD)
+        c.bridge.event("xrero:lang:en"); c.bridge.event("xrero:lang:fr"); rule.waitForIdle()   // anything but ar is en: already
+        assertTrue(c.host.log.isEmpty())
+        assertTrue(c.bridge.saveRequests.isEmpty())
+        c.bridge.event("xrero:lang:ar"); rule.waitForIdle()
+        assertEquals(listOf(false), c.bridge.saveRequests)
+        assertEquals(listOf("lang:ar"), c.host.log)
+        rule.onNodeWithText("Opening…").assertIsDisplayed()       // the page reopens
+    }
+
+    @Test fun page_account_and_sign_in_open_the_account_sheet() {
+        val c = rule.chrome(DocKind.WORD)
+        c.bridge.event("xrero:account"); c.bridge.event("xrero:signin"); rule.waitForIdle()
+        assertEquals(listOf("account", "account"), c.host.log)
+    }
+
+    @Test fun page_sign_out_signs_out() {
+        val c = rule.chrome(DocKind.SLIDE)
+        c.bridge.event("xrero:signout"); rule.waitForIdle()
+        assertEquals(listOf("signout"), c.host.log)
+    }
+
+    @Test fun first_edit_tells_the_host() {
+        val c = rule.chrome(DocKind.WORD)
+        c.bridge.event("modified", "0"); rule.waitForIdle()
+        assertTrue(c.host.log.isEmpty())
+        c.bridge.event("modified", "1"); rule.waitForIdle()
+        assertEquals(listOf("edited"), c.host.log)
+    }
+
+    @Test fun page_export_shares_only_a_copy_in_xr_export() {
+        val c = rule.chrome(DocKind.WORD)
+        val ctx = RuntimeEnvironment.getApplication()
+        val dir = File(ctx.cacheDir, "xr-export").apply { mkdirs() }
+        val copy = File(dir, "Letter.odt").apply { writeText("odt") }
+        val secret = File(ctx.filesDir, "secret.docx").apply { parentFile?.mkdirs(); writeText("private") }
+        // a script in the page can send any command: no other file ever reaches the share sheet
+        for (p in listOf(secret.path, dir.path + "/../secret.docx", File(dir, "sub/x.odt").path, "xr-export/Letter.odt", "")) {
+            c.bridge.event("export", p)
+        }
+        rule.waitForIdle()
+        assertTrue(c.host.log.toString(), c.host.log.isEmpty())
+        c.bridge.event("export", copy.path); rule.waitForIdle()
+        assertEquals(listOf("export:" + copy.canonicalPath), c.host.log)
     }
 }
