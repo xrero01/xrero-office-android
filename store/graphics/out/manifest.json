@@ -1,8 +1,8 @@
 {
  "about": "Google Play store graphics for Xrero Office for Android (com.xrero.office). Built by store/graphics/build.py; checked by store/graphics/check_graphics.py.",
- "generated_utc": "2026-12-05T22:34:43Z",
+ "generated_utc": "2026-12-05T23:46:53Z",
  "chrome": "Google Chrome 158.0.8127.88",
- "inputs_sha256": "75307319832a273b14550f3a5acec6dab8a235abb391fb18b897ff647101ba2b",
+ "inputs_sha256": "f7cbedf93618e483535614644f8db006e4186c118fb8f56ef0e255e40a7ff1a0",
  "placeholders": 36,
  "provenance": {
   "placeholder": true
@@ -183,28 +183,28 @@
    "sha256": "0bf5a5547324a7fbe5ba3e4359415121825d641b6bf0e2fa40e15f2f6bb9e147"
   },
   {
-   "path": "screens/phone/en/06-account.png",
+   "path": "screens/phone/en/06-dark-home.png",
    "type": "phone",
    "lang": "en",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     1080,
     1920
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "e21d1369fad6017c1c869a36b0df94dc4069ea60f60c698975c994ec2b0f2682",
+   "raw_sha256": "96ebf1bb5660bedb0e760bb214703c9dc2bd9982457742fc3c867e973335b9bb",
    "lines": {
     "headline": [
      "Your documents",
      "stay on this device"
     ],
     "subline": [
-     "Signing up needs only your name, email and a password"
+     "Search recent files by name and open them"
     ]
    },
-   "bytes": 448398,
-   "sha256": "019877fec43c06b7892441fe6cb48b73b08b27a6c058a0cab09f3878f462d291"
+   "bytes": 458510,
+   "sha256": "57b5fbde57227dda5be12c5b9dba48b0d810dc9a461d6442ba515fdb90752a66"
   },
   {
    "path": "screens/phone/ar/01-arabic-document.png",
@@ -324,28 +324,27 @@
    "sha256": "2fddf32927b1e7377a14c36f2d12ad69f395a8ca2abce1b2af223f8d4b639483"
   },
   {
-   "path": "screens/phone/ar/06-account.png",
+   "path": "screens/phone/ar/06-dark-home.png",
    "type": "phone",
    "lang": "ar",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     1080,
     1920
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "d0d44fc1129687c7b256f9fa98ccab86d073ce6f0a27705f331cdeab843c7046",
+   "raw_sha256": "87a535928df795c9858383e1c47d92f1eaf95d496b614a55c94740b062262816",
    "lines": {
     "headline": [
      "مستنداتك تبقى على جهازك"
     ],
     "subline": [
-     "لإنشاء حسابك نطلب اسمك",
-     "وبريدك الإلكتروني وكلمة مرور فقط"
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
     ]
    },
-   "bytes": 429737,
-   "sha256": "bf4e96f8828455ec7b3a1cf6f1d74280f127b2350317cb42ecf8d8f9110426a4"
+   "bytes": 438124,
+   "sha256": "fc25212f7a077d69006cec76baffc67d5fff5a0fb455c981898935253744d293"
   },
   {
    "path": "screens/tablet7/en/01-arabic-document.png",
@@ -464,28 +463,28 @@
    "sha256": "2ade96e1fa54c77f8c7a316ca91c70433c6bb06aa45ac92d77b5f768d5fbb901"
   },
   {
-   "path": "screens/tablet7/en/06-account.png",
+   "path": "screens/tablet7/en/06-dark-home.png",
    "type": "tablet7",
    "lang": "en",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     1440,
     2560
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "c6bfa7ac11207bcbc93576ff4b7a93e67f0ef9a31dd0e1e2b1523ae9d4d3e2a8",
+   "raw_sha256": "2d45fbba1d839798affb4d25036e0431dc8ffd285eebbbe4b5915f713c6fe686",
    "lines": {
     "headline": [
      "Your documents",
      "stay on this device"
     ],
     "subline": [
-     "Signing up needs only your name, email and a password"
+     "Search recent files by name and open them"
     ]
    },
-   "bytes": 726182,
-   "sha256": "01d41f379171c1e7919777a6966c36972ca04fb002b8ed74b23e0f53fda0292b"
+   "bytes": 757441,
+   "sha256": "b301b743fe46f06e99779d816ebc8365842ff6608a030c6faf50c71f2f416bc3"
   },
   {
    "path": "screens/tablet7/ar/01-arabic-document.png",
@@ -605,28 +604,27 @@
    "sha256": "259ae724422195854e2b05a735f0ee2421ed4bb11529490dc4b556d6fcb886ad"
   },
   {
-   "path": "screens/tablet7/ar/06-account.png",
+   "path": "screens/tablet7/ar/06-dark-home.png",
    "type": "tablet7",
    "lang": "ar",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     1440,
     2560
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "65c21b96918bfe3c90eb66d384ea1895a7946bec1b484a4f3e003a33965e7b88",
+   "raw_sha256": "2634e1dd66d78419e829e0cfb2624db1068468fdc0bf27a7594bea745ee1fc75",
    "lines": {
     "headline": [
      "مستنداتك تبقى على جهازك"
     ],
     "subline": [
-     "لإنشاء حسابك نطلب اسمك",
-     "وبريدك الإلكتروني وكلمة مرور فقط"
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
     ]
    },
-   "bytes": 692171,
-   "sha256": "0b061947ed4d3bdca86dfa5ad7b4537d6a614daf7388d40bdd8ae640b506a83e"
+   "bytes": 719617,
+   "sha256": "a9263bdf7f1e19c04d9552c64be772f13ebdc3e7e5e0c2150ebd5b209a6d88e7"
   },
   {
    "path": "screens/tablet10/en/01-arabic-document.png",
@@ -752,29 +750,29 @@
    "sha256": "6cd398bacfe0419677b236a14aca4504dc13deb999cd3de0551fb012970a983c"
   },
   {
-   "path": "screens/tablet10/en/06-account.png",
+   "path": "screens/tablet10/en/06-dark-home.png",
    "type": "tablet10",
    "lang": "en",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     2880,
     1620
    ],
    "orientation": "landscape",
    "placeholder": true,
-   "raw_sha256": "74114477672c9f95f6f76b8170d0436bf07915c60d3a67a240e34948e9a72cca",
+   "raw_sha256": "e958ecb68d21e9c8ea44e7f6c4119bc2c89ba4bb74f9d4a5d42a24dc9de77c2e",
    "lines": {
     "headline": [
      "Your documents",
      "stay on this device"
     ],
     "subline": [
-     "Signing up needs only your name,",
-     "email and a password"
+     "Search recent files",
+     "by name and open them"
     ]
    },
-   "bytes": 748929,
-   "sha256": "ef51f2df9b6a5ce2cc2970a3e8328187cc14240f5085a453ddeaeb740bb1f935"
+   "bytes": 764512,
+   "sha256": "f324f6edfb178dca457ef8564d534ce805a4b82b5bbfbcac4e2ccdc84c005e9a"
   },
   {
    "path": "screens/tablet10/ar/01-arabic-document.png",
@@ -899,29 +897,28 @@
    "sha256": "8b3148a7625202270a13d69e0a9a58b8a81ef0eb6f6df90ef3071ae7baadd920"
   },
   {
-   "path": "screens/tablet10/ar/06-account.png",
+   "path": "screens/tablet10/ar/06-dark-home.png",
    "type": "tablet10",
    "lang": "ar",
-   "screen": "06-account",
+   "screen": "06-dark-home",
    "size": [
     2880,
     1620
    ],
    "orientation": "landscape",
    "placeholder": true,
-   "raw_sha256": "dd038f5d65c21f244e24112d1dc19cc803de12eb4e32aed0e3783db086e3d606",
+   "raw_sha256": "efd3178221c33eefd8bd2684fd27a3a49795087f58bfa95a9386067b9c530d81",
    "lines": {
     "headline": [
      "مستنداتك تبقى",
      "على جهازك"
     ],
     "subline": [
-     "لإنشاء حسابك نطلب اسمك",
-     "وبريدك الإلكتروني وكلمة مرور فقط"
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
     ]
    },
-   "bytes": 729200,
-   "sha256": "66e2e2e0c9d2c4e5b844a268d14c5f5fda1a0399378f9ea35f8fd226e9aa6318"
+   "bytes": 748590,
+   "sha256": "8c85cc85b7aee70f382b9d281839909d111370de85c195c29c280854b4c7a321"
   }
  ]
 }
