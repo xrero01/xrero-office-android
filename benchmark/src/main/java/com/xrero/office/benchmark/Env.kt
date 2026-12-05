@@ -113,12 +113,15 @@ object Env {
 
     /**
      * Waits for Android's "Fully drawn com.xrero.office/..." log line (PerfTrace.editorReady -> reportFullyDrawn):
-     * ms waited, or null after [timeoutMs].
+     * ms waited, or null after [timeoutMs]. system_server writes that line with Log.i (tag ActivityTaskManager) to the
+     * MAIN buffer, not the system buffer (CI run 47565819843: the line was in the logcat, the system-buffer poll never
+     * saw it), so both buffers are read, filtered to that tag.
      */
     fun waitFullyDrawn(timeoutMs: Long): Long? {
         val start = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() - start < timeoutMs) {
-            if (sh("logcat -d -b system").contains("Fully drawn ${Target.PACKAGE}/")) {
+            val log = sh("logcat -d -b main,system -s ActivityTaskManager:I ActivityManager:I")
+            if (log.contains("Fully drawn ${Target.PACKAGE}/")) {
                 return SystemClock.uptimeMillis() - start
             }
             Thread.sleep(200)
