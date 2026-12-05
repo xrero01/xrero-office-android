@@ -1,0 +1,228 @@
+name: qa-gates-selftest
+# Track 3 (QA control matrix + release-gate tooling). Proves the gate scripts work before anyone relies on them:
+#   selftest        every script against positive AND negative fixtures; the matrix JSON, its Markdown and the
+#                   generated tests are in step; G-promise (static) and G-strings on this tree
+#   aab-real-format check_aab.py against bundles built by the real Android tools (aapt2 protobuf manifest, d8 dex,
+#                   bundletool), a jarsigner-signed copy (throw-away key made and deleted in this job) and a
+#                   bundletool size CSV
+#   androidtest     the control-matrix instrumented tests compile and run on an emulator; the matrix report is
+#                   built from the real JUnit XML (today every control is UNTESTED, so the verdict must be NOT READY)
+# No secrets, no signing with real keys, nothing uploaded anywhere except the run's own artifacts.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/qa]
+    paths:
+      - "tools/qa/**"
+      - "tools/release/**"
+      - "docs/qa/**"
+      - "qa-tests/**"
+      - "settings.gradle.kts"
+      - ".github/workflows/qa-gates-selftest.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: Gate scripts - positive and negative fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Control matrix is valid; Markdown and generated tests are in step with controls.json
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 tools/qa/controls_lib.py
+          python3 tools/qa/gen_matrix_doc.py --check
+          python3 tools/qa/gen_android_tests.py --check
+
+      - name: Self-tests - release gates (check_aab, check_listing, check_strings)
+        run: python3 -m unittest discover -v -s tools/release/tests -p 'test_*.py'
+
+      - name: Self-tests - matrix tools (controls_lib, generators, matrix_report, check_tags)
+        run: python3 -m unittest discover -v -s tools/qa/tests -p 'test_*.py'
+
+      - name: G-promise (static) and G-strings on this tree
+        run: |
+          set -euo pipefail
+          for src in */src/main; do python3 tools/qa/check_tags.py --src "$src"; done
+          python3 tools/release/check_strings.py
+
+      - name: Matrix report of this tree without test results (expected NOT READY, all UNTESTED)
+        run: |
+          set -euo pipefail
+          python3 tools/qa/matrix_report.py --out-md out/qa/matrix-report.md --out-json out/qa/matrix-report.json
+          python3 - <<'EOF'
+          import json
+          r = json.load(open('out/qa/matrix-report.json', encoding='utf-8'))
+          n = len(r['controls'])
+          assert r['verdict'] == 'NOT READY', r['verdict']
+          assert r['counts']['UNTESTED'] == n, r['counts']
+          print('verdict %s, %d controls UNTESTED (expected with no test results)' % (r['verdict'], n))
+          EOF
+          head -12 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
+
+  aab-real-format:
+    name: check_aab.py against real aapt2 / d8 / bundletool / jarsigner output
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: selftest
+    env:
+      BUNDLETOOL_VERSION: "1.17.2"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android tools on the runner + bundletool
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          PLAT="$(ls "$ANDROID_HOME/platforms" | sort -V | tail -1)"
+          echo "BT=$BT" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/$PLAT/android.jar" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/tools/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          echo "BUNDLETOOL=$RUNNER_TEMP/tools/bundletool.jar" >> "$GITHUB_ENV"
+          echo "build-tools: $BT, platform: $PLAT"
+          sha256sum "$RUNNER_TEMP/tools/bundletool.jar"
+
+      - name: Build real bundles (aapt2 + d8 + bundletool)
+        run: bash tools/release/tests/real/make_real_bundles.sh "$RUNNER_TEMP/real"
+
+      - name: Clean bundle passes, and the reader agrees with bundletool dump manifest
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/real"
+          python3 tools/release/check_aab.py "$R/release.aab" --version-name 21.0 --version-code 2100001 \
+            --bundletool-manifest "$R/release.manifest.xml" --expect-signing unsigned --json "$R/release-gate.json"
+          grep -q '"id": "A-PARSER"' "$R/release-gate.json"
+
+      - name: Bad bundle fails on exactly the planted problems
+        run: |
+          set -uo pipefail
+          R="$RUNNER_TEMP/real"
+          python3 tools/release/check_aab.py "$R/testsession.aab" --bundletool-manifest "$R/testsession.manifest.xml" \
+            > "$R/bad.txt"
+          RC=$?
+          cat "$R/bad.txt"
+          [ "$RC" = 1 ] || { echo "expected exit 1, got $RC"; exit 1; }
+          for gate in A-DEBUGGABLE A-PERMS A-TESTSESSION; do
+            grep -q "^FAIL \[$gate\]" "$R/bad.txt" || { echo "missing FAIL [$gate]"; exit 1; }
+          done
+          grep -q "^PASS \[A-PARSER\]" "$R/bad.txt" || { echo "reader disagrees with bundletool"; exit 1; }
+          grep -q "AD_ID" "$R/bad.txt"
+
+      - name: Canary - the marker is found in the test-session build's real d8 dex
+        run: python3 tools/release/check_aab.py "$RUNNER_TEMP/real/testsession.aab" --dex-only --canary
+
+      - name: G-signing against jarsigner + keytool (throw-away key, created and deleted in this job)
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/real"
+          KS="$RUNNER_TEMP/throwaway-$RANDOM.jks"
+          PW="$(openssl rand -hex 16)"
+          keytool -genkeypair -keystore "$KS" -storepass "$PW" -keypass "$PW" -alias ci -keyalg RSA -keysize 2048 \
+            -validity 1 -dname "CN=CI throwaway, O=Xrero QA" > /dev/null 2>&1
+          cp "$R/release.aab" "$R/signed.aab"
+          jarsigner -keystore "$KS" -storepass "$PW" -keypass "$PW" -sigalg SHA256withRSA -digestalg SHA-256 \
+            "$R/signed.aab" ci > /dev/null
+          FP="$(keytool -printcert -jarfile "$R/signed.aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1)"
+          echo "keytool fingerprint: $FP"
+          python3 tools/release/check_aab.py "$R/signed.aab" --expect-signing signed --cert-sha256 "$FP"
+          if python3 tools/release/check_aab.py "$R/signed.aab" --cert-sha256 "$(printf '0%.0s' {1..64})" > "$R/wrong.txt"; then
+            echo "a wrong fingerprint passed"; exit 1
+          fi
+          grep -q "^FAIL \[A-SIGNING\]" "$R/wrong.txt"
+          if python3 tools/release/check_aab.py "$R/signed.aab" --expect-signing unsigned > /dev/null; then
+            echo "signed bundle passed as unsigned"; exit 1
+          fi
+          # bundletool size CSV (the G-size input) from the same throw-away key
+          java -jar "$BUNDLETOOL" build-apks --bundle="$R/release.aab" --output="$R/release.apks" --overwrite \
+            --ks="$KS" --ks-pass="pass:$PW" --ks-key-alias=ci --key-pass="pass:$PW"
+          java -jar "$BUNDLETOOL" get-size total --apks="$R/release.apks" > "$R/size.csv"
+          cat "$R/size.csv"
+          python3 tools/release/check_aab.py "$R/release.aab" --size-csv "$R/size.csv" | tee "$R/size.txt"
+          grep -q "bundletool get-size total MAX" "$R/size.txt"
+          rm -f "$KS" "$R/signed.aab" "$R/release.apks"
+
+  androidtest:
+    name: Control-matrix tests compile and run on an emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    needs: selftest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Build the app (debug) and the control-matrix test APK
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :qa-tests:assembleDebug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the matrix tests (API 36 emulator)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: ./gradlew --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
+
+      - name: Matrix report from the real JUnit XML (today NOT READY, every control UNTESTED)
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          python3 tools/qa/matrix_report.py --junit ci-pixel6-api36=qa-tests/build/outputs/androidTest-results/connected \
+            --out-md out/qa/matrix-report.md --out-json out/qa/matrix-report.json
+          python3 - <<'EOF'
+          import json
+          r = json.load(open('out/qa/matrix-report.json', encoding='utf-8'))
+          n = len(r['controls'])
+          ran = [c for c in r['controls'] if c['profiles']]
+          other = r['other_tests']
+          print('controls %d, with a JUnit result %d, other tests %s' % (n, len(ran), [(t['test'], t['outcome']) for t in other]))
+          assert len(ran) == n, 'every generated test must appear in the JUnit XML (as skipped today)'
+          assert r['counts']['UNTESTED'] == n, r['counts']
+          assert other and all(t['outcome'] == 'passed' for t in other), other
+          assert r['verdict'] == 'NOT READY'
+          EOF
+          head -20 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: control-matrix-report
+          path: |
+            out/qa/
+            qa-tests/build/outputs/androidTest-results/
+            qa-tests/build/reports/androidTests/
+          if-no-files-found: warn
+          retention-days: 14
