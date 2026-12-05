@@ -3,7 +3,7 @@
 # reactivecircus/android-emulator-runner, one line, because the runner executes each script line on its own).
 #
 #  1. installs the :files test APK and the :files-fixtures app ("another app" that hands documents over);
-#  2. runs every test class except PersistedPermissionPhaseBTest (phase A writes a marker);
+#  2. runs every test class except the reboot pair, then PersistedPermissionPhaseATest alone (it writes a marker);
 #  3. waits for the system to write persisted URI grants to disk, reboots the emulator, waits for boot;
 #  4. runs PersistedPermissionPhaseBTest with -e xrRequireReboot true (it checks the boot count went up).
 # Not gradle connectedAndroidTest: that uninstalls the APKs at the end, and with them every grant.
@@ -44,7 +44,14 @@ adb shell settings put global animator_duration_scale 0
 echo "boot count before: $(adb shell settings get global boot_count | tr -d '\r')"
 
 adb logcat -c
-instrument phase-a -e notClass com.xrero.office.files.PersistedPermissionPhaseBTest
+# every class but the reboot pair first: their clean-slate steps release grants phase A must keep
+instrument suite -e notClass com.xrero.office.files.PersistedPermissionPhaseATest,com.xrero.office.files.PersistedPermissionPhaseBTest
+S=$?
+adb logcat -d > "$OUT/logcat-suite.txt"
+echo "suite rc=$S"
+
+adb logcat -c
+instrument phase-a -e class com.xrero.office.files.PersistedPermissionPhaseATest
 A=$?
 adb logcat -d > "$OUT/logcat-phase-a.txt"
 echo "phase A rc=$A"
@@ -67,4 +74,4 @@ B=$?
 adb logcat -d > "$OUT/logcat-phase-b.txt"
 echo "phase B rc=$B"
 
-[ "$A" -eq 0 ] && [ "$B" -eq 0 ]
+[ "$S" -eq 0 ] && [ "$A" -eq 0 ] && [ "$B" -eq 0 ]
