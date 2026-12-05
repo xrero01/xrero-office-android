@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""check_engine.py <out dir> [--md summary.md] - the M1 engine spike's independent check of what the emulator saved
+(the Android counterpart of the iOS run's scripts/check_saved.py, reusing its readers).
+
+<out dir> = one emulator's pull (scripts/engine/run-engine-tests.sh): engine-out/ with the saved documents, the editor
+logs (xr-log-*.txt) and the tests' numbers (engine-results-*.json), plus instrument-*.txt.
+
+Checks (each line PASS / FAIL):
+  - every editor log is free of 'missing AscDesktopEditor.*' (engine contract: a member the editors asked the shell
+    for that xr-host.js does not define - the same rule check_saved.py applies to the iOS logs);
+  - every opened document came back as a real file of its format (docx/xlsx/pptx: the zip and its main part;
+    PDF: pypdf reads it with the original's page count); ar_letter.docx still holds the Arabic letter;
+  - typing-safety (xr-typing-en/ar.docx): the typed paragraphs exactly (no lost / doubled character), the 5 Enter
+    presses, the word after Bold in a bold run; the Arabic blank's paragraph right-to-left with Cairo + ar-AE
+    (check_saved.arabic_blank_docx); the Arabic blanks' xlsx / pptx still right-to-left (check_saved.arabic_blank_other);
+  - ArrayBuffer and base64 saves give the same document text; ON_STOP saved the typed text; after the renderer was
+    killed the file still holds the last save.
+Prints the numbers (open ms, PSS, save ms, recovery). On an emulator whose WebView cannot run the editor (API 29
+image: WebView 74) only the gate test runs: that is reported as "editor not runnable here", not as a pass of the rest.
+"""
+import glob, json, os, re, sys, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+
+# check_saved.py (shared with iOS, byte for byte) runs its iOS checks at import time; its readers are the definitions
+# above that main part, so only those are loaded here
+_src = open(os.path.join(ROOT, "scripts", "check_saved.py"), encoding="utf-8").read()
+CS = {"__name__": "check_saved_readers"}
+exec(compile(_src.split("\nroot = sys.argv[1]\n")[0], "check_saved.py (readers)", "exec"), CS)
+W = CS["W"]
+
+ASCII = "The quick brown fox jumps over the lazy dog."
+ARABIC = "مرحبا بالعالم"
+TYPING = {
+    "en": ([ASCII, ARABIC, "", "", "", "", "Bold"], "Bold"),
+    "ar": ([ARABIC, ASCII, "", "", "", "", "عريض"], "عريض"),
+}
+MAIN_PART = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}
+
+results, failures, notes = [], [], []
+
+
+def line(ok, what, detail=""):
+    results.append((ok, what, detail))
+    print("%-5s %s%s" % ("PASS" if ok else "FAIL", what, ("  " + detail) if detail else ""))
+    if not ok:
+        failures.append(what)
+
+
+def paragraphs(path):
+    import xml.etree.ElementTree as ET
+    doc = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml"))
+    body = doc.find(W + "body")
+    return ["".join(t.text or "" for t in p.iter(W + "t")) for p in body.iter(W + "p")]
+
+
+def bold_runs(path, word):
+    import xml.etree.ElementTree as ET
+    doc = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml"))
+    hits = []
+    for r in doc.iter(W + "r"):
+        if word in "".join(t.text or "" for t in r.iter(W + "t")):
+            rpr = r.find(W + "rPr")
+            hits.append(rpr is not None and (CS["on"](rpr.find(W + "b")) or CS["on"](rpr.find(W + "bCs"))))
+    return hits
+
+
+def pdf_pages(path):
+    from pypdf import PdfReader
+    return len(PdfReader(path).pages)
+
+
+def main():
+    out = sys.argv[1]
+    md = sys.argv[sys.argv.index("--md") + 1] if "--md" in sys.argv else None
+    eo = os.path.join(out, "engine-out")
+    res = {}
+    for f in sorted(glob.glob(os.path.join(eo, "engine-results-*.json"))):
+        res[os.path.basename(f)[15:-5]] = json.load(open(f, encoding="utf-8"))
+    gate = res.get("gate", {})
+    usable = gate.get("webview", {}).get("usable")
+    print("== device:", open(os.path.join(out, "device.txt"), encoding="utf-8").read().strip().replace("\n", " | ")
+          if os.path.exists(os.path.join(out, "device.txt")) else "?")
+    print("== WebView gate:", gate.get("webview", {}).get("describe", "NOT RUN"))
+    line(bool(gate), "WebView gate test ran", "editorStarted=%s" % gate.get("editorStarted"))
+    if gate and usable is False:
+        line(gate.get("updateScreen") is True and gate.get("editorStarted") is False,
+             "old WebView -> 'Update Android System WebView' screen, no editor page")
+        notes.append("editor not runnable on this emulator's WebView (%s): typing / open / save / recovery tests "
+                     "were SKIPPED here, not passed" % gate.get("webview", {}).get("version"))
+        return finish(md, res)
+
+    # ---- engine contract in every editor log
+    missing = set()
+    logs = sorted(glob.glob(os.path.join(eo, "xr-log-*.txt")))
+    for lg in logs:
+        for l in open(lg, encoding="utf-8", errors="replace"):
+            missing |= set(re.findall(r"missing AscDesktopEditor\.(\S+)", l))
+    line(bool(logs) and not missing, "no 'missing AscDesktopEditor.*' in %d editor logs" % len(logs),
+         ("missing: " + " ".join(sorted(missing))) if missing else "")
+
+    # ---- every opened document saved as a real file
+    sp = res.get("spike", {})
+    opened = sp.get("open", {})
+    for f in sorted(glob.glob(os.path.join(eo, "saved-en-*")) + glob.glob(os.path.join(eo, "saved-ar-*"))):
+        name = os.path.basename(f)
+        orig_name = name.split("-", 2)[2]
+        ext = name.rsplit(".", 1)[-1].lower()
+        try:
+            if ext == "pdf":
+                orig = os.path.join(ROOT, "tests", orig_name)
+                n, n0 = pdf_pages(f), pdf_pages(orig) if os.path.exists(orig) else None
+                same = open(f, "rb").read() == open(orig, "rb").read() if os.path.exists(orig) else None
+                line(n > 0 and (n0 is None or n == n0), "saved %s is a PDF" % name,
+                     "pages %s (original %s), bytes identical to the original: %s" % (n, n0, same))
+            else:
+                z = zipfile.ZipFile(f)
+                line(MAIN_PART[ext] in z.namelist(), "saved %s is a real .%s" % (name, ext), "%d bytes" % os.path.getsize(f))
+        except Exception as e:
+            line(False, "saved %s readable" % name, str(e)[:200])
+    for f in glob.glob(os.path.join(eo, "saved-*-ar_letter.docx")):
+        s = " ".join(paragraphs(f))
+        line("السادة أولياء الأمور الكرام" in s and "إدارة المدرسة" in s, "%s keeps the Arabic letter" % os.path.basename(f))
+    for ext in ("xlsx", "pptx"):
+        f = os.path.join(eo, "saved-ar-xr-blank-ar.%s" % ext)
+        if os.path.exists(f):
+            good, why = CS["arabic_blank_other"](f)
+            line(good, "Arabic blank .%s saved by the engine is still right-to-left" % ext, why)
+        else:
+            line(False, "saved-ar-xr-blank-ar.%s present" % ext)
+
+    # ---- typing-safety (GO criterion: zero lost or doubled characters)
+    for lang, (expect, bold_word) in TYPING.items():
+        f = os.path.join(eo, "xr-typing-%s.docx" % lang)
+        if not os.path.exists(f):
+            line(False, "typing-safety %s: xr-typing-%s.docx saved" % (lang.upper(), lang))
+            continue
+        paras = paragraphs(f)
+        head, tail = paras[:len(expect)], paras[len(expect):]
+        line(head == expect and all(not p for p in tail), "typing-safety %s: saved paragraphs exactly as typed" % lang.upper(),
+             "got %r" % paras[:9])
+        typed = "".join(expect)
+        got = "".join(paras)
+        line(len(got) == len(typed), "typing-safety %s: character count %d (typed %d)" % (lang.upper(), len(got), len(typed)))
+        b = bold_runs(f, bold_word)
+        line(bool(b) and all(b), "typing-safety %s: '%s' typed after Bold is bold" % (lang.upper(), bold_word), "runs %s" % b)
+        if lang == "ar":
+            good, why = CS["arabic_blank_docx"](f, "مرحبا")
+            line(good, "typing-safety AR: Arabic paragraph right-to-left, Cairo, ar-AE (check_saved.arabic_blank_docx)", why)
+        sel = sp.get("typing", {}).get(lang, {}).get("selectAll", "")
+        flat = re.sub(r"\s+", "", sel)
+        line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % lang.upper())
+
+    # ---- transports, ON_STOP, recovery
+    a, b = os.path.join(eo, "saved-arraybuffer-reading_6p.docx"), os.path.join(eo, "saved-base64-reading_6p.docx")
+    if os.path.exists(a) and os.path.exists(b):
+        orig = paragraphs(os.path.join(ROOT, "tests", "reading_6p.docx"))
+        line(paragraphs(a) == paragraphs(b) == orig, "ArrayBuffer and base64 saves both keep reading_6p.docx's text")
+    else:
+        line(False, "transport saves present (saved-arraybuffer / saved-base64 reading_6p.docx)")
+    f = os.path.join(eo, "xr-onstop.docx")
+    line(os.path.exists(f) and [p for p in paragraphs(f) if p] == ["Saved text"], "ON_STOP saved the typed text")
+    rec = sp.get("recovery", {})
+    line(rec.get("text") == "Saved text" and rec.get("fileText") == "Saved text",
+         "renderer kill: the last saved version reopened (unsaved words gone)", "reopened in %s ms" % rec.get("ms"))
+    line(rec.get("tooLarge") is True, "renderer killed twice within a minute: 'too large' screen")
+    return finish(md, res)
+
+
+def finish(md, res):
+    sp = res.get("spike", {})
+    rows = []
+    for k in ("word", "cell", "slide", "pdf"):
+        c = res.get("cold-" + k)
+        if c:
+            m = c.get("memory", {})
+            rows.append("| cold open %s (%s, %s bytes) | %s ms | app %s MB + renderer %s MB |" % (
+                k, c.get("file"), c.get("bytes"), c.get("openMs"),
+                round(m.get("appPssKb", 0) / 1024), round(m.get("rendererPssKb", 0) / 1024)))
+    peak = 0
+    for k, v in sp.get("open", {}).items():
+        if isinstance(v, dict):
+            m = v.get("memory", {})
+            peak = max(peak, m.get("totalPssKb", 0))
+            rows.append("| warm open %s | %s ms, save %s ms | app %s MB + renderer %s MB |" % (
+                k, v.get("openMs"), v.get("saveMs"), round(m.get("appPssKb", 0) / 1024), round(m.get("rendererPssKb", 0) / 1024)))
+    tr = sp.get("transport", {})
+    for t in ("arraybuffer", "base64"):
+        if t in tr:
+            rows.append("| save reading_6p.docx via %s | %s ms (request -> file written + read back) | %s |" % (
+                t, tr[t].get("saveMs"), tr[t].get("engineLine", "")[:90]))
+    if sp.get("recovery"):
+        rows.append("| renderer kill -> last save on screen | %s ms | |" % sp["recovery"].get("ms"))
+    print("\n== numbers")
+    for r in rows:
+        print(r)
+    print("peak PSS seen (app + renderer): %d MB" % round(peak / 1024))
+    for n in notes:
+        print("NOTE:", n)
+    ok = not failures
+    print("RESULT", "PASS" if ok else "FAIL (%d)" % len(failures))
+    if md:
+        with open(md, "w", encoding="utf-8") as f:
+            f.write("### Engine spike checks\n\n| | Check | Detail |\n|---|---|---|\n")
+            for good, what, detail in results:
+                f.write("| %s | %s | %s |\n" % ("PASS" if good else "**FAIL**", what, detail.replace("|", "/")[:300]))
+            if rows:
+                f.write("\n| Measure | Value | |\n|---|---|---|\n" + "\n".join(rows) + "\n")
+                f.write("\nPeak PSS seen (app + renderer): %d MB\n" % round(peak / 1024))
+            for n in notes:
+                f.write("\n**Note:** %s\n" % n)
+            f.write("\n**RESULT: %s**\n" % ("PASS" if ok else "FAIL"))
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

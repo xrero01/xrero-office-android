@@ -14,6 +14,8 @@ android {
         // plan section 1: versionName = the engine family; versionCode scheme 2100001, 2100002, ...
         versionCode = 2100001
         versionName = "21.0"
+        // engine instrumented tests (M1): app/src/androidTest, run on CI emulators (.github/workflows/engine.yml)
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -63,4 +65,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    // engine spike tests (M1): ActivityScenario + AndroidJUnitRunner; the test keyboard (ScriptIme) uses framework APIs only
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }
