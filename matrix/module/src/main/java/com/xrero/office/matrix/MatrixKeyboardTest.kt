@@ -70,7 +70,7 @@ class MatrixKeyboardTest {
         case("k-en-autocorrect", "en-autocorrect", "en", "PASS / PASS", "the ") {
             t("en", "teh")
             Kit.sleep(600)
-            note.append("suggestion strip after 'teh': ${Gboard.suggestions().map { it.text.trim() }}; ")
+            note.append("suggestion strip after 'teh': ${Gboard.suggestions().map { it.label.trim() }}; ")
             rec.attach("gboard-after-teh.txt", Gboard.dump())
             t("en", " ")
         }
@@ -94,10 +94,10 @@ class MatrixKeyboardTest {
             t("en", "hel")
             Kit.sleep(700)
             val sug = Gboard.suggestions()
-            val pick = sug.firstOrNull { it.text.trim().lowercase().startsWith("hel") && it.text.trim().length > 3 }
+            val pick = sug.firstOrNull { it.label.trim().lowercase().startsWith("hel") && it.label.trim().length > 3 }
                 ?: sug.getOrNull(sug.size / 2)
-            picked = pick?.text?.trim()
-            note.append("suggestions ${sug.map { it.text.trim() }}; picked '${picked}'; ")
+            picked = pick?.label?.trim()
+            note.append("suggestions ${sug.map { it.label.trim() }}; picked '${picked}'; ")
             if (pick != null) Gboard.tap(pick, 600)
             t("en", ",")
             t("en", " there")
@@ -173,6 +173,7 @@ class MatrixKeyboardTest {
         ctlNative()
         ctlTextarea("ctl-web-textarea-enter", "a\nb") { t("en", "a"); t("en", "\n"); t("en", "b") }
         ctlTextarea("ctl-web-textarea-autocorrect", "the ") { t("en", "teh ") }
+        ctlTextarea("ctl-web-textarea-double-space", "hi. ok") { t("en", "hi"); t("en", " "); Kit.sleep(150); t("en", " "); t("en", "ok") }
         tap?.let { (x, y) -> Kit.device.click(x, y) }
         Kit.sleep(700)
         Editors.closeWithBack(ed, 60_000)

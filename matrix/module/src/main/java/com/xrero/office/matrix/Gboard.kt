@@ -216,7 +216,12 @@ object Gboard {
         val ck = charKeys(keys)
         if (ck.isEmpty()) return emptyList()
         val keyTop = ck.minOf { it.r.top }
-        return keys.filter { it.text.isNotBlank() && it.r.bottom <= keyTop + 4 && cps(it.text.trim()) in 1..40 }
+        // Gboard 12 puts the word in the candidate's content description (text is empty); the header's own buttons
+        // (key_pos_header_*: More features, Voice input) and the system's nodes are not words
+        return keys.filter {
+            it.label.isNotBlank() && it.r.bottom <= keyTop + 4 && cps(it.label.trim()) in 1..40 &&
+                !it.res.contains("header") && !it.res.startsWith("android:")
+        }
             .distinctBy { it.r.centerX() / 8 }
             .sortedBy { it.r.left }
     }
