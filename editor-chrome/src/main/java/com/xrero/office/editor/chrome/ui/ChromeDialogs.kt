@@ -163,7 +163,7 @@ internal fun SaveAsDialog(formats: List<String>, onPick: (String) -> Unit, onCan
         onDismissRequest = onCancel,
         title = { Text(stringResource(R.string.xrc_saveas_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()).testTag("xr-saveas")) {
                 Text(stringResource(R.string.xrc_saveas_message), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.size(8.dp))
                 for (ext in formats) {

@@ -36,7 +36,7 @@ import com.xrero.office.editor.chrome.R
  */
 @Composable
 internal fun TooLargeScreen(onShare: () -> Unit, onBack: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize().testTag("xr-too-large")) {
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize().testTag("xr-recovery")) {
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
             verticalArrangement = Arrangement.Center,

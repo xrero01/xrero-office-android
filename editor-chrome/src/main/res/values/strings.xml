@@ -216,11 +216,16 @@
     <string name="xrc_sig_photo">Choose a signature photo</string>
     <string name="xrc_sig_canvas">Draw your signature here</string>
     <!-- recovery (the engine reopened the page after its renderer was killed) -->
-    <string name="xrc_recovered">Recovered your document.</string>
-    <string name="xrc_recovered_edited">Recovered your document. Changes since the last save may be missing.</string>
+    <string name="xrc_recovered">Xrero Office reopened the last saved version.</string>
+    <string name="xrc_recovered_edited">Xrero Office reopened the last saved version. Changes since the last save may be missing.</string>
     <string name="xrc_too_large_title">This file is too large to edit on this device</string>
     <string name="xrc_too_large_text">Your last saved version is unchanged. You can share it or go back to your documents.</string>
     <string name="xrc_share_plain">Share</string>
     <string name="xrc_back_to_documents">Back to Documents</string>
-    <string name="xrc_cannot_paste">Couldn't paste</string>
+    <string name="xrc_cannot_paste">Couldn\'t paste</string>
+    <!-- selection toolbar -->
+    <string name="xrc_cut">Cut</string>
+    <string name="xrc_copy">Copy</string>
+    <string name="xrc_paste">Paste</string>
+    <string name="xrc_select_all">Select all</string>
 </resources>

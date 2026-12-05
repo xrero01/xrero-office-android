@@ -192,11 +192,15 @@
     <string name="xrc_sig_font_arabic">خط عربي</string>
     <string name="xrc_sig_photo">اختيار صورة التوقيع</string>
     <string name="xrc_sig_canvas">ارسم توقيعك هنا</string>
-    <string name="xrc_recovered">تم استرداد مستندك.</string>
-    <string name="xrc_recovered_edited">تم استرداد مستندك. قد تكون التعديلات بعد آخر حفظ مفقودة.</string>
+    <string name="xrc_recovered">أعاد إكسريرو أوفيس فتح آخر نسخة محفوظة.</string>
+    <string name="xrc_recovered_edited">أعاد إكسريرو أوفيس فتح آخر نسخة محفوظة. قد تكون التعديلات بعد آخر حفظ مفقودة.</string>
     <string name="xrc_too_large_title">هذا الملف كبير جدًا لتحريره على هذا الجهاز</string>
     <string name="xrc_too_large_text">آخر نسخة محفوظة لم تتغيّر. يمكنك مشاركتها أو العودة إلى المستندات.</string>
     <string name="xrc_share_plain">مشاركة</string>
     <string name="xrc_back_to_documents">العودة إلى المستندات</string>
     <string name="xrc_cannot_paste">تعذّر اللصق</string>
+    <string name="xrc_cut">قص</string>
+    <string name="xrc_copy">نسخ</string>
+    <string name="xrc_paste">لصق</string>
+    <string name="xrc_select_all">تحديد الكل</string>
 </resources>

@@ -13,6 +13,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
+import com.xrero.office.editor.chrome.bridge.MiniJson
+import com.xrero.office.editor.chrome.ui.AndroidChromeClipboard
+import com.xrero.office.editor.chrome.ui.ChromeClipboard
+import com.xrero.office.editor.chrome.ui.EditMenuRequest
 import com.xrero.office.editor.chrome.pdf.PdfToolModel
 import com.xrero.office.editor.chrome.slides.SlidesModel
 
@@ -60,6 +64,13 @@ class EditorChromeSession(
     var signatureShown by mutableStateOf(false)
     /** A short notice for the snackbar (export failed, copy saved ...), consumed by the scaffold. */
     var notice by mutableStateOf<String?>(null)
+    /** The snackbar's test tag: "xr-recovered" for the recovery notice, "xr-toast" otherwise. */
+    var noticeTag by mutableStateOf("xr-toast")
+        private set
+    /** The selection toolbar's place, from the editor's 'editmenu' command (null = closed). */
+    var editMenu by mutableStateOf<EditMenuRequest?>(null)
+    /** The system clipboard (set by rememberEditorChromeSession; a fake in tests). */
+    var clipboard: ChromeClipboard? = null
     /** An alert with an OK button (rename failed ...). */
     var alert by mutableStateOf<String?>(null)
     /** The page ended twice within a minute (engine "too-large"): Share / Back instead of a reload loop. */
@@ -84,12 +95,52 @@ class EditorChromeSession(
                 reading.apply(controller)               // the page (also a reloaded one) takes the current mode
             }
             "saveas" -> saveAsFormats = e.param.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            "export-failed" -> notice = strings(R.string.xrc_export_failed)
-            "paste-failed" -> notice = strings(R.string.xrc_cannot_paste)
+            "export-failed" -> notify(strings(R.string.xrc_export_failed))
+            "paste-failed" -> notify(strings(R.string.xrc_cannot_paste))
             "pdf-placed" -> pdfModel.placing = null
-            "recovered" -> notice = strings(if (e.param == "edited") R.string.xrc_recovered_edited else R.string.xrc_recovered)
+            "recovered" -> notify(strings(if (e.param == "edited") R.string.xrc_recovered_edited else R.string.xrc_recovered), "xr-recovered")
             "too-large" -> tooLarge = true
+            "editmenu" -> editMenu = EditMenuRequest.parse(e.param)
+            "copied" -> copied(e.param)
+            "paste" -> paste { notify(strings(R.string.xrc_cannot_paste)) }
         }
+    }
+
+    fun notify(text: String, tag: String = "xr-toast") {
+        noticeTag = tag
+        notice = text
+    }
+
+    /**
+     * After Copy / Cut (xr-host.js 'copied'): the WebView normally wrote the clipboard itself; when it could not
+     * (ok == false) the plain text goes there from here, so the copy still reaches other apps and Paste.
+     */
+    private fun copied(json: String) {
+        val o = MiniJson.obj(json) ?: return
+        val ok = o["ok"] == true
+        val text = (o["text"] as? String).orEmpty()
+        if (!ok && text.isNotEmpty()) clipboard?.setText(text)
+        controller.log("copy: " + if (ok) "clipboard written by the editor" else if (text.isEmpty()) "nothing selected" else "plain text written by the app")
+    }
+
+    /**
+     * Paste (the ribbon's Paste, the toolbar's Paste): the clipboard is read here, on the user's own tap only, and
+     * handed to the editor (__xrPaste): Xrero's own copy goes back with full formatting, anything else as plain text.
+     */
+    fun paste(failed: () -> Unit) {
+        val text = clipboard?.text()
+        if (text.isNullOrEmpty()) { controller.log("paste: empty"); failed(); return }
+        bridge.call("return window.__xrPaste ? __xrPaste(${EditorChromeController.q(text)}) : 'no editor';") { r ->
+            controller.log("paste: " + r.text)
+            if (r.text != "internal" && r.text != "text") failed()
+        }
+    }
+
+    /** One selection-toolbar tap: one call into the editor (Paste: the clipboard read on this tap). */
+    fun editMenuAction(action: String, failedPaste: () -> Unit = {}) {
+        editMenu = null
+        if (action == "paste") { paste(failedPaste); return }
+        controller.editMenu(action) { r -> controller.log("edit menu: $action -> " + r.text) }
     }
 
     /** Runs [op] now, or once the save in progress has ended. */
@@ -190,7 +241,7 @@ fun rememberEditorChromeSession(
             readingMemory = ReadingMemory(context), fileId = fileId,
             pdfModel = PdfToolModel(context.getSharedPreferences(ReadingMemory.PREFS, Context.MODE_PRIVATE)),
             formulaKeyRow = formulaKeyRow,
-        )
+        ).also { it.clipboard = AndroidChromeClipboard(context) }
     }
     val res = LocalResources.current
     LaunchedEffect(session) {

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -57,6 +58,7 @@ import com.xrero.office.editor.chrome.ui.PdfToolBar
 import com.xrero.office.editor.chrome.ui.PresentOverlay
 import com.xrero.office.editor.chrome.ui.RenameDialog
 import com.xrero.office.editor.chrome.ui.SaveAsDialog
+import com.xrero.office.editor.chrome.ui.SelectionToolbar
 import com.xrero.office.editor.chrome.ui.SheetKeyBar
 import com.xrero.office.editor.chrome.ui.SlideStrip
 import com.xrero.office.editor.chrome.ui.SumCapsule
@@ -171,7 +173,10 @@ fun EditorChrome(
                 if (reading.reading) {
                     PageCapsule(state, onTap = { session.goToPageShown = true }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
                 }
-                SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
+                SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp)) { data ->
+                    Snackbar(data, modifier = Modifier.testTag(session.noticeTag))
+                }
+                session.editMenu?.let { SelectionToolbar(session, it) }
             }
             val bar = when {
                 stripVisible -> 1
