@@ -5,11 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
+import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.editor.Blanks
 import com.xrero.office.editor.EditorActivity
@@ -294,8 +294,8 @@ object Ime {
             }
         }
         val filter = IntentFilter(ScriptIme.ACTION_DONE)
-        if (Build.VERSION.SDK_INT >= 33) Kit.app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        else Kit.app.registerReceiver(receiver, filter)
+        // exported: the answer comes from the test keyboard's own process
+        ContextCompat.registerReceiver(Kit.app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         try {
             val i = Intent(action).setPackage(TEST_PACKAGE).putExtra("token", token)
             for ((k, v) in extras) {
