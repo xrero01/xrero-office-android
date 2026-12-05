@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- androidTest APK (com.xrero.office.test) only - never part of the app.
+     ScriptIme: the engine spike's test keyboard (M1): replays recorded InputConnection calls through the real
+     InputMethodManager path into the editor (EngineSpikeTest). Enabled and selected by the test itself (ime enable /
+     ime set, shell commands of the instrumentation). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <service
+            android:name="com.xrero.office.engine.ScriptIme"
+            android:exported="true"
+            android:label="Xrero engine test keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/xr_engine_test_ime" />
+        </service>
+    </application>
+
+</manifest>

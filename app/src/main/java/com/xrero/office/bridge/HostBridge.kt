@@ -1,0 +1,178 @@
+package com.xrero.office.bridge
+
+import android.util.Base64
+import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * The native half of window.XreroHost (web-android/xr-bridge-android.js): the Android form of the iOS
+ * WKScriptMessageHandlerWithReply "xr" (EditorWebView.Coordinator.userContentController). Messages arrive on the main
+ * thread from the frames of the app's own origin only (addWebMessageListener origin rule); every answer goes back to
+ * the frame that asked, by message id. Commands - the same set as iOS:
+ *
+ *   save {name} + bytes     write the document            -> answer true | error
+ *   export {name} + bytes   a Save As / Export copy       -> answer true | error
+ *   media {name} + bytes    a picture of the document     -> answer true
+ *   pick {filter}           a picture for the document    -> answer {name, url} | null (the page fetches url)
+ *   ui {c, p}               editor events (ready, modified, state, title, close, copied, paste, saveas, ...)
+ *   log {m}                 a line for the editor log
+ *
+ * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
+ * messages followed by the command itself.
+ */
+class HostBridge(private val host: Host) {
+
+    /** What the editor asks the app to do. Called on the main thread; every `done` must be called on the main thread. */
+    interface Host {
+        fun save(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
+        fun export(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
+        fun media(name: String, bytes: ByteArray)
+        fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
+        fun ui(c: String, p: String)
+        fun log(m: String)
+    }
+
+    /** base64 parts per (frame, message id) while a fallback transfer is in flight */
+    private val chunks = HashMap<String, Array<String?>>()
+
+    /** Registers the listener on [web]; false when this WebView cannot (WEB_MESSAGE_LISTENER missing). */
+    fun install(web: WebView): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+        WebViewCompat.addWebMessageListener(web, JS_OBJECT, setOf(AssetRoutes.ORIGIN)) { _, message, origin, _, reply ->
+            if (origin.host == AssetRoutes.HOST) onMessage(message, reply)
+        }
+        return true
+    }
+
+    private fun onMessage(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
+        if (message.type == WebMessageCompat.TYPE_STRING) {
+            text(message.data ?: return, reply)
+            return
+        }
+        if (message.type == WebMessageCompat.TYPE_ARRAY_BUFFER &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
+        ) {
+            val env = Envelope.parse(message.arrayBuffer)
+            if (env == null) {
+                host.log("bridge: unreadable binary message dropped")
+                return
+            }
+            val head = try { JSONObject(env.header) } catch (e: JSONException) { return }
+            withBytes(head, env.payload, reply)
+        }
+    }
+
+    private fun text(s: String, reply: JavaScriptReplyProxy) {
+        val o = try { JSONObject(s) } catch (e: JSONException) { return }
+        val id = o.optInt("id", 0)
+        when (o.optString("cmd")) {
+            "ui" -> host.ui(o.optString("c"), o.optString("p"))
+            "log" -> host.log(o.optString("m"))
+            "pick" -> host.pick(o.optString("filter")) { answer(reply, id, it ?: JSONObject.NULL) }
+            "chunk" -> {
+                val n = o.optInt("n", 0)
+                val i = o.optInt("i", -1)
+                if (n <= 0 || i !in 0 until n) return
+                val parts = chunks.getOrPut(key(reply, id)) { arrayOfNulls(n) }
+                if (parts.size == n) parts[i] = o.optString("data")
+            }
+            "save", "export", "media" -> {
+                val parts = chunks.remove(key(reply, id))
+                if (parts == null || parts.any { it == null }) {
+                    fail(reply, id, "incomplete transfer")
+                    return
+                }
+                val bytes = try {
+                    Envelope.join(parts.map { Base64.decode(it, Base64.DEFAULT) })
+                } catch (e: IllegalArgumentException) {
+                    fail(reply, id, "bad base64")
+                    return
+                }
+                withBytes(o, bytes, reply)
+            }
+            else -> if (id > 0) fail(reply, id, "unknown command")
+        }
+    }
+
+    private fun withBytes(head: JSONObject, bytes: ByteArray, reply: JavaScriptReplyProxy) {
+        val id = head.optInt("id", 0)
+        val name = head.optString("name")
+        if (head.has("size") && head.optInt("size", -1) != bytes.size) {
+            fail(reply, id, "size mismatch: ${bytes.size} of ${head.optInt("size", -1)} bytes")
+            return
+        }
+        when (head.optString("cmd")) {
+            "save" -> if (bytes.isEmpty()) fail(reply, id, "no data") else host.save(name, bytes) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
+            }
+            "export" -> if (bytes.isEmpty()) fail(reply, id, "no data") else host.export(name, bytes) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
+            }
+            "media" -> {
+                host.media(name, bytes)
+                answer(reply, id, true)
+            }
+            else -> fail(reply, id, "unknown command")
+        }
+    }
+
+    private fun key(reply: JavaScriptReplyProxy, id: Int) = "${System.identityHashCode(reply)}/$id"
+
+    private fun answer(reply: JavaScriptReplyProxy, id: Int, value: Any) {
+        if (id <= 0) return
+        reply.postMessage(JSONObject().put("id", id).put("ok", true).put("value", value).toString())
+    }
+
+    private fun fail(reply: JavaScriptReplyProxy, id: Int, error: String) {
+        host.log("bridge: command $id failed: $error")
+        if (id <= 0) return
+        reply.postMessage(JSONObject().put("id", id).put("ok", false).put("error", error).toString())
+    }
+
+    companion object {
+        /** window.xrNative in the editor's frames (the iOS name is webkit.messageHandlers.xr) */
+        const val JS_OBJECT = "xrNative"
+    }
+}
+
+/** The binary message of xr-bridge-android.js: "XRB1" + u32 big-endian header length + JSON header + the bytes. */
+object Envelope {
+    class Parsed(val header: String, val payload: ByteArray)
+
+    fun parse(b: ByteArray): Parsed? {
+        if (b.size < 8 || b[0] != 'X'.code.toByte() || b[1] != 'R'.code.toByte() || b[2] != 'B'.code.toByte() ||
+            b[3] != '1'.code.toByte()
+        ) return null
+        val n = ((b[4].toInt() and 0xFF) shl 24) or ((b[5].toInt() and 0xFF) shl 16) or
+            ((b[6].toInt() and 0xFF) shl 8) or (b[7].toInt() and 0xFF)
+        if (n < 0 || 8 + n > b.size) return null
+        return Parsed(String(b, 8, n, Charsets.UTF_8), b.copyOfRange(8 + n, b.size))
+    }
+
+    /** builds one (the unit tests' side of the format) */
+    fun build(header: String, payload: ByteArray): ByteArray {
+        val h = header.toByteArray(Charsets.UTF_8)
+        val out = ByteArray(8 + h.size + payload.size)
+        out[0] = 'X'.code.toByte(); out[1] = 'R'.code.toByte(); out[2] = 'B'.code.toByte(); out[3] = '1'.code.toByte()
+        out[4] = (h.size ushr 24).toByte(); out[5] = (h.size ushr 16).toByte()
+        out[6] = (h.size ushr 8).toByte(); out[7] = h.size.toByte()
+        h.copyInto(out, 8)
+        payload.copyInto(out, 8 + h.size)
+        return out
+    }
+
+    fun join(parts: List<ByteArray>): ByteArray {
+        val out = ByteArray(parts.sumOf { it.size })
+        var at = 0
+        for (p in parts) {
+            p.copyInto(out, at)
+            at += p.size
+        }
+        return out
+    }
+}

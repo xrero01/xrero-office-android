@@ -21,6 +21,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- One open document in the web editors (M1 engine spike, plan 2.2). Not exported: the app's own screens and
+             tests open it. configChanges: rotating, folding, resizing, dark mode, keyboard and font-scale changes keep
+             the WebView (a reload would lose undo and the selection; plan 2.3). adjustResize: the page shrinks above
+             the keyboard on Android 10, like the IME insets on newer versions. -->
+        <activity
+            android:name=".editor.EditorActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 
 </manifest>
