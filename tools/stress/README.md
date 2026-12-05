@@ -28,7 +28,12 @@ How the harness drives the app:
   `ActivityManager.setAlwaysFinish`; `settings put global always_finish_activities` alone is only read at boot -
   the first run's DKA checks never destroyed the activity); the scenario records a FAIL of the harness when no
   `EditorActivity.onDestroy` follows Home. Recents: the card swipe is retried until the task is gone.
-- Scenario 2 types through one switch kind at a time (rotation, window size, dark mode) to attribute a loss.
+- Scenario 2 types through one switch kind at a time (rotation, window size, dark mode) to attribute a loss: with the
+  soft keyboard up, then rotation / window size again with feat/engine a66cd65's focus guard injected into the
+  editor frame through DevTools (A/B on the same build; removed afterwards), then with no input method enabled. Each
+  phase logs how many times web-apps called `#editor_sdk.focus()` and how often sdkjs' hidden text field `#area_id`
+  lost the focus (each loss restarts the keyboard's input connection). Word checks count a word anywhere in the
+  file: a focus tap puts the caret where it lands, so later words can sit before earlier ones.
 - The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they
   submit with the keyboard's Go key and record the app's own log line of the answer next to the message shown.
 - Checks read the editor through its DevTools page (debug WebView): the document's paragraphs, the input focus,

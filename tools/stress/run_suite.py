@@ -241,9 +241,33 @@ def ime_on(ids):
         sh(f"ime set {ids[0]}")
 
 
-def typing_phase(run, S, kind, prefix, baseline, ime=True):
+# Focus round-trip counter inside the editor frame (diagnostic only, the page's own behaviour is unchanged while
+# guard=false): counts web-apps' #editor_sdk.focus() calls and the blurs of sdkjs' hidden text field #area_id - each
+# such blur makes Chromium end the keyboard's composition and restart its input connection (feat/engine a66cd65).
+# guard=true applies the same skip as feat/engine's xr-bridge-android.js focus guard (A/B on the subject build).
+FOCUS_COUNTER = ("var D=document,H=window.HTMLElement;if(!window.__xrS&&H){var S=window.__xrS={guard:false,sdk:0,skip:0,"
+                 "blur:0};var nf=H.prototype.focus;H.prototype.focus=function(){if(this&&this.id==='editor_sdk'){S.sdk++;"
+                 "var ae=D.activeElement;if(S.guard&&ae&&ae!==this&&ae.id==='area_id'){S.skip++;return;}}"
+                 "return nf.apply(this,arguments);};D.addEventListener('blur',function(e){if(e.target&&e.target.id"
+                 "==='area_id')S.blur++;},true);}var X=window.__xrS;if(!X)return JSON.stringify({err:'no HTMLElement'});")
+
+
+def focus_counter(run, guard=None):
+    """installs the counter once; returns its counts and resets them; guard True/False switches the A/B skip"""
+    js = (FOCUS_COUNTER + ("" if guard is None else f"X.guard={'true' if guard else 'false'};")
+          + "var r=JSON.stringify(X);X.sdk=0;X.skip=0;X.blur=0;return r;")
+    v, err = run.cdp.frame(js)
+    if err:
+        return {"err": err}
+    try:
+        return json.loads(v) if isinstance(v, str) else {"err": f"value {v!r}"}
+    except ValueError:
+        return {"err": f"bad json {str(v)[:80]}"}
+
+
+def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     """one switch, the editor's focus after it, then 48 words typed while [kind] switches run every 1.5 s"""
-    label = f"{kind}{'' if ime else ' (no input method)'}"
+    label = f"{kind}{'' if ime else ' (no input method)'}{' + focus guard injected' if guard else ''}"
     a, b = [x for x in Toggler.ACTS if x[0] in Toggler.KINDS[kind]]
     a[1]()
     time.sleep(2)
@@ -253,6 +277,7 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True):
     f2 = run.cdp.probe().get("focus")
     run.info(S, f"{label}: the editor input keeps the focus across one switch each way", f"after {a[0]}: {f1}; after {b[0]}: {f2}")
     wk = words(prefix, 48)
+    focus_counter(run, guard)
     t = Toggler(kind=kind).start()
     for i in range(0, len(wk), 6):
         type_text(" ".join(wk[i:i + 6]) + " ")
@@ -260,6 +285,10 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True):
             run.shot(f"s2-typing-while-{prefix}")
     n = t.stop()
     time.sleep(3)
+    fc = focus_counter(run, False if guard else None)
+    run.info(S, f"{label}: focus round trips while typing",
+             f"#editor_sdk.focus() calls {fc.get('sdk')}, skipped by the guard {fc.get('skip')}, "
+             f"#area_id blurs (= keyboard input restarts) {fc.get('blur')}; {fc.get('err') or ''}")
     kept, p = on_screen(run, wk)
     mw = [w for w in wk if w not in kept]
     run.check(S, f"typing during {n} {label} switches (every 1.5 s): the typed words are in the document",
@@ -310,6 +339,11 @@ def s2_config(run):
     ws = []
     for kind in ("rotate", "fold", "dark"):
         ws += typing_phase(run, S, kind, "cf" + kind[0], f"control without switching: {len(kept_c)}/{len(wc)}")
+    # A/B: the same keyboard phases with feat/engine a66cd65's focus guard injected into this build's editor frame
+    # (removed again after them): when the loss goes away the cause is the page's focus round trip, not the keyboard
+    for kind in ("rotate", "fold"):
+        ws += typing_phase(run, S, kind, "cg" + kind[0], f"control without switching: {len(kept_c)}/{len(wc)}",
+                           guard=True)
     ids = ime_off()
     run.info(S, "input methods disabled for the next phases", " ".join(ids) or "none listed")
     run.focus_editor()
