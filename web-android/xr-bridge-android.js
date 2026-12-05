@@ -26,6 +26,14 @@
   var port = window.xrNative;
   if (!port || typeof port.postMessage !== 'function') return;     // not one of the app's own frames
 
+  // like the iOS web view (custom URL scheme = no service workers) and the browser harness (harness-host.js): the
+  // editors must not register one - its fetches would bypass the app's routes (WebViewClient.shouldInterceptRequest)
+  try {
+    if (window.navigator && navigator.serviceWorker) {
+      navigator.serviceWorker.register = function () { return new Promise(function () {}); };
+    }
+  } catch (e) {}
+
   var ORIGIN = cfg.origin || location.origin;
   var BIN = cfg.binary === true;
   var CHUNK = 4 * 1024 * 1024;                  // base64 fallback: 4 MB of bytes per message

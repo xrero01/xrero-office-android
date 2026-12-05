@@ -25,9 +25,10 @@ function load(cfg) {
     __xrHostConfig: cfg,
     xrNative: port,
     location: { origin: 'https://appassets.androidplatform.net' },
+    navigator: { serviceWorker: { register: () => Promise.resolve('registered') } },
   };
   const ctx = {
-    window, TextEncoder, DataView, Uint8Array, ArrayBuffer, Promise, JSON, Math, String, Error, Object,
+    window, navigator: window.navigator, TextEncoder, DataView, Uint8Array, ArrayBuffer, Promise, JSON, Math, String, Error, Object,
     btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
     fetch: (url) => { fetched.push(url); return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new Uint8Array([7, 8, 9]).buffer) }); },
     location: window.location,
@@ -47,6 +48,10 @@ function load(cfg) {
   const H = t.H;
   ok(!!H, 'window.XreroHost installed');
   ok(t.window.__xrHostConfig === undefined, 'the config line is removed from the page');
+  let swSettled = false;
+  t.window.navigator.serviceWorker.register('/sw.js').then(() => { swSettled = true; });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!swSettled, 'service worker registration never completes (no worker bypasses the app routes)');
   for (const k of ['openFile', 'saveFile', 'exportFile', 'putMedia', 'mediaUrl', 'fontUrl', 'fontsSprite', 'pickFile', 'command', 'log'])
     ok(typeof H[k] === 'function', 'XreroHost.' + k + ' is a function');
   ok(H.lang === 'ar' && H.theme === 'dark' && H.title === 'تقرير.docx' && H.platform === 'android', 'lang / theme / title / platform');

@@ -29,7 +29,7 @@ class BridgeUnitTest {
         assertNull(Routes.assetFor("editors/../../shared_prefs/x.xml"))
         assertNull(Routes.assetFor("fonts/.."))
         assertNull(Routes.assetFor(""))
-        assertNull(Routes.assetFor("a\..\b"))
+        assertNull(Routes.assetFor("a\\..\\b"))
     }
 
     @Test

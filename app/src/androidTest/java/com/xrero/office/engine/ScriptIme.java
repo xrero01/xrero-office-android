@@ -1,5 +1,6 @@
 package com.xrero.office.engine;
 
+import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -71,6 +72,9 @@ public final class ScriptIme extends InputMethodService {
         }
     };
 
+    // the commands come from the instrumentation in the app's process, so the receiver is exported; before API 33
+    // there is no flag to pass (this plain-framework class cannot use ContextCompat: no androidx in this process)
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override
     public void onCreate() {
         super.onCreate();

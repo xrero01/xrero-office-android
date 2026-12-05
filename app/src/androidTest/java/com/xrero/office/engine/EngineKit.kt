@@ -5,12 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
-import androidx.test.core.app.ActivityScenario
+import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.editor.Blanks
 import com.xrero.office.editor.EditorActivity
@@ -58,10 +57,15 @@ object Kit {
         return Blanks.create(app, kind, lang, name)
     }
 
+    /**
+     * Opens [file] in an EditorActivity, started by the instrumentation itself (it runs as the app, so the
+     * non-exported activity starts directly; ActivityScenario would start it from the test package).
+     */
     fun open(file: File, lang: String = "en", forceBase64: Boolean = false): Doc {
-        val i = EditorActivity.intent(app, file, lang)
+        val i = EditorActivity.intent(app, file, lang).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (forceBase64) i.putExtra(EditorActivity.EXTRA_FORCE_BASE64, true)
-        return Doc(ActivityScenario.launch(i), file)
+        val a = inst.startActivitySync(i) as EditorActivity
+        return Doc(a, file)
     }
 
     fun waitFor(what: String, timeoutMs: Long, every: Long = 250, cond: () -> Boolean) {
@@ -124,12 +128,21 @@ object Results {
     }
 }
 
-/** One open editor (an EditorActivity in an ActivityScenario). */
-class Doc(val scenario: ActivityScenario<EditorActivity>, val file: File) : AutoCloseable {
+/** One open editor (an EditorActivity started by the instrumentation). */
+class Doc(val activity: EditorActivity, val file: File) : AutoCloseable {
 
+    /** runs [block] on the main thread with the activity and returns its value */
     fun <T> main(block: (EditorActivity) -> T): T {
         var r: Any? = null
-        scenario.onActivity { r = block(it) }
+        var err: Throwable? = null
+        Kit.inst.runOnMainSync {
+            try {
+                r = block(activity)
+            } catch (e: Throwable) {
+                err = e
+            }
+        }
+        err?.let { throw it }
         @Suppress("UNCHECKED_CAST")
         return r as T
     }
@@ -223,7 +236,12 @@ class Doc(val scenario: ActivityScenario<EditorActivity>, val file: File) : Auto
         } catch (e: Exception) {
             Log.w(Kit.TAG, "log not kept", e)
         }
-        scenario.close()
+        Kit.inst.runOnMainSync { activity.finish() }
+        try {
+            Kit.waitFor("editor closed", 30_000, 200) { activity.isDestroyed }
+        } catch (e: AssertionError) {
+            Log.w(Kit.TAG, "editor not destroyed in 30 s", e)
+        }
     }
 
     companion object {
@@ -276,8 +294,8 @@ object Ime {
             }
         }
         val filter = IntentFilter(ScriptIme.ACTION_DONE)
-        if (Build.VERSION.SDK_INT >= 33) Kit.app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        else Kit.app.registerReceiver(receiver, filter)
+        // exported: the answer comes from the test keyboard's own process
+        ContextCompat.registerReceiver(Kit.app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         try {
             val i = Intent(action).setPackage(TEST_PACKAGE).putExtra("token", token)
             for ((k, v) in extras) {

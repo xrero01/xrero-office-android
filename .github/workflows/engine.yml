@@ -69,7 +69,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests, lint, debug APK, androidTest APK
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
 
       - name: APK gate and size report (debug APK)
         run: |
