@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Delete-account dialog - plan §8.5, milestone M2, 3 controls.
+ * Delete-account dialog - plan §8.5, milestone M2, 5 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -36,11 +36,13 @@ class AccountDeleteControlsTest {
     /**
      * account_delete.confirm - tag xr-acct-delete-confirm - button - required
      * Visible:
-     *   ciTest mock only: success → wall with "Your account was deleted. Documents on this device are not affected.";
-     *   403 → the wrong-password sentence «كلمة المرور غير صحيحة.»; 401 → "Your sign-in has expired, so the account
-     *   was not deleted…". Copy word for word from AccountView.swift (EN/AR).
+     *   ciTest mock only: 200 → the account is deleted and the wall says so (account_wall.notice_deleted); 403 → the
+     *   account is kept and the wrong-password line shows (account_delete.error_password); 401 → nothing deleted,
+     *   signed out, the wall says so (account_delete.error_expired). Copy word for word from AccountView.swift /
+     *   XreroAccount.swift (EN/AR).
      * Save + reopen (app_state):
-     *   After 200: force-stop → relaunch → wall (token gone). After 403/401: still signed in.
+     *   After 200: force-stop → relaunch → wall (token gone). After 403: still signed in. After 401: signed out, wall
+     *   (token gone).
      * Regression (REG-ACCOUNT, REG-FILES):
      *   Never sent to production: the ciTest network log shows only the mock host; documents untouched (hash).
      */
@@ -61,4 +63,44 @@ class AccountDeleteControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Delete-account dialog (plan §8.5, milestone M2)")
     fun account_delete__cancel() = harness.run("account_delete.cancel")
+
+    /**
+     * account_delete.error_expired - tag xr-acct-notice - state - required
+     * Visible:
+     *   Nothing is deleted, but the app signs out as iOS does: the dialog and the sheet close and the wall shows the
+     *   notice reading exactly "Your sign-in has expired, so the account was not deleted. Sign in again, then delete
+     *   the account." / «انتهت صلاحية تسجيل الدخول ولم يُحذف الحساب. سجّل الدخول مرة أخرى ثم احذف الحساب.» (iOS
+     *   xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case
+     *   expiredDuringDelete).
+     * Trigger (a state of an existing element, reached by):
+     *   Account sheet › Delete account › password › Delete permanently, and /office/api/delete of the ciTest mock
+     *   account server (never xrero.com) answers 401 (the sign-in token is invalid or expired).
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the
+     *   notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it.
+     * Regression (REG-ACCOUNT, REG-FILES, REG-RTL):
+     *   The mock received one /delete and no second request; documents untouched (hash).
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Delete-account dialog (plan §8.5, milestone M2)")
+    fun account_delete__error_expired() = harness.run("account_delete.error_expired")
+
+    /**
+     * account_delete.error_password - tag xr-acct-delete-error - state - required
+     * Visible:
+     *   The account is kept (still signed in, the sheet still shows the name and email) and the delete error line
+     *   (xr-acct-delete-error, error colour) reads exactly "That password isn't right." / «كلمة المرور غير صحيحة.»
+     *   (iOS xrero-office-ios xr/ios-account-required 9e58cef XreroAccount.swift, /delete 403); the password field is
+     *   cleared.
+     * Trigger (a state of an existing element, reached by):
+     *   Account sheet › Delete account › a wrong password › Delete permanently, and /office/api/delete of the ciTest
+     *   mock account server (never xrero.com) answers 403.
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → Home (still signed in, token unchanged); the error line is gone.
+     * Regression (REG-ACCOUNT, REG-SCREEN, REG-RTL):
+     *   Delete account can be tried again; Sign out still works; documents untouched (hash).
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Delete-account dialog (plan §8.5, milestone M2)")
+    fun account_delete__error_password() = harness.run("account_delete.error_password")
 }

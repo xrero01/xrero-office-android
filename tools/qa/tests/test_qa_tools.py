@@ -186,6 +186,78 @@ class TransitionalTagsValidateTest(unittest.TestCase):
         self.assertTrue(any('listed twice' in e for e in errs), errs)
 
 
+class StateRowsTest(unittest.TestCase):
+    """Plan §8 / §8.5 / §9.5 A: the wall notices and the delete errors are rows of kind "state"."""
+    BY = {c['key']: c for c in DOC['controls']}
+    # word for word from iOS (xrero-office-ios xr/ios-account-required 9e58cef: AccountView.swift noticeText and
+    # XreroAccount.swift /delete 403), the same strings feat/ui ported to ui/src/main/res/values*/strings.xml
+    IOS = {
+        'account_wall.notice_expired': ('xr-acct-notice', 'Your sign-in has expired. Sign in again to continue.',
+                                        'انتهت صلاحية تسجيل الدخول. سجّل الدخول مرة أخرى للمتابعة.'),
+        'account_wall.notice_disabled': ('xr-acct-notice',
+                                         'This account is disabled. Sign in with another account or create a new one.',
+                                         'هذا الحساب موقوف. سجّل الدخول بحساب آخر أو أنشئ حسابًا جديدًا.'),
+        'account_wall.notice_deleted': ('xr-acct-notice',
+                                        'Your account was deleted. Documents on this device are not affected.',
+                                        'تم حذف حسابك. مستنداتك على هذا الجهاز لم تتأثر.'),
+        'account_delete.error_expired': ('xr-acct-notice', 'Your sign-in has expired, so the account was not deleted. '
+                                         'Sign in again, then delete the account.',
+                                         'انتهت صلاحية تسجيل الدخول ولم يُحذف الحساب. سجّل الدخول مرة أخرى ثم احذف '
+                                         'الحساب.'),
+        'account_delete.error_password': ('xr-acct-delete-error', "That password isn't right.",
+                                          'كلمة المرور غير صحيحة.'),
+    }
+
+    def mutated(self, fn):
+        d = copy.deepcopy(DOC)
+        fn(d)
+        return cl.validate(d)
+
+    @staticmethod
+    def row(d, key):
+        return next(c for c in d['controls'] if c['key'] == key)
+
+    def test_account_states_are_rows_with_the_ios_copy(self):
+        for key, (tag, en, ar) in self.IOS.items():
+            c = self.BY[key]
+            self.assertEqual((c['kind'], c['tag'], c['status']), ('state', tag, 'required'), key)
+            self.assertEqual((c['label']['en'], c['label']['ar']), (en, ar), key)
+            self.assertIn(en, c['expected'], key)
+            self.assertIn(ar, c['expected'], key)
+            self.assertIn('ciTest mock account server (never xrero.com)', c['trigger'], key)
+
+    def test_states_reuse_the_tag_of_the_element_that_shows_them(self):
+        surfaces = {x['tag'] for x in DOC['surfaces']}
+        states = [c for c in DOC['controls'] if c['kind'] == 'state']
+        self.assertEqual(sorted(c['key'] for c in states), sorted(self.IOS))
+        self.assertTrue(all(c['tag'] in surfaces for c in states))
+        self.assertEqual(sum(1 for c in states if c['screen'] == 'account_wall' and c['tag'] == 'xr-acct-notice'), 3)
+
+    def test_delete_401_signs_out_as_ios(self):
+        conf = self.BY['account_delete.confirm']
+        self.assertIn('After 401: signed out', conf['persistence']['check'])
+        self.assertNotIn('403/401: still signed in', conf['persistence']['check'])
+
+    def test_state_needs_a_trigger(self):
+        errs = self.mutated(lambda d: self.row(d, 'account_wall.notice_expired').pop('trigger'))
+        self.assertTrue(any('a "state" row needs a trigger' in e for e in errs), errs)
+
+    def test_state_tag_must_be_a_surface_or_control(self):
+        errs = self.mutated(lambda d: self.row(d, 'account_wall.notice_expired').update(tag='xr-acct-notice-x'))
+        self.assertTrue(any('xr-acct-notice-x is neither' in e for e in errs), errs)
+
+    def test_state_tag_cannot_only_exist_as_another_state(self):
+        def fn(d):
+            for k in ('account_wall.notice_expired', 'account_wall.notice_disabled'):
+                self.row(d, k)['tag'] = 'xr-acct-banner'
+        errs = self.mutated(fn)
+        self.assertTrue(any('xr-acct-banner is neither' in e for e in errs), errs)
+
+    def test_control_tags_stay_unique_per_screen(self):
+        errs = self.mutated(lambda d: self.row(d, 'account_wall.about').update(tag='xr-acct-privacy'))
+        self.assertTrue(any('tag xr-acct-privacy used twice on screen account_wall' in e for e in errs), errs)
+
+
 class RequiredProfilesTest(unittest.TestCase):
     BY = {c['key']: c for c in DOC['controls']}
     ALL = ['pixel-fold-api36', 'pixel-tablet-api36', 'pixel4a-api29', 'pixel8-api36']
@@ -214,6 +286,29 @@ class RequiredProfilesTest(unittest.TestCase):
         """The real old WebView on API 29 is what proves the Update-WebView path (not only the debug flag)."""
         self.assertEqual(self.need('editor_lifecycle.webview_update'), self.ALL)
         self.assertIn('pixel4a-api29', self.BY['editor_lifecycle.webview_update']['verify']['how'])
+
+    HW = ('ctrl_b', 'ctrl_i', 'ctrl_u', 'ctrl_z', 'ctrl_y', 'ctrl_s', 'ctrl_f', 'ctrl_a', 'context_menu')
+
+    def test_hardware_keyboard_and_mouse_rows_on_the_wide_editor_profiles(self):
+        """Plan §9.5 E2: the desktop editors' own Ctrl shortcuts and the mouse right-click, tablet / unfolded."""
+        self.assertEqual(sorted(k for k in self.BY if k.startswith('editor_hw.')),
+                         sorted('editor_hw.' + n for n in self.HW))
+        for n in self.HW:
+            c = self.BY['editor_hw.' + n]
+            self.assertEqual(self.need(c['key']), ['pixel-fold-api36', 'pixel-tablet-api36'], n)
+            self.assertEqual((c['layer'], c['status'], c['milestone']), ('system', 'required', 'M6'), n)
+            if n == 'context_menu':
+                self.assertEqual(c['tag'], 'sys-mouse-secondary')
+                self.assertIn('BUTTON_SECONDARY', c['verify']['how'])
+            else:
+                self.assertEqual(c['tag'], 'sys-key-ctrl-' + n[-1])
+                self.assertIn('META_CTRL_ON', c['verify']['how'])
+            if n != 'ctrl_f':
+                self.assertEqual(c['persistence']['type'], 'document', n)
+                self.assertIn('check_saved.py', c['persistence']['host_check'], n)
+            self.assertEqual(c['doc_types'], ['word', 'cell', 'slide', 'pdf'] if n in ('ctrl_z', 'ctrl_y', 'ctrl_s',
+                                                                                     'ctrl_f')
+                             else ['word', 'cell', 'slide'], n)
 
     def test_dynamic_groups_need_every_editor_profile(self):
         for g in DOC['dynamic_groups']:
@@ -259,6 +354,15 @@ class GeneratorsTest(unittest.TestCase):
         self.assertEqual(ignores, sum(1 for c in DOC['controls'] if not DOC['screens'][c['screen']]['built']))
         self.assertIn('"account_wall.submit" to "AccountWallControlsTest#account_wall__submit"',
                       files['GeneratedInventory.kt'])
+
+    def test_state_trigger_in_generated_outputs(self):
+        files = gen_android_tests.generate(DOC, cl.DEFAULT_CONTROLS)
+        self.assertIn('account_wall.notice_expired - tag xr-acct-notice - state - required',
+                      files['AccountWallControlsTest.kt'])
+        self.assertIn('* Trigger (a state of an existing element, reached by):', files['AccountWallControlsTest.kt'])
+        self.assertIn('fun editor_hw__ctrl_b() = harness.run("editor_hw.ctrl_b")', files['EditorHwControlsTest.kt'])
+        md = gen_matrix_doc.render(DOC)
+        self.assertIn('| **state**, reached by: Signed in with a ciTest account', md)
 
     def test_built_screen_drops_ignore(self):
         d = copy.deepcopy(DOC)

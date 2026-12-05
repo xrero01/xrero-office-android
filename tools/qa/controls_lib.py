@@ -22,6 +22,7 @@ LAYOUTS = ('phone', 'tablet', 'foldable')
 DOC_TYPES = ('word', 'cell', 'slide', 'pdf')
 MILESTONES = tuple('M%d' % i for i in range(10))
 EDITOR_SCREENS_PREFIX = ('editor_', 'word_', 'sheet_', 'slide_', 'pdf_', 'reading_', 'present')
+STATE_KIND = 'state'   # a row for a state of an existing element (a notice text, an error line), reached by a trigger
 VAGUE = re.compile(r'(?i)^\s*(responds|works|is clickable|clickable|tappable|does something|ok)\b|responds to (a )?(click|tap)')
 KEY_RX = re.compile(r'^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$')
 TAG_RX = re.compile(r'^(xr|sys|web|absent)-[a-z0-9-]+$')
@@ -156,7 +157,7 @@ def validate(doc):
                         % (p, wv, wv_min, 'true' if wv >= wv_min else 'false'))
     seen_keys, seen_tags, seen_methods = set(), set(), set()
     surface_tags = {s.get('tag') for s in doc.get('surfaces', [])}
-    element_tags = {c.get('tag') for c in doc['controls']}
+    element_tags = {c.get('tag') for c in doc['controls'] if c.get('kind') != STATE_KIND}
     for i, c in enumerate(doc['controls']):
         where = 'controls[%d] %s' % (i, c.get('key'))
         for f in ('key', 'tag', 'screen', 'kind', 'label', 'status', 'expected', 'verify', 'persistence',
@@ -191,9 +192,18 @@ def validate(doc):
                 re.compile(p)
             except re.error as e:
                 errs.append('%s: bad absent_match %r: %s' % (where, p, e))
-        if (scr, tag) in seen_tags:
-            errs.append('%s: tag %s used twice on screen %s' % (where, tag, scr))
-        seen_tags.add((scr, tag))
+        if c.get('kind') == STATE_KIND:
+            # a state is shown BY an existing element (the notice banner, an error line): it reuses that element's tag
+            if len(c.get('trigger', '')) < 15:
+                errs.append('%s: a "state" row needs a trigger (how the state is reached, e.g. the mock server answer)'
+                            % where)
+            if tag not in surface_tags and tag not in element_tags:
+                errs.append('%s: a "state" row uses the tag of the surface or control that shows it; %s is neither'
+                            % (where, tag))
+        else:
+            if (scr, tag) in seen_tags:
+                errs.append('%s: tag %s used twice on screen %s' % (where, tag, scr))
+            seen_tags.add((scr, tag))
         if 'needs_editor' in c and not isinstance(c['needs_editor'], bool):
             errs.append('%s: needs_editor must be true or false' % where)
         elif profiles and c.get('persistence') and not required_profiles(doc, c):

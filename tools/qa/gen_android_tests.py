@@ -75,8 +75,10 @@ def render_class(doc, sid, controls):
                 '     * %s - tag %s - %s - %s%s' % (c['key'], c['tag'], c['kind'], c['status'],
                                                     (' (%s)' % ', '.join(c['doc_types'])) if c.get('doc_types') else ''),
                 '     * Visible:',
-                wrap(c['expected']),
-                '     * Save + reopen (%s):' % p['type'],
+                wrap(c['expected'])]
+        if c.get('trigger'):
+            out += ['     * Trigger (a state of an existing element, reached by):', wrap(c['trigger'])]
+        out += ['     * Save + reopen (%s):' % p['type'],
                 wrap(p['check'] + ((' Host: ' + p['host_check']) if p.get('host_check') else '')),
                 '     * Regression (%s):' % ', '.join(c['regression']['probes']),
                 wrap(c['regression']['check'])]

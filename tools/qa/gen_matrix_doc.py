@@ -90,14 +90,16 @@ def render(doc):
                 extras.append(', '.join(c['layouts']) + ' only')
             if c['milestone'] != s['milestone']:
                 extras.append(c['milestone'])
+            how = '%s: %s' % (c['verify']['tool'], cell(c['verify']['how']))
+            if c.get('trigger'):
+                how = '**state**, reached by: %s<br>%s' % (cell(c['trigger']), how)
             if 'needs_editor' in c:
                 extras.append('needs the editor' if c['needs_editor'] else 'shown without the editor (old WebView)')
             if extras:
                 status += ' (' + '; '.join(extras) + ')'
-            out.append('| `%s`<br>`%s` | %s<br>%s | %s | %s: %s | %s | %s: %s | %s |' % (
-                c['key'], c['tag'], cell(c['label']['en']), cell(c['label']['ar']), cell(c['expected']),
-                c['verify']['tool'], cell(c['verify']['how']), cell(persist), ', '.join(c['regression']['probes']),
-                cell(c['regression']['check']), cell(status)))
+            out.append('| `%s`<br>`%s` | %s<br>%s | %s | %s | %s | %s: %s | %s |' % (
+                c['key'], c['tag'], cell(c['label']['en']), cell(c['label']['ar']), cell(c['expected']), how,
+                cell(persist), ', '.join(c['regression']['probes']), cell(c['regression']['check']), cell(status)))
         out.append('')
     if doc.get('dynamic_groups'):
         out.append('### Dynamic groups (enumerated live at test time)')

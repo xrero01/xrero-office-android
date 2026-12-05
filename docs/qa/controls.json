@@ -245,6 +245,15 @@
    "built": false,
    "note": ""
   },
+  "editor_hw": {
+   "name": "Hardware keyboard and mouse (tablet / unfolded)",
+   "plan_ref": "§9.5 E2, §9.8",
+   "milestone": "M6",
+   "source": "editor/EditorActivity.kt (key and mouse events reach the WebView)",
+   "test_class": "EditorHwControlsTest",
+   "built": false,
+   "note": "The desktop editors' own Ctrl shortcuts and context menu, through a hardware keyboard and a mouse. Injected as KeyEvent with META_CTRL_ON | META_CTRL_LEFT_ON (SOURCE_KEYBOARD, down + up) and MotionEvent ACTION_BUTTON_PRESS with BUTTON_SECONDARY (SOURCE_MOUSE) through UiAutomation. ChromeOS (left enabled, §9.8) is not an emulator profile: these rows on the tablet and foldable profiles are its only automatic coverage."
+  },
   "word_format": {
    "name": "Aa format sheet (documents)",
    "plan_ref": "§9.5 E",
@@ -716,6 +725,117 @@
    "milestone": "M2"
   },
   {
+   "key": "account_wall.notice_expired",
+   "tag": "xr-acct-notice",
+   "layer": "native",
+   "screen": "account_wall",
+   "kind": "state",
+   "label": {
+    "en": "Your sign-in has expired. Sign in again to continue.",
+    "ar": "انتهت صلاحية تسجيل الدخول. سجّل الدخول مرة أخرى للمتابعة."
+   },
+   "status": "required",
+   "trigger": "Signed in with a ciTest account, then a cold start where the background /office/api/validate of the ciTest mock account server (never xrero.com) answers 401.",
+   "expected": "Home is replaced by the account wall (over an open editor too, after it saved) and the tonal notice banner (secondaryContainer) under the intro reads exactly \"Your sign-in has expired. Sign in again to continue.\" / «انتهت صلاحية تسجيل الدخول. سجّل الدخول مرة أخرى للمتابعة.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case expired).",
+   "verify": {
+    "tool": "compose",
+    "how": "mock /validate 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-ACCOUNT",
+     "REG-RTL"
+    ],
+    "check": "Documents untouched (hash); only the mock host in the network log; the Sign in tab is selected and the email field is empty and editable."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§8 step 1, §9.5 A",
+   "milestone": "M2"
+  },
+  {
+   "key": "account_wall.notice_disabled",
+   "tag": "xr-acct-notice",
+   "layer": "native",
+   "screen": "account_wall",
+   "kind": "state",
+   "label": {
+    "en": "This account is disabled. Sign in with another account or create a new one.",
+    "ar": "هذا الحساب موقوف. سجّل الدخول بحساب آخر أو أنشئ حسابًا جديدًا."
+   },
+   "status": "required",
+   "trigger": "Signed in with a ciTest account, then a cold start where the background /office/api/validate of the ciTest mock account server (never xrero.com) answers 403.",
+   "expected": "Home is replaced by the account wall and the notice banner reads exactly \"This account is disabled. Sign in with another account or create a new one.\" / «هذا الحساب موقوف. سجّل الدخول بحساب آخر أو أنشئ حسابًا جديدًا.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case disabled).",
+   "verify": {
+    "tool": "compose",
+    "how": "mock /validate 403 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-ACCOUNT",
+     "REG-RTL"
+    ],
+    "check": "Documents untouched (hash); only the mock host in the network log; Create account still reachable on the wall."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§8 step 1, §9.5 A",
+   "milestone": "M2"
+  },
+  {
+   "key": "account_wall.notice_deleted",
+   "tag": "xr-acct-notice",
+   "layer": "native",
+   "screen": "account_wall",
+   "kind": "state",
+   "label": {
+    "en": "Your account was deleted. Documents on this device are not affected.",
+    "ar": "تم حذف حسابك. مستنداتك على هذا الجهاز لم تتأثر."
+   },
+   "status": "required",
+   "trigger": "Account sheet › Delete account › password › Delete permanently, and /office/api/delete of the ciTest mock account server (never xrero.com) answers 200 {ok, deleted}.",
+   "expected": "The dialog and the account sheet close, the token is wiped and the wall shows the notice (check-mark style, not the error colour) reading exactly \"Your account was deleted. Documents on this device are not affected.\" / «تم حذف حسابك. مستنداتك على هذا الجهاز لم تتأثر.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case deleted).",
+   "verify": {
+    "tool": "compose",
+    "how": "mock /delete 200 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it."
+   },
+   "regression": {
+    "probes": [
+     "REG-ACCOUNT",
+     "REG-FILES",
+     "REG-RTL"
+    ],
+    "check": "The mock received exactly one /delete with the typed password; documents and Recent files untouched (hash)."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§8.5, §9.5 A",
+   "milestone": "M2"
+  },
+  {
    "key": "account_sheet.open_from_home",
    "tag": "xr-home-account",
    "layer": "native",
@@ -1001,14 +1121,14 @@
     "ar": "حذف نهائي"
    },
    "status": "required",
-   "expected": "ciTest mock only: success → wall with \"Your account was deleted. Documents on this device are not affected.\"; 403 → the wrong-password sentence «كلمة المرور غير صحيحة.»; 401 → \"Your sign-in has expired, so the account was not deleted…\". Copy word for word from AccountView.swift (EN/AR).",
+   "expected": "ciTest mock only: 200 → the account is deleted and the wall says so (account_wall.notice_deleted); 403 → the account is kept and the wrong-password line shows (account_delete.error_password); 401 → nothing deleted, signed out, the wall says so (account_delete.error_expired). Copy word for word from AccountView.swift / XreroAccount.swift (EN/AR).",
    "verify": {
     "tool": "compose",
     "how": "mock /delete 200 / 403 / 401 in turn → assert notice texts; token wiped only on 200."
    },
    "persistence": {
     "type": "app_state",
-    "check": "After 200: force-stop → relaunch → wall (token gone). After 403/401: still signed in."
+    "check": "After 200: force-stop → relaunch → wall (token gone). After 403: still signed in. After 401: signed out, wall (token gone)."
    },
    "regression": {
     "probes": [
@@ -1050,6 +1170,80 @@
      "REG-ACCOUNT"
     ],
     "check": "Other controls on the screen keep their state."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§8.5",
+   "milestone": "M2"
+  },
+  {
+   "key": "account_delete.error_expired",
+   "tag": "xr-acct-notice",
+   "layer": "native",
+   "screen": "account_delete",
+   "kind": "state",
+   "label": {
+    "en": "Your sign-in has expired, so the account was not deleted. Sign in again, then delete the account.",
+    "ar": "انتهت صلاحية تسجيل الدخول ولم يُحذف الحساب. سجّل الدخول مرة أخرى ثم احذف الحساب."
+   },
+   "status": "required",
+   "trigger": "Account sheet › Delete account › password › Delete permanently, and /office/api/delete of the ciTest mock account server (never xrero.com) answers 401 (the sign-in token is invalid or expired).",
+   "expected": "Nothing is deleted, but the app signs out as iOS does: the dialog and the sheet close and the wall shows the notice reading exactly \"Your sign-in has expired, so the account was not deleted. Sign in again, then delete the account.\" / «انتهت صلاحية تسجيل الدخول ولم يُحذف الحساب. سجّل الدخول مرة أخرى ثم احذف الحساب.» (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case expiredDuringDelete).",
+   "verify": {
+    "tool": "compose",
+    "how": "mock /delete 401 (the trigger) → xr-acct-wall displayed, xr-home absent → the text of xr-acct-notice equals the EN string; switch with xr-acct-lang → equals the AR string; no dismiss control on the wall; the stored token is gone (no Authorization in the next request)."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it."
+   },
+   "regression": {
+    "probes": [
+     "REG-ACCOUNT",
+     "REG-FILES",
+     "REG-RTL"
+    ],
+    "check": "The mock received one /delete and no second request; documents untouched (hash)."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§8.5",
+   "milestone": "M2"
+  },
+  {
+   "key": "account_delete.error_password",
+   "tag": "xr-acct-delete-error",
+   "layer": "native",
+   "screen": "account_delete",
+   "kind": "state",
+   "label": {
+    "en": "That password isn't right.",
+    "ar": "كلمة المرور غير صحيحة."
+   },
+   "status": "required",
+   "trigger": "Account sheet › Delete account › a wrong password › Delete permanently, and /office/api/delete of the ciTest mock account server (never xrero.com) answers 403.",
+   "expected": "The account is kept (still signed in, the sheet still shows the name and email) and the delete error line (xr-acct-delete-error, error colour) reads exactly \"That password isn't right.\" / «كلمة المرور غير صحيحة.» (iOS xrero-office-ios xr/ios-account-required 9e58cef XreroAccount.swift, /delete 403); the password field is cleared.",
+   "verify": {
+    "tool": "compose",
+    "how": "mock /delete 403 → xr-acct-delete-error text equals the EN string; xr-acct-wall absent; token unchanged; switch language → equals the AR string."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → Home (still signed in, token unchanged); the error line is gone."
+   },
+   "regression": {
+    "probes": [
+     "REG-ACCOUNT",
+     "REG-SCREEN",
+     "REG-RTL"
+    ],
+    "check": "Delete account can be tried again; Sign out still works; documents untouched (hash)."
    },
    "layouts": [
     "phone",
@@ -5720,6 +5914,370 @@
     "cell",
     "slide",
     "pdf"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_b",
+   "tag": "sys-key-ctrl-b",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+B (Bold)",
+    "ar": "Ctrl+B (غامق)"
+   },
+   "status": "required",
+   "expected": "With a hardware keyboard, Ctrl+B on selected text makes it bold in the editor, as the editor's own Bold does (its Bold button shows on); pressed again it turns bold off. The key reaches the editor, not the system.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "select a word (sheet: a cell with text, slide: text in a box) → inject Ctrl+B (KeyEvent KEYCODE_B, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: the engine reports bold for the selection and the ribbon Bold button is pressed → screenshot → again → not bold."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the text is still bold.",
+    "host_check": "check_saved.py per doc type: bold run on the selected text (docx w:b, xlsx the cell font b, pptx a:rPr b=\"1\")"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_i",
+   "tag": "sys-key-ctrl-i",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+I (Italic)",
+    "ar": "Ctrl+I (مائل)"
+   },
+   "status": "required",
+   "expected": "With a hardware keyboard, Ctrl+I on selected text makes it italic in the editor, as the editor's own Italic does (its Italic button shows on); pressed again it turns italic off. The key reaches the editor, not the system.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "select a word (sheet: a cell with text, slide: text in a box) → inject Ctrl+I (KeyEvent KEYCODE_I, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: the engine reports italic for the selection and the ribbon Italic button is pressed → screenshot → again → not italic."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the text is still italic.",
+    "host_check": "check_saved.py per doc type: italic run on the selected text (docx w:i, xlsx the cell font i, pptx a:rPr i=\"1\")"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_u",
+   "tag": "sys-key-ctrl-u",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+U (Underline)",
+    "ar": "Ctrl+U (تسطير)"
+   },
+   "status": "required",
+   "expected": "With a hardware keyboard, Ctrl+U on selected text makes it underlined in the editor, as the editor's own Underline does (its Underline button shows on); pressed again it removes the underline. The key reaches the editor, not the system.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "select a word (sheet: a cell with text, slide: text in a box) → inject Ctrl+U (KeyEvent KEYCODE_U, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: the engine reports underlined for the selection and the ribbon Underline button is pressed → screenshot → again → not underlined."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the text is still underlined.",
+    "host_check": "check_saved.py per doc type: underlined run on the selected text (docx w:u, xlsx the cell font u, pptx a:rPr u=\"sng\")"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_z",
+   "tag": "sys-key-ctrl-z",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+Z (Undo)",
+    "ar": "Ctrl+Z (تراجع)"
+   },
+   "status": "required",
+   "expected": "Ctrl+Z undoes the last edit: the text just typed disappears (in a PDF the annotation just added is removed), as the editor's Undo does; the editor's Redo becomes available.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "type \"abc\" (PDF: add a highlight) → inject Ctrl+Z (KeyEvent KEYCODE_Z, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: the engine text has no \"abc\" (PDF: annotation count back) → screenshot."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the undone edit is absent.",
+    "host_check": "check_saved.py per doc type: undone text absent (pdf + PyMuPDF: the annotation removed)"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_y",
+   "tag": "sys-key-ctrl-y",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+Y (Redo)",
+    "ar": "Ctrl+Y (إعادة)"
+   },
+   "status": "required",
+   "expected": "After Ctrl+Z, Ctrl+Y redoes the undone edit: the text (PDF: the annotation) comes back, as the editor's Redo does.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "type \"abc\" → Ctrl+Z → inject Ctrl+Y (KeyEvent KEYCODE_Y, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: \"abc\" is back in the engine text (PDF: annotation count +1) → screenshot."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the redone edit is present.",
+    "host_check": "check_saved.py per doc type: redone text present (pdf + PyMuPDF: the annotation present)"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_s",
+   "tag": "sys-key-ctrl-s",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+S (Save)",
+    "ar": "Ctrl+S (حفظ)"
+   },
+   "status": "required",
+   "expected": "Ctrl+S saves the open file now, the same as the menu's Save: the saved state shows (no unsaved marker) and no dialog appears for a file that already has a place.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "type a unique word (PDF: add a note) → inject Ctrl+S (KeyEvent KEYCODE_S, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → the editor reports saved → adb pull the file while it is still open → check_saved.py."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "The file pulled right after Ctrl+S (before closing) has the edit; close → reopen → still there.",
+    "host_check": "check_saved.py per doc type: last saved text present in the file pulled before closing (pdf + PyMuPDF: the note present)"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD",
+     "REG-FILES"
+    ],
+    "check": "No Save-as dialog, no copy in Xrero Office for a file opened in place; typing continues; no reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_f",
+   "tag": "sys-key-ctrl-f",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+F (Find)",
+    "ar": "Ctrl+F (بحث)"
+   },
+   "status": "required",
+   "expected": "Ctrl+F opens the editor's find bar (editor_find) with its search field focused; typing a word finds it and shows the match count; Esc closes the bar.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "inject Ctrl+F (KeyEvent KEYCODE_F, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → web-find-field displayed and focused → type a word that occurs twice → counter shows 2 → Esc → bar gone → screenshot."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen, Ctrl+F opens the find bar again; searching left the file unchanged (SHA-256 equal)."
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after Esc goes into the document, not the find field; no reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_hw.ctrl_a",
+   "tag": "sys-key-ctrl-a",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "key",
+   "label": {
+    "en": "Ctrl+A (Select all)",
+    "ar": "Ctrl+A (تحديد الكل)"
+   },
+   "status": "required",
+   "expected": "Ctrl+A selects everything (document: the whole text; sheet: every cell; slide: all objects, or all text while a text box is edited) with the selection highlight; Ctrl+B then makes all of it bold.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "type two paragraphs → inject Ctrl+A (KeyEvent KEYCODE_A, META_CTRL_ON | META_CTRL_LEFT_ON, down + up) → Espresso-Web: the engine selection covers the whole text → Ctrl+B → every run bold → screenshot."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the whole text is bold.",
+    "host_check": "check_saved.py per doc type: every run of the typed text bold"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Typing after the shortcut inserts plain text (no stuck Ctrl meta state, no system shortcut helper or app switch); no editor reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
+   "key": "editor_hw.context_menu",
+   "tag": "sys-mouse-secondary",
+   "layer": "system",
+   "screen": "editor_hw",
+   "kind": "gesture",
+   "label": {
+    "en": "Right-click (context menu)",
+    "ar": "النقر بزر الفأرة الأيمن (القائمة السياقية)"
+   },
+   "status": "required",
+   "expected": "A mouse right-click on a selected word opens the editor's own context menu at the pointer (Cut, Copy, Paste, ...), not the touch selection bar (xr-sel-*); choosing Cut removes the word.",
+   "verify": {
+    "tool": "espresso-web",
+    "how": "select a word → inject MotionEvent ACTION_BUTTON_PRESS / RELEASE with BUTTON_SECONDARY, SOURCE_MOUSE at its centre → the editor's context menu is displayed near the pointer and xr-sel-cut is absent → click Cut → the word is gone → screenshot."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Save → close → reopen from Recent → the cut word is absent.",
+    "host_check": "check_saved.py per doc type: cut text absent"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Esc or a click elsewhere closes the menu; typing continues; no Android selection toolbar; no reload."
+   },
+   "layouts": [
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E2",
+   "milestone": "M6",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
    ]
   },
   {

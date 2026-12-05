@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Account wall - plan §8, §9.5 A, milestone M2, 11 controls.
+ * Account wall - plan §8, §9.5 A, milestone M2, 14 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -176,4 +176,65 @@ class AccountWallControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Account wall (plan §8, §9.5 A, milestone M2)")
     fun account_wall__system_back() = harness.run("account_wall.system_back")
+
+    /**
+     * account_wall.notice_expired - tag xr-acct-notice - state - required
+     * Visible:
+     *   Home is replaced by the account wall (over an open editor too, after it saved) and the tonal notice banner
+     *   (secondaryContainer) under the intro reads exactly "Your sign-in has expired. Sign in again to continue." /
+     *   «انتهت صلاحية تسجيل الدخول. سجّل الدخول مرة أخرى للمتابعة.» (iOS xrero-office-ios xr/ios-account-required
+     *   9e58cef AccountView.swift noticeText / XreroAccount.swift, case expired).
+     * Trigger (a state of an existing element, reached by):
+     *   Signed in with a ciTest account, then a cold start where the background /office/api/validate of the ciTest
+     *   mock account server (never xrero.com) answers 401.
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the
+     *   notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it.
+     * Regression (REG-SCREEN, REG-ACCOUNT, REG-RTL):
+     *   Documents untouched (hash); only the mock host in the network log; the Sign in tab is selected and the email
+     *   field is empty and editable.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Account wall (plan §8, §9.5 A, milestone M2)")
+    fun account_wall__notice_expired() = harness.run("account_wall.notice_expired")
+
+    /**
+     * account_wall.notice_disabled - tag xr-acct-notice - state - required
+     * Visible:
+     *   Home is replaced by the account wall and the notice banner reads exactly "This account is disabled. Sign in
+     *   with another account or create a new one." / «هذا الحساب موقوف. سجّل الدخول بحساب آخر أو أنشئ حسابًا جديدًا.»
+     *   (iOS xrero-office-ios xr/ios-account-required 9e58cef AccountView.swift noticeText / XreroAccount.swift, case
+     *   disabled).
+     * Trigger (a state of an existing element, reached by):
+     *   Signed in with a ciTest account, then a cold start where the background /office/api/validate of the ciTest
+     *   mock account server (never xrero.com) answers 403.
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the
+     *   notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it.
+     * Regression (REG-SCREEN, REG-ACCOUNT, REG-RTL):
+     *   Documents untouched (hash); only the mock host in the network log; Create account still reachable on the wall.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Account wall (plan §8, §9.5 A, milestone M2)")
+    fun account_wall__notice_disabled() = harness.run("account_wall.notice_disabled")
+
+    /**
+     * account_wall.notice_deleted - tag xr-acct-notice - state - required
+     * Visible:
+     *   The dialog and the account sheet close, the token is wiped and the wall shows the notice (check-mark style,
+     *   not the error colour) reading exactly "Your account was deleted. Documents on this device are not affected." /
+     *   «تم حذف حسابك. مستنداتك على هذا الجهاز لم تتأثر.» (iOS xrero-office-ios xr/ios-account-required 9e58cef
+     *   AccountView.swift noticeText / XreroAccount.swift, case deleted).
+     * Trigger (a state of an existing element, reached by):
+     *   Account sheet › Delete account › password › Delete permanently, and /office/api/delete of the ciTest mock
+     *   account server (never xrero.com) answers 200 {ok, deleted}.
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → the wall again (the token stayed wiped, no Home) without the notice: as on iOS the
+     *   notice is kept in memory only and said once on the wall that follows; a ciTest sign-in clears it.
+     * Regression (REG-ACCOUNT, REG-FILES, REG-RTL):
+     *   The mock received exactly one /delete with the typed password; documents and Recent files untouched (hash).
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Account wall (plan §8, §9.5 A, milestone M2)")
+    fun account_wall__notice_deleted() = harness.run("account_wall.notice_deleted")
 }

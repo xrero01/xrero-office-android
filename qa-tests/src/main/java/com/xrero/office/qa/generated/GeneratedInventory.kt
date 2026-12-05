@@ -6,9 +6,9 @@ package com.xrero.office.qa.generated
 /** Every control of docs/qa/controls.json and the generated test that covers it. */
 object GeneratedInventory {
     /** SHA-256 of the controls.json these tests were generated from. */
-    const val CONTROLS_SHA256 = "ee0d332f19bbf0466174991a1221aaeaf45f37da4c85983e143a1fd4c8d1187f"
+    const val CONTROLS_SHA256 = "23344881baead771de4ef5b135a03579103baaf53d029e59a6fd1d3212bebb46"
 
-    const val COUNT = 249
+    const val COUNT = 263
 
     /** control key -> "TestClass#method" */
     val TESTS: Map<String, String> = linkedMapOf(
@@ -23,6 +23,9 @@ object GeneratedInventory {
         "account_wall.privacy" to "AccountWallControlsTest#account_wall__privacy",
         "account_wall.about" to "AccountWallControlsTest#account_wall__about",
         "account_wall.system_back" to "AccountWallControlsTest#account_wall__system_back",
+        "account_wall.notice_expired" to "AccountWallControlsTest#account_wall__notice_expired",
+        "account_wall.notice_disabled" to "AccountWallControlsTest#account_wall__notice_disabled",
+        "account_wall.notice_deleted" to "AccountWallControlsTest#account_wall__notice_deleted",
         "account_sheet.open_from_home" to "AccountSheetControlsTest#account_sheet__open_from_home",
         "account_sheet.signout" to "AccountSheetControlsTest#account_sheet__signout",
         "account_sheet.delete" to "AccountSheetControlsTest#account_sheet__delete",
@@ -33,6 +36,8 @@ object GeneratedInventory {
         "account_delete.password" to "AccountDeleteControlsTest#account_delete__password",
         "account_delete.confirm" to "AccountDeleteControlsTest#account_delete__confirm",
         "account_delete.cancel" to "AccountDeleteControlsTest#account_delete__cancel",
+        "account_delete.error_expired" to "AccountDeleteControlsTest#account_delete__error_expired",
+        "account_delete.error_password" to "AccountDeleteControlsTest#account_delete__error_password",
         "home.new_word" to "HomeControlsTest#home__new_word",
         "home.new_cell" to "HomeControlsTest#home__new_cell",
         "home.new_slide" to "HomeControlsTest#home__new_slide",
@@ -157,6 +162,15 @@ object GeneratedInventory {
         "editor_lifecycle.too_large_back" to "EditorLifecycleControlsTest#editor_lifecycle__too_large_back",
         "editor_lifecycle.webview_update" to "EditorLifecycleControlsTest#editor_lifecycle__webview_update",
         "editor_lifecycle.file_alert_ok" to "EditorLifecycleControlsTest#editor_lifecycle__file_alert_ok",
+        "editor_hw.ctrl_b" to "EditorHwControlsTest#editor_hw__ctrl_b",
+        "editor_hw.ctrl_i" to "EditorHwControlsTest#editor_hw__ctrl_i",
+        "editor_hw.ctrl_u" to "EditorHwControlsTest#editor_hw__ctrl_u",
+        "editor_hw.ctrl_z" to "EditorHwControlsTest#editor_hw__ctrl_z",
+        "editor_hw.ctrl_y" to "EditorHwControlsTest#editor_hw__ctrl_y",
+        "editor_hw.ctrl_s" to "EditorHwControlsTest#editor_hw__ctrl_s",
+        "editor_hw.ctrl_f" to "EditorHwControlsTest#editor_hw__ctrl_f",
+        "editor_hw.ctrl_a" to "EditorHwControlsTest#editor_hw__ctrl_a",
+        "editor_hw.context_menu" to "EditorHwControlsTest#editor_hw__context_menu",
         "word_format.bold" to "WordFormatControlsTest#word_format__bold",
         "word_format.italic" to "WordFormatControlsTest#word_format__italic",
         "word_format.underline" to "WordFormatControlsTest#word_format__underline",
