@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -120,6 +122,24 @@ object Kit {
     fun start() {
         Configurator.getInstance().setWaitForIdleTimeout(300)
         Tree.ua()
+    }
+
+    /** a finger's double tap (two taps 120 ms apart), injected as touch-screen events */
+    fun doubleTap(x: Int, y: Int) {
+        val ua = inst.uiAutomation
+        fun touch(down: Long, action: Int) {
+            val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+            e.source = InputDevice.SOURCE_TOUCHSCREEN
+            ua.injectInputEvent(e, true)
+            e.recycle()
+        }
+        repeat(2) {
+            val down = SystemClock.uptimeMillis()
+            touch(down, MotionEvent.ACTION_DOWN)
+            sleep(40)
+            touch(down, MotionEvent.ACTION_UP)
+            if (it == 0) sleep(80)
+        }
     }
 
     /** the EditorInfo the keyboard was given (inputType / imeOptions lines of `dumpsys input_method`) */

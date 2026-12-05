@@ -65,6 +65,26 @@ htmlDir:document.documentElement.getAttribute('dir'),frameLang:document.document
 layer:!!window.__xrAndroidInput,toggle:typeof window.__xrToggle,api:!!window.__xrApi,ua:navigator.userAgent});
 """
 
+    /** Bold ON for the selection (Word / Slides api.put_TextPrBold), else the native chrome's toggle */
+    const val BOLD_ON = "var a=window.__xrApi;if(a&&a.put_TextPrBold){a.put_TextPrBold(true);return 'put_TextPrBold(true)';}" +
+        "return window.__xrToggle?('__xrToggle: '+window.__xrToggle('bold')):'no bold command';"
+
+    /** Excel: the active cell's name (C10) */
+    const val CELL_NAME = "var a=window.__xrApi;try{var i=a.asc_getCellInfo();return i&&i.asc_getName?String(i.asc_getName()):'?';}catch(e){return '?';}"
+
+    /** Excel: select a cell by name (the Name box's Go to) */
+    fun cellGo(name: String) =
+        "var a=window.__xrApi;if(a&&a.asc_findCell){a.asc_findCell('" + name.filter { it.isLetterOrDigit() } + "');return 'ok';}return 'no asc_findCell';"
+
+    /** every keyboard / input event the editor frame sees (capture phase), for the Enter key probe */
+    const val EVENTS_ON = """
+var w=window;if(!w.__xrMxEv){w.__xrMxEv=[];['keydown','keypress','keyup','beforeinput','input','compositionstart','compositionupdate','compositionend','textInput'].forEach(function(n){
+document.addEventListener(n,function(e){if(w.__xrMxEv.length>200)return;var t=e.target||{};w.__xrMxEv.push({t:n,key:e.key===undefined?null:e.key,code:e.keyCode===undefined?null:e.keyCode,
+it:e.inputType||null,d:e.data===undefined?null:e.data,id:t.id||t.tagName||'',v:('value' in t)?String(t.value).slice(-16):null});},true);});}
+w.__xrMxEv.length=0;return 'ok';
+"""
+    const val EVENTS_READ = "return JSON.stringify(window.__xrMxEv||[]);"
+
     const val SELECT_ALL = "var a=window.__xrApi;if(!a)return 'no editor';if(!a.asc_EditSelectAll)return 'no asc_EditSelectAll';a.asc_EditSelectAll();return 'ok';"
     const val END_COMPOSITION = "return window.__xrEndComposition?window.__xrEndComposition():'no __xrEndComposition';"
     const val BOLD_TOGGLE = "return window.__xrToggle?window.__xrToggle('bold'):'no __xrToggle';"

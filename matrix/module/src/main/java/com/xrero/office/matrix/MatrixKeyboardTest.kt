@@ -76,7 +76,10 @@ class MatrixKeyboardTest {
         }
         case("k-en-revert-autocorrect", "en-revert-autocorrect", "en", "FAIL 'the x' / PASS* 'Teh x'", "teh x") {
             t("en", "teh ")
-            snapshot("after-autocorrect")
+            val after = read()
+            note.append("after-autocorrect: '${Txt.show(after)}'; ")
+            // nothing to revert when Gboard made no correction in this field (see k-en-autocorrect)
+            if (Txt.norm(after).equals("teh", ignoreCase = true)) notApplicable = "Gboard made no autocorrection here, so there was nothing to revert"
             t("en", "\b")
             t("en", " x")
         }
@@ -134,6 +137,27 @@ class MatrixKeyboardTest {
             t("ar", "مر")
             t("en", "cd")
         }
+        case("k-enter-events", "(probe: what Gboard's Enter delivers to the editor)", "en", "-", "a\nb") {
+            note.append("probe ${ed.jsText(Js.EVENTS_ON)}; ")
+            t("en", "a")
+            Kit.sleep(300)
+            val before = ed.jsText(Js.EVENTS_READ)
+            ed.jsText(Js.EVENTS_ON)
+            t("en", "\n")
+            Kit.sleep(600)
+            val enter = ed.jsText(Js.EVENTS_READ)
+            t("en", "b")
+            note.append("events for 'a': ${before.take(600)}; events for Gboard's Enter: ${enter.take(1500)}; ")
+            rec.attach("enter-events.json", "{\"a\":$before,\"enter\":$enter}")
+        }
+        case("k-enter-keyevent", "(control: a KEYCODE_ENTER key event instead of Gboard's Enter key)", "en", "-", "a\nb") {
+            t("en", "a")
+            ed.jsText(Js.EVENTS_ON)
+            Kit.shell("input keyevent KEYCODE_ENTER")
+            Kit.sleep(600)
+            note.append("events: ${ed.jsText(Js.EVENTS_READ).take(1200)}; ")
+            t("en", "b")
+        }
         case("k-enter-lines-caret", "en-enter-lines + typing-safety", "en", "PASS / PASS", "one\n\n\n\n\ntwo") {
             t("en", "one")
             t("en", "\n\n\n\n\n")
@@ -152,6 +176,7 @@ class MatrixKeyboardTest {
 
     private val note = StringBuilder()
     private var forceFail: String? = null
+    private var notApplicable: String? = null
     private var picked: String? = null
     private val problems = ArrayList<String>()
 
@@ -166,13 +191,10 @@ class MatrixKeyboardTest {
         return ed.jsObj(Js.WORD_READ).optString("text")
     }
 
-    private fun snapshot(name: String) {
-        note.append("$name: '${Txt.show(read())}'; ")
-    }
-
     private fun case(id: String, corpus: String, startLang: String, model: String, want: String, body: () -> Unit) {
         note.setLength(0)
         forceFail = null
+        notApplicable = null
         picked = null
         problems.clear()
         try {
@@ -192,13 +214,14 @@ class MatrixKeyboardTest {
             val status = when {
                 problems.isNotEmpty() -> FAIL
                 forceFail != null -> FAIL
+                notApplicable != null -> INFO
                 want.contains("{pick}") && picked == null -> FAIL
                 else -> v
             }
             rec.step("kb", id, status,
                 "Gboard typed into the editor -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra" +
                     (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
-                    (forceFail?.let { "; $it" } ?: "") + "; $note" +
+                    (forceFail?.let { "; $it" } ?: "") + (notApplicable?.let { "; not applicable: $it" } ?: "") + "; $note" +
                     "| IME track ($corpus) Gboard model baseline / with layer: $model")
         } catch (t: Throwable) {
             rec.step("kb", id, FAIL, "harness error: $t")

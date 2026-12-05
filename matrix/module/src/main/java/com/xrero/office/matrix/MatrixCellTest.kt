@@ -174,29 +174,35 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         }
     }
 
-    /** where a user taps to start typing: the page (Word), a cell (Excel), the title box (PowerPoint) */
-    private fun tapPoint(kind: String, ed: EditorSession): Pair<Int, Int>? {
-        val r = ed.webRect() ?: return null
-        val fy = when (kind) {
-            "word" -> 0.30
-            "cell" -> 0.35
-            else -> 0.42
+    /**
+     * where a user taps to start typing: the page (Word), a cell (Excel), the title box (PowerPoint: the slide sits
+     * at a different height in each template and window, so three points down the middle are tried in turn)
+     */
+    private fun tapPoints(kind: String, ed: EditorSession): List<Pair<Int, Int>> {
+        val r = ed.webRect() ?: return emptyList()
+        val pts = when (kind) {
+            "word" -> listOf(0.5 to 0.30)
+            "cell" -> listOf(0.45 to 0.35)
+            else -> listOf(0.5 to 0.42, 0.5 to 0.48, 0.5 to 0.54)
         }
-        val fx = if (kind == "cell") 0.45 else 0.5
-        return (r.left + r.width() * fx).toInt() to (r.top + r.height() * fy).toInt()
+        return pts.map { (fx, fy) -> (r.left + r.width() * fx).toInt() to (r.top + r.height() * fy).toInt() }
     }
 
-    /** tap -> keyboard; a second tap, then a double tap; last resort showSoftInput. Returns how, or null */
+    /**
+     * Touch -> keyboard, the way a user gets it: a tap, a second tap, a double tap (a spreadsheet opens the cell
+     * editor on a double tap, a slide's text box on a tap into the selected box). Last resort (a FAIL):
+     * InputMethodManager.showSoftInput. Returns how, or null.
+     */
     private fun focus(kind: String, ed: EditorSession): String? {
-        val (x, y) = tapPoint(kind, ed) ?: return null
-        d.click(x, y)
-        if (Gboard.waitShown(4000)) return "tap at ($x,$y)"
-        d.click(x, y)
-        if (Gboard.waitShown(4000)) return "second tap at ($x,$y)"
-        d.click(x, y)
-        Kit.sleep(60)
-        d.click(x, y)
-        if (Gboard.waitShown(4000)) return "double tap at ($x,$y)"
+        val pts = tapPoints(kind, ed)
+        for ((x, y) in pts) {
+            d.click(x, y)
+            if (Gboard.waitShown(3500)) return "tap at ($x,$y)"
+            d.click(x, y)
+            if (Gboard.waitShown(3500)) return "second tap at ($x,$y)"
+            Kit.doubleTap(x, y)
+            if (Gboard.waitShown(3500)) return "double tap at ($x,$y)"
+        }
         ed.showKeyboard()
         if (Gboard.waitShown(4000)) return "showSoftInput"
         return null
@@ -208,7 +214,8 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         val kbTop = Gboard.top()
         rec.step(kind, "keyboard-up", when {
             how == null -> FAIL
-            how == "showSoftInput" || how.startsWith("double") -> FAIL
+            how == "showSoftInput" -> FAIL
+            kind == "word" && how.startsWith("double") -> FAIL  // a double tap selects a word in a document
             else -> PASS
         }, if (how == null) "Gboard did not come up (tap, second tap, double tap, showSoftInput)"
         else "Gboard up after: $how; keyboard top y=$kbTop; layout ${Gboard.language()}" +
@@ -257,10 +264,14 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         }, "caret ${caret ?: "not found"}, keyboard top y=$top; $why")
 
         if (kind == "cell") {
-            // Enter commits the cell (Gboard's enter key), then the same cell is tapped again to select it
+            // Enter commits the cell (Gboard's enter key) and moves down; the typed cell is selected again by its name
+            // (a tap at the same point can hit another cell: the sheet moves when the keyboard goes down)
+            val name = ed.jsText(Js.CELL_NAME)
             if (!Gboard.press("enter")) d.pressEnter()
             Kit.sleep(900)
-            tapPoint(kind, ed)?.let { (x, y) -> d.click(x, y) }
+            val go = if (Regex("^[A-Z]{1,3}[0-9]{1,7}$").matches(name)) ed.jsText(Js.cellGo(name)) else "no cell name ($name)"
+            if (go != "ok") tapPoints(kind, ed).firstOrNull()?.let { (x, y) -> d.click(x, y) }
+            rec.info("cell-select", "typed in $name, selected again: $go")
             Kit.sleep(900)
         } else {
             val sel = ed.jsText(Js.END_COMPOSITION) + " / select all: " + ed.jsText(Js.SELECT_ALL)
@@ -272,7 +283,7 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
             d.click(button.second.centerX(), button.second.centerY())
             "the editor's own Bold button ('${button.first}' at ${button.second})"
         } else {
-            val r = ed.jsText(if (kind == "cell") Js.CELL_BOLD else Js.BOLD_TOGGLE)
+            val r = ed.jsText(if (kind == "cell") Js.CELL_BOLD else Js.BOLD_ON)
             "no Bold button on screen (native format bar not wired in this build): the editor's bold command ($r)"
         }
         Kit.sleep(900)
@@ -302,6 +313,10 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
             "Back x$presses ${if (presses >= 0) "closed the editor" else "did NOT close the editor"}; " +
                 "file ${file.name} ${if (written) "rewritten" else "NOT rewritten"} ($size0 -> ${file.length()} B); screen ${Kit.resumedName()}")
         if (!written) return
+        try {
+            file.copyTo(File(rec.dir, "$kind-saved.${file.extension}"), overwrite = true)  // evidence next to the results
+        } catch (e: Exception) {
+        }
         val saved = Ooxml.read(file, kind)
         rec.info("$kind-saved", saved.toString())
         val got = if (kind == "word") saved.text else saved.paragraphs.joinToString(" ")

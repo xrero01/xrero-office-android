@@ -67,8 +67,15 @@ object Gboard {
         return out
     }
 
-    /** the top edge of the keyboard window on screen (px), or null when it is not up */
-    fun top(keys: List<Key> = scan()): Int? = keys.minOfOrNull { it.r.top }
+    /**
+     * the top edge of the keyboard on screen (px), or null when it is not up. The input-method window's root spans
+     * the whole screen on recent Android versions, so only the keyboard's own parts count (nodes under half a screen
+     * tall: the toolbar / suggestion strip and the key rows).
+     */
+    fun top(keys: List<Key> = scan()): Int? {
+        val half = Kit.device.displayHeight / 2
+        return keys.filter { it.r.height() < half }.minOfOrNull { it.r.top }
+    }
 
     fun dump(keys: List<Key> = scan()): String =
         "${keys.size} nodes, keyboard top=${top(keys)}, language=${language(keys)}\n" + keys.joinToString("\n")
