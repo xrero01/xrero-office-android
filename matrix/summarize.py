@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""summarize.py <results dir> [--md FILE] [--json FILE] [--title TEXT]
+
+Reads every matrix cell under <results dir> (folders holding setup.json / cell.json / kb.json, written by the
+instrumentation, plus instrument-*.txt from matrix/run-device.sh) and prints the PASS / FAIL tables in Markdown:
+  1. one row per cell x editor (Word / Excel / PowerPoint): New, open, keyboard, type, caret, bold, save, saved text,
+     reopen ... with the cell's verdict;
+  2. the app rows of each cell (device settings, account wall, Home, direction, crash / ANR);
+  3. the real-Gboard keyboard cases, one column per cell that ran them.
+A cell is FAIL if any step FAILed or its instrumentation crashed, BLOCKED if a step was blocked (e.g. the emulator's
+WebView is too old for the editors) and nothing failed, PASS otherwise. INFO steps never decide a verdict.
+"""
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+EDITOR_STEPS = ["new", "open", "editor-ui-direction", "keyboard-up", "type", "caret", "bold", "save", "saved-text",
+                "saved-bold", "saved-bold-cs", "saved-direction", "reopen"]
+APP_STEPS = ["locale", "theme", "font", "gboard", "gboard-layouts", "wall", "wall-rtl", "home", "home-rtl", "crash-anr"]
+EDITOR_NAMES = {"word": "Word", "cell": "Excel", "slide": "PowerPoint"}
+RANK = {"FAIL": 3, "CRASH": 4, "BLOCKED": 2, "PASS": 1, "INFO": 0, "": 0}
+
+
+def load(p):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def cells(root):
+    out = {}
+    for f in sorted(root.rglob("*.json")):
+        if f.name not in ("setup.json", "cell.json", "kb.json"):
+            continue
+        d = load(f)
+        if not d:
+            continue
+        cid = d.get("cell") or f.parent.name
+        c = out.setdefault(cid, {"dir": f.parent, "suites": {}})
+        c["suites"][d.get("suite", f.stem)] = d
+    # cells whose instrumentation died before writing anything still have their folder + instrument logs
+    for f in sorted(root.rglob("instrument-*.txt")):
+        cid = f.parent.name
+        out.setdefault(cid, {"dir": f.parent, "suites": {}})
+    return out
+
+
+def crashed(cdir, suite):
+    p = cdir / f"instrument-{suite}.txt"
+    if not p.exists():
+        return None
+    t = p.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"(Process crashed[^\n]*|shortMsg=[^\n]*|INSTRUMENTATION_FAILED[^\n]*)", t)
+    return m.group(1).strip() if m else None
+
+
+def step_map(suite, editor=None):
+    m = {}
+    for s in (suite or {}).get("steps", []):
+        if editor is not None and s.get("editor") != editor:
+            continue
+        name = s.get("step", "")
+        if name.endswith("-error"):
+            name = "harness"
+        prev = m.get(name)
+        if prev is None or RANK.get(s.get("status"), 0) > RANK.get(prev.get("status"), 0):
+            m[name] = s
+    return m
+
+
+def cell_label(cid):
+    # api34-phone-ar-dark-1.0
+    m = re.match(r"api(\d+)-([a-z]+)-([a-z]+)-([a-z]+)-([\d.]+)$", cid)
+    if not m:
+        return cid, {}
+    api, prof, lang, theme, font = m.groups()
+    return f"API {api} {prof} {lang.upper()} {theme} {font}x", {"api": int(api), "profile": prof, "lang": lang,
+                                                                  "theme": theme, "font": font}
+
+
+def short(s, n=140):
+    s = (s or "").replace("\n", " ").replace("|", "/")
+    return s if len(s) <= n else s[: n - 1] + "..."
+
+
+def verdict(statuses):
+    if "CRASH" in statuses:
+        return "CRASH"
+    if "FAIL" in statuses:
+        return "FAIL"
+    if "BLOCKED" in statuses:
+        return "BLOCKED"
+    if "PASS" in statuses:
+        return "PASS"
+    return "-"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("root")
+    ap.add_argument("--md")
+    ap.add_argument("--json")
+    ap.add_argument("--title", default="Device + keyboard matrix")
+    a = ap.parse_args()
+    root = pathlib.Path(a.root)
+    cs = cells(root)
+    md = [f"## {a.title}", ""]
+    summary = {"cells": {}}
+    if not cs:
+        md.append("No matrix results found.")
+    # ---------------------------------------------------------------------------------------- editors table
+    md += ["### Editors (one row per cell x editor)", "",
+           "| Cell | Editor | " + " | ".join(EDITOR_STEPS) + " | Verdict |",
+           "|---|---|" + "---|" * len(EDITOR_STEPS) + "---|"]
+    details = []
+    for cid, c in sorted(cs.items(), key=lambda kv: (cell_label(kv[0])[1].get("api", 0), kv[0])):
+        label, facts = cell_label(cid)
+        cell = c["suites"].get("cell")
+        crash = crashed(c["dir"], "cell")
+        kinds = (cell or {}).get("info", {}).get("kinds", "word,cell,slide").split(",")
+        cell_statuses = []
+        per_editor = {}
+        for k in kinds:
+            sm = step_map(cell, k)
+            row = []
+            sts = []
+            for st in EDITOR_STEPS:
+                s = sm.get(st)
+                v = s.get("status") if s else ""
+                row.append(v or "-")
+                sts.append(v)
+            if "harness" in sm:
+                sts.append("FAIL")
+            if crash and not cell:
+                sts.append("CRASH")
+            v = verdict(sts)
+            per_editor[k] = v
+            cell_statuses += sts
+            md.append(f"| {label} | {EDITOR_NAMES.get(k, k)} | " + " | ".join(row) + f" | **{v}** |")
+            for st in EDITOR_STEPS + ["harness"]:
+                s = sm.get(st)
+                if s and s.get("status") in ("FAIL", "BLOCKED"):
+                    details.append(f"- {label} / {EDITOR_NAMES.get(k, k)} / {st}: **{s['status']}** - {short(s.get('detail'), 400)}"
+                                   + (f" (screenshot `{s['shot']}`)" if s.get("shot") else ""))
+        # app rows
+        app_sm = step_map(c["suites"].get("setup"), "device")
+        app_sm.update(step_map(cell, "app"))
+        app_statuses = [s.get("status") for s in app_sm.values()]
+        if crash:
+            app_statuses.append("CRASH")
+            details.append(f"- {label} / instrumentation: **CRASH** - {crash}")
+        for st, s in app_sm.items():
+            if s.get("status") in ("FAIL", "BLOCKED"):
+                details.append(f"- {label} / app / {st}: **{s['status']}** - {short(s.get('detail'), 400)}"
+                               + (f" (screenshot `{s['shot']}`)" if s.get("shot") else ""))
+        kb = c["suites"].get("kb")
+        kb_sm = step_map(kb, "kb")
+        kb_crash = crashed(c["dir"], "kb")
+        setup_crash = crashed(c["dir"], "setup")
+        for what, cr in (("keyboard cases", kb_crash), ("setup", setup_crash)):
+            if cr:
+                app_statuses.append("CRASH")
+                details.append(f"- {label} / {what} instrumentation: **CRASH** - {cr}")
+        summary["cells"][cid] = {
+            **facts,
+            "label": label,
+            "editors": per_editor,
+            "app": {k: v.get("status") for k, v in app_sm.items()},
+            "keyboard": {k: v.get("status") for k, v in kb_sm.items()},
+            "verdict": verdict(cell_statuses + app_statuses),
+            "crash": crash or kb_crash,
+            "info": {k: (cell or {}).get("info", {}).get(k) for k in ("sdk", "webview", "gboard", "wmSize", "model")},
+        }
+    # ---------------------------------------------------------------------------------------- app table
+    md += ["", "### App and device (per cell)", "",
+           "| Cell | " + " | ".join(APP_STEPS) + " | WebView | Gboard | Verdict |",
+           "|---|" + "---|" * len(APP_STEPS) + "---|---|---|"]
+    for cid, s in sorted(summary["cells"].items(), key=lambda kv: (kv[1].get("api", 0), kv[0])):
+        row = [s["app"].get(st, "-") or "-" for st in APP_STEPS]
+        info = s.get("info") or {}
+        md.append(f"| {s['label']} | " + " | ".join(row) + f" | {short(info.get('webview'), 40)} | {short(info.get('gboard'), 30)} | **{s['verdict']}** |")
+    # ---------------------------------------------------------------------------------------- keyboard table
+    kb_cells = [(cid, c) for cid, c in sorted(cs.items()) if c["suites"].get("kb")]
+    if kb_cells:
+        ids = []
+        for _, c in kb_cells:
+            for s in c["suites"]["kb"].get("steps", []):
+                if s.get("step") not in ids:
+                    ids.append(s.get("step"))
+        md += ["", "### Real Gboard keyboard cases (Word editor)", "",
+               "| Case | " + " | ".join(cell_label(cid)[0] for cid, _ in kb_cells) + " |",
+               "|---|" + "---|" * len(kb_cells)]
+        for i in ids:
+            row = []
+            for _, c in kb_cells:
+                s = step_map(c["suites"]["kb"], "kb").get(i)
+                row.append(s.get("status") if s else "-")
+            md.append(f"| {i} | " + " | ".join(row) + " |")
+        md += ["", "Keyboard case details (first cell that ran each case):", ""]
+        for i in ids:
+            for cid, c in kb_cells:
+                s = step_map(c["suites"]["kb"], "kb").get(i)
+                if s:
+                    md.append(f"- `{i}` ({cell_label(cid)[0]}): **{s.get('status')}** - {short(s.get('detail'), 600)}")
+                    break
+    # ---------------------------------------------------------------------------------------- details
+    if details:
+        md += ["", "### FAIL / BLOCKED details", ""] + details
+    totals = {}
+    for s in summary["cells"].values():
+        totals[s["verdict"]] = totals.get(s["verdict"], 0) + 1
+    summary["totals"] = totals
+    md += ["", f"Cells: {len(summary['cells'])}; verdicts: {totals}"]
+    text = "\n".join(md) + "\n"
+    if a.md:
+        pathlib.Path(a.md).write_text(text, encoding="utf-8")
+    if a.json:
+        pathlib.Path(a.json).write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()

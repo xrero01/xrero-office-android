@@ -1,0 +1,176 @@
+package com.xrero.office.matrix
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.LocaleList
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import org.json.JSONArray
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Sets the device side of one matrix cell, before the cell runs (matrix/run-device.sh):
+ *   -e locales  the PHONE's language list, e.g. "ar-AE,en-US" (system setting, as a user sets it in Settings)
+ *   -e night    yes | no  (dark theme, `cmd uimode night`)
+ *   -e font     1.0 | 2.0 (Settings > Display > Font size, `settings put system font_scale`)
+ * then makes sure Gboard is the keyboard and has an Arabic and an English layout (it follows the phone's languages;
+ * if it does not, Arabic is added in Gboard's own settings with real touches). Results: matrix-out/<cell>/setup.json.
+ */
+@RunWith(AndroidJUnit4::class)
+class MatrixSetup {
+
+    @Test
+    fun apply() {
+        val cell = Kit.arg("cell", "local")
+        val rec = Recorder(cell, "setup")
+        val locales = Kit.arg("locales", "en-US,ar-AE")
+        val night = Kit.arg("night", "no")
+        val font = Kit.arg("font", "1.0")
+        Recorder.env(rec)
+        rec.info("before", Kit.config())
+
+        Kit.shell("cmd uimode night $night")
+        Kit.shell("settings put system font_scale $font")
+        val how = SystemLocale.set(locales)
+        rec.info("localeCall", how)
+        Kit.waitUntil(8000, 400) {
+            Kit.config().optString("locales").startsWith(locales.substringBefore(','))
+        }
+        Kit.sleep(1500)
+        val cfg = Kit.config()
+        rec.info("after", cfg)
+        val wantFirst = locales.substringBefore(',')
+        rec.step("device", "locale", if (cfg.optString("locales").startsWith(wantFirst)) PASS else FAIL,
+            "asked $locales via $how; system now ${cfg.optString("locales")} (setting ${cfg.optString("systemLocalesSetting")})", screenshot = false)
+        rec.step("device", "theme", if (cfg.optBoolean("night") == (night == "yes")) PASS else FAIL,
+            "asked night=$night; uiMode night=${cfg.optBoolean("night")} (${cfg.optString("uimode")})", screenshot = false)
+        rec.step("device", "font", if (Math.abs(cfg.optDouble("fontScale") - font.toDouble()) < 0.01) PASS else FAIL,
+            "asked font_scale=$font; configuration fontScale=${cfg.optDouble("fontScale")}", screenshot = false)
+
+        Kit.shell("ime enable ${Gboard.IME}")
+        Kit.shell("ime set ${Gboard.IME}")
+        val ime = Kit.shell("settings get secure default_input_method").trim()
+        rec.step("device", "gboard", if (ime == Gboard.IME) PASS else FAIL,
+            "default keyboard: $ime (Gboard ${Kit.packageVersion(Gboard.PKG)})", screenshot = false)
+
+        // Gboard's layouts: show it in a plain text field of the app (the account wall's Full name) and cycle them
+        var layouts = keyboardLayouts(rec)
+        rec.info("layoutsFirst", JSONArray(layouts))
+        if (!(layouts.contains("ar") && layouts.contains("en"))) {
+            rec.info("addArabic", Gboard.addArabicInSettings(rec))
+            layouts = keyboardLayouts(rec)
+        }
+        rec.info("layouts", JSONArray(layouts))
+        rec.step("device", "gboard-layouts", if (layouts.contains("ar") && layouts.contains("en")) PASS else FAIL,
+            "Gboard layouts reachable with its language key: $layouts")
+        Kit.device.pressBack()
+        rec.done()
+    }
+
+    /** the languages the keyboard cycles through (by the letters on its keys), first = the one it opened with */
+    private fun keyboardLayouts(rec: Recorder): List<String> {
+        val d = Kit.device
+        val launch = Kit.app.packageManager.getLaunchIntentForPackage(APP)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        Kit.app.startActivity(launch)
+        if (!Kit.waitRes("xr-acct-wall", 30_000)) {
+            rec.step("device", "keyboard-field", FAIL, "the account wall did not open (screen: ${Kit.resumedName()})")
+            return emptyList()
+        }
+        d.wait(Until.findObject(By.res("xr-acct-tab-new")), 3000)?.click()
+        Kit.sleep(800)
+        val field = d.wait(Until.findObject(By.res("xr-acct-name")), 5000)
+            ?: d.findObject(By.res("xr-acct-email"))
+        if (field == null) {
+            rec.step("device", "keyboard-field", FAIL, "no text field on the wall")
+            return emptyList()
+        }
+        field.click()
+        if (!Gboard.waitShown(10_000)) {
+            rec.step("device", "keyboard-field", FAIL, "Gboard did not come up for a text field")
+            return emptyList()
+        }
+        val seen = ArrayList<String>()
+        var keys = Gboard.scan()
+        rec.attach("gboard-${Gboard.language(keys)}.txt", Gboard.dump(keys))
+        seen += Gboard.language(keys)
+        rec.shot("keyboard-${seen.last()}")
+        repeat(4) {
+            val g = Gboard.special(keys, "language") ?: return seen.distinct()
+            val before = Gboard.language(keys)
+            Gboard.tap(g, 300)
+            Kit.waitUntil(3000, 200) { Gboard.language(Gboard.scan()) != before }
+            keys = Gboard.scan()
+            val now = Gboard.language(keys)
+            if (now !in seen) {
+                rec.attach("gboard-$now.txt", Gboard.dump(keys))
+                rec.shot("keyboard-$now")
+            }
+            seen += now
+            if (now == seen.first() && seen.size > 1) return seen.distinct()
+        }
+        return seen.distinct()
+    }
+}
+
+/**
+ * The phone's language list, set the way Settings > System > Languages sets it (LocalePicker.updateLocales /
+ * IActivityManager.updatePersistentConfiguration). Needs the shell's CHANGE_CONFIGURATION, borrowed for the call with
+ * UiAutomation.adoptShellPermissionIdentity, and non-SDK access (run-device.sh sets hidden_api_policy 1 on the
+ * emulator). No root, works on google_apis_playstore images.
+ */
+object SystemLocale {
+    fun set(tags: String): String {
+        val list = LocaleList.forLanguageTags(tags)
+        val ua = Kit.inst.uiAutomation
+        val notes = StringBuilder()
+        try {
+            ua.adoptShellPermissionIdentity()
+        } catch (t: Throwable) {
+            notes.append("adopt: $t; ")
+        }
+        try {
+            try {
+                val c = Class.forName("com.android.internal.app.LocalePicker")
+                c.getMethod("updateLocales", LocaleList::class.java).invoke(null, list)
+                return notes.append("LocalePicker.updateLocales").toString()
+            } catch (t: Throwable) {
+                notes.append("LocalePicker: ${root(t)}; ")
+            }
+            try {
+                val am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
+                val iam = Class.forName("android.app.IActivityManager")
+                val cfg = Configuration(iam.getMethod("getConfiguration").invoke(am) as Configuration)
+                cfg.setLocales(list)
+                try {
+                    Configuration::class.java.getField("userSetLocale").setBoolean(cfg, true)
+                } catch (t: Throwable) {
+                    notes.append("userSetLocale: ${root(t)}; ")
+                }
+                val withAttribution = iam.methods.firstOrNull { it.name == "updatePersistentConfigurationWithAttribution" }
+                if (withAttribution != null) {
+                    withAttribution.invoke(am, cfg, Kit.app.packageName, null)
+                } else {
+                    iam.getMethod("updatePersistentConfiguration", Configuration::class.java).invoke(am, cfg)
+                }
+                return notes.append("IActivityManager.updatePersistentConfiguration").toString()
+            } catch (t: Throwable) {
+                notes.append("IActivityManager: ${root(t)}; ")
+            }
+            return notes.append("FAILED").toString()
+        } finally {
+            try {
+                ua.dropShellPermissionIdentity()
+            } catch (t: Throwable) {
+            }
+        }
+    }
+
+    private fun root(t: Throwable): String {
+        var c: Throwable = t
+        while (c.cause != null && c.cause !== c) c = c.cause!!
+        return "${c.javaClass.simpleName}: ${c.message}"
+    }
+}

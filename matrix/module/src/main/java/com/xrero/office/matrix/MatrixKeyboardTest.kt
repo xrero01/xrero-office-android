@@ -1,0 +1,200 @@
+package com.xrero.office.matrix
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The REAL-keyboard suite: Gboard typing into the app's Word editor (EditorActivity, the app's own WebView and
+ * bridge), key by key with real touches. Each case names the sequence of the IME track's corpus it mirrors
+ * (feat/ime app/src/androidTest/assets/ime/corpus.json) and what that track's Gboard MODEL predicted for the editors
+ * without the Android input layer ("baseline", which is what this app build loads) and with it ("fix"), from
+ * feat/ime docs/ime/KEYBOARD-CORPUS.md section 6 (CI run 47563811934). Results: matrix-out/<cell>/kb.json.
+ */
+@RunWith(AndroidJUnit4::class)
+class MatrixKeyboardTest {
+
+    private lateinit var rec: Recorder
+    private lateinit var ed: EditorSession
+    private var tap: Pair<Int, Int>? = null
+
+    @Test
+    fun keyboard() {
+        val cell = Kit.arg("cell", "local")
+        val lang = Kit.arg("lang", "en")
+        rec = Recorder(cell, "kb")
+        Recorder.env(rec)
+        val file = Editors.blankFromAssets("word", lang, "kb-$cell")
+        val e = Editors.open(file)
+        if (e == null) {
+            rec.step("kb", "open", FAIL, "the editor did not come up")
+            rec.done()
+            return
+        }
+        ed = e
+        when (val s = Editors.waitReady(ed)) {
+            "ready" -> rec.step("kb", "open", PASS, "Word ($lang blank) ready in ${ed.openMs()} ms")
+            "webview" -> {
+                rec.step("kb", "open", BLOCKED, "'Update Android System WebView' screen (WebView ${Kit.webViewVersion()})")
+                Editors.closeWithBack(ed, 15_000)
+                rec.done()
+                return
+            }
+            else -> {
+                rec.step("kb", "open", FAIL, "editor not ready ($s); log: " + ed.log().takeLast(10).joinToString(" | "))
+                rec.done()
+                return
+            }
+        }
+        Kit.sleep(1500)
+        val r = ed.webRect()!!
+        tap = (r.left + r.width() / 2) to (r.top + (r.height() * 0.30).toInt())
+        val (x, y) = tap!!
+        Kit.device.click(x, y)
+        if (!Gboard.waitShown(6000)) {
+            Kit.device.click(x, y)
+            Gboard.waitShown(6000)
+        }
+        if (!Gboard.shown()) {
+            rec.step("kb", "keyboard-up", FAIL, "Gboard did not come up for a tap on the page")
+            rec.done()
+            return
+        }
+        val keys = Gboard.scan()
+        rec.attach("gboard-editor-${Gboard.language(keys)}.txt", Gboard.dump(keys))
+        rec.step("kb", "keyboard-up", PASS, "Gboard up, layout ${Gboard.language(keys)}, keyboard top y=${Gboard.top(keys)}")
+        rec.info("layer", ed.jsObj(Js.UI).optBoolean("layer"))
+
+        case("k-en-basic", "en-basic", "en", "PASS / PASS", "hello world") { t("en", "hello world") }
+        case("k-en-autocorrect", "en-autocorrect", "en", "PASS / PASS", "the ") { t("en", "teh ") }
+        case("k-en-revert-autocorrect", "en-revert-autocorrect", "en", "FAIL 'the x' / PASS* 'Teh x'", "teh x") {
+            t("en", "teh ")
+            snapshot("after-autocorrect")
+            t("en", "\b")
+            t("en", " x")
+        }
+        case("k-en-double-space-period", "en-double-space-period", "en", "FAIL 'Hi  ok' / PASS 'Hi. ok'", "hi. ok") {
+            t("en", "hi")
+            t("en", " ")
+            Kit.sleep(150)
+            t("en", " ")
+            t("en", "ok")
+        }
+        case("k-en-suggestion-then-comma", "en-punct-after-pick", "en", "FAIL 'hello ,there' / PASS 'hello, there'", "{pick}, there") {
+            t("en", "hel")
+            Kit.sleep(700)
+            val sug = Gboard.suggestions()
+            val pick = sug.firstOrNull { it.text.trim().lowercase().startsWith("hel") && it.text.trim().length > 3 }
+                ?: sug.getOrNull(sug.size / 2)
+            picked = pick?.text?.trim()
+            note.append("suggestions ${sug.map { it.text.trim() }}; picked '${picked}'; ")
+            if (pick != null) Gboard.tap(pick, 600)
+            t("en", ",")
+            t("en", " there")
+        }
+        case("k-en-backspace-composing", "en-backspace-composing", "en", "PASS / PASS", "hello") {
+            t("en", "hellp")
+            note.append("composing before backspace=${ed.jsObj(Js.WORD_READ).optBoolean("comp")}; ")
+            t("en", "\b")
+            t("en", "o")
+        }
+        case("k-en-backspace-after-space", "en-backspace-after-space", "en", "PASS / PASS (Gboard model)", "goods") {
+            t("en", "good ")
+            t("en", "\b")
+            t("en", "s")
+        }
+        case("k-ar-basic", "ar-basic", "ar", "PASS / PASS", "مرحبا بالعالم") { t("ar", "مرحبا بالعالم") }
+        case("k-ar-lamalef-backspace", "ar-lamalef + ar-backspace", "ar", "PASS / PASS", "سل") {
+            t("ar", "سلام")
+            val a = read()
+            t("ar", "\b")
+            val b = read()
+            t("ar", "\b")
+            note.append("after typing '${a}', after 1 backspace '${b}' (want 'سلا'), after 2 backspaces (want 'سل'); ")
+            if (Txt.norm(a) != "سلام" || Txt.norm(b) != "سلا") forceFail = "intermediate text wrong: '$a' then '$b'"
+        }
+        case("k-ar-backspace-after-space", "ar-backspace-after-space", "ar", "PASS / PASS (Gboard model)", "قلم") {
+            t("ar", "قلم ")
+            t("ar", "\b")
+        }
+        case("k-mixed-line", "mixed-line", "en", "PASS / PASS", "hello مرحبا world") {
+            t("en", "hello ")
+            t("ar", "مرحبا ")
+            t("en", "world")
+        }
+        case("k-switch-mid-word", "(not in the corpus)", "en", "-", "abمرcd") {
+            t("en", "ab")
+            t("ar", "مر")
+            t("en", "cd")
+        }
+        case("k-enter-lines-caret", "en-enter-lines + typing-safety", "en", "PASS / PASS", "one\n\n\n\n\ntwo") {
+            t("en", "one")
+            t("en", "\n\n\n\n\n")
+            t("en", "two")
+            val why = StringBuilder()
+            val caret = ed.caretOnScreen(why)
+            val top = Gboard.top()
+            note.append("caret $caret, keyboard top $top; ")
+            if (caret == null || top == null || caret.bottom > top) forceFail = "caret not visible above the keyboard after 5 x Enter ($why)"
+        }
+        Editors.closeWithBack(ed, 60_000)
+        rec.done()
+    }
+
+    // ------------------------------------------------------------------------------------------------ case runner
+
+    private val note = StringBuilder()
+    private var forceFail: String? = null
+    private var picked: String? = null
+    private val problems = ArrayList<String>()
+
+    /** keyboard in [lang], then [text] key by key (' ' space, '\n' enter, '\b' delete) */
+    private fun t(lang: String, text: String) {
+        if (Gboard.language() != lang && !Gboard.switchTo(lang)) problems += "no $lang layout"
+        Gboard.type(text)?.let { problems += it }
+    }
+
+    private fun read(): String {
+        Kit.sleep(500)
+        return ed.jsObj(Js.WORD_READ).optString("text")
+    }
+
+    private fun snapshot(name: String) {
+        note.append("$name: '${Txt.show(read())}'; ")
+    }
+
+    private fun case(id: String, corpus: String, startLang: String, model: String, want: String, body: () -> Unit) {
+        note.setLength(0)
+        forceFail = null
+        picked = null
+        problems.clear()
+        try {
+            // empty document, caret back in the page, keyboard in the case's language
+            val reset = ed.jsText(Js.WORD_RESET)
+            tap?.let { (x, y) -> Kit.device.click(x, y) }
+            Kit.sleep(700)
+            if (!Gboard.shown()) Gboard.waitShown(4000)
+            if (Gboard.language() != startLang) Gboard.switchTo(startLang)
+            if (reset != "ok") note.append("reset: $reset; ")
+            body()
+            Kit.sleep(900)
+            val got = ed.jsObj(Js.WORD_READ)
+            val text = got.optString("text")
+            val expected = if (picked != null) want.replace("{pick}", picked!!) else want
+            val (v, extra) = Txt.verdict(text, expected)
+            val status = when {
+                problems.isNotEmpty() -> FAIL
+                forceFail != null -> FAIL
+                want.contains("{pick}") && picked == null -> FAIL
+                else -> v
+            }
+            rec.step("kb", id, status,
+                "Gboard typed into the editor -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra" +
+                    (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
+                    (forceFail?.let { "; $it" } ?: "") + "; $note" +
+                    "| IME track ($corpus) Gboard model baseline / with layer: $model")
+        } catch (t: Throwable) {
+            rec.step("kb", id, FAIL, "harness error: $t")
+        }
+    }
+}

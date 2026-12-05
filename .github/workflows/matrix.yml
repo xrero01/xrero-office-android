@@ -1,0 +1,246 @@
+name: matrix
+# Device + keyboard matrix (track test-matrix, docs: matrix/README.md).
+# The app under test (debug APK of SUBJECT_REF, default integration/dryrun-1; main once integrated) on Google Play
+# emulator images (google_apis_playstore x86_64: Gboard and Play services as on a phone) across
+#   API 29, 31, 33, 34, 35, 36  x  phone / 10-inch tablet / foldable  x  Arabic / English phone language
+#   x light / dark  x  font size 1.0 / 2.0
+# Per cell: launch -> account wall -> test session -> Home -> New Word / Excel / PowerPoint -> type Arabic + English
+# on the REAL Gboard (key presses on the keyboard window, language key) -> caret above the keyboard -> Bold -> Back
+# saves -> saved file text / order / bold / direction -> reopen; plus no crash / ANR; a screenshot at every step.
+# The real-Gboard keyboard cases (composition, autocorrect, suggestion, backspace across lam-alef, switching AR/EN in
+# a word, Enter + caret) run in the font-1.0 cells. Verdicts: job summaries + the matrix-report artifact.
+# No secrets, no account on xrero.com (debug-only local test session), nothing is published.
+on:
+  # pushes to test/matrix run the scope in matrix/scope.env (a workflow_dispatch-only file cannot be started from a
+  # branch other than the default one); once on main, re-run with workflow_dispatch
+  push:
+    branches: [test/matrix]
+  workflow_dispatch:
+    inputs:
+      subject_ref:
+        description: "app to test: branch, tag or SHA of this repo"
+        default: "main"
+      apis:
+        description: "API levels, comma separated"
+        default: "29,31,33,34,35,36"
+      profiles:
+        description: "device profiles: phone, tablet, foldable"
+        default: "phone,tablet,foldable"
+      subcells:
+        description: "per emulator: <lang>-<theme>-<font>, comma separated (default = every pair of the three)"
+        default: "en-light-1.0,ar-dark-1.0,en-dark-2.0,ar-light-2.0"
+      kinds:
+        description: "editors: word, cell, slide"
+        default: "word,cell,slide"
+      keyboard:
+        description: "run the real-Gboard keyboard cases in the font-1.0 sub-cells"
+        default: "true"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central answers 429 when many builds start at once: longer download back-off (as integration-dryrun.yml)
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+jobs:
+  plan:
+    name: Plan (emulators x cells)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      subcells: ${{ steps.p.outputs.subcells }}
+      kinds: ${{ steps.p.outputs.kinds }}
+      keyboard: ${{ steps.p.outputs.keyboard }}
+      subject_ref: ${{ steps.p.outputs.subject_ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: p
+        env:
+          SUBJECT_REF: ${{ github.event.inputs.subject_ref }}
+          APIS: ${{ github.event.inputs.apis }}
+          PROFILES: ${{ github.event.inputs.profiles }}
+          SUBCELLS: ${{ github.event.inputs.subcells }}
+          KINDS: ${{ github.event.inputs.kinds }}
+          KEYBOARD: ${{ github.event.inputs.keyboard }}
+        run: python3 matrix/plan.py
+
+  build:
+    name: Build - app debug APK (${{ needs.plan.outputs.subject_ref }}) + matrix test APK
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: harness
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.subject_ref }}
+          path: subject
+
+      - name: The app under test (commit)
+        run: |
+          set -euo pipefail
+          SHA=$(git -C subject rev-parse HEAD)
+          echo "subject ${{ needs.plan.outputs.subject_ref }} = $SHA" | tee subject.txt
+          git -C subject log -1 --format='%h %s' | tee -a subject.txt
+          echo "### App under test: \`${{ needs.plan.outputs.subject_ref }}\` = \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Editors package pin (the app's scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' subject/scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder (the app's own script)
+        run: bash subject/scripts/assemble_web.sh "dl/$EDITORS_ASSET" subject/editors/src/main/assets/web
+
+      - name: Add the matrix test module (:xr-matrix, test-only overlay)
+        run: bash harness/matrix/apply-overlay.sh subject harness
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            subject/**/*.gradle*
+            subject/gradle/libs.versions.toml
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Build
+        working-directory: subject
+        run: ./gradlew --no-daemon --stacktrace $RETRY :app:assembleDebug :xr-matrix:assembleDebug
+
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          mkdir -p apks
+          cp subject/app/build/outputs/apk/debug/app-debug.apk apks/
+          cp "$(find subject/xr-matrix/build/outputs/apk -name '*.apk' | head -1)" apks/xr-matrix.apk
+          cp subject.txt apks/
+          ls -la apks
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: matrix-apks
+          path: apks
+          if-no-files-found: error
+          retention-days: 7
+
+  device:
+    name: ${{ matrix.id }} (${{ matrix.device }})
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      # 18 emulators at most; 8 at a time leaves runners for the other branches' workflows
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: matrix-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: AVD device profile exists
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" list device -c | tee devices.txt
+          grep -qx "${{ matrix.device }}" devices.txt
+
+      - name: Matrix cells on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis_playstore
+          arch: x86_64
+          profile: ${{ matrix.device }}
+          cores: 3
+          ram-size: 4096M
+          heap-size: 576M
+          disk-size: 8000M
+          emulator-boot-timeout: 1500
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          # a phone has no hardware keyboard: the on-screen Gboard is the keyboard
+          pre-emulator-launch-script: bash matrix/avd-config.sh
+          script: bash matrix/run-device.sh apks/app-debug.apk apks/xr-matrix.apk out "${{ matrix.id }}" "${{ needs.plan.outputs.subcells }}" "${{ needs.plan.outputs.kinds }}" "${{ needs.plan.outputs.keyboard }}"
+
+      - name: PASS / FAIL of this emulator
+        if: ${{ always() }}
+        run: |
+          cp apks/subject.txt out/ 2>/dev/null || true
+          python3 matrix/summarize.py out --title "${{ matrix.id }} (${{ matrix.device }})" --json "out/${{ matrix.id }}-summary.json" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: matrix-${{ matrix.id }}
+          path: out
+          retention-days: 14
+
+  report:
+    name: Matrix report
+    needs: [plan, build, device]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: matrix-api*
+          path: results
+          merge-multiple: true
+
+      - name: Report
+        run: |
+          set -uo pipefail
+          { echo "App under test: $(head -2 results/subject.txt 2>/dev/null | tr '\n' ' ')"; echo; } > MATRIX-REPORT.md
+          python3 matrix/summarize.py results --title "Device + keyboard matrix" --md body.md --json matrix-results.json > /dev/null
+          cat body.md >> MATRIX-REPORT.md
+          cat MATRIX-REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: matrix-report
+          path: |
+            MATRIX-REPORT.md
+            matrix-results.json
+          retention-days: 30

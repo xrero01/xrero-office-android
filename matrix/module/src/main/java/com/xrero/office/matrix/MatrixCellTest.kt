@@ -1,0 +1,371 @@
+package com.xrero.office.matrix
+
+import android.content.Intent
+import android.view.View
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * One matrix cell, the user's path through the real app (matrix/README.md):
+ *   launch -> account wall -> test session -> Home -> New (Word, Excel, PowerPoint) -> the editor opens ->
+ *   tap the page, Gboard comes up -> type Arabic + English with real key presses (language switch on the keyboard)
+ *   -> caret above the keyboard -> Bold -> Back (saves and closes) -> the saved file's text, order, bold and
+ *   direction -> reopen -> the text is there -> no crash / ANR.
+ * A screenshot is taken at every step (matrix-out/<cell>/cell-NN-*.jpg) and every step's verdict is written to
+ * matrix-out/<cell>/cell.json. Arguments: -e cell <id> -e lang en|ar -e kinds word,cell,slide
+ */
+@RunWith(AndroidJUnit4::class)
+class MatrixCellTest {
+
+    @Test
+    fun cell() {
+        val cell = Kit.arg("cell", "local")
+        val lang = Kit.arg("lang", "en")
+        val kinds = Kit.arg("kinds", "word,cell,slide").split(',').map { it.trim() }.filter { it in Names.EXT }
+        val rec = Recorder(cell, "cell")
+        Recorder.env(rec)
+        rec.info("lang", lang)
+        rec.info("kinds", kinds.joinToString(","))
+        Kit.shell("logcat -c")
+        val flow = CellFlow(rec, lang)
+        flow.guard("app", "wall") { flow.wall() }
+        flow.guard("app", "home") { flow.home() }
+        for (k in kinds) flow.guard(k, "flow") { flow.editor(k) }
+        flow.crashes()
+        rec.done()
+    }
+}
+
+class CellFlow(private val rec: Recorder, private val lang: String) {
+    private val d get() = Kit.device
+    private val other = if (lang == "ar") "en" else "ar"
+
+    /** a word in each language: the cell's language first, then the other (both typed on Gboard) */
+    private fun word(l: String) = if (l == "ar") "سلام" else "hello"
+
+    fun guard(editor: String, what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            rec.step(editor, "$what-error", FAIL, "harness error: $t\n" + t.stackTrace.take(6).joinToString("\n"))
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------- app screens
+
+    fun wall() {
+        val launch = Kit.app.packageManager.getLaunchIntentForPackage(APP)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        Kit.app.startActivity(launch)
+        val wall = Kit.waitRes("xr-acct-wall", 30_000)
+        val home = d.hasObject(By.res("xr-home"))
+        Kit.sleep(800)
+        rec.step("app", "wall", if (wall && !home) PASS else FAIL,
+            "signed out: account wall shown=$wall, Home shown=$home (screen ${Kit.resumedName()})")
+        direction("app", "wall-rtl")
+    }
+
+    fun home() {
+        val i = Intent().setClassName(APP, Names.MAIN).putExtra(Names.TEST_SESSION, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        Kit.app.startActivity(i)
+        val home = Kit.waitRes("xr-home", 30_000)
+        Kit.sleep(800)
+        rec.step("app", "home", if (home) PASS else FAIL,
+            "test session (no xrero.com account): Home shown=$home, wall shown=${d.hasObject(By.res("xr-acct-wall"))}")
+        direction("app", "home-rtl")
+    }
+
+    /** the activity's layout direction and language match the cell (RTL + Arabic text for ar) */
+    private fun direction(editor: String, step: String) {
+        val dir = Kit.layoutDirection()
+        val texts = Kit.appTexts()
+        val arText = texts.count { Kit.hasArabic(it) }
+        val rtl = dir == View.LAYOUT_DIRECTION_RTL
+        val ok = if (lang == "ar") rtl && arText > 0 else dir == View.LAYOUT_DIRECTION_LTR && arText <= 2
+        rec.step(editor, step, if (ok) PASS else FAIL,
+            "layoutDirection=${if (rtl) "RTL" else if (dir == -1) "?" else "LTR"}, Arabic labels $arText of ${texts.size}: " +
+                texts.take(8).joinToString(" | ").take(300), screenshot = false)
+    }
+
+    // ------------------------------------------------------------------------------------------------- one editor
+
+    fun editor(kind: String) {
+        val ext = Names.EXT.getValue(kind)
+        if (!d.hasObject(By.res("xr-home"))) home()
+        val since = System.currentTimeMillis()
+        val tile = d.wait(Until.findObject(By.res("xr-home-new-$kind")), 10_000)
+        var file: File? = null
+        var ed: EditorSession? = null
+        if (tile == null) {
+            rec.step(kind, "new", FAIL, "Home has no New tile xr-home-new-$kind")
+        } else {
+            tile.click()
+            // a New menu (blank / template) when the tile offers one
+            d.wait(Until.findObject(By.res("xr-new-menu-blank")), 2500)?.click()
+            Kit.waitUntil(25_000) { Kit.resumedName() == Names.EDITOR || Kit.resumedName() == Names.STUB }
+            Kit.sleep(1200)
+            file = Editors.newestFile(ext, since)
+            when (Kit.resumedName()) {
+                Names.EDITOR -> {
+                    rec.step(kind, "new", PASS, "Home > New opened the editor; new file ${file?.name}")
+                    ed = EditorSession(Kit.resumed()!!)
+                }
+                Names.STUB -> {
+                    rec.step(kind, "new", FAIL,
+                        "Home > New opened the PLACEHOLDER editor (StubEditorActivity: kind + name only), not the editor " +
+                            "engine; the blank was made: ${file?.name} (${file?.length()} B)")
+                    d.pressBack()
+                    Kit.waitRes("xr-home", 10_000)
+                }
+                else -> rec.step(kind, "new", FAIL, "nothing opened after New (screen ${Kit.resumedName()})")
+            }
+        }
+        if (file == null) {
+            file = Editors.blankFromAssets(kind, lang, "matrix-$kind")
+            rec.step(kind, "blank", INFO, "Home made no file: the app's own blank web/templates/$lang/new.$ext copied", screenshot = false)
+        }
+        if (ed == null) {
+            ed = Editors.open(file)
+            rec.step(kind, "open-direct", INFO,
+                "opened ${file.name} in the app's EditorActivity directly (as Home will once the engine is wired)", screenshot = false)
+        }
+        if (ed == null) {
+            rec.step(kind, "open", FAIL, "the EditorActivity did not come up (screen ${Kit.resumedName()})")
+            return
+        }
+        if (!openAndCheck(kind, ed)) return
+        val expected = typeAndBold(kind, ed) ?: run { Editors.closeWithBack(ed); return }
+        save(kind, ed, file, expected)
+        reopen(kind, file, expected)
+    }
+
+    /** waits for the editor and records how it opened; false when the rest cannot run */
+    private fun openAndCheck(kind: String, ed: EditorSession): Boolean {
+        when (val state = Editors.waitReady(ed)) {
+            "ready" -> {
+                Kit.sleep(1500)
+                val ui = ed.jsObj(Js.UI)
+                rec.info("$kind-ui", ui)
+                rec.step(kind, "open", PASS, "editor ready in ${ed.openMs()} ms, editor lang=${ed.lang()}, " +
+                    "UI direction top=${ui.optString("top")} frame=${ui.optString("frame")} htmlDir=${ui.optString("htmlDir")}, " +
+                    "Android input layer loaded=${ui.optBoolean("layer")}")
+                val uiRtl = ui.optString("frame") == "rtl" || ui.optString("top") == "rtl" || ui.optString("htmlDir") == "rtl"
+                rec.step(kind, "editor-ui-direction", if (uiRtl == (lang == "ar")) PASS else FAIL,
+                    "editor interface direction ${if (uiRtl) "RTL" else "LTR"} for a ${lang.uppercase()} phone", screenshot = false)
+                return true
+            }
+            "webview" -> {
+                Kit.sleep(800)
+                rec.step(kind, "open", BLOCKED,
+                    "the app shows its 'Update Android System WebView' screen: this emulator image's WebView (${Kit.webViewVersion()}) " +
+                        "is below the editors' minimum; Play updates WebView on real phones")
+                Editors.closeWithBack(ed, 15_000)
+                return false
+            }
+            else -> {
+                rec.step(kind, "open", FAIL, "editor not ready ($state) after 240 s; engine log: " + ed.log().takeLast(12).joinToString(" | "))
+                Editors.closeWithBack(ed, 30_000)
+                return false
+            }
+        }
+    }
+
+    /** where a user taps to start typing: the page (Word), a cell (Excel), the title box (PowerPoint) */
+    private fun tapPoint(kind: String, ed: EditorSession): Pair<Int, Int>? {
+        val r = ed.webRect() ?: return null
+        val fy = when (kind) {
+            "word" -> 0.30
+            "cell" -> 0.35
+            else -> 0.42
+        }
+        val fx = if (kind == "cell") 0.45 else 0.5
+        return (r.left + r.width() * fx).toInt() to (r.top + r.height() * fy).toInt()
+    }
+
+    /** tap -> keyboard; a second tap, then a double tap; last resort showSoftInput. Returns how, or null */
+    private fun focus(kind: String, ed: EditorSession): String? {
+        val (x, y) = tapPoint(kind, ed) ?: return null
+        d.click(x, y)
+        if (Gboard.waitShown(4000)) return "tap at ($x,$y)"
+        d.click(x, y)
+        if (Gboard.waitShown(4000)) return "second tap at ($x,$y)"
+        d.click(x, y)
+        Kit.sleep(60)
+        d.click(x, y)
+        if (Gboard.waitShown(4000)) return "double tap at ($x,$y)"
+        ed.showKeyboard()
+        if (Gboard.waitShown(4000)) return "showSoftInput"
+        return null
+    }
+
+    /** types the two words (+ Enters and a last line in Word), bolds, returns the text the file must hold */
+    private fun typeAndBold(kind: String, ed: EditorSession): String? {
+        val how = focus(kind, ed)
+        val kbTop = Gboard.top()
+        rec.step(kind, "keyboard-up", when {
+            how == null -> FAIL
+            how == "showSoftInput" || how.startsWith("double") -> FAIL
+            else -> PASS
+        }, if (how == null) "Gboard did not come up (tap, second tap, double tap, showSoftInput)"
+        else "Gboard up after: $how; keyboard top y=$kbTop; layout ${Gboard.language()}" +
+            (if (how == "showSoftInput") " (a tap on the document did not bring up the keyboard)" else ""))
+        if (how == null) return null
+
+        val w1 = word(lang)
+        val w2 = word(other)
+        val problems = ArrayList<String>()
+        if (!Gboard.switchTo(lang)) problems += "could not switch the keyboard to $lang (layout ${Gboard.language()})"
+        Gboard.type("$w1 ")?.let { problems += it }
+        if (!Gboard.switchTo(other)) problems += "could not switch the keyboard to $other (layout ${Gboard.language()})"
+        Gboard.type("$w2 ")?.let { problems += it }
+        var expected = "$w1 $w2"
+        if (kind == "word") {
+            // typing-safety gate (CLAUDE.md / plan 7.3): 5 x Enter, then one more line
+            Gboard.type("\n\n\n\n\n")?.let { problems += it }
+            val last = if (Gboard.language() == "ar") "كتاب" else "end"
+            Gboard.type(last)?.let { problems += it }
+            Gboard.type(" ")?.let { problems += it }
+            expected = "$w1 $w2\n\n\n\n\n$last"
+        }
+        Kit.sleep(900)
+        val live = if (kind == "word") ed.jsObj(Js.WORD_READ) else null
+        val liveText = live?.optString("text")
+        val v = if (live != null && liveText != null && !live.has("err")) Txt.verdict(liveText, expected) else null
+        rec.step(kind, "type", when {
+            problems.isNotEmpty() -> FAIL
+            v != null -> v.first
+            else -> INFO
+        }, "typed on Gboard '${Txt.show(expected)}'" + (if (problems.isNotEmpty()) "; keyboard problems: $problems" else "") +
+            (if (live != null) "; editor now holds '${Txt.show(liveText ?: "")}'${v?.second ?: ""} " +
+                "(composition open=${live.optBoolean("comp")}, paragraph RTL=${live.opt("rtl")}, read ${live.optString("via")}${live.optString("err")})"
+            else "; (cell / slide text is checked in the saved file)"))
+
+        // the caret must be on screen above the keyboard
+        val why = StringBuilder()
+        val caret = ed.caretOnScreen(why)
+        val top = Gboard.top()
+        val ok = caret != null && top != null && caret.bottom <= top && caret.top >= 0
+        rec.step(kind, "caret", when {
+            caret == null && kind == "cell" -> INFO
+            ok -> PASS
+            else -> FAIL
+        }, "caret ${caret ?: "not found"}, keyboard top y=$top; $why")
+
+        if (kind == "cell") {
+            // Enter commits the cell (Gboard's enter key), then the same cell is tapped again to select it
+            if (!Gboard.press("enter")) d.pressEnter()
+            Kit.sleep(900)
+            tapPoint(kind, ed)?.let { (x, y) -> d.click(x, y) }
+            Kit.sleep(900)
+        } else {
+            val sel = ed.jsText(Js.END_COMPOSITION) + " / select all: " + ed.jsText(Js.SELECT_ALL)
+            rec.info("$kind-select", sel)
+            Kit.sleep(500)
+        }
+        val button = boldButton()
+        val via = if (button != null) {
+            val label = (button.contentDescription ?: button.text ?: button.resourceName).toString()
+            button.click()
+            "the editor's own Bold button ('$label')"
+        } else {
+            val r = ed.jsText(if (kind == "cell") Js.CELL_BOLD else Js.BOLD_TOGGLE)
+            "no Bold button on screen (native format bar not wired in this build): the editor's bold command ($r)"
+        }
+        Kit.sleep(900)
+        rec.step(kind, "bold", INFO, "select ${if (kind == "cell") "the cell" else "all"}, Bold via $via")
+        return expected
+    }
+
+    private fun boldButton(): UiObject2? = try {
+        d.findObjects(By.pkg(APP)).firstOrNull { o ->
+            val l = ((o.contentDescription ?: "") + " " + (o.text ?: "")).trim()
+            val res = o.resourceName ?: ""
+            Regex("^(Bold|غامق|عريض)\\b", RegexOption.IGNORE_CASE).containsMatchIn(l) ||
+                res.contains("btn-bold") || res.endsWith("-bold") || res.contains("fmt-bold")
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Back saves and closes; then the saved file's text, order, bold and direction */
+    private fun save(kind: String, ed: EditorSession, file: File, expected: String) {
+        val size0 = file.length()
+        val time0 = file.lastModified()
+        val presses = Editors.closeWithBack(ed)
+        val written = Kit.waitUntil(30_000) { file.lastModified() != time0 || file.length() != size0 }
+        rec.step(kind, "save", if (presses >= 0 && written) PASS else FAIL,
+            "Back x$presses ${if (presses >= 0) "closed the editor" else "did NOT close the editor"}; " +
+                "file ${file.name} ${if (written) "rewritten" else "NOT rewritten"} ($size0 -> ${file.length()} B); screen ${Kit.resumedName()}")
+        if (!written) return
+        val saved = Ooxml.read(file, kind)
+        rec.info("$kind-saved", saved.toString())
+        val got = if (kind == "word") saved.text else saved.paragraphs.joinToString(" ")
+        val v = Txt.verdict(got, expected)
+        rec.step(kind, "saved-text", v.first,
+            "saved text '${Txt.show(Txt.norm(got))}' vs typed '${Txt.show(expected)}'${v.second} (logical order: the " +
+                "${lang.uppercase()} word first)", screenshot = false)
+        val ours = saved.runs.filter { r -> expected.split(' ', '\n').any { w -> w.isNotBlank() && r.text.contains(w) } }
+        val bold = ours.isNotEmpty() && ours.all { it.bold }
+        val arabicCs = ours.filter { Kit.hasArabic(it.text) }
+        rec.step(kind, "saved-bold", if (bold) PASS else FAIL,
+            "runs with the typed text: $ours" + (if (kind == "word" && arabicCs.isNotEmpty())
+                "; Arabic runs carry w:bCs (complex-script bold, what Word draws for Arabic): ${arabicCs.all { it.boldCs }}" else ""),
+            screenshot = false)
+        if (kind == "word" && arabicCs.isNotEmpty() && arabicCs.any { !it.boldCs }) {
+            rec.step(kind, "saved-bold-cs", FAIL,
+                "Arabic text is saved with w:b but without w:bCs: Microsoft Word shows complex-script (Arabic) text bold only " +
+                    "with w:bCs, so the Arabic word is NOT bold in Word: $arabicCs", screenshot = false)
+        }
+        val wantRtl = lang == "ar"
+        rec.step(kind, "saved-direction", if (saved.rtl == wantRtl) PASS else if (saved.rtl == null) INFO else FAIL,
+            "saved ${if (kind == "cell") "sheet" else "paragraph"} right-to-left=${saved.rtl} for a ${lang.uppercase()} blank (${saved.note})",
+            screenshot = false)
+    }
+
+    private fun reopen(kind: String, file: File, expected: String) {
+        val ed = Editors.open(file)
+        if (ed == null) {
+            rec.step(kind, "reopen", FAIL, "the editor did not come up again")
+            return
+        }
+        val state = Editors.waitReady(ed)
+        Kit.sleep(1500)
+        if (state != "ready") {
+            rec.step(kind, "reopen", FAIL, "reopened editor not ready ($state); log: " + ed.log().takeLast(8).joinToString(" | "))
+            Editors.closeWithBack(ed, 30_000)
+            return
+        }
+        if (kind == "word") {
+            val r = ed.jsObj(Js.WORD_READ)
+            val v = Txt.verdict(r.optString("text"), expected)
+            rec.step(kind, "reopen", v.first, "reopened in ${ed.openMs()} ms; the editor holds '${Txt.show(r.optString("text"))}'${v.second}${r.optString("err")}")
+        } else {
+            rec.step(kind, "reopen", INFO, "reopened in ${ed.openMs()} ms (the text and bold are on the screenshot; the file check above is the verdict)")
+        }
+        d.pressBack()
+        Kit.waitUntil(20_000) { ed.gone() }
+        if (!ed.gone()) Editors.closeWithBack(ed, 30_000)
+    }
+
+    /** the app process stayed up (this instrumentation runs in it) and logcat has no crash / ANR / renderer death */
+    fun crashes() {
+        val log = Kit.shell("logcat -d -v threadtime")
+        val lines = log.lines()
+        val fatal = lines.indices.filter { lines[it].contains("FATAL EXCEPTION") }
+            .filter { i -> (i..minOf(i + 3, lines.size - 1)).any { lines[it].contains("Process: $APP") } }
+        val anr = lines.filter { it.contains("ANR in $APP") }
+        val renderer = lines.filter { Regex("render(er)? process (gone|crash)|Renderer process .* crash|rendererGone", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        val ok = fatal.isEmpty() && anr.isEmpty() && renderer.isEmpty()
+        rec.attach("logcat.txt", log)
+        rec.step("app", "crash-anr", if (ok) PASS else FAIL,
+            "app crashes ${fatal.size}, ANRs ${anr.size}, WebView renderer deaths ${renderer.size}" +
+                (if (!ok) ": " + (fatal.map { lines.getOrElse(it + 2) { "" } } + anr + renderer).take(5).joinToString(" | ") else ""),
+            screenshot = false)
+    }
+}

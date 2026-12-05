@@ -1,0 +1,270 @@
+package com.xrero.office.matrix
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.View
+import android.webkit.WebView
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+const val APP = "com.xrero.office"
+const val TAG = "XrMatrix"
+
+const val PASS = "PASS"
+const val FAIL = "FAIL"
+const val BLOCKED = "BLOCKED"
+const val INFO = "INFO"
+
+/** Shared helpers. Everything runs in the app's process (instrumentation targetPackage = com.xrero.office). */
+object Kit {
+    val inst: Instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    val app: Context get() = inst.targetContext
+    val device: UiDevice get() = UiDevice.getInstance(inst)
+    private val args: Bundle get() = InstrumentationRegistry.getArguments()
+
+    fun arg(name: String, def: String): String = args.getString(name)?.takeIf { it.isNotBlank() } ?: def
+
+    /** a shell command as the shell user (no shell parsing: arguments are split on spaces) */
+    fun shell(cmd: String): String = try {
+        device.executeShellCommand(cmd)
+    } catch (e: Exception) {
+        "shell error: $e"
+    }
+
+    fun sleep(ms: Long) = SystemClock.sleep(ms)
+
+    fun <T> onMain(block: () -> T): T {
+        var r: Any? = null
+        var err: Throwable? = null
+        inst.runOnMainSync {
+            try {
+                r = block()
+            } catch (t: Throwable) {
+                err = t
+            }
+        }
+        err?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return r as T
+    }
+
+    fun resumed(): Activity? = try {
+        onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+    } catch (e: Throwable) {
+        null
+    }
+
+    fun resumedName(): String = resumed()?.javaClass?.name ?: "none"
+
+    fun waitUntil(timeoutMs: Long, every: Long = 250, cond: () -> Boolean): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            if (safe(cond)) return true
+            sleep(every)
+        }
+        return safe(cond)
+    }
+
+    private fun safe(cond: () -> Boolean): Boolean = try {
+        cond()
+    } catch (e: Throwable) {
+        false
+    }
+
+    fun waitRes(tag: String, timeoutMs: Long): Boolean = device.wait(Until.hasObject(By.res(tag)), timeoutMs) == true
+
+    /** every text and content description shown by the app (its windows only) */
+    fun appTexts(): List<String> = try {
+        device.findObjects(By.pkg(APP)).flatMap {
+            try {
+                listOfNotNull(it.text, it.contentDescription)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }.filter { it.isNotBlank() }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun hasArabic(s: String): Boolean = s.any { it in '؀'..'ۿ' || it in 'ﭐ'..'﻿' }
+
+    /** the layout direction of the activity on screen (View.LAYOUT_DIRECTION_*), -1 when none */
+    fun layoutDirection(): Int = try {
+        val a = resumed() ?: return -1
+        onMain { a.window.decorView.layoutDirection }
+    } catch (e: Throwable) {
+        -1
+    }
+
+    /** a system "isn't responding" / "keeps stopping" dialog on screen, else null */
+    fun systemDialog(): String? {
+        val words = listOf(
+            "isn't responding", "keeps stopping", "has stopped", "not responding",
+            "لا يستجيب", "يتوقف", "توقف",
+        )
+        return try {
+            device.findObjects(By.pkg("android")).mapNotNull { it.text }.firstOrNull { t -> words.any { t.contains(it) } }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun findWebView(v: View?): WebView? {
+        if (v == null) return null
+        if (v is WebView) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) findWebView(v.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    /** the system configuration as the app sees it now */
+    fun config(): JSONObject {
+        val c: Configuration = Resources.getSystem().configuration
+        return JSONObject()
+            .put("locales", c.locales.toLanguageTags())
+            .put("night", (c.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+            .put("fontScale", c.fontScale.toDouble())
+            .put("layoutRtl", c.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            .put("screenWidthDp", c.screenWidthDp)
+            .put("screenHeightDp", c.screenHeightDp)
+            .put("smallestWidthDp", c.smallestScreenWidthDp)
+            .put("systemLocalesSetting", shell("settings get system system_locales").trim())
+            .put("fontScaleSetting", shell("settings get system font_scale").trim())
+            .put("uimode", shell("cmd uimode night").trim())
+    }
+
+    fun webViewVersion(): String = try {
+        val p = WebView.getCurrentWebViewPackage()
+        if (p == null) "none" else "${p.packageName} ${p.versionName}"
+    } catch (e: Throwable) {
+        "unknown ($e)"
+    }
+
+    fun packageVersion(pkg: String): String =
+        Regex("versionName=(\\S+)").find(shell("dumpsys package $pkg"))?.groupValues?.get(1) ?: "not installed"
+}
+
+/**
+ * One result file per suite of a cell: matrix-out/<cell>/<suite>.json (pulled by matrix/run-device.sh) with every step
+ * (editor, step, status, detail, screenshot) and the facts of the device. Written after every change, so a crash
+ * leaves everything up to the crash on disk.
+ */
+class Recorder(val cell: String, val suite: String) {
+    val dir: File = File(Kit.app.getExternalFilesDir(null), "matrix-out/$cell").apply { mkdirs() }
+    private val file = File(dir, "$suite.json")
+    private val root = JSONObject()
+    private val steps = JSONArray()
+    private val info = JSONObject()
+    private var shots = 0
+    private val t0 = SystemClock.elapsedRealtime()
+
+    init {
+        root.put("cell", cell).put("suite", suite).put("info", info).put("steps", steps)
+        save()
+    }
+
+    fun info(key: String, value: Any?) {
+        info.put(key, value ?: JSONObject.NULL)
+        save()
+    }
+
+    /** a screenshot of the whole screen (keyboard and system bars included): <suite>-NN-<name>.jpg */
+    fun shot(name: String): String? {
+        shots++
+        val f = File(dir, "%s-%02d-%s.jpg".format(suite, shots, name.replace(Regex("[^A-Za-z0-9_.-]"), "_")))
+        return try {
+            val bmp = Kit.inst.uiAutomation.takeScreenshot() ?: return null
+            val longest = maxOf(bmp.width, bmp.height)
+            val out = if (longest > 1600) {
+                val s = 1600f / longest
+                Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true)
+            } else {
+                bmp
+            }
+            FileOutputStream(f).use { out.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            f.name
+        } catch (e: Throwable) {
+            Log.w(TAG, "screenshot $name failed", e)
+            null
+        }
+    }
+
+    fun step(editor: String, name: String, status: String, detail: String, screenshot: Boolean = true): Boolean {
+        val dialog = Kit.systemDialog()
+        val shot = if (screenshot) shot("$editor-$name") else null
+        val s = JSONObject()
+            .put("editor", editor)
+            .put("step", name)
+            .put("status", status)
+            .put("detail", detail.take(4000))
+            .put("shot", shot ?: JSONObject.NULL)
+            .put("ms", SystemClock.elapsedRealtime() - t0)
+        if (dialog != null) s.put("systemDialog", dialog)
+        steps.put(s)
+        Log.i(TAG, "[$cell/$suite] $editor/$name: $status - ${detail.take(300)}")
+        save()
+        return status == PASS
+    }
+
+    fun failures(): Int {
+        var n = 0
+        for (i in 0 until steps.length()) if (steps.getJSONObject(i).optString("status") == FAIL) n++
+        return n
+    }
+
+    fun done() {
+        root.put("finished", true).put("totalMs", SystemClock.elapsedRealtime() - t0)
+        save()
+    }
+
+    @Synchronized
+    private fun save() {
+        try {
+            file.writeText(root.toString(1))
+        } catch (e: Exception) {
+            Log.w(TAG, "result file", e)
+        }
+    }
+
+    /** a text file next to the results (keyboard dumps, logs) */
+    fun attach(name: String, text: String) {
+        try {
+            File(dir, "$suite-$name").writeText(text)
+        } catch (e: Exception) {
+            Log.w(TAG, "attach $name", e)
+        }
+    }
+
+    companion object {
+        fun env(rec: Recorder) {
+            rec.info("sdk", Build.VERSION.SDK_INT)
+            rec.info("release", Build.VERSION.RELEASE)
+            rec.info("model", Build.MODEL)
+            rec.info("device", Build.DEVICE)
+            rec.info("webview", Kit.webViewVersion())
+            rec.info("gboard", Kit.packageVersion(Gboard.PKG))
+            rec.info("app", Kit.packageVersion(APP))
+            rec.info("wmSize", Kit.shell("wm size").trim())
+            rec.info("wmDensity", Kit.shell("wm density").trim())
+            rec.info("config", Kit.config())
+            rec.info("ime", Kit.shell("settings get secure default_input_method").trim())
+        }
+    }
+}

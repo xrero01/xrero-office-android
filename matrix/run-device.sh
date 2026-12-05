@@ -1,0 +1,98 @@
+#!/bin/bash
+# run-device.sh <app apk> <matrix test apk> <out dir> <job id> <sub-cells> <kinds> <keyboard suite: true|false>
+# Runs the matrix cells of ONE emulator (one API level x one device profile) inside reactivecircus/android-emulator-runner.
+#   sub-cells: comma list of <lang>-<theme>-<font>, e.g. "en-light-1.0,ar-dark-1.0,en-dark-2.0,ar-light-2.0"
+#   kinds:     comma list of editors, e.g. "word,cell,slide"
+# Per sub-cell: clear the app's data (signed out, no files) -> MatrixSetup (phone language list, dark theme, font
+# size, Gboard layouts) -> MatrixCellTest (wall, Home, New + type + bold + save + reopen per editor) -> for the
+# font-1.0 sub-cells MatrixKeyboardTest (real Gboard typing cases) -> pull results, screenshots, logcat.
+# Everything a cell produced is in <out>/<job>-<sub-cell>/. Never fails the step itself: verdicts come from the
+# result files (matrix/summarize.py), so one broken cell does not hide the others.
+set -uo pipefail
+APP="$1"; TEST="$2"; OUT="$3"; JOB="$4"; SUBCELLS="$5"; KINDS="${6:-word,cell,slide}"; KB="${7:-true}"
+PKG=com.xrero.office
+RUNNER=com.xrero.office.matrix/androidx.test.runner.AndroidJUnitRunner
+mkdir -p "$OUT"
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+
+adb wait-for-device
+adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+log "booted: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+adb shell settings put global hidden_api_policy 1                 # LocalePicker (MatrixSetup) is a non-SDK API
+adb shell settings put secure show_ime_with_hard_keyboard 1       # the on-screen keyboard even if a hardware one is declared
+adb shell settings put system screen_off_timeout 1800000
+adb shell svc power stayon true || true
+adb shell input keyevent KEYCODE_WAKEUP || true
+adb shell wm dismiss-keyguard || true
+adb shell input keyevent 82 || true
+
+{
+  echo "fingerprint: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+  echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  echo "wm size: $(adb shell wm size | tr -d '\r' | tr '\n' ' ')"
+  echo "wm density: $(adb shell wm density | tr -d '\r' | tr '\n' ' ')"
+  adb shell dumpsys package com.google.android.webview 2>/dev/null | grep -m1 versionName | sed 's/^ */webview: /'
+  adb shell dumpsys package com.android.webview 2>/dev/null | grep -m1 versionName | sed 's/^ */webview (aosp): /'
+  adb shell dumpsys package com.google.android.inputmethod.latin 2>/dev/null | grep -m1 versionName | sed 's/^ */gboard: /'
+  echo "ime list:"; adb shell ime list -s
+  echo "default ime: $(adb shell settings get secure default_input_method | tr -d '\r')"
+} | tee "$OUT/$JOB-device.txt"
+
+log "installing $(du -h "$APP" | cut -f1) app + $(du -h "$TEST" | cut -f1) matrix APK"
+adb install -r -t "$APP" || { echo "app install failed" | tee "$OUT/$JOB-install-failed.txt"; exit 0; }
+adb install -r -t "$TEST" || { echo "matrix APK install failed" | tee "$OUT/$JOB-install-failed.txt"; exit 0; }
+
+pull_cell() {  # <cell id> <dest>
+  local remote="/sdcard/Android/data/$PKG/files/matrix-out/$1"
+  mkdir -p "$2"
+  adb pull "$remote/." "$2/" >/dev/null 2>&1 || \
+    adb exec-out run-as $PKG sh -c "cd /sdcard/Android/data/$PKG/files/matrix-out/$1 && tar cf - ." | tar xf - -C "$2" || true
+}
+
+instrument() {  # <cell id> <dest> <name> <class> [extra -e args...]
+  local id="$1" dest="$2" name="$3" cls="$4"; shift 4
+  log "$id: $name"
+  timeout 3000 adb shell am instrument -w -r -e class "com.xrero.office.matrix.$cls" -e cell "$id" "$@" $RUNNER \
+    > "$dest/instrument-$name.txt" 2>&1
+  local rc=$?
+  echo "exit=$rc" >> "$dest/instrument-$name.txt"
+  if grep -qE "Process crashed|INSTRUMENTATION_FAILED|shortMsg=" "$dest/instrument-$name.txt"; then
+    log "$id: $name - instrumentation reports a crash / failure"; grep -E "shortMsg|longMsg|Process crashed" "$dest/instrument-$name.txt" | head -5
+  fi
+  tail -n 3 "$dest/instrument-$name.txt"
+}
+
+IFS=',' read -ra CELLS <<< "$SUBCELLS"
+for sc in "${CELLS[@]}"; do
+  IFS="-" read -r CLANG THEME FONT <<< "$sc"
+  ID="$JOB-$sc"
+  DEST="$OUT/$ID"
+  mkdir -p "$DEST"
+  if [ "$CLANG" = "ar" ]; then LOCALES="ar-AE,en-US"; else LOCALES="en-US,ar-AE"; fi
+  if [ "$THEME" = "dark" ]; then NIGHT=yes; else NIGHT=no; fi
+  log "=== $ID: phone languages $LOCALES, night=$NIGHT, font_scale=$FONT"
+  adb shell pm clear $PKG >/dev/null 2>&1
+  adb shell appops set $PKG WRITE_SETTINGS allow || true
+  adb logcat -c || true
+  instrument "$ID" "$DEST" setup MatrixSetup -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
+  adb shell am force-stop $PKG
+  instrument "$ID" "$DEST" cell MatrixCellTest -e lang "$CLANG" -e kinds "$KINDS"
+  if [ "$KB" = "true" ] && [ "$FONT" = "1.0" ]; then
+    adb shell am force-stop $PKG
+    instrument "$ID" "$DEST" kb MatrixKeyboardTest -e lang "$CLANG"
+  fi
+  pull_cell "$ID" "$DEST"
+  adb logcat -d -v threadtime > "$DEST/logcat-all.txt" 2>/dev/null || true
+  grep -nE "FATAL EXCEPTION|ANR in $PKG|Process: $PKG|XrMatrix|XrEditor|chromium.*(Uncaught|Error)" "$DEST/logcat-all.txt" \
+    > "$DEST/logcat-matrix.txt" 2>/dev/null || true
+  ls "$DEST" | head -80
+done
+
+# back to the device defaults (the emulator is thrown away, this only keeps the last screenshot honest)
+adb shell cmd uimode night no >/dev/null 2>&1 || true
+adb shell settings put system font_scale 1.0 >/dev/null 2>&1 || true
+log "done: $(find "$OUT" -name '*.json' | wc -l) result files, $(find "$OUT" -name '*.jpg' | wc -l) screenshots"
+exit 0
