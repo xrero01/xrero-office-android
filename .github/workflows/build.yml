@@ -118,6 +118,8 @@ jobs:
           [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
+      # 3 days: artifacts of this public repository can be downloaded by any signed-in GitHub user, and a debug APK
+      # carries the CI test session (XR_TEST_SESSION). Debug applicationId suffix: deferred to integration.
       - name: Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -126,4 +128,4 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             size-report.md
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
