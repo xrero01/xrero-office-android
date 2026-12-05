@@ -53,7 +53,8 @@ object Ooxml {
             on(Regex("<w:pPrDefault>(.*?)</w:pPrDefault>", DOT).find(s)?.groupValues?.get(1) ?: "", "w:bidi")
                 ?: on(Regex("<w:style [^>]*w:styleId=\"(?:Normal|a)\"[^>]*>(.*?)</w:style>", DOT).find(s)?.groupValues?.get(1) ?: "", "w:bidi")
         }
-        for (pm in Regex("<w:p(?:\\s[^>]*)?>(.*?)</w:p>", DOT).findAll(body)) {
+        // <w:p .../> is an empty paragraph (an Enter on an empty line) and counts as a line
+        for (pm in Regex("<w:p(?:\\s[^>]*?)?(?:/>|>(.*?)</w:p>)", DOT).findAll(body)) {
             val p = pm.groupValues[1]
             val sb = StringBuilder()
             for (rm in Regex("<w:r(?:\\s[^>]*)?>(.*?)</w:r>", DOT).findAll(p)) {
@@ -120,7 +121,7 @@ object Ooxml {
         val paras = ArrayList<String>()
         val runs = ArrayList<SavedRun>()
         var rtl: Boolean? = null
-        for (pm in Regex("<a:p(?:\\s[^>]*)?>(.*?)</a:p>", DOT).findAll(slide)) {
+        for (pm in Regex("<a:p(?:\\s[^>]*?)?(?:/>|>(.*?)</a:p>)", DOT).findAll(slide)) {
             val p = pm.groupValues[1]
             val sb = StringBuilder()
             for (rm in Regex("<a:r>(.*?)</a:r>", DOT).findAll(p)) {
