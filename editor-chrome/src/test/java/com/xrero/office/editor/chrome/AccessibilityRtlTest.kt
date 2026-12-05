@@ -5,9 +5,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -103,8 +101,11 @@ class AccessibilityRtlTest {
 
     @Test fun bar_targets_are_48dp() {
         rule.chrome(DocKind.WORD, reading = false, state = EditorState(canUndo = true))
-        for (t in listOf("xr-bar-back", "xr-bar-undo", "xr-bar-format", "xr-bar-more")) {
-            tag(t).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        // Material icon buttons draw 40 dp and reserve a 48 dp touch area: the TOUCH bounds are the target
+        val min = with(rule.density) { 48.dp.toPx() } - 1f
+        for (t in listOf("xr-bar-back", "xr-bar-undo", "xr-bar-format", "xr-bar-more", "xr-bar-title-menu")) {
+            val b = tag(t).fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("$t touch target ${b.width} x ${b.height} px", b.width >= min && b.height >= min)
         }
     }
 

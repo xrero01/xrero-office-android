@@ -3,7 +3,8 @@
 The Android port of the iOS 21.0 editor UI (`app/XreroOffice/Editor/*.swift` in `xrero-office-ios`): the top bar,
 the ⋮ document menu, the Aa format sheet, the spreadsheet Sum capsule / Sum sheet / formula keys, the slides strip,
 layout picker and Present, the PDF Annotate | Fill & Sign bar with signatures, the reading view (Edit / Done, page
-capsule, Go to page), Find, Rename / Duplicate / Move, Document info, Save As, export, recovery notices.
+capsule, Go to page), Find, Rename / Duplicate / Move, Document info, Save As, export, the floating selection
+toolbar (Cut / Copy / Paste / Select all / Bold / Italic) with the clipboard bridge, recovery notices.
 
 It is a library module of its own (`:editor-chrome`, package `com.xrero.office.editor.chrome`). It never touches a
 WebView: it drives the editor through one small interface, **`EditorBridge`**, which the engine (feat/engine)
@@ -42,7 +43,7 @@ The IME layer (feat/ime) calls `session.keyboardLanguageChanged(languageTag, com
 |---|---|
 | `call(body, done)` | Runs `body` - a JavaScript **function body** (ends in `return <value>` when it wants one) - in the **editor iframe's realm**, exactly as iOS `Coordinator.call`: `(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;if(!w\|\|!w.Function)return {e:'no editor frame'};try{var v=(new w.Function(BODY)).call(w);return {v:(v===undefined?null:v)};}catch(e){return {e:'error: '+(e&&e.message\|\|e)};}})()` via `evaluateJavascript`; decode the JSON answer into `CallResult(value)` or `CallResult(null, error)`. `done` on the main thread. |
 | `state: StateFlow<EditorState>` | On every `ui` message with `c == "state"`: `state.value = state.value.applyDiff(p)` (O(keys)). Reset to `EditorState()` when the page reloads. |
-| `events: SharedFlow<EditorEvent>` | Every other `ui` command as `EditorEvent(c, p)` (`ready`, `saved`, `modified`, `exporting`, `export`, `export-failed`, `docinfo`, `saveas`, `paste-failed`, `pdf-placed`, `recovered`, `too-large`, `close`) and every `log` message as `EditorEvent("log", m)`. Buffered (`extraBufferCapacity` >= 64), main thread. |
+| `events: SharedFlow<EditorEvent>` | Every other `ui` command as `EditorEvent(c, p)` (`ready`, `saved`, `modified`, `exporting`, `export`, `export-failed`, `docinfo`, `saveas`, `paste-failed`, `pdf-placed`, `recovered`, `too-large`, `close`, `editmenu`, `copied`, `paste`) and every `log` message as `EditorEvent("log", m)`. Buffered (`extraBufferCapacity` >= 64), main thread. The chrome handles `editmenu` (selection toolbar), `copied` (writes the plain text to the clipboard when the WebView could not) and `paste` (reads the clipboard on that tap, `__xrPaste`) itself - the engine only forwards them. The engine suppresses the WebView's own ActionMode. |
 | `stagePick(name, bytes)` / `clearStagedPick()` | The answer to the editor's NEXT `pick` request (iOS `PDFStagedPick`): the PDF bar's signature / mark. Taken once; dropped after 10 s so a later Insert > Image shows the system photo picker. |
 | `hideKeyboard()` / `focusEditor()` | IME down (the engine keeps its caret) / focus + IME back to the editor input (after the Aa sheet). |
 | `requestSave(onlyIfModified, done)` | The shell's save entry point (iOS `requestSave`: `DesktopOfflineAppDocumentStartSave` / `AscDesktopEditor_Save`); `done` when the file is written, or at once when there was nothing to save or it failed. |
@@ -55,7 +56,7 @@ A `FakeEditorBridge` (`testing/`) records calls and replays scripted answers; it
 `__xrUndo`, `__xrToggle`, `__xrStyle`, `__xrEndComposition`, `__xrKbDirection`, `__xrEditMenu`, `__xrFind`,
 `__xrAllTools`, `__xrExport`, `__xrDocInfo`, `__xrSaveAs`, `__xrRename`, `__xrReadMode`, `__xrReadGoTo`,
 `__xrCellKey`, `__xrCellFunc`, `__xrSlideThumbs`, `__xrSlideLayouts`, `__xrSlideDo`, `__xrPresent`, `__xrPdfTool`,
-`__xrPdfAdd`, `__xrPdfPlace`, and the engine API through `window.__xrApi` for the Aa sheet (`put_TextPrBold`, …).
+`__xrPdfAdd`, `__xrPdfPlace`, `__xrPaste`, and the engine API through `window.__xrApi` for the Aa sheet (`put_TextPrBold`, …).
 
 ## Flags
 
@@ -69,6 +70,16 @@ A `FakeEditorBridge` (`testing/`) records calls and replays scripted answers; it
 
 The spreadsheet **A1 chip** (name box) and the **44 dp formula bar** are the editor's own fields restyled by
 `xr-host.js` (`sheetTouch`), exactly as on iOS. The sheet tabs and status bar are the editor's too.
+
+## QA alignment
+
+Test tags are the iOS accessibility identifiers, and they match feat/qa's `docs/qa/controls.json`:
+`tools/qa/check_tags.py --src editor-chrome/src/main` PASS (0 unknown tags) and `tools/release/check_strings.py
+editor-chrome/src/main/res` PASS (no banned words, Arabic brand spelling, Western digits). `QA-CONTROLS.md` maps every
+control to its hook and its JVM test.
+
+The selection toolbar's place comes in web view CSS px; the chrome treats them as dp (the editor page runs at scale
+1, viewport width = device width), relative to the editor area.
 
 ## Tests
 

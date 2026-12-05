@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.xrero.office.editor.chrome.bridge.CallResult
@@ -67,7 +68,7 @@ class KindChromeTest {
             }
         }
         tag("xr-fk-equals").performClick()
-        tag("xr-fk-sep").performClick()
+        tag("xr-fk-sep").performScrollTo().performClick()       // the key row scrolls on a narrow phone
         tag("xr-fk-commit").performClick()
         tag("xr-fk-hide").performClick()
         val keys = bridge.callsTo("__xrCellKey?__xrCellKey(").map { it.substringAfter("__xrCellKey('").substringBefore("')") }
@@ -75,7 +76,7 @@ class KindChromeTest {
         assertEquals(1, bridge.keyboardHidden)
         // with no cell open the key is typed instead (it opens the cell like a typed letter)
         bridge.reply("__xrCellKey", "not editing:(")
-        tag("xr-fk-open").performClick()
+        tag("xr-fk-open").performScrollTo().performClick()
         assertEquals(listOf("("), bridge.typed)
     }
 
@@ -243,10 +244,11 @@ class KindChromeTest {
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("3 / 12", useUnmergedTree = true).assertIsDisplayed()
         tag("xr-read-page").performClick()
+        rule.mainClock.advanceTimeBy(200)
+        tag("xr-read-page-field").performTextInput("\u0665")       // ٥ (Arabic-Indic 5)
         rule.mainClock.advanceTimeBy(100)
-        rule.mainClock.autoAdvance = true
-        tag("xr-read-page-field").performTextInput("٥")
         tag("xr-read-page-go").performClick()
+        rule.mainClock.advanceTimeBy(300)
         assertTrue(c.bridge.calls.contains("return window.__xrReadGoTo ? __xrReadGoTo(4) : 'no reading view';"))
     }
 

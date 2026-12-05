@@ -25,6 +25,20 @@ class TopBarAndMenuTest {
     @get:Rule val rule = createComposeRule()
 
     private fun tag(t: String) = rule.onNodeWithTag(t, useUnmergedTree = true)
+    /**
+     * Types into the Rename dialog and taps Rename with the clock driven by hand: a focused field's cursor blinks for
+     * ever, so an auto-advancing test clock would never see the app idle.
+     */
+    private fun typeAndConfirm(text: String) {
+        rule.mainClock.autoAdvance = false
+        tag("xr-rename-field").performTextReplacement(text)
+        rule.mainClock.advanceTimeBy(100)
+        tag("xr-rename-ok").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+    }
+
     private fun absent(t: String) = assertEquals("$t should not be shown", 0, rule.onAllNodesWithTag(t, useUnmergedTree = true).fetchSemanticsNodes().size)
 
     @Test fun undo_follows_canUndo_and_sends_xrUndo() {
@@ -184,8 +198,7 @@ class TopBarAndMenuTest {
         val c = rule.chrome(DocKind.WORD, fileName = "Letter.docx")
         tag("xr-bar-title-menu").performClick()
         tag("xr-title-rename").performClick()
-        tag("xr-rename-field").performTextReplacement("  Contract/2026.docx ")
-        tag("xr-rename-ok").performClick()
+        typeAndConfirm("  Contract/2026.docx ")
         assertEquals(listOf("rename:Contract2026"), c.host.log)
         assertTrue(c.bridge.calls.contains("return window.__xrRename ? __xrRename(\"Contract2026.docx\") : 'no rename';"))
         rule.onNodeWithText("Contract2026").assertIsDisplayed()
@@ -195,8 +208,7 @@ class TopBarAndMenuTest {
         val host = RecordingHost().apply { renameAnswer = { RenameResult.Exists } }
         val c = rule.chrome(DocKind.WORD, host = host)
         tag("xr-bar-title-menu").performClick(); tag("xr-title-rename").performClick()
-        tag("xr-rename-field").performTextReplacement("Other")
-        tag("xr-rename-ok").performClick()
+        typeAndConfirm("Other")
         rule.onNodeWithText("Couldn't rename — a file with that name exists").assertIsDisplayed()
         assertTrue(c.bridge.callsTo("__xrRename").isEmpty())
     }
@@ -205,8 +217,7 @@ class TopBarAndMenuTest {
         val c = rule.chrome(DocKind.WORD)
         c.bridge.event("log", "save start"); rule.waitForIdle()
         tag("xr-bar-title-menu").performClick(); tag("xr-title-rename").performClick()
-        tag("xr-rename-field").performTextReplacement("Later")
-        tag("xr-rename-ok").performClick()
+        typeAndConfirm("Later")
         assertTrue(c.host.log.isEmpty())
         c.bridge.event("saved", "100"); rule.waitForIdle()
         assertEquals(listOf("rename:Later"), c.host.log)
@@ -215,6 +226,8 @@ class TopBarAndMenuTest {
     @Test fun duplicate_and_move() {
         val c = rule.chrome(DocKind.WORD, fileName = "Letter.docx")
         tag("xr-bar-title-menu").performClick()
+        rule.waitForIdle()
+        tag("xr-title-duplicate").assertExists()
         rule.mainClock.autoAdvance = false
         tag("xr-title-duplicate").performClick()
         rule.mainClock.advanceTimeBy(500)

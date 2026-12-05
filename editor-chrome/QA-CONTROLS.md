@@ -59,7 +59,9 @@ editor, survives save → reopen, typing-safety) belong to the emulator / real-d
 | PDF Check / Cross / Date `xr-pdf-check/cross/date` | PDF | `stagePick` + `__xrPdfPlace(what, w, h)` | KindChromeTest.pdf_fill_and_sign, pdf_place_failure_drops_the_staged_picture |
 | PDF Signature `xr-pdf-signature` (+ sheet `xr-sig-*`) | PDF | draw / type / photo → `stagePick` + `__xrPdfPlace('signature', 45, h)`; "My signature" on this device only | KindChromeTest.pdf_fill_and_sign |
 | Page capsule `xr-read-page` › Go to page | Word, PDF reading | `__xrReadGoTo(i)` (any digits) | KindChromeTest.page_capsule_* |
-| Recovery snackbar / too-large `xr-too-large` | all | from engine events; Share / Back | EditorEventsTest |
+| Selection toolbar `xr-sel-cut/copy/paste/selectall/bold/italic` | all (reading: copy + select all) | `__xrEditMenu(action)`; Paste reads the clipboard → `__xrPaste(text)` | EditorEventsTest.selection_toolbar_* |
+| Clipboard bridge (no control) | all | 'copied' ok=false → Android clipboard; ribbon 'paste' → `__xrPaste` | EditorEventsTest.clipboard_bridge_copied_and_paste |
+| Recovery snackbar `xr-recovered` / too-large `xr-recovery` › Share `xr-recovery-share` / Back `xr-recovery-back` | all | from engine events | EditorEventsTest |
 | Keyboard switch (no control) | Word | `__xrKbDirection(rtl)` for an empty paragraph | EditorEventsTest.keyboard_switch_* |
 
 **Absent everywhere (asserted):** Print, PDF export, TXT, CSV, ODS - `ChromeUtilTest.export_formats_are_exactly_what_x2t_writes`,

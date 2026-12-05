@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.xrero.office.editor.chrome.bridge.EditorState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -81,18 +83,32 @@ class FormatSheetTest {
         tag("xr-fmt-size").assertTextEquals("—")
     }
 
-    @Test fun font_list_and_colours() {
+    /** The sheet at full height (it opens part way, like the iOS 320 pt detent). */
+    private fun expand() {
+        rule.onNodeWithTag("xr-fmt-sheet").performTouchInput { swipeUp() }
+        rule.waitForIdle()
+    }
+
+    @Test fun font_list() {
         val c = open()
+        expand()
         tag("xr-fmt-font").performClick()
-        tag("xr-fmt-font-cairo").performScrollTo().performClick()
-        tag("xr-fmt-color-1F7A8C").performScrollTo().performClick()
+        tag("xr-fmt-font-cairo").performClick()
+        assertEquals(listOf("a.put_TextPrFontName(\"Cairo\")"), c.sent())
+    }
+
+    @Test fun text_colours() {
+        val c = open()
+        expand()
+        tag("xr-fmt-color-auto").assertIsSelected()
+        tag("xr-fmt-color-1F7A8C").performClick()
         tag("xr-fmt-color-auto").performClick()
         assertEquals(
-            listOf("a.put_TextPrFontName(\"Cairo\")", "a.put_TextColor(new Asc.asc_CColor(31,122,140))",
-                "var c=new Asc.asc_CColor();c.put_auto(true);a.put_TextColor(c)"),
+            listOf("a.put_TextColor(new Asc.asc_CColor(31,122,140))", "var c=new Asc.asc_CColor();c.put_auto(true);a.put_TextColor(c)"),
             c.sent(),
         )
-        tag("xr-fmt-color-auto").assertIsSelected()
+        c.bridge.diff("""{"color":"1F7A8C"}"""); rule.waitForIdle()
+        tag("xr-fmt-color-1F7A8C").assertIsSelected()
     }
 
     @Test fun highlight_acts_on_a_selection_only() {
