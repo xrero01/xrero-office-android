@@ -1,0 +1,235 @@
+package com.xrero.office.home
+
+import android.content.Context
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.test.core.app.ApplicationProvider
+import com.xrero.office.settings.LanguageChoice
+import com.xrero.office.settings.SettingsTags
+import com.xrero.office.shell.XreroOfficeApp
+import com.xrero.office.templates.GalleryTags
+import com.xrero.office.testing.FakeFiles
+import com.xrero.office.testing.FakeLanguage
+import com.xrero.office.testing.Fixed
+import com.xrero.office.testing.RecordingLauncher
+import com.xrero.office.testing.RecordingOutside
+import com.xrero.office.testing.showIn
+import com.xrero.office.testing.signedOutAccount
+import com.xrero.office.testing.testServices
+import com.xrero.office.ui.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** Home's controls do what they say (plan 9.5 B / B2 / C): every tap reaches the right place with the right file. */
+@RunWith(RobolectricTestRunner::class)
+class HomeUiTest {
+
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val files = FakeFiles()
+    private val launcher = RecordingLauncher()
+    private val outside = RecordingOutside()
+    private val language = FakeLanguage()
+
+    private fun home(qualifiers: String = PHONE_EN) {
+        val account = signedOutAccount()
+        account.startLocalSession("Xrero Test", "test@example.invalid")
+        val services = testServices(account, files, launcher, outside)
+        compose.showIn(qualifiers) { XreroOfficeApp(services, language) }
+        compose.onNodeWithTag(HomeTags.HOME).assertExists()
+    }
+
+    @Test
+    fun aNewTileMakesABlankInTheAppLanguageAndOpensItForEditing() {
+        home()
+        compose.onNodeWithTag(HomeTags.newTile(FileKind.SPREADSHEET)).performClick()
+        compose.waitForIdle()
+        assertEquals("blank:cell:en:Spreadsheet", files.asked.first { it.startsWith("blank:") })
+        val r = launcher.requests.single()
+        assertEquals(OpenOrigin.NEW_BLANK, r.origin)
+        assertEquals(FileKind.SPREADSHEET, r.kind)
+        assertFalse("new files open for editing", r.readingView)
+        assertFalse(r.arabic)
+    }
+
+    @Test
+    fun inArabicTheBlankIsArabicAndTheEditorIsToldSo() {
+        home(PHONE_AR)
+        compose.onNodeWithTag(HomeTags.newTile(FileKind.DOCUMENT)).performClick()
+        compose.waitForIdle()
+        assertEquals("blank:word:ar:مستند", files.asked.first { it.startsWith("blank:") })
+        assertTrue(launcher.requests.single().arabic)
+    }
+
+    @Test
+    fun longPressOffersBlankOrTemplate() {
+        home()
+        compose.onNodeWithTag(HomeTags.newTile(FileKind.DOCUMENT)).performTouchInput { longClick() }
+        compose.onNodeWithTag(HomeTags.NEW_TEMPLATE).performClick()
+        // the gallery opens on the documents' templates only
+        compose.onNodeWithTag(GalleryTags.template("letter")).assertExists()
+        compose.onNodeWithTag(GalleryTags.template("invoice")).assertDoesNotExist()
+        compose.onNodeWithTag(GalleryTags.CLOSE).performClick()
+        compose.onNodeWithTag(GalleryTags.GALLERY).assertDoesNotExist()
+        compose.onNodeWithTag(HomeTags.newTile(FileKind.DOCUMENT)).performTouchInput { longClick() }
+        compose.onNodeWithTag(HomeTags.NEW_BLANK).performClick()
+        compose.waitForIdle()
+        assertEquals(OpenOrigin.NEW_BLANK, launcher.requests.single().origin)
+    }
+
+    @Test
+    fun theGalleryCopiesATemplateInTheChosenLanguageAndOpensIt() {
+        home()
+        compose.onNodeWithTag(HomeTags.TEMPLATES).performClick()
+        compose.onNodeWithTag(GalleryTags.ALL).assertExists()
+        for (t in Fixed.catalog().templates) compose.onNodeWithTag(GalleryTags.template(t.id)).assertExists()
+        compose.onNodeWithTag(GalleryTags.category("finance")).performClick()
+        compose.onNodeWithTag(GalleryTags.template("letter")).assertDoesNotExist()
+        compose.onNodeWithTag(GalleryTags.ALL).performClick()
+        compose.onNodeWithTag(GalleryTags.LANG_AR).performClick()
+        compose.onNode(hasContentDescription("خطاب رسمي", substring = true) and hasTestTag(GalleryTags.template("letter")))
+            .assertExists()
+        compose.onNodeWithTag(GalleryTags.template("letter")).performClick()
+        compose.waitForIdle()
+        assertTrue(files.asked.contains("template:letter:ar"))
+        val r = launcher.requests.single()
+        assertEquals(OpenOrigin.TEMPLATE, r.origin)
+        assertFalse(r.readingView)
+        compose.onNodeWithTag(GalleryTags.GALLERY).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecentRowOpensForReadingAndAMissingFileIsSaid() {
+        home()
+        compose.onAllNodesWithTag(HomeTags.RECENT_ROW).onFirst().performClick()
+        compose.waitForIdle()
+        val r = launcher.requests.single()
+        assertEquals(OpenOrigin.RECENT, r.origin)
+        assertEquals("Quarterly report.docx", r.name)
+        assertTrue("reading view is on by default", r.readingView)
+
+        files.missing += Fixed.recents[1].key
+        compose.onNode(hasContentDescription("ميزانية المنزل", substring = true) and hasTestTag(HomeTags.RECENT_ROW))
+            .performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(HomeTags.MISSING).assertExists()
+        assertTrue(files.asked.contains("remove:" + Fixed.recents[1].key))
+        compose.onNodeWithTag(HomeTags.MISSING_OK).performClick()
+        assertEquals(1, launcher.requests.size)
+    }
+
+    @Test
+    fun removeFromRecentCanBeUndone() {
+        home()
+        compose.onAllNodesWithTag(HomeTags.RECENT_MORE).onFirst().performClick()
+        compose.onNodeWithTag(HomeTags.RECENT_SHOW).assertDoesNotExist() // not offered while it cannot work
+        compose.onNodeWithTag(HomeTags.RECENT_REMOVE).performClick()
+        compose.waitForIdle()
+        assertEquals(3, files.recents.value.size)
+        compose.onNodeWithTag(HomeTags.UNDO).performClick()
+        compose.waitForIdle()
+        assertEquals(Fixed.recents, files.recents.value)
+        assertTrue(files.asked.contains("restore:" + Fixed.recents[0].key + ":0"))
+    }
+
+    @Test
+    fun swipingARowRemovesIt() {
+        home()
+        compose.onAllNodesWithTag(HomeTags.RECENT_SWIPE).onFirst().performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(3, files.recents.value.size)
+        compose.onNodeWithTag(HomeTags.UNDO).assertExists()
+    }
+
+    @Test
+    fun shareGoesThroughTheShareSheet() {
+        home()
+        compose.onAllNodesWithTag(HomeTags.RECENT_MORE).onFirst().performClick()
+        compose.onNodeWithTag(HomeTags.RECENT_SHARE).performClick()
+        assertEquals(android.content.Intent.ACTION_CHOOSER, outside.intents.single().action)
+    }
+
+    @Test
+    fun searchFiltersRecent() {
+        home()
+        compose.onNodeWithTag(HomeTags.SEARCH).performTextInput("board")
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithTag(HomeTags.RECENT_ROW).fetchSemanticsNodes().size)
+        compose.onNodeWithTag(HomeTags.SEARCH_CLEAR).performClick()
+        compose.onNodeWithTag(HomeTags.SEARCH).performTextInput("zzz")
+        compose.onNodeWithTag(HomeTags.SEARCH_EMPTY).assertExists()
+    }
+
+    @Test
+    fun theMenuSwitchesLanguageAndReadingViewAndOpensTheRest() {
+        home()
+        compose.onNodeWithTag(HomeTags.MORE).performClick()
+        compose.onNodeWithTag(HomeTags.LANG).performClick()
+        compose.onNodeWithTag(HomeTags.LANG_AR).performClick()
+        assertEquals(listOf(LanguageChoice.ARABIC), language.set)
+
+        compose.onNodeWithTag(HomeTags.MORE).performClick()
+        compose.onNodeWithTag(HomeTags.READING).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(HomeTags.READING).assertExists() // the menu stays open on a switch
+        compose.onNodeWithTag(HomeTags.PRIVACY).performClick()
+        assertEquals(listOf("https://xrero.com/privacy"), outside.web)
+
+        compose.onNodeWithTag(HomeTags.MORE).performClick()
+        compose.onNodeWithTag(HomeTags.FEEDBACK).performClick()
+        assertEquals(listOf(context.getString(R.string.xr_feedback_subject)), outside.mail)
+
+        // reading view now off: a Recent file opens for editing
+        compose.onAllNodesWithTag(HomeTags.RECENT_ROW).onFirst().performClick()
+        compose.waitForIdle()
+        assertFalse(launcher.requests.single().readingView)
+
+        compose.onNodeWithTag(HomeTags.MORE).performClick()
+        compose.onNodeWithTag(HomeTags.SETTINGS).performClick()
+        compose.onNodeWithTag(SettingsTags.SCREEN).assertExists()
+        compose.onNodeWithTag(SettingsTags.BACK).performClick()
+        compose.onNodeWithTag(HomeTags.MORE).performClick()
+        compose.onNodeWithTag(HomeTags.ABOUT).performClick()
+        compose.onNodeWithTag(com.xrero.office.settings.AboutTags.VERSION).assertExists()
+    }
+
+    @Test
+    fun anEmptyRecentInvitesToOpenAFile() {
+        files.recents.value.forEach { files.remove(it) }
+        home()
+        compose.onNodeWithTag(HomeTags.EMPTY).assertExists()
+        compose.onNodeWithTag(HomeTags.EMPTY_OPEN).assertExists()
+    }
+
+    @Test
+    fun tabletsShowTwoPanesWithRecentAsAGrid() {
+        home(TABLET_EN)
+        compose.onNodeWithTag(HomeTags.PANES).assertExists()
+        assertEquals(4, compose.onAllNodesWithTag(HomeTags.RECENT_GRID_ITEM).fetchSemanticsNodes().size)
+        compose.onAllNodesWithTag(HomeTags.RECENT_GRID_ITEM).onFirst().performClick()
+        compose.waitForIdle()
+        assertEquals(OpenOrigin.RECENT, launcher.requests.single().origin)
+    }
+
+    companion object {
+        const val PHONE_EN = "en-rUS-ldltr-w411dp-h891dp-port-notnight-xhdpi"
+        const val PHONE_AR = "ar-ldrtl-w411dp-h891dp-port-notnight-xhdpi"
+        const val TABLET_EN = "en-rUS-ldltr-w1280dp-h800dp-land-notnight-hdpi"
+    }
+}

@@ -1,0 +1,193 @@
+name: ui
+# The design system and the native screens (feat/ui, plan M2 + M3): strings EN/AR generated from one table, the
+# strings gate, JVM unit + Compose UI tests (account wall, Home, templates, Settings, About; TalkBack labels EN/AR;
+# 48 dp targets; contrast table), the EN / AR x light / dark x phone / tablet screenshots (Robolectric + Roborazzi),
+# lint, debug + release builds (the release dex must not contain the test session), and the instrumented tests on
+# emulators (API 36 + 29): the wall with no way past, the debug test session -> Home -> a real blank -> editor ->
+# sign out -> wall. No secrets, no signing; one made-up sign-in reaches xrero.com (login only, no account is made).
+on:
+  push:
+    branches: [feat/ui]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Maven Central answers shared runners with 429 at times: more, slower retries for every download (and
+  # scripts/ui/gradle-retry.sh runs a step again when a 429 still got through)
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+concurrency:
+  group: ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    name: Strings, unit + UI tests, screenshots, lint, builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
+        run: python3 scripts/ui/gen_strings.py --verify
+
+      - name: Strings gate (feat/qa tools/release/check_strings.py, while that branch exists)
+        run: |
+          set -euo pipefail
+          if git fetch --quiet --depth=1 origin feat/qa 2>/dev/null; then
+            mkdir -p /tmp/qa
+            for f in check_strings.py check_listing.py textfold.py; do git show FETCH_HEAD:tools/release/$f > /tmp/qa/$f; done
+            ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
+            python3 /tmp/qa/check_strings.py $ex ui/src/main/res app/src/main/res | tail -20
+          else
+            echo "feat/qa not found: strings gate skipped here (main's build runs it)"
+          fi
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Templates for the debug APK (the blanks + the gallery; the editors themselves are not needed here)
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          OUT=editors/src/main/assets/web/templates
+          rm -rf editors/src/main/assets/web && mkdir -p "$OUT/en" "$OUT/ar"
+          unzip -q -j "dl/$EDITORS_ASSET" 'templates/en/new.docx' 'templates/en/new.xlsx' 'templates/en/new.pptx' -d "$OUT/en"
+          cp web/templates/ar/new.docx web/templates/ar/new.xlsx web/templates/ar/new.pptx "$OUT/ar/"
+          cp -R web/templates/en/gallery "$OUT/en/gallery"
+          cp -R web/templates/ar/gallery "$OUT/ar/gallery"
+          cp web/templates/gallery.json "$OUT/gallery.json"
+          find editors/src/main/assets/web -type f | sort
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit + UI tests, screenshots
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY :ui:testDebugUnitTest :app:testDebugUnitTest
+
+      - name: Lint, debug APK + test APK, release APK (R8, unsigned)
+        if: ${{ always() }}
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY :ui:lintDebug :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+
+      - name: Release dex has no test session; locale list; APK contents
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          REL=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          mkdir -p /tmp/rel && unzip -o -q "$REL" 'classes*.dex' -d /tmp/rel
+          if grep -q XR_TEST_SESSION /tmp/rel/classes*.dex; then echo "XR_TEST_SESSION found in the release dex"; exit 1; fi
+          echo "release dex: no test session"
+          find app/build -path '*locale*' -name '*.xml' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; | head -40
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'templates/|xr-|ic_launcher|licen|AGPL|OFL' | head -60
+
+      - name: Test summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          bad = []
+          for p in glob.glob('ui/build/test-results/testDebugUnitTest/*.xml') + glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests', 0)); f += int(r.get('failures', 0)); e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+              for c in r.iter('testcase'):
+                  if c.find('failure') is not None or c.find('error') is not None:
+                      bad.append(c.get('classname', '') + '.' + c.get('name', ''))
+          shots = len(glob.glob('ui/build/outputs/roborazzi/**/*.png', recursive=True))
+          print(f'### ui\n\ntests {t}, failures {f}, errors {e}, skipped {s}, screenshots {shots}\n')
+          for b in bad[:60]:
+              print(f'- FAIL `{b}`')
+          PY
+
+      - name: Screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-screenshots
+          path: ui/build/outputs/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-reports
+          path: |
+            ui/build/reports/
+            ui/build/test-results/
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 7
+
+  device:
+    name: Instrumented UI tests API ${{ matrix.api }}
+    needs: ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 29]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ui-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instrumented tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/ui/run-device-tests.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: ui-device-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
+          retention-days: 14

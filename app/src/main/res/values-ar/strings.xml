@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_title">إكسريرو أوفيس</string>
-    <string name="home_placeholder">الشاشة الرئيسية قيد الإنشاء. ستُفتح مستنداتك هنا في إصدار لاحق.</string>
-    <string name="version_label">الإصدار %1$s (%2$s)</string>
+    <string name="editor_stub_back">رجوع</string>
+    <string name="editor_stub_note">سيُفتح المحرّر هنا في الإصدار التالي.</string>
 </resources>
