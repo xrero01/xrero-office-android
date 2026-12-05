@@ -1,9 +1,15 @@
 name: ime
 # Keyboard (IME) corpus replay on emulators (plan risk 1 / milestone M1): the test keyboard (ReplayIme) types every
-# sequence of app/src/androidTest/assets/ime/corpus.json into a native EditText (control) and into the editor (the
-# app's packaged web editors, Word), in mode "baseline" (editors as on iOS) and "fix" (web-android/xr-android-input.js
-# on), then saves mixed Arabic + English to .docx and checks its text. Per-sequence PASS/FAIL in the job summary;
-# full reports (every InputConnection call + every DOM input event) in the artifacts.
+# sequence of app/src/androidTest/assets/ime/corpus.json - keyboard MODELS (AOSP LatinIME rules; Samsung / SwiftKey
+# partly assumed), not real keyboards - into a native EditText with the editor field's inputType (control) and into the
+# editor (the app's packaged web editors, Word), in mode "baseline" (editors as on iOS) and "fix"
+# (web-android/xr-android-input.js on); after every run Undo must get back to the empty document. Then the
+# typing-safety test (ASCII, Arabic, mixed, 5x Enter, Bold, Select All, a screenshot per step) is saved to .docx and
+# the file checked (text, effective paragraph direction, Bold, empty lines), and spreadsheet cells + slide text are
+# typed with the layer off and on (no regression). Per-sequence PASS/FAIL in the job summary; full reports (every
+# InputConnection call + every DOM input event), the .docx files and the screenshots in the artifacts.
+# API 29's stock WebView (74) is below the app's minimum (105): the app shows "Update Android System WebView" there,
+# so that job runs the control replay only and reports the editor as NOT RUN (never as a pass).
 # Runs on pushes to feat/ime (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand
 # once merged. No secrets.
 on:
@@ -51,6 +57,9 @@ jobs:
           test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
           echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
 
+      - name: Checker unit tests (docx_check.py, summarize.py gate)
+        run: python3 -m unittest discover -s scripts/ime -p "test_*.py" -v
+
       - name: Assemble the web folder (includes web-android/xr-android-input.js)
         run: |
           bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
@@ -79,14 +88,25 @@ jobs:
           retention-days: 7
 
   replay:
-    name: Corpus replay API ${{ matrix.api }}
+    name: ${{ matrix.name }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        api: [36, 33, 29]
+        include:
+          - api: 36
+            name: Corpus replay API 36
+            allow: ""
+          - api: 33
+            name: Corpus replay API 33
+            allow: ""
+          # stock WebView 74: the app itself refuses it (feat/engine WebViewGateTest). The gate accepts the editor
+          # NOT running only because this image's WebView is below 105, and says so; typing is tested on 36 and 33
+          - api: 29
+            name: "API 29: editor not run (WebView 74 < 105, app shows Update screen) - control replay only"
+            allow: "--allow-unavailable-below 105"
     steps:
       - uses: actions/checkout@v7
 
@@ -127,7 +147,7 @@ jobs:
       - name: Per-sequence PASS / FAIL
         if: ${{ always() }}
         run: |
-          python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json \
+          python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json ${{ matrix.allow }} \
             --md out/api${{ matrix.api }}/summary.md >> "$GITHUB_STEP_SUMMARY" || true
           tail -n 40 out/api${{ matrix.api }}/instrument.txt || true
 
@@ -138,5 +158,7 @@ jobs:
           path: out/api${{ matrix.api }}
           retention-days: 14
 
-      - name: Gate - every sequence passes with the Android input layer
-        run: python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json --gate fix > /dev/null
+      - name: Gate - every sequence, Undo, typing-safety .docx, cells + slides pass with the Android input layer
+        run: |
+          set -o pipefail
+          python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json --gate fix ${{ matrix.allow }} | tail -n 3
