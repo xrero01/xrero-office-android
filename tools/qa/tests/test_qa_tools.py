@@ -447,6 +447,21 @@ class CheckTagsTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
 
+    def test_non_ui_file_literals_are_not_tags(self):
+        self.kt('private const val FOLDER = "xr-inbox"\nFile(cache, "xr-thumbs")\n', name='Inbox.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        cj = os.path.join(self.tmp.name, 'c2.json')
+        with open(cj, 'w', encoding='utf-8') as fh:
+            json.dump(DOC, fh, ensure_ascii=False)
+        code, out = quiet(check_tags.main, ['--controls', cj, '--src', self.src, '--all-literals'])
+        self.assertEqual(code, 1, out)
+
+    def test_tag_constants_file_is_read(self):
+        self.kt('object ScanTags { const val HOME = "xr-home-magic" }\n', name='ScanTags.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+
     def test_testtag_without_prefix_warns(self):
         self.kt('Modifier.testTag("homeBrowse")\n')
         code, out = self.run_check()

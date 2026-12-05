@@ -56,8 +56,8 @@ dead, unsupported or not in this matrix (the UI dump and `tools/qa/check_tags.py
   `absent-*` = forbidden controls, with `absent_match` label patterns and `absent_tags` that must never appear.
 - Surfaces (the list at the end) are containers and read-only displays: their tags may appear in code and UI dumps
   without being controls. A surface that becomes tappable must move into the controls.
-- The tags were checked on 5 Dec 2026 against the open branches `feat/editor-chrome` (130 tag literals) and
-  `feat/scan` (6): `tools/qa/check_tags.py` passes on both.
+- The tags were checked on 5 Dec 2026 against the open branches `feat/editor-chrome` (130 tag literals),
+  `feat/scan` (5) and `feat/files` / `feat/ime` (no UI tags yet): `tools/qa/check_tags.py` passes on all of them.
 - Labels here are reference copy for reviewers. `res/values*/strings.xml` is the wording that ships; tests find
   controls by tag, never by label.
 - The debug-only CI test session must contain the literal marker `XR_TEST_SESSION` (see `RELEASE-GATE.md`, gate

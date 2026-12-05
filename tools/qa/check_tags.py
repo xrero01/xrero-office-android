@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """G-promise, static part: the app code and the control matrix promise the same controls.
 
-Scans the app sources (default app/src/main) and fails when
+Scans the app sources (default app/src/main; UI files only: files that call testTag or *Tag*.kt constant files)
+and fails when
   T-UNKNOWN    a Kotlin/Java string literal is an xr-* / sys-* tag that has no row in docs/qa/controls.json
                ("xr-fmt-color-$hex" counts as the family xr-fmt-color);
   T-MISSING    a screen is marked built in controls.json but a required xr-* row of it has no tag in the code
@@ -25,7 +26,13 @@ LITERAL = re.compile(r'["\']((?:xr|sys)-[a-z0-9-]*)(?=["\'$])')
 TESTTAG = re.compile(r'testTag\(\s*"([^"$]+)"')
 
 
-def scan_sources(src_dirs):
+def is_tag_file(path, text):
+    """Tag literals are read from UI files only: files that call testTag, or tag-constant files (*Tag*.kt). Folder
+    names, thread names and temp-file prefixes such as "xr-inbox" or "xr-scan-" in other files are not tags."""
+    return 'testTag' in text or 'Tag' in os.path.basename(path)
+
+
+def scan_sources(src_dirs, all_literals=False):
     found = {}
     nopfx = []
     for d in src_dirs:
@@ -33,6 +40,8 @@ def scan_sources(src_dirs):
                 glob.glob(os.path.join(d, '**', '*.java'), recursive=True):
             with open(f, encoding='utf-8') as fh:
                 text = fh.read()
+            if not all_literals and not is_tag_file(f, text):
+                continue
             for m in LITERAL.finditer(text):
                 found.setdefault(m.group(1), []).append(os.path.relpath(f))
             for m in TESTTAG.finditer(text):
@@ -66,12 +75,12 @@ def covered(literal, known, tags):
     return False
 
 
-def check(doc, src_dirs, strict=False):
+def check(doc, src_dirs, strict=False, all_literals=False):
     fails, warns = [], []
     tags = {c['tag'] for c in doc['controls']}
     known = cl.known_tags(doc)
     absent = {t: c['key'] for c in doc['controls'] if c['status'] == 'forbidden' for t in c.get('absent_tags', [])}
-    found, nopfx = scan_sources(src_dirs)
+    found, nopfx = scan_sources(src_dirs, all_literals)
     for lit, files in sorted(found.items()):
         where = ', '.join(sorted(set(files))[:3])
         if lit in absent:
@@ -103,6 +112,8 @@ def main(argv=None):
     ap.add_argument('--controls', default=cl.DEFAULT_CONTROLS)
     ap.add_argument('--src', action='append', help='source folder(s) to scan (default app/src/main)')
     ap.add_argument('--strict', action='store_true', help='testTag values without xr-/sys- fail too')
+    ap.add_argument('--all-literals', action='store_true',
+                    help='read xr-/sys- literals from every source file, not only UI files (testTag / *Tag*.kt)')
     a = ap.parse_args(argv)
     doc = cl.load(a.controls)
     errs = cl.validate(doc)
@@ -111,7 +122,7 @@ def main(argv=None):
             print('INVALID', e)
         return 1
     src = a.src or [os.path.join(cl.ROOT, 'app', 'src', 'main')]
-    fails, warns, found = check(doc, src, a.strict)
+    fails, warns, found = check(doc, src, a.strict, a.all_literals)
     for w in warns:
         print('WARN', w)
     for f in fails:
