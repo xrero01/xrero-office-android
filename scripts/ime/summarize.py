@@ -46,7 +46,13 @@ def main(argv):
             out.append(f"- Editor field EditorInfo: inputType 0x{web.get('inputTypeHex', '?')} "
                        f"(noSuggestions={web.get('noSuggestions')}, autoCorrect={web.get('autoCorrect')}, "
                        f"multiLine={web.get('multiLine')}, capSentences={web.get('capSentences')}), imeOptions 0x{web.get('imeOptionsHex', '?')}")
-        out.append(f"- Android input layer in APK: {r.get('androidInputLayerPresent')}")
+        out.append(f"- Android input layer in APK: {r.get('androidInputLayerPresent')}, "
+                   f"installed in the editor: {ready.get('fixInstalled')}")
+        if (gate and gate.startswith("fix") and not r.get("editorUnavailable") and ready
+                and not ready.get("fixInstalled")):
+            out.append("- **The Android input layer did not install in the editor (its log: "
+                       + esc("; ".join(ready.get('log') or []), 300) + ")**")
+            bad = True
         if r.get("editorUnavailable"):
             out.append(f"- **Editor NOT RUN on this image:** {r['editorUnavailable']}. Its errors: "
                        + esc("; ".join((ready.get('log') or [])[-4:]), 400)

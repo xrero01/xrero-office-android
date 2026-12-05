@@ -30,7 +30,7 @@
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
  * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word).
- * window.__xrAndroidInput: {on, opts, stats, set(o)} - read by the CI corpus replay.
+ * window.__xrAndroidInput: {on, installed, opts, stats, set(o)} - read by the CI corpus replay.
  */
 (function () {
   'use strict';
@@ -40,6 +40,7 @@
 
   var X = window.__xrAndroidInput = {
     on: true,
+    installed: false,
     opts: { context: 32 },
     stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0, context: 0,
              kept: 0, errors: 0, lastError: '' },
@@ -65,37 +66,60 @@
     if (!X.on || !a || !C || !C.c_oEditorId || a.editorId !== C.c_oEditorId.Word) return null;
     return a.WordControl && a.WordControl.m_oLogicDocument ? a : null;
   }
+  // The engine classes this layer needs. Only what sdkjs exports is used (AscWord.ParaRun / ParaMath / Paragraph and
+  // the run elements' own Is*() / GetCodePoint methods): the para_* type constants and CParagraphRunElements are
+  // private to the engine bundle (not on window).
+  function cls(name) { var W = window.AscWord; return W && W[name]; }
+
   // the paragraph holding a plain caret (no selection), or null
   function caretParagraph(api) {
     var ld = api.WordControl.m_oLogicDocument;
     if (ld.IsSelectionUse && ld.IsSelectionUse() && !ld.IsSelectionEmpty()) return null;
     var p = ld.GetCurrentParagraph && ld.GetCurrentParagraph(false, false);
-    return p && p.GetPrevRunElements && p.Get_ParaContentPos ? p : null;
+    return p && p.Get_ParaContentPos && p.Content && typeof p.Content.length === 'number' ? p : null;
   }
-  // The run elements right before the caret in its paragraph (the engine's own CParagraphRunElements walk, as for
-  // Paragraph.GetPrevRunElement): {codes: code points in document order (0xFFFC = not plain text: a picture, a
-  // field...), start: true when the paragraph starts before them}. Asks for one element more than n to know that.
-  // (Not GetSelectedText / GetText: they build text with String.fromCharCode and cut emoji to 16 bits.)
+  // one run element as a code point: text and spaces as themselves, tab 9, line break 10, the paragraph mark -1
+  // (not text), anything else (picture, field mark, footnote...) 0xFFFC
+  function itemCode(it) {
+    try {
+      if ((it.IsText && it.IsText()) || (it.IsSpace && it.IsSpace())) return it.GetCodePoint ? it.GetCodePoint() : 0xFFFC;
+      if (it.IsTab && it.IsTab()) return 9;
+      if (it.IsBreak && it.IsBreak()) return 10;
+      if (it.IsParaEnd && it.IsParaEnd()) return -1;
+    } catch (e) {}
+    return 0xFFFC;
+  }
+  // The text right before the caret in its paragraph: {codes: the last n code points in document order (0xFFFC = not
+  // plain text), start: true when the paragraph starts before them}, or null when the caret is not in run text (in a
+  // formula...). Walks the paragraph's runs (hyperlinks, fields and content controls included) along the caret's
+  // content position. (Not GetSelectedText / GetText: they build text with String.fromCharCode and cut emoji to 16
+  // bits.)
   function before(p, n) {
-    var RE = window.CParagraphRunElements;
-    var re = new RE(p.Get_ParaContentPos(false, false), n + 1, null, true);
-    re.SkipMath = false;
-    p.GetPrevRunElements(re);
-    var els = re.Elements, codes = [];
-    for (var i = 0; i < els.length; i++) {
-      var e = els[i], t = e.Type;
-      if ((t === window.para_Text || t === window.para_Space) && e.GetCodePoint) codes.push(e.GetCodePoint());
-      else if (t === window.para_Tab) codes.push(9);
-      else codes.push(0xFFFC);
+    var Run = cls('ParaRun'), MathObj = cls('ParaMath');
+    if (!Run) return null;
+    var pos = p.Get_ParaContentPos(false, false), codes = [];
+    function walk(el, d, onPath) {                                   // true = the caret was reached
+      var c = el && el.Content, i;
+      if (el instanceof Run) {
+        var stop = onPath ? Math.min(pos.Get(d), c.length) : c.length;
+        for (i = 0; i < stop; i++) { var k = itemCode(c[i]); if (k >= 0) codes.push(k); }
+        return onPath;
+      }
+      if (MathObj && el instanceof MathObj) { codes.push(0xFFFC); return false; }
+      if (!c || typeof c.length !== 'number') return false;            // comment / bookmark marks: nothing to read
+      var last = onPath ? pos.Get(d) : c.length - 1;
+      for (i = 0; i <= last && i < c.length; i++) if (walk(c[i], d + 1, onPath && i === last)) return true;
+      return false;
     }
+    if (!walk(p, 0, true)) return null;
     var start = codes.length <= n;
     if (!start) codes = codes.slice(codes.length - n);
     return { codes: codes, start: start };
   }
   function hasParagraphBefore(p) {
     try {
-      var prev = p.Get_DocumentPrev && p.Get_DocumentPrev(), W = window.AscCommonWord;
-      return !!(prev && prev.GetType && W && W.type_Paragraph !== undefined && prev.GetType() === W.type_Paragraph);
+      var prev = p.Get_DocumentPrev && p.Get_DocumentPrev(), P = cls('Paragraph');
+      return !!(prev && P && prev instanceof P);
     } catch (e) { return false; }
   }
 
@@ -106,7 +130,7 @@
     var nl = codes[0] === 10 ? 1 : 0, rest = codes.slice(nl);
     if (rest.indexOf(10) >= 0) return false;
     var r = before(p, rest.length);
-    if (r.codes.length !== rest.length) return false;               // the paragraph is shorter
+    if (!r || r.codes.length !== rest.length) return false;         // not in run text / the paragraph is shorter
     for (var i = 0; i < rest.length; i++) if (r.codes[i] !== rest[i]) return false;
     return nl ? r.start && hasParagraphBefore(p) : true;
   }
@@ -115,7 +139,9 @@
   function contextBefore(api, max) {
     var p = caretParagraph(api);
     if (!p) return '';
-    var r = before(p, max), c = r.codes;
+    var r = before(p, max);
+    if (!r) return '';
+    var c = r.codes;
     if (!c.length) return r.start && hasParagraphBefore(p) ? String.fromCharCode(10) : '';
     var cut = -1;
     for (var i = 0; i < c.length; i++) if (c[i] === 0xFFFC || c[i] === 9 || c[i] === 10 || c[i] === 13) cut = i;
@@ -130,9 +156,10 @@
 
   function install() {
     var C = window.AscCommon, T = C && C.CTextInput, P = T && T.prototype;
-    if (!P || !P.addTextCodes || !P.onInput || !P.clear || !window.CParagraphRunElements || window.para_Text === undefined) return false;
+    if (!P || !P.addTextCodes || !P.onInput || !P.clear || !cls('ParaRun') || !cls('Paragraph')) return false;
     if (P.__xrAndroid) return true;
     P.__xrAndroid = true;
+    X.installed = true;
 
     // ---- fix 1: deletions / replacements outside a composition
     var addTextCodes = P.addTextCodes;
@@ -229,6 +256,9 @@
   }
 
   if (!install()) {
-    var n = 0, timer = setInterval(function () { if (install() || ++n > 2400) clearInterval(timer); }, 25);
+    var n = 0, timer = setInterval(function () {
+      if (install()) clearInterval(timer);
+      else if (++n > 2400) { clearInterval(timer); log('NOT installed: the engine classes it needs were not found'); }
+    }, 25);
   }
 })();
