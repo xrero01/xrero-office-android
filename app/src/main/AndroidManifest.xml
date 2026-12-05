@@ -4,6 +4,10 @@
     <!-- M0 skeleton: no permissions yet. The plan's allow-list (section 4) is INTERNET + ACCESS_NETWORK_STATE only,
          added with the account wall (M2) and enforced by the G-perms gate. -->
 
+    <!-- audit/web-probe only: the shipping app will hold INTERNET (plan section 4 allow-list, account wall), so the
+         probe's WebView runs with network loads allowed, as the product's will. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- allowBackup=false until M2 sets the backup rules (the sign-in token must never leave the device). -->
     <application
         android:allowBackup="false"

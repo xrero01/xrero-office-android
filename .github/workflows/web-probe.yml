@@ -1,0 +1,119 @@
+name: web-probe
+# audit/web-probe: READ-ONLY audit of the shared web layer (xr-host.js, the editors, x2t) on Android System WebView.
+# WebProbeTest records what the WebView does on the app's own origin (platform facts, the editors' service-worker
+# registration, the clipboard paths sdkjs takes for Copy with and without a user gesture, x2t in a dedicated worker
+# with its WebAssembly heap size, x2t.wasm's memory request) on a 64-bit (API 36 x86_64) and a 32-bit (API 30 x86)
+# emulator. No secrets, debug builds only. Never merged: evidence for the web-layer audit.
+on:
+  push:
+    branches: [audit/web-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Debug + probe APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Probe assets (the app's own x2t files + test documents + a generated 200-page mixed AR/EN docx)
+        run: |
+          set -euo pipefail
+          A=app/src/androidTest/assets
+          mkdir -p $A/x2t $A/probe-docs
+          cp web/x2t-worker.js vendor/x2t-wasm/x2t.js vendor/x2t-wasm/x2t.wasm $A/x2t/
+          cp $A/x2t-probe/probe-worker.js $A/x2t/
+          cp tests/*.docx $A/probe-docs/
+          pip install --quiet python-docx || pip install --quiet --break-system-packages python-docx
+          python3 scripts/probe/make_big_docx.py $A/probe-docs/zz_big_200p_mixed.docx
+          ls -la $A/x2t $A/probe-docs
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK + androidTest APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleDebugAndroidTest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 7
+
+  emulator:
+    name: Probe API ${{ matrix.api }} ${{ matrix.arch }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 36
+            arch: x86_64
+            profile: pixel_6
+          - api: 30
+            arch: x86
+            profile: pixel_4
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: probe-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Probe on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 6000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/probe/run-probe.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}-${{ matrix.arch }}
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### web-probe API ${{ matrix.api }} ${{ matrix.arch }}"
+            echo '```'
+            cat out/api${{ matrix.api }}-${{ matrix.arch }}/device.txt 2>/dev/null
+            cat out/api${{ matrix.api }}-${{ matrix.arch }}/probe.txt 2>/dev/null
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: probe-out-api${{ matrix.api }}-${{ matrix.arch }}
+          path: out/
+          retention-days: 14

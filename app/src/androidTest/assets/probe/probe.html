@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<!-- audit/web-probe (read-only audit of the shared web layer on Android System WebView). Served from the test APK at
+     https://appassets.androidplatform.net/probe/probe.html, the same origin the app serves the editors from. ES5 only:
+     the API 30 x86 (32-bit) emulator image carries an old WebView. Each probe stores its answer in window.__r[name];
+     WebProbeTest reads them with evaluateJavascript (no user gesture) or after a real tap on a button (gesture). -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  button { display: block; width: 100%; height: 72px; margin: 4px 0; font-size: 18px; }
+  textarea { width: 90%; height: 40px; }
+</style>
+</head>
+<body>
+<textarea id="t">probe</textarea>
+<button id="b-exec" onclick="execCopy('tap')">exec copy</button>
+<button id="b-async" onclick="asyncCopy('tap')">async writeText</button>
+<button id="b-item" onclick="itemCopy('tap')">async write(ClipboardItem)</button>
+<script>
+window.__r = {};
+function put(k, v) { window.__r[k] = v; }
+function errText(e) { return e ? ((e.name || '') + ': ' + (e.message || String(e))) : 'null'; }
+function act() {
+  try { return navigator.userActivation ? { isActive: navigator.userActivation.isActive, hasBeenActive: navigator.userActivation.hasBeenActive } : 'no userActivation API'; }
+  catch (e) { return errText(e); }
+}
+function facts() {
+  var f = {};
+  f.ua = navigator.userAgent;
+  f.platform = navigator.platform;
+  f.isAndroidUA = navigator.userAgent.toLowerCase().indexOf('android') > -1;          // sdkjs AscBrowser.isAndroid
+  f.isAppleUA = /ipad|iphone|ipod/i.test(navigator.userAgent);                        // sdkjs AscBrowser.isAppleDevices
+  f.isChromeUA = navigator.userAgent.toLowerCase().indexOf('chrome') > -1;
+  f.maxTouchPoints = navigator.maxTouchPoints;
+  f.anyPointerFine = window.matchMedia ? matchMedia('(any-pointer:fine)').matches : null;
+  f.pointerCoarse = window.matchMedia ? matchMedia('(pointer:coarse)').matches : null;
+  f.dpr = window.devicePixelRatio;
+  f.inner = [window.innerWidth, window.innerHeight];
+  f.screen = [screen.width, screen.height];
+  f.isSecureContext = window.isSecureContext;
+  f.origin = location.origin;
+  f.hasClipboard = !!navigator.clipboard;
+  f.hasClipboardWrite = !!(navigator.clipboard && navigator.clipboard.write);
+  f.hasClipboardItem = typeof ClipboardItem !== 'undefined';
+  f.hasServiceWorker = 'serviceWorker' in navigator;
+  f.hasVisualViewport = !!window.visualViewport;
+  f.hasPermissions = !!(navigator.permissions && navigator.permissions.query);
+  try { f.cssHas = CSS.supports('selector(:has(a))'); } catch (e) { f.cssHas = errText(e); }
+  f.wasm = typeof WebAssembly === 'object';
+  f.wasmStreaming = typeof WebAssembly === 'object' && typeof WebAssembly.instantiateStreaming === 'function';
+  f.sharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
+  f.deviceMemory = navigator.deviceMemory;
+  f.hardwareConcurrency = navigator.hardwareConcurrency;
+  f.activation = act();
+  return JSON.stringify(f);
+}
+// the editors' own registration (web-apps/apps/common/main/lib/util/docserviceworker.js): '../../../../' from
+// /app/editors/web-apps/apps/<editor>/main/index.html = /app/editors/document_editor_service_worker.js
+function swProbe() {
+  put('sw', 'pending');
+  if (!('serviceWorker' in navigator)) { put('sw', 'no navigator.serviceWorker'); return; }
+  try {
+    navigator.serviceWorker.register('/app/editors/document_editor_service_worker.js').then(function (reg) {
+      put('sw', 'registered scope=' + reg.scope);
+    }, function (e) { put('sw', 'rejected ' + errText(e)); });
+  } catch (e) { put('sw', 'threw ' + errText(e)); }
+}
+function permQuery() {
+  put('perm', 'pending');
+  if (!(navigator.permissions && navigator.permissions.query)) { put('perm', 'no permissions API'); return; }
+  try {
+    navigator.permissions.query({ name: 'clipboard-write' }).then(function (r) { put('perm', 'state=' + r.state); },
+      function (e) { put('perm', 'rejected ' + errText(e)); });
+  } catch (e) { put('perm', 'threw ' + errText(e)); }
+}
+// sdkjs Button_Copy old path: document.execCommand('copy') on a selection (CommonDiv_Execute_CopyCut + execCommand)
+function execCopy(tag) {
+  var t = document.getElementById('t'), fired = false;
+  var on = function (e) { fired = true; try { e.clipboardData.setData('text/plain', 'probe-exec-event-' + tag); e.preventDefault(); } catch (x) {} };
+  document.addEventListener('copy', on, true);
+  t.value = 'probe-exec-' + tag; t.focus(); t.select();
+  var a = act(), ret;
+  try { ret = document.execCommand('copy'); } catch (e) { ret = 'threw ' + errText(e); }
+  document.removeEventListener('copy', on, true);
+  put('exec-' + tag, { ret: ret, copyEventFired: fired, activation: a });
+  return JSON.stringify(window.__r['exec-' + tag]);
+}
+function asyncCopy(tag) {
+  put('async-' + tag, 'pending');
+  var a = act();
+  if (!(navigator.clipboard && navigator.clipboard.writeText)) { put('async-' + tag, { result: 'no navigator.clipboard.writeText', activation: a }); return; }
+  try {
+    navigator.clipboard.writeText('probe-async-' + tag).then(function () { put('async-' + tag, { result: 'resolved', activation: a }); },
+      function (e) { put('async-' + tag, { result: 'rejected ' + errText(e), activation: a }); });
+  } catch (e) { put('async-' + tag, { result: 'threw ' + errText(e), activation: a }); }
+}
+// sdkjs Copy_New: navigator.clipboard.write([new ClipboardItem({text/plain, text/html})]).then(noop, noop)
+function itemCopy(tag) {
+  put('item-' + tag, 'pending');
+  var a = act();
+  if (!(navigator.clipboard && navigator.clipboard.write) || typeof ClipboardItem === 'undefined') { put('item-' + tag, { result: 'no clipboard.write / ClipboardItem', activation: a }); return; }
+  try {
+    var d = { 'text/plain': new Blob(['probe-item-' + tag], { type: 'text/plain' }),
+              'text/html': new Blob(['<b>probe-item-' + tag + '</b>'], { type: 'text/html' }) };
+    navigator.clipboard.write([new ClipboardItem(d)]).then(function () { put('item-' + tag, { result: 'resolved', activation: a }); },
+      function (e) { put('item-' + tag, { result: 'rejected ' + errText(e), activation: a }); });
+  } catch (e) { put('item-' + tag, { result: 'threw ' + errText(e), activation: a }); }
+}
+function rect(id) {
+  var r = document.getElementById(id).getBoundingClientRect();
+  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, dpr: window.devicePixelRatio });
+}
+// x2t.wasm's own memory section: initial 4543 pages (284 MB), maximum 32768 pages (2 GB). Same request in this
+// renderer, then grown in 64 MB steps up to the maximum (WebAssembly memory never shrinks).
+function wasmProbe() {
+  put('wasm', 'pending');
+  setTimeout(function () {
+    var out = { initialMB: 4543 * 64 / 1024, maxMB: 2048 }, m;
+    try { m = new WebAssembly.Memory({ initial: 4543, maximum: 32768 }); out.created = true; }
+    catch (e) { out.created = false; out.createError = errText(e); put('wasm', out); return; }
+    var pages = 4543;
+    while (pages < 32768) {
+      var step = Math.min(1024, 32768 - pages);
+      try { m.grow(step); pages += step; } catch (e) { out.growError = errText(e); break; }
+    }
+    out.reachedMB = pages * 64 / 1024;
+    m = null;
+    put('wasm', out);
+  }, 0);
+}
+// x2t (the app's x2t-worker.js + x2t.js + x2t.wasm) in a dedicated Worker on this origin: one docx -> Editor.bin,
+// with the worker's WebAssembly heap size after the conversion (probe-worker.js wraps x2t-worker.js)
+var worker = null, seq = 0;
+function x2tProbe(name) {
+  put('x2t-' + name, 'pending');
+  var t0 = Date.now();
+  try {
+    if (!worker) {
+      worker = new Worker('/app/x2t/probe-worker.js?base=' + encodeURIComponent(location.origin + '/app/x2t/'));
+      worker.onerror = function (e) { put('x2t-worker-error', errText(e) + ' ' + (e.filename || '') + ':' + (e.lineno || '')); };
+    }
+  } catch (e) { put('x2t-' + name, 'worker threw ' + errText(e)); return; }
+  fetch('/probe/docs/' + encodeURIComponent(name)).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.arrayBuffer();
+  }).then(function (buf) {
+    var id = ++seq;
+    var h = function (e) {
+      if (!e.data || e.data.id !== id) return;
+      worker.removeEventListener('message', h);
+      put('x2t-' + name, { ok: e.data.ok, error: e.data.error || null, inBytes: buf.byteLength,
+        outBytes: e.data.data ? e.data.data.byteLength : 0, pictures: (e.data.media || []).length,
+        convertMs: e.data.ms, totalMs: Date.now() - t0, heapMB: e.data.heapMB });
+    };
+    worker.addEventListener('message', h);
+    worker.postMessage({ id: id, name: name, data: buf, to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 }, [buf]);
+  }).catch(function (e) { put('x2t-' + name, 'fetch failed ' + errText(e)); });
+}
+function get(k) { var v = window.__r[k]; return v === undefined ? null : (typeof v === 'string' ? v : JSON.stringify(v)); }
+</script>
+</body>
+</html>
