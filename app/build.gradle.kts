@@ -56,9 +56,12 @@ baselineProfile {
 // identical to the install-time asset pack of a Play install: debug, and the two Baseline Profile build types
 // (nonMinifiedRelease, benchmarkRelease), whose editor measurements need the editors. Release bundles keep them in the
 // "editors" pack only. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// An allow-list, not "everything but release": any other build type (feat/release adds ciRelease, whose bundle must
+// not hold the web folder in base AND in the editors pack - bundletool rejects that) keeps it in the pack only.
+val webAssetsInBase = setOf("debug", "nonMinifiedRelease", "benchmarkRelease")
 androidComponents {
     onVariants(selector().all()) { variant ->
-        if (variant.buildType != "release") {
+        if (variant.buildType in webAssetsInBase) {
             variant.sources.assets?.addStaticSourceDirectory(
                 rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
             )

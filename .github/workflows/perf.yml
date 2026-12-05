@@ -256,7 +256,9 @@ jobs:
           APP=$(find app/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)
           ls -l "$APP" $(find benchmark/build/outputs/apk -name '*.apk')
           unzip -l "$APP" | grep -E 'assets/dexopt/baseline\.prof$' || { echo "no baseline profile in $APP"; exit 1; }
-          unzip -l "$APP" | grep -c 'assets/web/' | xargs echo "assets/web entries:"
+          WEB=$(unzip -l "$APP" | grep -c 'assets/web/' || true)
+          echo "assets/web entries: $WEB"
+          [ "$WEB" -gt 0 ] || { echo "no assets/web in $APP: the editor tests could not open the editor"; exit 1; }
 
       - name: Enable KVM
         if: steps.src.outputs.ok == 'true'
