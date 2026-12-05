@@ -36,21 +36,21 @@ moves to 1.1 and the owner is told").
   exact libraries and manifest entries that the flag adds to the release app. Measured on this branch (CI run
   47554627461, release manifest of `:app`):
   - **Default build: none of them.** No ML Kit, Firebase or data-transport library, no Scan entry.
-  - **`-Pxr.scan.mlkit=true` adds**: services `MlKitComponentDiscoveryService`, `datatransport...TransportBackendDiscovery`,
+  - **`-Pxr.scan.mlkit=true` adds**: provider `com.google.mlkit.common.internal.MlKitInitProvider` (starts ML Kit
+    with the app); services `MlKitComponentDiscoveryService`, `datatransport...TransportBackendDiscovery`,
     `datatransport...JobInfoSchedulerService`; receiver `datatransport...AlarmManagerSchedulerBroadcastReceiver`;
     meta-data `backend:com.google.android.datatransport.cct.CctBackendFactory` (the uploader of Google's
     diagnostics events); activities `GmsDocumentScanningDelegateActivity`, `GoogleApiActivity`; permissions
     `INTERNET` + `ACCESS_NETWORK_STATE` (both already on the plan's allow-list, no camera permission). It also pulls
     `androidx.appcompat` 1.6.1 and `androidx.fragment` 1.3.6 (size: more than the 300 KB Google quotes for the
     scanner itself; to be read from the AAB size report once the scanner is turned on).
-  - **ML Kit starts with the first scan, not with the app.** The library also brings the provider
-    `com.google.mlkit.common.internal.MlKitInitProvider`, which would start ML Kit (and the data transport behind
-    its logging) when the app process starts, before anyone scans. The flag-on build's own manifest
-    (`scan/src/scanMlkit/AndroidManifest.xml`) removes it with `tools:node="remove"`, and `MlKitScanEngine.start()`
-    calls `MlKitContext.initializeIfNeeded` instead. The evidence job fails if either build declares a start-at-launch
-    provider (`MlKitInitProvider`, `FirebaseInitProvider`); on the device the flag-on tests check that the APK has no
-    such provider and that the scanner's own screen still answers in a process where ML Kit was never started (what
-    the system re-creates when it killed the app while the scanner was open).
+  - **The provider must stay.** Removing `MlKitInitProvider` (`tools:node="remove"`) and starting ML Kit in
+    `MlKitScanEngine.start()` instead was tried and crashes: the scanner's own screen,
+    `GmsDocumentScanningDelegateActivity`, calls `MlKitContext.getInstance()` in its constructor, so a process the
+    system re-creates while the scanner is open dies with `IllegalStateException: MlKitContext has not been
+    initialized` before any app code runs (API 35 emulator, CI run 47572315054, flag-on job). So with the flag on,
+    ML Kit (its context and component registry) starts with the app process; the Data safety answer must say so. The default
+    build (flag off) has none of it.
 - Google's ML Kit data-disclosure page does **not list the Document Scanner** [6]. For the ML Kit APIs it does list,
   which use the same `mlkit:common` + data-transport logging, it states that ML Kit collects device information
   (manufacturer, model, OS version), application information (package name, app version), device or other

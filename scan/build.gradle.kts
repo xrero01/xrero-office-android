@@ -31,8 +31,6 @@ android {
 
     // exactly one ScanBuild: the ML Kit engine, or "no scanner"
     sourceSets.getByName("main").kotlin.directories.add(if (scanMlKit) "src/scanMlkit/java" else "src/scanOff/java")
-    // with ML Kit: the manifest that removes ML Kit's start-at-launch provider (ML Kit starts with the first scan)
-    if (scanMlKit) sourceSets.getByName("main").manifest.srcFile("src/scanMlkit/AndroidManifest.xml")
 
     lint {
         abortOnError = true
