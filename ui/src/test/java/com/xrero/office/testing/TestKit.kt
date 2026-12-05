@@ -238,7 +238,10 @@ fun ComposeTestRule.showIn(
     RuntimeEnvironment.setQualifiers(qualifiers)
     if (fontScale != 1f) RuntimeEnvironment.setFontScale(fontScale)
     val scenario = ActivityScenario.launch(ComponentActivity::class.java)
-    scenario.onActivity { it.setContent { content() } }
+    scenario.onActivity {
+        it.actionBar?.hide() // the test activity's platform theme has an action bar; the app's activities do not
+        it.setContent { content() }
+    }
     waitForIdle()
     return scenario
 }

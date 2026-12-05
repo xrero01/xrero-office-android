@@ -340,7 +340,7 @@ fun HomeScreen(
         snackbarHost = {
             SnackbarHost(snackbar) { data ->
                 val label = data.visuals.actionLabel
-                val action: (@Composable () -> Unit)? = if (label == null) null else @Composable {
+                val action: (@Composable () -> Unit)? = if (label == null) null else slot {
                     TextButton(onClick = { data.performAction() }, modifier = Modifier.testTag(HomeTags.UNDO)) {
                         Text(label)
                     }
@@ -425,6 +425,9 @@ private class HomeActions(
     val busy: Boolean,
     val now: Long,
 )
+
+/** An optional slot's content (Kotlin reads `else @Composable { }` as a block, not as a lambda). */
+private fun slot(content: @Composable () -> Unit): @Composable () -> Unit = content
 
 /** File names and extensions inside a sentence: isolated, so ".pptx" never jumps sides in Arabic (plan 9.6). */
 internal fun isolate(text: String): String = "⁨$text⁩"
@@ -531,7 +534,7 @@ private fun SectionHeader(text: Int) {
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
     val label = stringResource(R.string.xr_home_search)
-    val clear: (@Composable () -> Unit)? = if (query.isEmpty()) null else @Composable {
+    val clear: (@Composable () -> Unit)? = if (query.isEmpty()) null else slot {
         IconButton(onClick = { onQuery("") }, modifier = Modifier.testTag(HomeTags.SEARCH_CLEAR)) {
             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.xr_home_search_clear))
         }
@@ -880,7 +883,7 @@ private fun MenuItem(icon: ImageVector?, text: Int, tag: String, onClick: () -> 
     DropdownMenuItem(
         text = { Text(stringResource(text)) },
         onClick = onClick,
-        leadingIcon = if (icon == null) null else @Composable { Icon(icon, contentDescription = null) },
+        leadingIcon = if (icon == null) null else slot { Icon(icon, contentDescription = null) },
         modifier = Modifier.heightIn(min = XrSpace.touch).testTag(tag),
     )
 }
