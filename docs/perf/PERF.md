@@ -207,6 +207,18 @@ no kill), [47569582631](https://github.com/xrero01/xrero-office-android/actions/
 feat/engine 56ecbf0: 50-page 6251 ms on 4 GB, 12142 ms on 2 GB without low_ram; the 4 GB new-document test failed in
 StartupTimingMetric, replaced since).
 
+Later runs (same method) show how much a GitHub runner moves the numbers; the verdicts do not move:
+
+| Run (feat/engine) | engine-contract normal: new / 50-page `XR.editor.ready` | 2 GB low-RAM: new / 50-page | memory normal / 2 GB |
+|---|---|---|---|
+| [47572580579](https://github.com/xrero01/xrero-office-android/actions/runs/47572580579) (a66cd65) | 6955 / 8471 ms | 10665 / 11806 ms | 432 / 428 MB, no kill |
+| [47575792959](https://github.com/xrero01/xrero-office-android/actions/runs/47575792959) (dc133ba) | build lost to Maven Central | 6222 / 7804 ms | - / 445 MB, no kill |
+| [47578623920](https://github.com/xrero01/xrero-office-android/actions/runs/47578623920) (a1ab77e) | 10692 / 12208 ms | 8006 / 8158 ms | 456 / 444 MB, no kill |
+
+Editor ready is over 5000 ms in every measured row of every run (lowest median 6222 ms); x2t's start
+("open -> converted" minus "convert alone") is 1.8-3.2 s of it in every row; cold start to Home stays under 2000 ms
+(medians 589-1404 ms over all runs); no app, renderer or low-memory kill in any memory run.
+
 The baseline profile does not make the emulator's cold start faster: in every row of every run the no-profile launch was faster
 (e.g. 626 vs 812 ms above; the cause is not established here, and a phone may behave differently). So the
 generated profile is **not committed** to `app/src/release/generated/baselineProfiles/` yet: it is the `baseline-profile`
