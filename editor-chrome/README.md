@@ -1,0 +1,95 @@
+# editor-chrome: the native editor chrome (Compose, Material 3)
+
+The Android port of the iOS 21.0 editor UI (`app/XreroOffice/Editor/*.swift` in `xrero-office-ios`): the top bar,
+the ⋮ document menu, the Aa format sheet, the spreadsheet Sum capsule / Sum sheet / formula keys, the slides strip,
+layout picker and Present, the PDF Annotate | Fill & Sign bar with signatures, the reading view (Edit / Done, page
+capsule, Go to page), Find, Rename / Duplicate / Move, Document info, Save As, export, the floating selection
+toolbar (Cut / Copy / Paste / Select all / Bold / Italic) with the clipboard bridge, recovery notices.
+
+It is a library module of its own (`:editor-chrome`, package `com.xrero.office.editor.chrome`). It never touches a
+WebView: it drives the editor through one small interface, **`EditorBridge`**, which the engine (feat/engine)
+implements, and it calls the SAME `web/xr-host.js` hooks iOS calls, built byte for byte the same way
+(`EditorChromeControllerTest` pins every string).
+
+No feature beyond iOS parity. Not offered, exactly as iOS: **Print, PDF export, TXT, CSV, ODS** (G-promise; see
+`DocKind.exportFormats` and the tests).
+
+## Using it (editor screen)
+
+```kotlin
+val session = rememberEditorChromeSession(
+    bridge = engineBridge,                       // feat/engine's EditorBridge
+    kind = DocKind.forExtension(ext)!!,
+    fileName = "Offer letter.docx",
+    lang = appLanguage,                          // "en" | "ar" - must match the activity's (per-app) locale
+    reading = ReadingModel.forOpening(kind, isNew, settingOn = readingViewSetting, remembered = ReadingMemory(context).reading(uri)),
+    fileId = uri.toString(),
+)
+EditorChrome(session, host = editorHost) { modifier ->
+    EditorWebView(modifier)                      // feat/engine: lays out between the bars, insets already consumed
+}
+```
+
+`EditorChromeHost` (all optional): `leave`, `shareDocument`, `openAccount`, `openAbout`, `switchLanguage(lang)`,
+`fileOps` (Rename / Duplicate / Move on the file itself; `null` = no title menu), `fileInfo()` (Document info),
+`arabicSignatureTypeface()` (Amiri from the editors' fonts for typed Arabic signatures).
+
+The IME layer (feat/ime) calls `session.keyboardLanguageChanged(languageTag, composing)` once per keyboard switch
+(plan C1: an EMPTY Word paragraph follows the keyboard's direction; on by default in Arabic).
+
+## The `EditorBridge` contract (for feat/engine)
+
+| Member | What the engine does |
+|---|---|
+| `call(body, done)` | Runs `body` - a JavaScript **function body** (ends in `return <value>` when it wants one) - in the **editor iframe's realm**, exactly as iOS `Coordinator.call`: `(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;if(!w\|\|!w.Function)return {e:'no editor frame'};try{var v=(new w.Function(BODY)).call(w);return {v:(v===undefined?null:v)};}catch(e){return {e:'error: '+(e&&e.message\|\|e)};}})()` via `evaluateJavascript`; decode the JSON answer into `CallResult(value)` or `CallResult(null, error)`. `done` on the main thread. |
+| `state: StateFlow<EditorState>` | On every `ui` message with `c == "state"`: `state.value = state.value.applyDiff(p)` (O(keys)). Reset to `EditorState()` when the page reloads. |
+| `events: SharedFlow<EditorEvent>` | Every other `ui` command as `EditorEvent(c, p)` (`ready`, `saved`, `modified`, `exporting`, `export`, `export-failed`, `docinfo`, `saveas`, `paste-failed`, `pdf-placed`, `recovered`, `too-large`, `close`, `editmenu`, `copied`, `paste`) and every `log` message as `EditorEvent("log", m)`. Buffered (`extraBufferCapacity` >= 64), main thread. The chrome handles `editmenu` (selection toolbar), `copied` (writes the plain text to the clipboard when the WebView could not) and `paste` (reads the clipboard on that tap, `__xrPaste`) itself - the engine only forwards them. The engine suppresses the WebView's own ActionMode. |
+| `stagePick(name, bytes)` / `clearStagedPick()` | The answer to the editor's NEXT `pick` request (iOS `PDFStagedPick`): the PDF bar's signature / mark. Taken once; dropped after 10 s so a later Insert > Image shows the system photo picker. |
+| `hideKeyboard()` / `focusEditor()` | IME down (the engine keeps its caret) / focus + IME back to the editor input (after the Aa sheet). |
+| `requestSave(onlyIfModified, done)` | The shell's save entry point (iOS `requestSave`: `DesktopOfflineAppDocumentStartSave` / `AscDesktopEditor_Save`); `done` when the file is written, or at once when there was nothing to save or it failed. |
+| `typeText(text)` | Types through the keyboard path (`InputConnection.commitText`), for a formula key pressed with no cell open. |
+
+A `FakeEditorBridge` (`testing/`) records calls and replays scripted answers; it is what every test here uses.
+
+## Hooks used (all in `web/xr-host.js`, unchanged from iOS)
+
+`__xrUndo`, `__xrToggle`, `__xrStyle`, `__xrEndComposition`, `__xrKbDirection`, `__xrEditMenu`, `__xrFind`,
+`__xrAllTools`, `__xrExport`, `__xrDocInfo`, `__xrSaveAs`, `__xrRename`, `__xrReadMode`, `__xrReadGoTo`,
+`__xrCellKey`, `__xrCellFunc`, `__xrSlideThumbs`, `__xrSlideLayouts`, `__xrSlideDo`, `__xrPresent`, `__xrPdfTool`,
+`__xrPdfAdd`, `__xrPdfPlace`, `__xrPaste`, and the engine API through `window.__xrApi` for the Aa sheet (`put_TextPrBold`, …).
+
+## Flags
+
+| Flag | Default | Why |
+|---|---|---|
+| `formulaKeyRow` (spreadsheet keys above the keyboard) | **off** | Same as iOS (`xr.keyboardBar`): on only after its real-device gate. |
+| Reading view on open | host setting "Open files in reading view" (default on) | iOS `xr.readingView`. |
+| Paragraph direction follows keyboard | on in Arabic, off in English | iOS `xr.kbDirection`. |
+
+## Not native (the editor's own fields, as on iOS)
+
+The spreadsheet **A1 chip** (name box) and the **44 dp formula bar** are the editor's own fields restyled by
+`xr-host.js` (`sheetTouch`), exactly as on iOS. The sheet tabs and status bar are the editor's too.
+
+## QA alignment
+
+Test tags are the iOS accessibility identifiers, and they match feat/qa's `docs/qa/controls.json`:
+`tools/qa/check_tags.py --src editor-chrome/src/main` PASS (0 unknown tags) and `tools/release/check_strings.py
+editor-chrome/src/main/res` PASS (no banned words, Arabic brand spelling, Western digits). `QA-CONTROLS.md` maps every
+control to its hook and its JVM test.
+
+The selection toolbar's place comes in web view CSS px; the chrome treats them as dp (the editor page runs at scale
+1, viewport width = device width), relative to the editor area.
+
+## Tests
+
+`./gradlew :editor-chrome:testDebugUnitTest` (JVM, Robolectric + Roborazzi, no emulator):
+
+- `EditorChromeControllerTest` - every hook string.
+- `TopBarAndMenuTest`, `FormatSheetTest`, `KindChromeTest`, `EditorEventsTest` - each control sends its hook and
+  reflects the state, with the fake bridge.
+- `AccessibilityRtlTest` - every clickable has a TalkBack label in EN and AR; 48 dp targets; Arabic mirrors.
+- `ChromeScreenshots` - 10 scenes × EN/AR × light/dark × phone/tablet, recorded to
+  `editor-chrome/build/outputs/roborazzi/` (CI artifact `editor-chrome-screenshots`).
+
+CI: `.github/workflows/editor-chrome.yml` (this branch; main's `build.yml` runs the same tests once merged).

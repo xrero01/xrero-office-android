@@ -35,3 +35,6 @@ if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":file
 
 // scan: Scan to PDF (plan M7) - its own module so the scanner stays one build flag (-Pxr.scan.mlkit=true)
 include(":scan")
+
+// editor-chrome: the native editor chrome (Compose top bar, menus, sheets, bars), driven through EditorBridge
+include(":editor-chrome")
