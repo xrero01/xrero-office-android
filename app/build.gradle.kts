@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose) // Kotlin itself is built into AGP 9
 }
 
+// App version: ONE place = version.properties at the repo root (also read by .github/workflows/release.yml).
+// A CI release run may raise versionCode for one build with -Pxrero.versionCode=<n> (release.yml refuses to lower it).
+val xrVersion = java.util.Properties().apply {
+    load(java.io.StringReader(providers.fileContents(layout.projectDirectory.file("../version.properties")).asText.get()))
+}
+val xrVersionName: String = xrVersion.getProperty("versionName").trim()
+val xrVersionCode: Int =
+    (providers.gradleProperty("xrero.versionCode").orNull ?: xrVersion.getProperty("versionCode")).trim().toInt()
+
 android {
     namespace = "com.xrero.office"
     compileSdk = 36
@@ -12,15 +21,39 @@ android {
         minSdk = 29                         // Android 10
         targetSdk = 36
         // plan section 1: versionName = the engine family; versionCode scheme 2100001, 2100002, ...
-        versionCode = 2100001
-        versionName = "21.0"
+        // (values: version.properties, see the top of this file)
+        versionCode = xrVersionCode
+        versionName = xrVersionName
     }
 
     buildTypes {
+        debug {
+            // the CI test session (past the account wall without any xrero.com account): debug builds only
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+        }
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = true   // R8 (full mode = AGP default)
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isDebuggable = false
+            // UNSIGNED on purpose: the owner signs the .aab on his PC with his upload key (scripts/android/sign-aab.ps1,
+            // docs/play/UPLOAD-TODAY-AR.md). No key or password ever reaches this repo or CI.
+            signingConfig = null
+            // the test session is compiled out: src/release/ holds the no-op TestSession; release.yml's G-testsession
+            // gate fails the run if the marker string is in the release dex
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "false")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+                "proguard-release.pro", // WebView bridge keep rules (release track)
+            )
+        }
+    }
+
+    // Arabic and English strings stay in the base APK: the in-app language switch (per-app language, plan 9.6) must
+    // never need a language split that Play did not install. Two languages: a few KB.
+    bundle {
+        language {
+            enableSplit = false
         }
     }
 
