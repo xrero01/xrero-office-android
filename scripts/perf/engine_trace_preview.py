@@ -8,6 +8,11 @@ only). The "engine" rows measure feat/engine without them: the editor benchmarks
 
 Each insertion is anchored on one exact line of the engine's code; when an anchor is missing or not unique (the
 engine moved on), the script stops with exit 2 and says which one, and the CI row reports the editor as not measured.
+Also one DIAGNOSTIC edit, CI only and not part of the contract: EditorEngine.log() writes the editor's own log
+(xr-host.js milestones: "open", "converted to Editor.bin ... ms convert, ... ms since open", "ready in ... ms") to
+logcat in this build too (it does only when BuildConfig.DEBUG), so the benchmark can report where the load time goes
+(EditorBenchmark launch-<test>.json "editorLog"). A missing anchor only skips the diagnostic.
+
 Exit 0 = applied, 1 = already applied (the engine adopted the contract itself: nothing to do), 2 = cannot apply."""
 import os
 import sys
@@ -25,6 +30,8 @@ EDITS = [
     ("EditorEngine.kt", "w.loadUrl(url.toString())", "before", P + ".pageLoad()"),
     ("EditorEngine.kt", 'log("ready in $openMs ms (load #$loads)")', "after", P + ".editorReady()"),
 ]
+DIAG = ("EditorEngine.kt", "if (BuildConfig.DEBUG) Log.i(TAG, m)",
+        "Log.i(TAG, m) // CI perf diagnostic (scripts/perf/engine_trace_preview.py): the editor log in this build too")
 
 
 def fail(msg):
@@ -61,6 +68,17 @@ def main():
             lines[i] = indent + text
         texts[f] = "\n".join(lines)
         print("%s: %s %r -> %s" % (f, how, anchor, text))
+    f, anchor, text = DIAG
+    lines = texts[f].split("\n")
+    hits = [i for i, line in enumerate(lines) if line.strip() == anchor]
+    if len(hits) == 1:
+        i = hits[0]
+        lines[i] = lines[i][: len(lines[i]) - len(lines[i].lstrip())] + text
+        texts[f] = "\n".join(lines)
+        print("%s: diagnostic %r -> %s" % (f, anchor, text))
+    else:
+        print("note: diagnostic anchor %r found %d times in %s: the editor log stays debug-only (no phase rows)"
+              % (anchor, len(hits), f))
     anchor = 'android:theme="@style/Theme.XreroOffice">'
     if manifest.count(anchor) != 1:
         fail("manifest anchor %r found %d times" % (anchor, manifest.count(anchor)))

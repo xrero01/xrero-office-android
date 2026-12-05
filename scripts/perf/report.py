@@ -128,6 +128,18 @@ def main():
             if vals:
                 row("&nbsp;&nbsp;" + label, test, fmt({"median": statistics.median(vals), "minimum": min(vals),
                                                        "maximum": max(vals), "runs": vals}), "-", "reported")
+        # the editor's own milestones (xr-host.js via EditorEngine.log; CI diagnostic, engine-contract rows only)
+        phases = {"open -> converted (x2t, incl. its first load)": [], "x2t convert alone": []}
+        for r in launches.get(test, []):
+            for line in r.get("editorLog", []):
+                m = re.search(r"converted to Editor\.bin .*?, ([\d.]+) ms convert, ([\d.]+) ms since open", line)
+                if m:
+                    phases["x2t convert alone"].append(float(m.group(1)))
+                    phases["open -> converted (x2t, incl. its first load)"].append(float(m.group(2)))
+        for label, vals in phases.items():
+            if vals:
+                row("&nbsp;&nbsp;editor log: " + label, test, fmt({"median": statistics.median(vals), "minimum": min(vals),
+                                                                    "maximum": max(vals), "runs": vals}), "-", "reported")
 
     test = "memoryAfterOpenArabic50Pages"
     what = "Memory after opening the 50-page Arabic docx (app + renderer PSS)"

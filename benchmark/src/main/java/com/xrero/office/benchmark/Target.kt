@@ -12,6 +12,8 @@ object Target {
     const val EDITOR_ACTIVITY = "com.xrero.office.editor.EditorActivity"
     const val EXTRA_FILE = "com.xrero.office.extra.FILE"
     const val EXTRA_LANG = "com.xrero.office.extra.LANG"
+    // EditorEngine's log tag (EditorEngine.TAG): read only for the CI diagnostic phase rows, never for a verdict
+    const val EDITOR_LOG_TAG = "XrEditor"
 
     // trace contract v1 (docs/perf/trace-contract.json)
     const val CONTRACT_VERSION = 1
