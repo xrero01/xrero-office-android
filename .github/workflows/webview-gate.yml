@@ -5,11 +5,15 @@ name: webview-gate
 #  2. chromium  - the assembled web layer (what the APK carries) run in official Chromium builds of one major each,
 #                 old ones from the Chromium snapshot bucket, plus the runner's current Chrome as the control:
 #                 Word type + save + reopen, Arabic letter, spreadsheet, presentation, PDF
-#  3. verdict   - editor floor = max(dynamic, syntax, wasm); fails when the committed minimum
-#                 (docs/webview/webview-minimum.json = WebViewGate.MIN_MAJOR) is below it
+#  3. verdict   - editor floor = max(dynamic, syntax, wasm), design floor = Xrero's own style rules kept (xr-host.js),
+#                 required = max of the two; fails when the committed minimum (docs/webview/webview-minimum.json =
+#                 WebViewGate.MIN_MAJOR) is below it. Also: the share of old WebViews in Wikimedia's public pageview
+#                 data (webview_share.py, evidence only)
 #  4. android   - unit tests (decision, links, re-check, EN/AR copy, MIN_MAJOR == measured), lint, APKs
 #  5. emulator  - API 29 stock image (WebView 74: the update screen, no editor) and API 36 (the editor opens);
-#                 the real WebView turned off / on under the screen; scripted update-while-away; Arabic
+#                 the real WebView turned off / on under the screen; scripted update-while-away; Arabic.
+#                 API 30 and 33 images only record what their stock WebView decides (expect: measure) - evidence for
+#                 the minSdk question in docs/webview/WEBVIEW-MINIMUM.md
 # Runs on pushes to fix/webview-gate and on demand. No secrets, debug builds only. A push whose commit message
 # contains [gate-only] runs only jobs 4-5 (Android changes that cannot move the measured minimum).
 on:
@@ -172,6 +176,15 @@ jobs:
           cat verdict.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
+      - name: Old WebViews in public traffic (Wikimedia pageviews; evidence, not a gate)
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          MIN=$(python3 -c "import json;print(json.load(open('docs/webview/webview-minimum.json'))['min_major'])")
+          python3 scripts/webview/webview_share.py --min "$MIN" --md share.md --out share.json
+          cat share.md >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
@@ -179,6 +192,9 @@ jobs:
           path: |
             verdict.json
             verdict.md
+            share.json
+            share.md
+          if-no-files-found: warn
           retention-days: 30
 
   android:
@@ -224,6 +240,10 @@ jobs:
         include:
           - api: 29
             expect: blocked
+          - api: 30
+            expect: measure
+          - api: 33
+            expect: measure
           - api: 36
             expect: ready
     steps:

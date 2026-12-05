@@ -17,6 +17,10 @@ How the app is stood in for:
 Driven through the DevTools protocol (only methods that exist in every Chromium tested): navigate, evaluate, the
 IME commit of a word (Input.insertText, what a keyboard's commitText becomes), screenshots.
 
+Also recorded for every case that opened (not part of its pass): Xrero's own stylesheets (xr-host.js) - how many of
+their style rules this Chromium kept and which selectors it cannot parse (a rule with one is dropped whole, so what
+it hides stays on screen). summarize.py turns that into the design floor.
+
 Cases, each in a fresh browser profile: Word blank -> type -> save (the saved .docx must contain the typed word) ->
 reopen the saved file; Arabic letter (ar UI); spreadsheet blank; presentation blank; PDF. A case passes when the
 editor reports ready (xr-host.js command 'ready' = asc_onDocumentContentReady), and for the Word edit case when the
@@ -301,6 +305,45 @@ FRAME_JS = ("(function(){var f=document.querySelector('iframe[name=\"frameEditor
             "var w=f&&f.contentWindow;if(!w)return 'no editor frame';try{%s}catch(e){return 'error: '+(e&&e.message||e);}})()")
 
 
+# Xrero's own stylesheets (xr-host.js injects <style id="xr-...">, in xr-editor.html and in the editor frame): every
+# style rule written in them against the rules this Chromium kept. A rule whose selector this Chromium cannot parse is
+# DROPPED whole (e.g. :has() before 105): the element it hides stays visible. Each selector is also tried with
+# querySelectorAll, which throws on a selector the engine cannot parse, to name the dropped ones.
+XRCSS_JS = r"""(function(){
+function sheets(doc,where){var out=[];if(!doc)return out;var ss=doc.querySelectorAll('style[id^="xr-"]');
+for(var i=0;i<ss.length;i++){var s=ss[i],t=(s.textContent||'').replace(/\/\*[\s\S]*?\*\//g,'');
+var sels=[],buf='',stack=[],q=null;
+for(var j=0;j<t.length;j++){var c=t.charAt(j);
+if(q){buf+=c;if(c===q&&t.charAt(j-1)!=='\\')q=null;continue;}
+if(c==='"'||c==="'"){q=c;buf+=c;continue;}
+if(c==='{'){var pre=buf.replace(/^\s+|\s+$/g,'');var kf=stack.length&&/^@(-webkit-)?keyframes/i.test(stack[stack.length-1]);
+stack.push(pre);if(pre.charAt(0)!=='@'&&!kf)sels.push(pre);buf='';}
+else if(c==='}'){stack.pop();buf='';}else if(c===';'){buf='';}else buf+=c;}
+var parsed=0;(function n(rs){for(var k=0;k<rs.length;k++){var r=rs[k];if(typeof r.selectorText==='string')parsed++;else if(r.cssRules)n(r.cssRules);}})(s.sheet?s.sheet.cssRules:[]);
+var bad=[];for(var b=0;b<sels.length;b++){try{doc.querySelectorAll(sels[b]);}catch(e){bad.push(sels[b].slice(0,160));}}
+out.push({where:where,id:s.id,written:sels.length,kept:parsed,dropped:sels.length-parsed,unparsable:bad});}
+return out;}
+var f=document.querySelector('iframe[name="frameEditor"]')||document.querySelector('iframe');var fd=null;
+try{fd=f&&f.contentWindow&&f.contentWindow.document;}catch(e){}
+return sheets(document,'top').concat(sheets(fd,'editor'));})()"""
+
+
+def xr_css(b):
+    """the Xrero stylesheet check above, summed: {written, kept, dropped, unparsable[], sheets[]}"""
+    try:
+        sh = b.cdp.eval(XRCSS_JS, 60) or []
+    except Exception as e:
+        return {"error": str(e)[:300]}
+    bad = []
+    for x in sh:
+        for u in x["unparsable"]:
+            if u not in bad:
+                bad.append(u)
+    return {"written": sum(x["written"] for x in sh), "kept": sum(x["kept"] for x in sh),
+            "dropped": sum(x["dropped"] for x in sh), "unparsable": bad,
+            "sheets": [{k: x[k] for k in ("where", "id", "written", "kept", "dropped")} for x in sh]}
+
+
 def wait_ready(b, t0):
     """poll until the editor says ready, the open visibly failed, or the time is up"""
     failed_at = None
@@ -351,6 +394,7 @@ def run_case(chrome, version, case):
         r["readyMs"] = int((time.time() - t0) * 1000) if ok else None
         if ok:
             time.sleep(2)              # the UI wires its controllers a moment after the engine reports ready
+            r["xrCss"] = xr_css(b)
         r["screenshot"] = b.screenshot(name)
         if ok and case.get("type"):
             r.update(type_and_save(b, title))

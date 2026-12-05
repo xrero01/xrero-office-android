@@ -35,7 +35,8 @@ object WebViewGateTags {
     const val SCREEN = "xr-webview-gate"
     const val TITLE = "xr-webview-gate-title"
     const val BODY = "xr-webview-gate-body"
-    const val UPDATE = "xr-webview-gate-update"
+    /** = the QA control editor_lifecycle.webview_update (docs/qa/controls.json "tag", kind button) */
+    const val UPDATE = "xr-webview-update"
     const val BACK = "xr-webview-gate-back"
 }
 

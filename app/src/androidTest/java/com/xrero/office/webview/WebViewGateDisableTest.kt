@@ -28,6 +28,11 @@ import org.junit.runner.RunWith
  * Runs in its OWN instrumentation process before anything else (scripts/webview/run-gate-tests.sh): nothing may have
  * loaded the WebView into the app process yet, so only the update service's view of the provider is read until the
  * WebView is back.
+ *
+ * Android kills a process that has loaded (or tried to load) a WebView package when that package changes. If the gate
+ * could not tell "turned off" without trying to load the provider (the package manager does not show it to the app),
+ * turning it on again from here would kill this test process: then the test stops after the screen, and
+ * run-gate-tests.sh turns the WebView on again between the two instrumentation runs.
  */
 @RunWith(AndroidJUnit4::class)
 class WebViewGateDisableTest {
@@ -42,6 +47,10 @@ class WebViewGateDisableTest {
         turnedOff?.let { GateKit.shell("pm enable $it") }
         WebViewGate.recheckMs = 2_000L
     }
+
+    private fun packageManagerSays(pkg: String): String =
+        runCatching { if (app.packageManager.getApplicationInfo(pkg, 0).enabled) "enabled" else "disabled" }
+            .getOrElse { "not visible to the app: $it" }
 
     private fun has(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
@@ -59,10 +68,15 @@ class WebViewGateDisableTest {
         GateKit.record(t, "pmDisable", off)
         assumeTrue("the shell could not turn $pkg off: $off", off.contains("disabled"))
         turnedOff = pkg
-        GateKit.record(t, "webviewupdateWhileOff", GateKit.shell("cmd webviewupdate getCurrentWebViewPackage"))
+        GateKit.record(t, "webviewupdateWhileOff", GateKit.updateService())
+        GateKit.record(t, "packageManagerWhileOff", packageManagerSays(pkg))
         val during = WebViewGate.check(app)
         GateKit.record(t, "statusWhileOff", during.describe())
         assertFalse("a turned-off WebView must never open the editor: ${during.describe()}", during.canOpenEditor)
+        // "WebView failed to load" = the gate had to try the provider: this process now depends on that package
+        val triedToLoad = during.verdict == WebViewGate.Verdict.UNAVAILABLE && during.packageName != null &&
+            during.reason != "WebView provider turned off"
+        GateKit.record(t, "gateTriedToLoadTheProvider", triedToLoad)
 
         val before = editorOpens.get()
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use {
@@ -70,6 +84,12 @@ class WebViewGateDisableTest {
             GateKit.screenshot("real-webview-off")
             assertFalse(has(EDITOR_TAG))
             assertEquals(before, editorOpens.get())
+            if (triedToLoad) {
+                // turning it on from here would get this process killed by Android: run-gate-tests.sh does it next
+                turnedOff = null
+                GateKit.record(t, "afterOn", "left to run-gate-tests.sh (this process loaded the provider)")
+                return
+            }
 
             val on = GateKit.shell("pm enable $pkg")
             GateKit.record(t, "pmEnable", on)

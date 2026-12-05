@@ -70,7 +70,7 @@ class WebViewGateDeviceTest {
         val s = WebViewGate.check(app)
         GateKit.record(t, "status", s.describe())
         GateKit.record(t, "expect", expect)
-        GateKit.record(t, "webviewupdate", GateKit.shell("cmd webviewupdate getCurrentWebViewPackage"))
+        GateKit.record(t, "webviewupdate", GateKit.updateService())
         when (expect) {
             "blocked" -> assertFalse("expected this image's WebView to be below the minimum: ${s.describe()}", s.canOpenEditor)
             "ready" -> assertTrue("expected this image's WebView to run the editor: ${s.describe()}", s.canOpenEditor)
@@ -127,8 +127,10 @@ class WebViewGateDeviceTest {
             assertEquals(before, editorOpens.get())
             sc.moveToState(Lifecycle.State.STARTED)    // the user is on Google Play: the screen is paused
             now = GateKit.status("136.0.7103.125")      // ... and updates Android System WebView there
-            compose.waitForIdle()
-            assertFalse("paused: nothing re-checked yet", has(EDITOR_TAG))
+            // paused (another window has focus, so Compose test lookups see no hierarchy): the counter tells
+            Thread.sleep(1_500)
+            GateKit.inst.waitForIdleSync()
+            assertEquals("paused: nothing re-checked yet", before, editorOpens.get())
             sc.moveToState(Lifecycle.State.RESUMED)    // back to Xrero Office
             waitTag(EDITOR_TAG)
             assertEquals("the editor opens once", before + 1, editorOpens.get())
@@ -165,6 +167,7 @@ class WebViewGateDeviceTest {
             waitTag(WebViewGateTags.SCREEN)
             node(WebViewGateTags.TITLE).assertTextEquals(app.getString(R.string.xr_webview_title_missing))
             node(WebViewGateTags.UPDATE).assertTextEquals(app.getString(R.string.xr_webview_open_play))
+            assertTrue("the screen sits in the activity's frame (account wall)", has(WebViewGateProbeActivity.FRAME_TAG))
             GateKit.screenshot("scripted-not-available")
             val m = StoreMonitor()
             GateKit.inst.addMonitor(m)

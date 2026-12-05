@@ -39,7 +39,12 @@ object GateKit {
         }
     }
 
-    private val evidence = JSONObject()
+    private val evidenceFile: File get() = File(out, "results-api$sdk.json")
+
+    // the two instrumentation runs (disable, device) are separate processes: start from what the first one wrote
+    private val evidence: JSONObject by lazy {
+        runCatching { JSONObject(evidenceFile.readText()) }.getOrElse { JSONObject() }
+    }
 
     /** one fact for docs/webview: results-api<sdk>.json, rewritten after every call */
     @Synchronized
@@ -47,8 +52,14 @@ object GateKit {
         val o = evidence.optJSONObject(test) ?: JSONObject().also { evidence.put(test, it) }
         o.put(key, value ?: JSONObject.NULL)
         Log.i(TAG, "$test.$key = $value")
-        File(out, "results-api$sdk.json").writeText(evidence.toString(1))
+        evidenceFile.writeText(evidence.toString(1))
     }
+
+    /** the system's WebView provider as the update service reports it (dumpsys works on API 29 to 36) */
+    fun updateService(): String =
+        shell("dumpsys webviewupdate").lines().map { it.trim() }
+            .filter { it.startsWith("Current WebView package") || it.contains("is NOT installed") }
+            .joinToString("; ").ifEmpty { "dumpsys webviewupdate: no current package line" }
 
     fun waitFor(what: String, ms: Long, cond: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + ms

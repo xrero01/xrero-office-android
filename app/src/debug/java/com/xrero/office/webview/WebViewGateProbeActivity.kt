@@ -36,7 +36,8 @@ class WebViewGateProbeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (WebViewGate.holdEditor(this)) return          // <- the line the editor activity gets
+        // <- the line the editor activity gets; the frame stands in for what wraps the editor (feat/ui's account wall)
+        if (WebViewGate.holdEditor(this, frame = { content -> Box(Modifier.testTag(FRAME_TAG)) { content() } })) return
         editorOpens.incrementAndGet()
         setContent {
             XreroTheme {
@@ -49,6 +50,9 @@ class WebViewGateProbeActivity : ComponentActivity() {
 
     companion object {
         const val EDITOR_TAG = "xr-gate-probe-editor"
+
+        /** around the update screen: holdEditor's frame is used */
+        const val FRAME_TAG = "xr-gate-probe-frame"
 
         /** how often the probe got past the gate (an editor would have been created) */
         val editorOpens = AtomicInteger()

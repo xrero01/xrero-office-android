@@ -7,10 +7,12 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -36,9 +38,14 @@ import com.xrero.office.design.XreroTheme
  * ```
  * (docs/webview/WEBVIEW-GATE.md has the integration notes for feat/engine's EditorActivity and feat/ui's launcher).
  *
- * Order matters: the version is read from the system's WebView update service BEFORE any feature query, because a
- * feature query loads the WebView into this process - and a process that has loaded a WebView keeps being told that
- * same (old) version by WebView.getCurrentWebViewPackage(). The blocked path therefore never loads the WebView.
+ * Order matters (all seen on the CI emulators, docs/webview/WEBVIEW-GATE.md):
+ *  - the version is read from the system's WebView update service and the provider's on/off state from the package
+ *    manager BEFORE anything loads the WebView: a process that has loaded a WebView keeps being told that same version,
+ *    and Android kills a process that loaded a WebView package when that package changes (update, turned on again).
+ *    The blocked path therefore never loads the WebView, and the screen sees the update itself;
+ *  - when the version is new enough, the WebView is loaded through the platform first (WebView.getWebViewClassLoader):
+ *    a failure there is simply retried on the next check, while androidx.webkit, once its first load failed, fails
+ *    for the rest of the process (its holder class is never initialised again).
  */
 object WebViewGate {
 
@@ -47,7 +54,7 @@ object WebViewGate {
      * docs/webview/webview-minimum.json (unit test WebViewGateTest) - the CI gate re-measures it on every run and fails
      * when the editors package needs more.
      */
-    const val MIN_MAJOR = 93
+    const val MIN_MAJOR = 105
 
     /** Google Play listing of Android System WebView (the provider on Android 10+ devices with Google Play). */
     const val PLAY_WEBVIEW = "com.google.android.webview"
@@ -102,7 +109,7 @@ object WebViewGate {
         }
     }
 
-    /** This device, now. Cheap (one call to the system's WebView update service) while the WebView is too old. */
+    /** This device, now. Cheap (the WebView update service + the package manager) while the WebView is too old. */
     fun check(context: Context): Status {
         val pkg = try {
             WebViewCompat.getCurrentWebViewPackage(context)
@@ -110,12 +117,18 @@ object WebViewGate {
             Log.w(TAG, "getCurrentWebViewPackage failed", t)
             null
         }
-        return evaluate(pkg?.packageName, pkg?.versionName, pkg?.applicationInfo?.enabled ?: true) {
+        val name = pkg?.packageName
+        // the update service can keep naming a provider the user has just turned off (API 36 image): ask the package
+        // manager, which is current; the service's own copy when the package manager does not show it to this app
+        val enabled = name?.let { n -> runCatching { context.packageManager.getApplicationInfo(n, 0).enabled }.getOrNull() }
+            ?: pkg?.applicationInfo?.enabled ?: true
+        return evaluate(name, pkg?.versionName, enabled) {
             try {
+                WebView.getWebViewClassLoader()   // load through the platform first: see the class comment
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                     WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             } catch (t: Throwable) {      // MissingWebViewPackageException and friends: no WebView right now
-                Log.w(TAG, "WebView failed to load", t)
+                Log.w(TAG, "WebView failed to load: $t")
                 null
             }
         }
@@ -160,8 +173,15 @@ object WebViewGate {
      * on. Returns true when the WebView cannot run the editor: the activity now shows the update screen - return from
      * onCreate at once, create no editor and no WebView. When a later check passes (back from Google Play, or an update
      * finishing while the screen is visible) the activity is recreated, this returns false and the editor opens.
+     *
+     * [frame] wraps the screen in what the activity puts around its editor (e.g. feat/ui's account wall:
+     * `frame = { content -> AccountGate(services, language) { content() } }`); [XreroTheme] is applied inside it.
      */
-    fun holdEditor(activity: ComponentActivity, onBack: () -> Unit = { activity.finish() }): Boolean {
+    fun holdEditor(
+        activity: ComponentActivity,
+        onBack: () -> Unit = { activity.finish() },
+        frame: @Composable (content: @Composable () -> Unit) -> Unit = { content -> content() },
+    ): Boolean {
         val first = checker(activity)
         Log.i(TAG, first.describe())
         if (first.canOpenEditor) return false
@@ -189,12 +209,14 @@ object WebViewGate {
             override fun onDestroy(owner: LifecycleOwner) = main.removeCallbacks(tick)
         })
         activity.setContent {
-            XreroTheme {
-                WebViewUpdateScreen(
-                    status = shown.value,
-                    onUpdate = { openStore(activity, shown.value) },
-                    onBack = onBack,
-                )
+            frame {
+                XreroTheme {
+                    WebViewUpdateScreen(
+                        status = shown.value,
+                        onUpdate = { openStore(activity, shown.value) },
+                        onBack = onBack,
+                    )
+                }
             }
         }
         return true

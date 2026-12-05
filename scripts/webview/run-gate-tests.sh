@@ -16,12 +16,11 @@ adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true
-PROVIDER=$(adb shell cmd webviewupdate getCurrentWebViewPackage 2>/dev/null | tr -d '\r')
+PROVIDER=$(adb shell dumpsys webviewupdate 2>/dev/null | tr -d '\r' | grep -m1 "Current WebView package")
 {
   echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "device: $(adb shell getprop ro.product.model | tr -d '\r') ($(adb shell getprop ro.build.fingerprint | tr -d '\r'))"
   echo "webview provider: $PROVIDER"
-  adb shell cmd webviewupdate 2>/dev/null | head -3 | tr -d '\r' || true
   for p in com.google.android.webview com.android.webview com.android.chrome; do
     adb shell dumpsys package $p 2>/dev/null | grep -m2 -E "versionName|enabled=" | tr -d '\r' | sed "s/^ */$p /"
   done
@@ -50,7 +49,8 @@ run() {
 run disable -e class com.xrero.office.webview.WebViewGateDisableTest
 # whatever happened above: every WebView provider of the image is on again before the next run
 for p in com.google.android.webview com.android.webview; do adb shell pm enable $p >/dev/null 2>&1 || true; done
-adb shell cmd webviewupdate getCurrentWebViewPackage | tr -d '\r' | tee -a "$OUT/device.txt"
+adb shell dumpsys webviewupdate | tr -d '\r' | grep -m1 "Current WebView package" | sed 's/^ */after the disable run: /' \
+  | tee -a "$OUT/device.txt"
 adb shell am force-stop $PKG
 run device -e class com.xrero.office.webview.WebViewGateDeviceTest -e xrExpect "$EXPECT"
 

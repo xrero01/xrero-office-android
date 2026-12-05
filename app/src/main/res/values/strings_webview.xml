@@ -3,7 +3,7 @@
      "Android System WebView" and "Google Play" are product names, kept as on Google Play in both languages. -->
 <resources>
     <string name="xr_webview_title_old">Update Android System WebView</string>
-    <!-- %1$s = the WebView version on the device (e.g. 74.0.3729.185), %2$s = the oldest major that works (e.g. 93);
+    <!-- %1$s = the WebView version on the device (e.g. 74.0.3729.185), %2$s = the oldest major that works (e.g. 105);
          both passed as text so the digits stay Western, like the version string -->
     <string name="xr_webview_body_old">Xrero Office opens documents with Android System WebView. The version on this device (%1$s) is too old for the editor, which needs version %2$s or later. Update it on Google Play, then come back to Xrero Office.</string>
     <string name="xr_webview_title_missing">Android System WebView is not available</string>
