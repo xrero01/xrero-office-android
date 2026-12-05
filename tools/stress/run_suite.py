@@ -396,9 +396,11 @@ def s4_renderer(run, how):
         sh(f"am start -W {LAUNCH}", timeout=120)
     elif how == "during-save":
         r = run.save_editor_via_page()
-        req = run.log.wait(r"XrEditor.*native save request", m, 60)
+        time.sleep(0.4)
         rp = kill_renderers(9)
-        run.info(S, "renderer killed right after the save request", f"request={r}; {req.split('XrEditor', 1)[-1] if req else 'no request line'}")
+        done = run.log.grep(r"XrEditor.*(saved to the document|save failed)", m)
+        run.info(S, "renderer killed 0.4 s after the save started",
+                 f"request={r}; save finished before the kill: {done[0].split('XrEditor', 1)[-1][:100] if done else 'no'}")
     elif how == "page-crash":
         res, err = run.cdp.send("Page.crash", {}, timeout=15)
         run.info(S, "DevTools Page.crash sent", f"result={res} err={err}")

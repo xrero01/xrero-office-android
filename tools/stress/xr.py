@@ -590,7 +590,23 @@ class Run:
                       indent=1, ensure_ascii=False)
 
     def fatals(self, since=0):
-        return self.log.grep(FATAL_RX, since) if self.log else []
+        """FATAL / ANR / native-crash lines of the app's own process (a FATAL EXCEPTION counts only when its
+        'Process:' line names com.xrero.office; other apps crashing on the emulator are not the subject's defects)"""
+        if not self.log:
+            return []
+        lines = self.log.text(since).splitlines()
+        rx = re.compile(FATAL_RX)
+        out = []
+        for i, ln in enumerate(lines):
+            if not rx.search(ln):
+                continue
+            if "FATAL EXCEPTION" in ln:
+                nxt = " ".join(lines[i + 1:i + 3])
+                if f"Process: {PKG}," not in nxt and f"Process: {PKG} " not in nxt:
+                    continue
+                ln = ln + " || " + nxt.strip()[:300]
+            out.append(ln)
+        return out
 
     # ---- device
     def setup(self, apk):
@@ -645,10 +661,17 @@ class Run:
         return sh(f"am start -W {LAUNCH}{extra}", timeout=120)
 
     def place(self, local, name):
-        """copies a local file into the app's document folder (files/Documents/<name>) with run-as"""
-        adb(["push", local, f"{TMP}/{name}"], timeout=300)
-        sh(f"chmod 755 {TMP}; chmod 644 {TMP}/{name}")
-        out = sh(f"run-as {PKG} sh -c 'mkdir -p files/Documents && cp {TMP}/{name} files/Documents/{name} && ls -l files/Documents/{name}'")
+        """writes a local file into the app's document folder (files/Documents/<name>) as the app (run-as, bytes on
+        stdin: the app's SELinux domain never reads /data/local/tmp); checks the size"""
+        data = open(local, "rb").read()
+        adb(["exec-in", f"run-as {PKG} sh -c 'mkdir -p files/Documents && cat > files/Documents/{name}'"], timeout=300, data=data)
+        out = sh(f"run-as {PKG} ls -l files/Documents/{name}")
+        if str(len(data)) not in out:
+            adb(["push", local, f"{TMP}/{name}"], timeout=300)
+            sh(f"chmod 755 {TMP}; chmod 644 {TMP}/{name}")
+            out = sh(f"cat {TMP}/{name} | run-as {PKG} sh -c 'cat > files/Documents/{name}'; run-as {PKG} ls -l files/Documents/{name}")
+        if str(len(data)) not in out:
+            raise RuntimeError(f"could not place {name}: {out.strip()[:200]}")
         return out
 
     def pull_doc(self, name, keep_as=None):
@@ -663,9 +686,13 @@ class Run:
         """starts EditorActivity on files/Documents/<name> (root shell: the activity is not exported); returns
         ('ready', ms) | ('too-old', line) | ('failed', why)"""
         m = self.log.mark()
-        out = sh(f"am start -W -n {EDITOR} --es {EXTRA_FILE} {DOCS}/{name} --es {EXTRA_LANG} {lang}", timeout=180)
+        args = f"-n {EDITOR} --es {EXTRA_FILE} {DOCS}/{name} --es {EXTRA_LANG} {lang}"
+        out = sh(f"am start -W {args}", timeout=180)
         if "Error" in out or "Exception" in out:
-            return "failed", out.strip()[:300]
+            # not as root: start it as the app itself (same uid, a non-exported activity is allowed)
+            out2 = sh(f"run-as {PKG} am start {args}", timeout=180)
+            if "Error" in out2 or "Exception" in out2:
+                return "failed", (out.strip()[:200] + " / run-as: " + out2.strip()[:200])
         line = self.log.wait(r"XrEditor.*(ready in \d+ ms|-> too old|cannot open)", m, timeout)
         if not line:
             return "failed", f"no 'ready' in {timeout} s"
