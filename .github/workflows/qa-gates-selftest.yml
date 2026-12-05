@@ -229,6 +229,11 @@ jobs:
           assert r['counts']['UNTESTED'] == n, r['counts']
           assert other and all(t['outcome'] == 'passed' for t in other), other
           assert r['verdict'] == 'NOT READY'
+          # this smoke run is a Pixel 6 image, not one of the matrix profiles: its label must count for no profile
+          cov = r['coverage']
+          assert cov['unknown_run_labels'] == ['ci-pixel6-api36'], cov
+          assert cov['missing_runs'] == cov['required_profiles'] and cov['missing_dumps'] == cov['required_profiles'], cov
+          print('label ci-pixel6-api36 counted for no profile; missing runs and dumps: %s' % cov['missing_runs'])
           EOF
           head -20 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
 
