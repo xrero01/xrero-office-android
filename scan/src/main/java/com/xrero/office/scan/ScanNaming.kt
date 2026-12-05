@@ -15,13 +15,24 @@ internal object ScanNaming {
     fun baseName(prefix: String, date: LocalDate): String = prefix.trim() + " " + DAY.format(date)
 
     /** The first free "base.pdf", "base 2.pdf", "base 3.pdf" … in [folder]. */
-    fun firstFreePdf(folder: File, base: String): File {
-        var file = File(folder, "$base.pdf")
+    fun firstFreePdf(folder: File, base: String): File = firstFree(folder, "$base.pdf")
+
+    /**
+     * The first free "name.ext", "name 2.ext", "name 3.ext" … in [folder]. A name that differs only in letter case
+     * counts as taken, as in the files layer (`XreroDocuments.freeFile`): a picker on FAT/exFAT media or a cloud
+     * provider may fold case.
+     */
+    fun firstFree(folder: File, name: String): File {
+        val taken = (folder.list() ?: emptyArray()).map { it.lowercase() }.toHashSet()
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var candidate = name
         var n = 2
-        while (file.exists()) {
-            file = File(folder, "$base $n.pdf")
+        while (candidate.lowercase() in taken) {
+            candidate = "$base $n$ext"
             n++
         }
-        return file
+        return File(folder, candidate)
     }
 }

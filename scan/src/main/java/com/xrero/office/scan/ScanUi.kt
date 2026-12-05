@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,7 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import java.io.File
+import kotlinx.coroutines.flow.StateFlow
 
 /** Test tags (iOS accessibility identifiers: xr-home-scan, xr-scan-unavailable, xr-scan-failed). */
 object ScanTags {
@@ -39,25 +40,36 @@ object ScanTags {
 }
 
 /**
+ * Scan's account wall, following the app's one signed-in flag (the files layer's `AccountGate.signedIn`): a scan asked
+ * for behind the wall starts after sign-in, and sign-out drops it (see [ScanWall]). Pass it to [rememberScanController].
+ */
+@Composable
+fun rememberScanWall(signedIn: StateFlow<Boolean>): ScanWall {
+    val wall = remember(signedIn) { ScanWall(signedIn.value) }
+    LaunchedEffect(wall) { wall.follow(signedIn) }
+    return wall
+}
+
+/**
  * The Scan to PDF controller for this screen. Keep it high in the tree (above the account wall / Home switch), so a
  * scan started from a shortcut behind the wall still has its scanner launcher after sign-in.
  *
- * @param gate the account wall (runs the scan now, or after sign-in)
- * @param editor opens the saved PDF in the PDF editor
+ * @param gate the account wall (runs the scan now, or after sign-in): [rememberScanWall] over the files layer's flag
+ * @param editor opens the saved PDF in the PDF editor (files layer: `XreroFiles.openOwn`)
  * @param engine the scanner; the build's own by default (none unless built with -Pxr.scan.mlkit=true)
- * @param documentsDir where scans are saved; the app's "Xrero Office" folder by default
+ * @param documents where scans are saved; [ScanStorage.sink] by default (the files layer's folder once installed)
  */
 @Composable
 fun rememberScanController(
     gate: AccountGate,
     editor: EditorLauncher,
     engine: ScanEngine = remember { ScanFeature.engine() },
-    documentsDir: File? = null,
+    documents: DocumentsSink? = null,
 ): ScanController {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val saver = remember(context, documentsDir) {
-        if (documentsDir == null) ScanSaver(context) else ScanSaver(context, documentsDir)
+    val saver = remember(context, documents) {
+        if (documents == null) ScanSaver(context) else ScanSaver(context, documents)
     }
     val controller = remember(engine, saver, scope) {
         ScanController(engine, gate, editor, save = saver::save, discard = saver::discardSources, scope = scope)

@@ -51,6 +51,40 @@ class FakeScanEngine(private val outcome: () -> ScanOutcome) : ScanEngine {
     override fun parse(result: ActivityResult): ScanOutcome = ScanOutcome.Cancelled
 }
 
+/**
+ * A scanner whose screen stays open until the test answers with [finish] (on the main thread), the way the real one
+ * returns only when the person is done - long enough for the account to sign out meanwhile.
+ */
+class DeferredScanEngine : ScanEngine {
+    val starts = AtomicInteger()
+    private var answer: ((ScanOutcome) -> Unit)? = null
+    override val available = true
+
+    override fun start(activity: Activity, launch: (IntentSenderRequest) -> Unit, outcome: (ScanOutcome) -> Unit) {
+        starts.incrementAndGet()
+        answer = outcome
+    }
+
+    fun finish(outcome: ScanOutcome) {
+        val a = checkNotNull(answer) { "the scanner was not started" }
+        answer = null
+        a(outcome)
+    }
+
+    override fun parse(result: ActivityResult): ScanOutcome = ScanOutcome.Cancelled
+}
+
+/** The documents folder as the files layer gives it: a folder, and every saved scan announced (notifyChanged). */
+class RecordingSink(private val folder: File, private val name: ((String) -> String)? = null) : DocumentsSink {
+    val announced = java.util.concurrent.CopyOnWriteArrayList<File>()
+    override fun root(): File = folder
+    override fun freeFile(name: String): File =
+        this.name?.let { File(folder, it(name)) } ?: super.freeFile(name)
+    override fun changed(file: File) {
+        announced += file
+    }
+}
+
 /** The account wall: signed in runs at once; signed out keeps the action until [signIn]. */
 class FakeGate(@Volatile var signedIn: Boolean) : AccountGate {
     private val queued = ArrayList<() -> Unit>()

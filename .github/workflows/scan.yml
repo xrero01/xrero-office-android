@@ -3,10 +3,22 @@ name: scan
 # values of the scanner build flag, the Data-safety evidence of what the flag adds, and the instrumented flow tests
 # (fake scanner result -> "Scan <date>.pdf" -> editor) on emulators at minSdk and a current API level.
 # No secrets, no signing, nothing published.
+# Runs on main when something Scan builds from changes; on any other branch (feat/scan included) start it by hand:
+#   gh workflow run scan --ref <branch>
 on:
   workflow_dispatch:
   push:
-    branches: [feat/scan]
+    branches: [main]
+    paths:
+      - "scan/**"
+      - ".github/workflows/scan.yml"
+      # the build around the module: Gradle, versions, the app that merges it (Data-safety evidence reads :app)
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "app/build.gradle.kts"
+      - "app/src/main/AndroidManifest.xml"
 
 permissions:
   contents: read

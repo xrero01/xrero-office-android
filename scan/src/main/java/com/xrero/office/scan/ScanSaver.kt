@@ -17,18 +17,46 @@ import java.time.ZonedDateTime
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** The app's own documents folder ("Xrero Office" in the system Files app, through the app's DocumentsProvider). */
+/**
+ * The app's own documents folder ("Xrero Office" in the system Files app, through the app's DocumentsProvider) as
+ * Scan sees it: the files layer's folder once the app has called [install] (see [DocumentsSink] for the wiring),
+ * else [standalone].
+ */
 object ScanStorage {
-    fun documentsDir(context: Context): File = File(context.applicationContext.filesDir, "Documents")
+    /** The folder inside the app's files directory, the same one the files layer uses (`XreroDocuments.FOLDER`). */
+    const val FOLDER = "Documents"
+
+    @Volatile
+    private var installed: DocumentsSink? = null
+
+    /** Called once by the app (Application.onCreate) with the files layer's folder; null puts back [standalone]. */
+    fun install(sink: DocumentsSink?) {
+        installed = sink
+    }
+
+    /** Where scans are saved now. */
+    fun sink(context: Context): DocumentsSink = installed ?: standalone(context)
+
+    /** `files/Documents` without the files layer: the same folder and naming rule, but nobody to tell of changes. */
+    fun standalone(context: Context): DocumentsSink = FolderSink(File(context.applicationContext.filesDir, FOLDER))
+
+    fun documentsDir(context: Context): File = sink(context).root()
+}
+
+/** A documents folder without the files layer behind it; [onChanged] hears of every saved scan. */
+class FolderSink(private val folder: File, private val onChanged: (File) -> Unit = {}) : DocumentsSink {
+    override fun root(): File = folder
+    override fun changed(file: File) = onChanged(file)
 }
 
 /**
  * Turns scanned page images into one PDF in the documents folder - iOS `DocumentScanner.finish` + `writePDF`:
  * named "Scan <date>" / "مسح <date>" (Latin digits), one page per image, 595 pt wide, JPEG at quality 75.
+ * The folder, the free name and the change notice come from [documents] (the files layer once it is wired).
  */
 class ScanSaver(
     context: Context,
-    private val documentsDir: File = ScanStorage.documentsDir(context),
+    private val documents: DocumentsSink = ScanStorage.sink(context),
     private val now: () -> ZonedDateTime = { ZonedDateTime.now() },
 ) {
     private val app = context.applicationContext
@@ -42,6 +70,7 @@ class ScanSaver(
     @Throws(IOException::class)
     fun save(pages: List<Uri>, prefix: String): File {
         require(pages.isNotEmpty()) { "no pages to save" }
+        val documentsDir = documents.root()
         if (!documentsDir.isDirectory && !documentsDir.mkdirs()) throw IOException("cannot create $documentsDir")
         val time = now()
         val title = ScanNaming.baseName(prefix, time.toLocalDate())
@@ -56,9 +85,15 @@ class ScanSaver(
                 file.fd.sync()
             }
             val target = synchronized(LOCK) {
-                ScanNaming.firstFreePdf(documentsDir, title).also { moveInto(part, it) }
+                documents.freeFile("$title.pdf").also { moveInto(part, it) }
             }
             Log.i(TAG, "scan saved ${target.name} pages=${pages.size} bytes=${target.length()}")
+            // the system Files app and open pickers list the new PDF; the scan is saved whatever happens here
+            try {
+                documents.changed(target)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not announce ${target.name}", e)
+            }
             return target
         } catch (e: IllegalArgumentException) {
             throw IOException("a scanned page could not be read", e)
