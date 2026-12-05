@@ -142,4 +142,49 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 
 ## Results
 
-Filled from CI runs (run URL + numbers); see the end of this file.
+**Run [47572580579](https://github.com/xrero01/xrero-office-android/actions/runs/47572580579)** (feat/perf 9abea4e,
+2026-12-05; feat/engine a66cd65 merged in the engine rows). Medians, (min-max), MB = MiB of PSS. API 36 `google_apis`
+x86_64 emulator, 2 vCPU, software GPU. "2 GB" = 2048 MB + `ro.config.low_ram=true` (`isLowRamDevice` = true, checked).
+
+| Row | Cold start to Home, baseline profile | Cold start, no profile |
+|---|---|---|
+| branch / normal | 812 ms (697-1098) | 626 ms (418-923) |
+| branch / 2 GB low-RAM | 1246 ms (975-1442) | 885 ms (793-1063) |
+| engine / normal (a66cd65 as it stands) | 976 ms (789-1319) | 691 ms (552-1005) |
+| engine-contract / normal | 1138 ms (865-1295) | 767 ms (581-1150) |
+| engine-contract / 2 GB low-RAM | 1404 ms (1081-2087) | 1171 ms (817-1595) |
+
+Cold start to Home: **within 2000 ms in every row** (one 2 GB iteration of ten at 2087 ms).
+
+| Editor (engine-contract rows; 5 cold opens each) | normal (4 GB) | 2 GB low-RAM |
+|---|---|---|
+| New document: `XR.editor.ready` (target <= 5000 ms) | **6955 ms (6791-8581) FAIL** | **10665 ms (9967-11375) FAIL** |
+| &nbsp;&nbsp;`XR.editor.load` (loadUrl -> ready) | 6801 ms | 10460 ms |
+| &nbsp;&nbsp;editor log: open -> converted (x2t incl. its first load) / x2t convert alone | 2349 / 173 ms | 3553 / 368 ms |
+| &nbsp;&nbsp;`XR.editor.webview` | 24 ms | 33 ms |
+| &nbsp;&nbsp;Android "Displayed" / "Fully drawn" (from the launch intent) | 893 / 7473 ms | 1181 / 11268 ms |
+| 50-page Arabic docx: `XR.editor.ready` (target <= 5000 ms) | **8471 ms (7914-11115) FAIL** | **11806 ms (10460-15586) FAIL** |
+| &nbsp;&nbsp;`XR.editor.load` | 8337 ms | 11568 ms |
+| &nbsp;&nbsp;editor log: open -> converted / x2t convert alone | 3114 / 450 ms | 3305 / 664 ms |
+| &nbsp;&nbsp;Android "Displayed" / "Fully drawn" | 886 / 8952 ms | 1190 / 12542 ms |
+| Memory 5 s after ready, 50-page docx (3 opens): app + renderer PSS | 432 MB (app 72 MB) | 428 MB, max 445 MB (app 82 MB) |
+| App / renderer killed, low-memory kill | none - **PASS** | none - **PASS** |
+
+What the editor numbers say: WebView creation is ~25 ms; almost all of the time is `XR.editor.load`. Of it, "open ->
+converted" minus "convert alone" (2.2-2.7 s on 4 GB, 2.6-3.2 s on 2 GB) is the x2t WebAssembly worker starting:
+xr-host.js creates it lazily on the first conversion (`x2t()`, `if (!worker) worker = new Worker(... x2t-worker.js ...)`),
+and the worker then loads and compiles the 38.8 MB `x2t.wasm` (copied uncompressed by `scripts/assemble_web.sh`) before
+it converts anything - serially, after the editor page and sdkjs are up. The rest (~4.4 s new document, ~5.2 s
+50 pages, on 4 GB) is the page + sdkjs start and the layout of the document. See the findings of the perf track for the fix.
+
+Earlier runs of this branch, kept for the record: [47565819843](https://github.com/xrero01/xrero-office-android/actions/runs/47565819843)
+(the "Fully drawn" wait read the wrong log buffer - editor rows timed out, memory measured 130 s late: 403 MB / 426 MB,
+no kill), [47569582631](https://github.com/xrero01/xrero-office-android/actions/runs/47569582631) (first editor numbers,
+feat/engine 56ecbf0: 50-page 6251 ms on 4 GB, 12142 ms on 2 GB without low_ram; the 4 GB new-document test failed in
+StartupTimingMetric, replaced since).
+
+The baseline profile does not make the emulator's cold start faster: in every row of every run the no-profile launch was faster
+(e.g. 626 vs 812 ms above; the cause is not established here, and a phone may behave differently). So the
+generated profile is **not committed** to `app/src/release/generated/baselineProfiles/` yet: it is the `baseline-profile`
+artifact of every run, to be committed after the same two `StartupBenchmark` cases run on a reference phone show
+`coldStartToHomeBaselineProfile` faster than `coldStartToHomeNoProfile`.
