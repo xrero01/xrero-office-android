@@ -131,6 +131,16 @@ object Env {
     private fun launchLog(): String = sh("logcat -d -b main,system -s ActivityTaskManager:I ActivityManager:I")
 
     /**
+     * The editor's own log lines since the last [launchEditor] (tag XrEditor: xr-host.js "open", "converted to
+     * Editor.bin ... ms convert, ... ms since open", "ready in ... ms"). Empty in a release-like build unless the
+     * CI-only diagnostic of scripts/perf/engine_trace_preview.py is applied (the engine logs only when DEBUG).
+     */
+    fun editorLog(): List<String> =
+        sh("logcat -d -b main -s ${Target.EDITOR_LOG_TAG}:I").lines()
+            .filter { it.contains(Target.EDITOR_LOG_TAG) }
+            .map { it.substringAfter("${Target.EDITOR_LOG_TAG}: ", it).trim() }
+
+    /**
      * Android's own times for the last [launchEditor], in ms from the launch intent (ActivityTaskManager log lines):
      * "Displayed com.xrero.office/...: +780ms" = first frame, "Fully drawn com.xrero.office/...: +6s617ms" = the
      * reportFullyDrawn at ready. Taken from the log, not from StartupTimingMetric: its full-display query needs a

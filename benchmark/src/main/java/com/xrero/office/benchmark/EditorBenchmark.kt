@@ -67,7 +67,9 @@ class EditorBenchmark {
             checkNotNull(Env.waitFullyDrawn(READY_TIMEOUT_MS)) {
                 "$test: the editor did not report ready (reportFullyDrawn) within $READY_TIMEOUT_MS ms on $path"
             }
-            launches.put(Env.systemLaunchTimes().put("document", path))
+            launches.put(
+                Env.systemLaunchTimes().put("document", path).put("editorLog", JSONArray(Env.editorLog().take(60)))
+            )
         }
         Env.write("launch-$test.json", JSONObject().put("test", test).put("runs", launches))
     }
