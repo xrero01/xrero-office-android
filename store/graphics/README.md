@@ -16,6 +16,8 @@ Graphics for the Play listing of Xrero Office for Android (`com.xrero.office`), 
 | `listing-images.json` | `images[]` + `claims[]` in the schema of `tools/release/check_listing.py`; derived, never typed | `build.py` (`outputs.py`) |
 | `preview-en.png`, `preview-ar.png` | contact sheets for review, **not for upload** | `build.py` |
 
+The files to upload to Play come from the artifact `store-graphics-release` of the release job (below), never from a local folder.
+
 ## The screenshots are PLACEHOLDERS for now
 
 The real raw screenshots come from the release-config build on the emulators (plan 7.4 `store-shots.yml`, not
@@ -33,41 +35,67 @@ so the pipeline can be checked before real captures exist.
 ## Real captures and their provenance (plan M8)
 
 The rule: a screenshot may be uploaded only if it was composed from raws captured by a CI job of this repository at a
-named commit, from the release-config build, at most 7 days ago, and every raw is on that job's hash list.
+named commit, from the release-config build, at most 7 days ago, and every raw is on that job's hash list; and every
+caption claim is backed by a control-matrix run in which its control keys PASS.
 
 1. **Capture job** (`store-shots.yml`, or a screenshot-test / control-matrix job in `ui.yml` or
    `qa-gates-selftest.yml`) saves raws as `<raw>/<device>/<lang>/<screen id>.png` (`device` = `phone`, `tablet7`,
    `tablet10`; screen ids from `copy.json`), then runs
    `python store/graphics/record_captures.py --raw <raw> --build-type release --version-code <versionCode>` and
-   uploads `<raw>` as the artifact `store-raw`. `captures.json` gets the repository, commit, run id, run URL and
-   workflow file from the `GITHUB_*` environment and the SHA-256 of every raw; nothing is typed by hand. Outside
-   GitHub Actions it says `"ci": false`. Placeholder raws are refused.
-2. **Build**: `gh run download <run id> -n store-raw -D raw`, then `python store/graphics/build.py --raw raw`. Every
-   raw used must be on the list with the same SHA-256, else the build stops. `captures.json` is copied to `out/`,
-   its SHA-256 goes into `manifest.json`, and `listing-images.json` is written (`build` = the recorded build type,
-   `captured_at` = the recorded capture date).
-3. **Gate**: `python store/graphics/check_graphics.py --list-runs` prints the run ids to look up; for each,
-   `gh api repos/xrero01/xrero-office-android/actions/runs/<id> > facts/<id>.json`; then
-   `python store/graphics/check_graphics.py --release --raw raw --run-facts facts`.
+   uploads `<raw>` as the artifact `store-raw`. `captures.json` gets the repository, commit, run id and attempt, run
+   URL and workflow file from the `GITHUB_*` environment, the runner's clock as `captured_at`, and the SHA-256 of every
+   raw. Outside GitHub Actions it says `"ci": false`. Placeholder raws are refused.
+2. **Release job**: run `store-graphics.yml` by hand (Actions > store-graphics > Run workflow) with `capture_run` =
+   that run's id. Its job `release` runs [`release.sh`](release.sh):
+   - [`fetch_release_inputs.py`](fetch_release_inputs.py) saves GitHub's record of the capture run and of the one run
+     every `verified_by` cites (`gh api .../actions/runs/<id>`), lists each run's artifacts through the API, downloads
+     `store-raw` (capture run) and `control-matrix-report` (verified_by run) as zips through the API, and stops unless
+     each zip's SHA-256 equals the digest GitHub recorded for that artifact; `captures.json` inside must name that run
+     and artifact;
+   - `build.py --raw` renders every graphic again in the job from those raws (every raw must be on the list with the
+     same SHA-256, else the build stops);
+   - `check_graphics.py --release` runs on that render with the fetched raws, run records and matrix report.
+   Only when the gate passes does the job upload the artifact `store-graphics-release` (the graphics, the run records
+   and `fetch.json`). That artifact is the upload set for Play Console.
+3. **By hand** (for review, not for upload): `check_graphics.py --list-runs` prints the run ids; save
+   `gh api repos/xrero01/xrero-office-android/actions/runs/<id>` as `facts/<id>.json`, download the two artifacts,
+   then `python store/graphics/check_graphics.py --out out --release --raw raw --run-facts facts --matrix-report
+   matrix-report.json`.
 
-`--release` fails when: a screenshot carries the placeholder flag or stamp; there is no `captures.json` or it differs
-from the one built from; it was not recorded in GitHub Actions, in this repository, by an allowed capture workflow,
-at a 40-hex commit; the build type is not `release`; `versionCode` is missing; a raw is missing, swapped or not on the
-list; GitHub's record of the run (`--run-facts`) has another commit or workflow file or did not conclude `success`;
-`listing-images.json` differs from what the gate derives again; `tools/release/check_listing.py` rejects an image
-(`L-IMG-BUILD`, `L-IMG-AGE` over 7 days, sizes, alpha, banned words in the caption); or a claim is not verified (below).
+`--release` fails when: a screenshot carries the placeholder flag or stamp; a screenshot's `Source` record (tEXt,
+written by `compose_screens.py`) does not name the raw `manifest.json` gives for it; there is no `captures.json` or it
+differs from the one built from; it was not recorded in GitHub Actions, in this repository, by an allowed capture
+workflow, at a 40-hex commit; the build type is not `release`; `versionCode` is missing; `--raw` is missing, or a raw
+is missing, swapped or not on the list; GitHub's record of the capture run (`--run-facts`) has another commit,
+workflow file or run attempt, did not conclude `success`, started after `captured_at` or (finished runs) ended before
+it (2 minutes of clock skew allowed), or started more than 7 days ago (the age is counted from GitHub's
+`run_started_at`, not only from the self-reported `captured_at`); `listing-images.json` differs from what the gate
+derives again; `tools/release/check_listing.py` rejects an image (`L-IMG-BUILD`, `L-IMG-AGE`, sizes, alpha, banned
+words in the caption); or a claim fails (below).
 
 **Claims.** Each screen in `copy.json` names the control keys (`docs/qa/controls.json`) whose passing tests prove its
-caption, in `requires_controls`. Before upload, `verified_by` is set to
+caption, in `requires_controls`. Before release, `verified_by` is set to
 `https://github.com/xrero01/xrero-office-android/actions/runs/<id> <key>,<key>...`: one run URL, then the keys that
-run passed. The keys must cover `requires_controls`, exist in `controls.json`, and the run must be this repository's
-and `success` (`--run-facts`); with `--matrix-report` the keys must also be PASS in `tools/qa/matrix_report.py`'s
-report. All `verified_by` fields are empty today: nothing has been verified yet.
+run passed. The keys must cover `requires_controls` and exist in `controls.json`. In `--release`: every screen cites
+the same run; GitHub's record of it must be this repository's control-test workflow (`ui.yml` or
+`qa-gates-selftest.yml`; a `store-graphics.yml` run executes no control test) concluded `success`; and
+`--matrix-report` (that run's `tools/qa/matrix_report.py` JSON, artifact `control-matrix-report`) is required, with
+every `requires_controls` key `PASS`. All `verified_by` fields are empty today: nothing has been verified yet.
 
-What is proven so far, and what is not: the self-tests (`tests/test_gate.py`) build complete synthetic output folders
-and show that every gap above fails and the full positive case passes; in CI push runs one test records captures in the
-real GitHub Actions environment and checks them against GitHub's own record of that run. No real capture job exists
-yet, so the positive `--release` path has not run end to end on real screenshots.
+**What this proves, and what it does not.** `check_graphics.py --release` checks that its inputs agree with each
+other and with GitHub's own record of the runs. On its own it cannot tell a forged folder from a real one: a person who
+controls every input can edit them all consistently (compose any picture and write a matching `Source` record, type a
+matrix report). The proof is the release job: there, the raws, the matrix report and the run records come from GitHub
+(artifact digests checked), and the screenshots are composed in the job itself. So upload only from a
+`store-graphics-release` artifact. Each push run of `store-graphics.yml` rehearses `release.sh` end to end against
+itself ([`tests/rehearsal.py`](tests/rehearsal.py)): it records synthetic raws (flat test pictures, not screenshots) and
+a synthetic all-PASS matrix report in that run, uploads them as artifacts, fetches them back through the API with the
+digest check, re-renders, and requires the `--release` gate to fail on exactly the four things such a run cannot meet
+(not a capture workflow, not a control-test workflow, the run not finished, twice). The self-tests
+(`tests/test_gate.py`) build complete synthetic output folders and show that every gap above fails and the full
+positive case passes; one test records captures in the real GitHub Actions environment and checks them against
+GitHub's record of that run. No real capture job or control-matrix PASS exists yet, so the positive `--release` path
+has not run on real screenshots, and the release job has not passed.
 
 ## Captions (6 pairs, EN + AR)
 
@@ -81,14 +109,29 @@ its noun on one line.
 | 3 | Slides | Edit slides, then present / Open .pptx files and present them full screen | عدّل الشرائح ثم اعرضها / افتح ملفات .pptx واعرضها بملء الشاشة | `editor_bar.present`, `present.advance`, `present.end` |
 | 4 | PDF | Fill in PDF~forms and sign / Type in form fields and add your drawn signature | املأ نماذج~PDF ووقّعها / اكتب في حقول النموذج وأضف توقيعك بخط يدك | `pdf_bar.mode_fill`, `pdf_bar.signature`, `pdf_signature.insert` |
 | 5 | Templates | Start from a~template / 5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget | ابدأ من~قالب جاهز / 5 قوالب بالعربية والإنجليزية: خطاب وفاتورة~ضريبية وسيرة~ذاتية ومحضر~اجتماع وميزانية | `templates.tpl_official_letter`, `tpl_tax_invoice`, `tpl_cv`, `tpl_meeting_minutes`, `tpl_monthly_budget`, `lang_en`, `lang_ar` |
-| 6 | Account (dark) | Your documents stay on this device / Signing up needs only your~name, email and a~password | مستنداتك تبقى على جهازك / لإنشاء حسابك نطلب اسمك وبريدك~الإلكتروني وكلمة~مرور فقط | `account_wall.tab_create`, `account_wall.name`, `account_wall.email`, `account_wall.password`, `account_sheet.open_from_home` |
+| 6 | Recent files (dark theme) | Your documents stay on this device / Search recent files by~name and open them | مستنداتك تبقى على جهازك / ابحث في~ملفاتك~الأخيرة بالاسم وافتحها | `home.recent_row`, `home.search` |
 
 Feature graphic: EN "Documents, spreadsheets, presentations and PDF / Arabic-first, right to left"; AR
 «مستندات وجداول وعروض~تقديمية وملفات PDF / مصمَّم للعربية أولًا، من~اليمين إلى اليسار»; brand «إكسريرو أوفيس».
 
-Each claim is a feature of the plan (iOS 21.0.1 parity). Screen 6 states only what the sign-up form asks for; it
-makes no claim about what is or is not collected beyond that, so it cannot contradict the Data safety answers (plan
-11.3: name, email address and user ID collected; files not collected).
+Each claim is a feature of the plan (iOS 21.0.1 parity). Screen 6 is plan 11.2's "dark mode" screenshot: Home in the
+dark theme (it follows the phone's setting; the app has no theme picker) with the Recent list, whose rows say
+"On this device" (`xr_recent_place_device`). It says nothing about what the account holds, so it agrees with the Data
+safety answers (plan 11.3: name, email address and user ID collected; files not collected).
+
+**In-app text in the captures.** Each screen's `in_app_text` in `copy.json` names the app strings its capture shows
+(string resource names; the gate reads them, EN and AR, from the app's `strings.xml` on feat/ui) and describes any
+other visible text (sample documents, file names). The named strings go through the claim rows (`check_listing.py`
+`run_rules` + the graphics claim rows, including `G-DATASAFETY`), so a capture cannot show a line that a caption could
+not say. The editor screens (1-4) name no string yet: their native bars are on feat/editor-chrome, not merged.
+
+**Copy defect outside this branch (escalated, not fixed here).** Until round 2, screen 6 was the account sheet. Its
+footer `xr_acct_footer` (feat/ui `ui/src/main/res/values*/strings.xml`, the iOS 21.0.1 line of plan section 8.4) says
+"Your documents stay on this device. The account is only your name and email on xrero.com." /
+«مستنداتك تبقى على هذا الجهاز. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com.», which contradicts the Data safety
+answers (user IDs are collected too). The store pictures no longer show it, and the gate fails any capture that lists
+it (`G-DATASAFETY`). The in-app line itself (Android, and the iOS parity string) is the owner's and feat/ui's to
+change.
 
 ## The gate: `check_graphics.py`
 
@@ -97,7 +140,8 @@ makes no claim about what is or is not collected beyond that, so it cannot contr
   `tools/release/textfold.py` and `tools/release/check_listing.py` (the release gates). `check_graphics.py` keeps
   only rows that apply to images and are not in those files (offline phrasings such as «بدون حاجة للإنترنت» or
   "no Wi-Fi needed", price, superlatives, cloud, other products and platforms, calls to action, font names) plus a
-  rule that a no-break space may only join two words. A self-test runs first: 53 known-bad phrases must fail and 20
+  rule that a no-break space may only join two words, and `G-DATASAFETY` (no "the account is only your name and
+  email", no "we don't collect data", EN and AR). A self-test runs first: 59 known-bad phrases must fail and 24
   known-good ones (most of the current captions among them) must pass.
 - **Line breaks.** The render records where every caption line breaks; a line that ends with a preposition,
   article or determiner («من», «إلى», «في», «هذه», "to", "the", "your" ...) stops the build. The last *word*
@@ -107,8 +151,9 @@ makes no claim about what is or is not collected beyond that, so it cannot contr
   47573232003) stopped on "Start from a | ready template" (10" tablet). A line may end with "and" (allowed).
 - **Images.** Exact sizes, PNG / JPEG, alpha rules, file-size limits, exact 9:16 / 16:9, one screenshot per
   `copy.json` screen per device and language, `manifest.json` SHA-256 of every file, the inputs digest (stale outputs
-  fail), the placeholder flag and stamp pixels, `listing-images.json` derived again and compared, and the provenance
-  rules above. `--compare DIR` also requires the same pixels as a fresh render (CI).
+  fail), the placeholder flag and stamp pixels, each screenshot's `Source` record against its manifest raw,
+  `listing-images.json` derived again and compared, and the provenance rules above. `--compare DIR` also requires the
+  same pixels as a fresh render (CI).
 - **Icon parity.** The store icon and the launcher icon are made from the same `AppIcon-1024` with "Office" removed,
   by two scripts (`build_icon.py` here, `scripts/ui/make_icons.py` on feat/ui). The gate cuts the launcher's
   xxxhdpi background + foreground layers to the same square and compares them with `icon-512.png`: mean difference
@@ -118,8 +163,9 @@ makes no claim about what is or is not collected beyond that, so it cannot contr
 
 ## Shared sources (no copies here)
 
-[`upstream.py`](upstream.py) finds them: `tools/release/` and `docs/qa/controls.json` (feat/qa) and
-`app/src/main/res/mipmap-xxxhdpi/ic_launcher_{background,foreground}.webp` (feat/ui). After those branches are
+[`upstream.py`](upstream.py) finds them: `tools/release/` and `docs/qa/controls.json` (feat/qa), and
+`app/src/main/res/mipmap-xxxhdpi/ic_launcher_{background,foreground}.webp` plus the app strings
+`{ui,app}/src/main/res/values{,-ar}/strings.xml` (feat/ui). After those branches are
 merged they are at their normal paths. Until then CI checks them out read-only at the pinned commits
 (`PIN_QA`, `PIN_UI` in `upstream.py` and `store-graphics.yml`; a self-test keeps the two equal) and sets
 `XR_RELEASE_TOOLS`, `XR_CONTROLS`, `XR_UI_ROOT`. When feat/qa or feat/ui change those files, move the pins.
@@ -133,12 +179,15 @@ shared sources above (set the `XR_*` variables while the branches are separate).
 python -m unittest discover -s store/graphics/tests -v  # gate self-tests (no Chrome)
 python store/graphics/build.py                          # everything, placeholder screenshots
 python store/graphics/check_graphics.py                 # the gate on store/graphics/out
-python store/graphics/check_graphics.py --release --raw raw --run-facts facts   # before uploading
+python store/graphics/check_graphics.py --out out --release --raw raw --run-facts facts --matrix-report matrix-report.json
+bash store/graphics/release.sh <capture run id> <dest>  # the release job's script (needs GH_TOKEN, Chrome)
 ```
 
 CI: [`.github/workflows/store-graphics.yml`](../../.github/workflows/store-graphics.yml) runs the self-tests, renders
-everything on `ubuntu-24.04`, runs the gate on the fresh render and on the committed `out/` (same pixels), and uploads
-the render (`store-graphics`) and the logs (`store-graphics-reports`). The committed `out/` is that CI render.
+everything on `ubuntu-24.04`, runs the gate on the fresh render and on the committed `out/` (same pixels), rehearses
+the release job on synthetic captures (push runs), and uploads the render (`store-graphics`) and the logs
+(`store-graphics-reports`). The committed `out/` is that CI render. Run by hand with `capture_run`, it runs only the
+release job (`store-graphics-release`).
 
 ## Sources
 

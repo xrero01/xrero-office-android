@@ -7,6 +7,8 @@
     "Claims follow the plan's feature list (iOS 21.0.1 parity): no 'free', no open source / AGPL, no offline,",
     "no 'no account', no PDF to spreadsheet, no OCR, no print / PDF export, no other product names.",
     "Privacy wording must agree with the Data safety answers (plan 11.3: name, email and user ID collected; files not).",
+    "in_app_text: the app strings visible in each capture (string resource names, resolved from the app's strings.xml",
+    "EN + AR and checked by the claim rows) and any other visible text (described for the reviewer).",
     "\\u00a0 is a no-break space: it keeps a fixed term or a preposition and its noun on one line."
   ],
   "feature_graphic": {
@@ -41,6 +43,7 @@
       "requires": "M5 Word controls PASS + typing-safety gate (ASCII + Arabic) + check_saved on the .docx",
       "requires_controls": ["home.browse", "home.new_word", "word_format.rtl"],
       "verified_by": "",
+      "in_app_text": {"strings": [], "other": "the sample Arabic letter being typed, its file name in the editor's top bar, the on-screen keyboard; the editor bar is icons. Editor chrome strings live on feat/editor-chrome (not merged yet): name them here when they are visible in the capture"},
       "en": {"eyebrow": "Documents", "headline": "Write in Arabic, right to left", "subline": "Open, edit and save .docx documents"},
       "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من\u00a0اليمين إلى اليسار", "subline": "افتح مستندات .docx وعدّلها واحفظها"}
     },
@@ -52,6 +55,7 @@
       "requires": "M5 Sheets controls PASS (formula bar, Sum capsule, sheet tabs) + check_saved on the .xlsx",
       "requires_controls": ["sheet_bar.formula_bar", "sheet_bar.sum"],
       "verified_by": "",
+      "in_app_text": {"strings": [], "other": "the sample sales sheet (cells, numbers, the SUM formula in the formula bar, the Sum capsule value) and its file name. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"eyebrow": "Spreadsheets", "headline": "Spreadsheets with formulas", "subline": "Edit cells, formulas and sheets in .xlsx files"},
       "ar": {"eyebrow": "الجداول", "headline": "جداول ومعادلات", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx"}
     },
@@ -63,6 +67,7 @@
       "requires": "M5 Slides strip + Present PASS + check_saved on the .pptx",
       "requires_controls": ["editor_bar.present", "present.advance", "present.end"],
       "verified_by": "",
+      "in_app_text": {"strings": [], "other": "the sample slide and the thumbnail strip, the file name; the Present button is an icon. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"eyebrow": "Presentations", "headline": "Edit slides, then present", "subline": "Open .pptx files and present them full screen"},
       "ar": {"eyebrow": "العروض التقديمية", "headline": "عدّل الشرائح ثم اعرضها", "subline": "افتح ملفات .pptx واعرضها بملء الشاشة"}
     },
@@ -74,6 +79,7 @@
       "requires": "M5 PDF Annotate / Fill & Sign PASS + Arabic form fill check_saved + PyMuPDF (XR-FIELD-AP)",
       "requires_controls": ["pdf_bar.mode_fill", "pdf_bar.signature", "pdf_signature.insert"],
       "verified_by": "",
+      "in_app_text": {"strings": [], "other": "the sample Arabic form (field labels and the typed values) and the drawn signature, the file name. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"eyebrow": "PDF", "headline": "Fill in PDF\u00a0forms and sign", "subline": "Type in form fields and add your drawn signature"},
       "ar": {"eyebrow": "ملفات PDF", "headline": "املأ نماذج\u00a0PDF ووقّعها", "subline": "اكتب في حقول النموذج وأضف توقيعك بخط يدك"}
     },
@@ -87,20 +93,21 @@
                             "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget", "templates.lang_en",
                             "templates.lang_ar"],
       "verified_by": "",
+      "in_app_text": {"strings": ["xr_home_templates", "xr_tpl_all", "xr_tpl_lang_en_short", "xr_tpl_lang_ar_short", "xr_tpl_note"], "other": "the category and template names and the template previews (web/templates/gallery.json, EN or AR)"},
       "en": {"eyebrow": "Templates", "headline": "Start from a\u00a0template", "subline": "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget"},
       "ar": {"eyebrow": "القوالب", "headline": "ابدأ من\u00a0قالب جاهز", "subline": "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"}
     },
     {
-      "id": "06-account",
+      "id": "06-dark-home",
       "kind": "document",
       "theme": "dark",
-      "capture": "Dark theme: Home with the Account sheet open (name, email and the 'documents stay on this device' line)",
-      "requires": "M2 account wall (Create account: name, email, password) + account sheet tests PASS (CI test session only) + M3 dark-theme screenshot baseline",
-      "requires_controls": ["account_wall.tab_create", "account_wall.name", "account_wall.email", "account_wall.password",
-                            "account_sheet.open_from_home"],
+      "capture": "Dark theme (the phone's dark setting; the app has no theme picker): Home with the Recent list of the sample files, each row saying 'On this device'; no sheet, menu or dialog open (not the account sheet: see the README)",
+      "requires": "M2/M3 Home: Recent rows + search PASS, M3 dark-theme Home baseline reviewed",
+      "requires_controls": ["home.recent_row", "home.search"],
       "verified_by": "",
-      "en": {"eyebrow": "Account", "headline": "Your documents stay on this device", "subline": "Signing up needs only your\u00a0name, email and a\u00a0password"},
-      "ar": {"eyebrow": "الحساب", "headline": "مستنداتك تبقى على جهازك", "subline": "لإنشاء حسابك نطلب اسمك وبريدك\u00a0الإلكتروني وكلمة\u00a0مرور فقط"}
+      "in_app_text": {"strings": ["xr_home_title", "xr_home_search", "xr_home_new", "xr_kind_document", "xr_kind_spreadsheet", "xr_kind_presentation", "xr_home_templates", "xr_home_templates_detail", "xr_home_open", "xr_home_browse", "xr_home_browse_detail", "xr_home_pdf", "xr_home_pdf_detail", "xr_home_recent", "xr_recent_place_device"], "other": "the sample file names in the Recent rows with their date and time (Western digits), the avatar initial and the file extensions under the New tiles"},
+      "en": {"eyebrow": "Recent files", "headline": "Your documents stay on this device", "subline": "Search recent files by\u00a0name and open them"},
+      "ar": {"eyebrow": "الملفات الأخيرة", "headline": "مستنداتك تبقى على جهازك", "subline": "ابحث في\u00a0ملفاتك\u00a0الأخيرة بالاسم وافتحها"}
     }
   ]
 }

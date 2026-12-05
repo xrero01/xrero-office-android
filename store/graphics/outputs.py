@@ -12,9 +12,9 @@ import hashlib, pathlib, re
 import common
 from common import HERE, DEVICES, LANGS
 
-# scripts that do not change a pixel: the gate, the capture recorder, the path resolver, and this file (its output,
-# listing-images.json, is derived again and compared by the gate itself)
-NOT_PIXEL_INPUTS = {"check_graphics.py", "record_captures.py", "upstream.py", "outputs.py"}
+# scripts that do not change a pixel: the gate, the capture recorder, the release fetcher, the path resolver, and this
+# file (its output, listing-images.json, is derived again and compared by the gate itself)
+NOT_PIXEL_INPUTS = {"check_graphics.py", "record_captures.py", "fetch_release_inputs.py", "upstream.py", "outputs.py"}
 LOCALE = {"en": "en-US", "ar": "ar"}
 SHOT_TYPE = {"phone": "phone_screenshot", "tablet7": "tablet7_screenshot", "tablet10": "tablet10_screenshot"}
 VERIFIED_BY = re.compile(r"^https://github\.com/xrero01/xrero-office-android/actions/runs/\d+ "

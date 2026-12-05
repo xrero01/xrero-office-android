@@ -7,14 +7,14 @@ the gate itself (store-graphics.yml sets them while feat/qa and feat/ui are sepa
 
     python -m unittest discover -s store/graphics/tests -v
 """
-import datetime, io, json, os, pathlib, shutil, sys, tempfile, unittest
+import datetime, hashlib, io, json, os, pathlib, shutil, struct, sys, tempfile, unittest, zipfile, zlib
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
 from PIL import Image, ImageDraw, PngImagePlugin  # noqa: E402
 
-import build, build_icon, common, outputs, record_captures, upstream  # noqa: E402
+import build, build_icon, common, fetch_release_inputs, outputs, record_captures, upstream  # noqa: E402
 import check_graphics as G  # noqa: E402
 
 REPO = "xrero01/xrero-office-android"
@@ -28,15 +28,32 @@ ENV = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": REPO, "GITHUB_SHA": COMMIT
        "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/store-shots.yml@refs/heads/main"}
 
 
-def facts(run_id, sha=COMMIT, path=".github/workflows/store-shots.yml", conclusion="success", repo=REPO):
-    return {"id": run_id, "head_sha": sha, "path": path, "conclusion": conclusion, "repository": {"full_name": repo}}
+def facts(run_id, sha=COMMIT, path=".github/workflows/store-shots.yml", conclusion="success", repo=REPO,
+          started=CAPTURED + "T08:50:00Z", updated=CAPTURED + "T09:30:00Z", attempt=1, status="completed"):
+    """the fields of GitHub's run record (gh api repos/<repo>/actions/runs/<id>) that the gate reads"""
+    return {"id": run_id, "head_sha": sha, "path": path, "conclusion": conclusion, "repository": {"full_name": repo},
+            "run_started_at": started, "updated_at": updated, "run_attempt": attempt, "status": status}
+
+
+def shift(iso, minutes):
+    t = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")) + datetime.timedelta(minutes=minutes)
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def with_text(png, text):
+    """PNG bytes with tEXt chunks added after IHDR (what compose_screens.py's render writes: Source, placeholder)"""
+    chunks = b""
+    for k, v in text.items():
+        d = k.encode("latin-1") + b"\0" + v.encode("latin-1")
+        chunks += struct.pack(">I", len(d)) + b"tEXt" + d + struct.pack(">I", zlib.crc32(b"tEXt" + d) & 0xFFFFFFFF)
+    return png[:33] + chunks + png[33:]
 
 
 _PNG = {}
 
 
-def synthetic(dst, size, bg, box, fill):
-    """a flat PNG (encoded once per look, then copied)"""
+def synthetic(dst, size, bg, box, fill, text=None):
+    """a flat PNG (encoded once per look, then copied), optionally with tEXt chunks"""
     key = (size, bg, box, fill)
     if key not in _PNG:
         im = Image.new("RGB", size, bg)
@@ -45,17 +62,18 @@ def synthetic(dst, size, bg, box, fill):
         im.save(b, "PNG")
         _PNG[key] = b.getvalue()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(_PNG[key])
+    dst.write_bytes(with_text(_PNG[key], text) if text else _PNG[key])
 
 
 class Fixture:
-    """an output folder + raw folder + run facts + a copy.json whose claims are verified"""
+    """an output folder + raw folder + run facts + matrix report + a copy.json whose claims are verified"""
 
     _icon = None
 
     def __init__(self, root, verified=True, captures=True, placeholder_from=None):
         self.root = pathlib.Path(root)
         self.out, self.raw, self.facts = self.root / "out", self.root / "raw", self.root / "facts"
+        self.matrix = self.root / "matrix-report.json"
         for d in (self.out, self.raw, self.facts):
             d.mkdir(parents=True)
         self.copy = json.loads((HERE / "copy.json").read_text(encoding="utf-8"))
@@ -72,6 +90,8 @@ class Fixture:
         common.set_copy(p)
 
     def build(self, capture_env=ENV, build_type="release", captured_at=CAPTURED):
+        """captured_at: a date (the capture is recorded at 09:00 UTC that day and GitHub's record of the run says it
+        ran 08:50-09:30), or None to keep the recorder's own clock (the real-Actions test)"""
         if Fixture._icon is None:
             Fixture._icon = build_icon.clean_artwork().resize((512, 512), Image.LANCZOS).convert("RGBA")
         common.save_png(Fixture._icon, self.out / "icon-512.png")
@@ -93,27 +113,34 @@ class Fixture:
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         with Image.open(self.placeholder_from / "screens" / device / lang / f"{s['id']}.png") as im:
                             im.convert("RGB").save(dst)
-                    else:
-                        synthetic(dst, (W, H), "#E6F0F2", (W // 6, H // 3, W - W // 6, H - 60), "#0C1416")
+                    else:                                       # what compose_screens.py writes into each PNG
+                        synthetic(dst, (W, H), "#E6F0F2", (W // 6, H // 3, W - W // 6, H - 60), "#0C1416",
+                                  {common.PLACEHOLDER_KEY: "0", "Source": f"{raw.name} sha256 {common.sha256(raw)}"})
                     entries.append({"path": dst.relative_to(self.out).as_posix(), "type": device, "lang": lang,
                                     "screen": s["id"], "size": [W, H], "orientation": orient, "placeholder": False,
                                     "raw_sha256": common.sha256(raw), "lines": {}})
         prov = None
         if self.captures:
             caps = record_captures.record(self.raw, build_type, 2100001, "21.0", env=capture_env)
-            caps["captured_at"] = captured_at + "T09:00:00Z"
-            (self.raw / "captures.json").write_text(json.dumps(caps, indent=1), encoding="utf-8")
+            if captured_at is not None:
+                caps["captured_at"] = captured_at + "T09:00:00Z"
+                (self.raw / "captures.json").write_text(json.dumps(caps, indent=1), encoding="utf-8")
             prov = build.capture_provenance(self.raw, entries, self.out)
         build.finish(self.out, entries, prov)
-        (self.facts / f"{CAPTURE_RUN}.json").write_text(json.dumps(facts(CAPTURE_RUN)), encoding="utf-8")
-        (self.facts / f"{CLAIM_RUN}.json").write_text(
-            json.dumps(facts(CLAIM_RUN, sha="f" * 40, path=".github/workflows/qa-gates-selftest.yml")), encoding="utf-8")
+        at = (captured_at or CAPTURED) + "T09:00:00Z"
+        self.write_facts(facts(CAPTURE_RUN, started=shift(at, -10), updated=shift(at, 30)))
+        self.write_facts(facts(CLAIM_RUN, sha="f" * 40, path=".github/workflows/qa-gates-selftest.yml"))
+        keys = sorted({k for s in self.copy["screens"] for k in s["requires_controls"]})
+        self.matrix.write_text(json.dumps({"controls": [{"key": k, "status": "PASS"} for k in keys]}), encoding="utf-8")
         return self
 
-    def gate(self, release=True, today=TODAY, raw=True, facts_dir=True):
+    def write_facts(self, fx):
+        (self.facts / f"{fx['id']}.json").write_text(json.dumps(fx), encoding="utf-8")
+
+    def gate(self, release=True, today=TODAY, raw=True, facts_dir=True, matrix=True):
         errs, warns, _ = G.run(self.out, common.load_copy(), release=release, today=today,
                                raw_dir=self.raw if raw else None, facts_dir=self.facts if facts_dir else None,
-                               controls=CONTROLS)
+                               controls=CONTROLS, matrix=str(self.matrix) if matrix else None)
         return errs, warns
 
 
@@ -149,14 +176,43 @@ class GateTest(unittest.TestCase):
         errs, _ = G.check_copy(common.load_copy(), False, G.control_keys(CONTROLS))
         self.assertEqual(errs, [])
 
-    def test_account_caption_agrees_with_data_safety(self):
-        s = next(s for s in common.load_copy()["screens"] if s["id"] == "06-account")
-        s = {lang: {k: v.replace("\u00a0", " ") for k, v in s[lang].items()} for lang in common.LANGS}
-        # plan 11.3 declares name, email AND user IDs: no caption may say the account is only name + email
-        self.assertNotIn("only your name and email", s["en"]["subline"])
-        self.assertNotIn("اسمك وبريدك الإلكتروني فقط", s["ar"]["subline"])
-        self.assertIn("password", s["en"]["subline"])
-        self.assertIn("كلمة مرور", s["ar"]["subline"])
+    def test_screen_06_agrees_with_data_safety(self):
+        """plan 11.3 declares name, email AND user IDs. Neither the caption nor the in-app text the capture shows may
+        say the account is only name + email (round 1 fixed the caption; round 2: the capture showed the account
+        sheet, whose line xr_acct_footer says exactly that, so 06 is now the dark-theme Home)"""
+        s = next(s for s in common.load_copy()["screens"] if s["id"].startswith("06-"))
+        self.assertEqual(s["theme"], "dark")
+        self.assertNotIn("account", s["capture"].split("(")[0].lower(), "06 must not capture the account sheet")
+        self.assertNotIn("xr_acct_footer", s["in_app_text"]["strings"])
+        self.assertTrue(set(s["requires_controls"]) <= {"home.recent_row", "home.search"})
+        for lang in common.LANGS:
+            for k in ("eyebrow", "headline", "subline"):
+                self.assertEqual([h for h in G.word_hits(s[lang][k], lang) if h[0] == "G-DATASAFETY"], [])
+        strings = upstream.app_strings()
+        if strings is None:
+            self.skipTest("app strings.xml not available (XR_UI_ROOT)")
+        for name in s["in_app_text"]["strings"]:
+            for lang in common.LANGS:
+                self.assertEqual(G.claim_hits(strings[lang][name], lang), [], f"{name} [{lang}]")
+        self.assertIn(strings["en"]["xr_recent_place_device"], ("On this device",))
+
+    def test_in_app_text_is_checked(self):
+        """the gate resolves the strings a capture shows and runs the claim rows on them: listing the account sheet's
+        footer (the screen 06 of round 1) fails on G-DATASAFETY in EN and AR"""
+        strings = upstream.app_strings()
+        if strings is None:
+            self.skipTest("app strings.xml not available (XR_UI_ROOT)")
+        copy = json.loads(common.COPY.read_text(encoding="utf-8"))
+        s06 = next(s for s in copy["screens"] if s["id"].startswith("06-"))
+        s06["in_app_text"]["strings"].append("xr_acct_footer")
+        errs, _ = G.check_copy(copy, False, G.control_keys(CONTROLS))
+        self.assertFailsWith(errs, ".en.in_app xr_acct_footer: [G-DATASAFETY]", ".ar.in_app xr_acct_footer: [G-DATASAFETY]")
+        s06["in_app_text"]["strings"][-1] = "xr_no_such_string"
+        del copy["screens"][0]["in_app_text"]
+        errs, _ = G.check_copy(copy, False, G.control_keys(CONTROLS))
+        self.assertFailsWith(errs, "'xr_no_such_string' is not in the app's strings.xml",
+                             "01-arabic-document: in_app_text must be")
+        self.assertEqual(upstream._unescape(r'"It\'s \u2068a\u2069\n"'), "It's \u2068a\u2069\n")
 
     def test_caption_wording(self):
         c = {s["id"]: s for s in common.load_copy()["screens"]}
@@ -211,6 +267,7 @@ class GateTest(unittest.TestCase):
                                                  f"{REPO}/.github/workflows/store-graphics.yml@refs/heads/x"}),
                                "is not a capture workflow"),
             "too old": (dict(captured_at="2026-11-29"), "L-IMG-AGE"),
+            "too old (GitHub)": (dict(captured_at="2026-11-29"), "started on 2026-11-29 (GitHub's record), 9 days"),
         }
         for name, (kw, needle) in cases.items():
             with self.subTest(name):
@@ -228,6 +285,149 @@ class GateTest(unittest.TestCase):
                 self.assertFailsWith(f.gate()[0], needle)
         f = Fixture(self.tmp / "no-facts").build()
         self.assertFailsWith(f.gate(facts_dir=False)[0], "no GitHub record of capture run")
+
+    def test_release_capture_time_comes_from_githubs_record(self):
+        """round-2 probe (a): captured_at is self-reported; a fresh captured_at on an old run must fail, and the 7-day
+        age is counted from GitHub's run_started_at"""
+        f = Fixture(self.tmp / "old-run").build(captured_at="2026-12-07")
+        f.write_facts(facts(CAPTURE_RUN, started="2026-09-08T10:00:00Z", updated="2026-09-08T10:40:00Z"))
+        self.assertFailsWith(f.gate(today="2026-12-08")[0],
+                             "captured_at 2026-12-07T09:00:00Z is after capture run 47600000001 ended",
+                             "started on 2026-09-08 (GitHub's record), 91 days before 2026-12-08")
+        f = Fixture(self.tmp / "before-start").build(captured_at="2026-12-07")
+        f.write_facts(facts(CAPTURE_RUN, started="2026-12-07T09:30:00Z", updated="2026-12-07T10:00:00Z"))
+        self.assertFailsWith(f.gate(today="2026-12-08")[0], "is before capture run 47600000001 started")
+        f = Fixture(self.tmp / "attempt").build()
+        f.write_facts(facts(CAPTURE_RUN, started=CAPTURED + "T08:50:00Z", attempt=2))
+        self.assertFailsWith(f.gate()[0], "recorded in attempt 1 of run 47600000001; GitHub's record is attempt 2")
+        f = Fixture(self.tmp / "skew").build()                       # within the 2-minute clock skew: passes
+        f.write_facts(facts(CAPTURE_RUN, started=CAPTURED + "T09:01:30Z", updated=CAPTURED + "T08:59:00Z"))
+        self.assertEqual(f.gate()[0], [])
+
+    def test_release_rejects_composed_screens_not_from_their_raw(self):
+        """round-2 probe (b): the Source record compose_screens.py writes into each screenshot must name the raw that
+        manifest.json says it was composed from; --release needs the raws themselves (--raw)"""
+        f = Fixture(self.tmp / "src").build()
+        p = f.out / "screens" / "phone" / "en" / "02-spreadsheet.png"
+        other = common.sha256(f.raw / "phone" / "en" / "03-presentation.png")
+        synthetic(p, (1080, 1920), "#E6F0F2", (1, 2, 3, 4), "#0C1416",
+                  {common.PLACEHOLDER_KEY: "0", "Source": f"03-presentation.png sha256 {other}"})
+        build.finish(f.out, json.loads((f.out / "manifest.json").read_text(encoding="utf-8"))["files"][3:],
+                     json.loads((f.out / "manifest.json").read_text(encoding="utf-8"))["provenance"])
+        self.assertFailsWith(f.gate()[0], "screens/phone/en/02-spreadsheet.png: its Source record says "
+                                          "'03-presentation.png sha256 " + other)
+        self.assertFailsWith(f.gate(release=False)[0], "02-spreadsheet.png: its Source record says")
+        f = Fixture(self.tmp / "nosrc").build()
+        p = f.out / "screens" / "tablet7" / "ar" / "05-templates.png"
+        synthetic(p, (1440, 2560), "#E6F0F2", (1, 2, 3, 4), "#0C1416")
+        man = json.loads((f.out / "manifest.json").read_text(encoding="utf-8"))
+        build.finish(f.out, man["files"][3:], man["provenance"])
+        self.assertFailsWith(f.gate()[0], "screens/tablet7/ar/05-templates.png: no Source record")
+        self.assertFailsWith(f.gate(raw=False)[0], "--raw DIR is required in --release")
+
+    def test_release_claims_need_a_control_test_run_and_pass(self):
+        """round-2 probe (c): a verified_by run must be a control-test workflow run, every verified_by cites one run,
+        and the matrix report (required) shows every requires_controls key PASS"""
+        f = Fixture(self.tmp / "wf").build()
+        f.write_facts(facts(CLAIM_RUN, sha="f" * 40, path=".github/workflows/store-graphics.yml"))
+        self.assertFailsWith(f.gate()[0], f"verified_by run {CLAIM_RUN} is '.github/workflows/store-graphics.yml', "
+                                          "not a control-test workflow")
+        f = Fixture(self.tmp / "nomatrix").build()
+        self.assertFailsWith(f.gate(matrix=False)[0], "--matrix-report is required in --release")
+        f = Fixture(self.tmp / "untested").build()
+        rpt = json.loads(f.matrix.read_text(encoding="utf-8"))
+        for c in rpt["controls"]:
+            if c["key"] == "home.search":
+                c["status"] = "UNTESTED"
+        rpt["controls"] = [c for c in rpt["controls"] if c["key"] != "sheet_bar.sum"]
+        f.matrix.write_text(json.dumps(rpt), encoding="utf-8")
+        self.assertFailsWith(f.gate()[0], "06-dark-home: requires_controls not PASS in the matrix report: "
+                                          "home.search UNTESTED",
+                             "02-spreadsheet: requires_controls not PASS in the matrix report: "
+                             "sheet_bar.sum not in the report")
+        f = Fixture(self.tmp / "tworuns")
+        f.copy["screens"][0]["verified_by"] = f.copy["screens"][0]["verified_by"].replace(str(CLAIM_RUN), "47600000003")
+        f.write_copy()
+        f.build()
+        f.write_facts(facts(47600000003, sha="f" * 40, path=".github/workflows/ui.yml"))
+        self.assertFailsWith(f.gate()[0], "verified_by cites 2 runs")
+
+    def test_fetch_checks_githubs_artifact_digest(self):
+        """fetch_release_inputs.py (the release job's only source of inputs): the artifact zip must hash to the
+        digest GitHub recorded for that run's artifact; captures.json must name that run and artifact; no '..'"""
+        F = fetch_release_inputs
+        f = Fixture(self.tmp / "fx").build()
+        copy_path = self.tmp / "fx" / "copy.json"
+
+        def zipped(files):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+            return b.getvalue()
+        raw_zip = zipped({p.relative_to(f.raw).as_posix(): p.read_bytes() for p in f.raw.rglob("*") if p.is_file()})
+        mat_zip = zipped({"matrix-report.json": f.matrix.read_bytes(), "matrix-report.md": b"# report"})
+        arts = {CAPTURE_RUN: [("store-raw", 11, raw_zip)], CLAIM_RUN: [("control-matrix-report", 12, mat_zip)]}
+
+        def api(path, binary=False, tamper=None):
+            parts = path.split("?")[0].split("/")
+            if parts[-1] == "zip":
+                aid = int(parts[-2])
+                data = next(z for v in arts.values() for _, i, z in v if i == aid)
+                return data + b"x" if tamper == aid else data
+            if parts[-1] == "artifacts":
+                rid = int(parts[-2])
+                return {"artifacts": [{"id": i, "name": n, "expired": False, "workflow_run": {"id": rid},
+                                       "digest": "sha256:" + hashlib.sha256(z).hexdigest(), "size_in_bytes": len(z)}
+                                      for n, i, z in arts[rid]]}
+            rid = int(parts[-1])
+            return facts(rid) if rid == CAPTURE_RUN else facts(rid, path=".github/workflows/qa-gates-selftest.yml")
+
+        dest = self.tmp / "fetched"
+        rec = F.fetch(CAPTURE_RUN, dest, copy_path, api=api)
+        self.assertEqual([(r["name"], r["run_id"]) for r in rec], [("store-raw", CAPTURE_RUN),
+                                                                  ("control-matrix-report", CLAIM_RUN)])
+        self.assertEqual(json.loads((dest / "matrix-report.json").read_text(encoding="utf-8")),
+                         json.loads(f.matrix.read_text(encoding="utf-8")))
+        self.assertEqual(sorted((dest / "facts").iterdir()), sorted(dest / "facts" / f"{r}.json"
+                                                                    for r in (CAPTURE_RUN, CLAIM_RUN)))
+        self.assertEqual(common.sha256(dest / "raw" / "captures.json"), common.sha256(f.raw / "captures.json"))
+        # the fetched inputs pass the gate exactly like the originals
+        errs, _, _ = G.run(f.out, common.load_copy(), release=True, today=TODAY, raw_dir=dest / "raw",
+                           facts_dir=dest / "facts", controls=CONTROLS, matrix=str(dest / "matrix-report.json"))
+        self.assertEqual(errs, [])
+        with self.assertRaises(SystemExit) as cm:                     # a zip that is not the recorded artifact
+            F.fetch(CAPTURE_RUN, self.tmp / "t1", copy_path, api=lambda p, binary=False: api(p, binary, tamper=11))
+        self.assertIn("GitHub's digest is sha256:", str(cm.exception))
+        arts[CAPTURE_RUN].append(("store-raw", 13, raw_zip))          # two artifacts with that name
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t2", copy_path, api=api)
+        self.assertIn("has 2 artifacts named 'store-raw'", str(cm.exception))
+        arts[CAPTURE_RUN].pop()
+        caps = json.loads((f.raw / "captures.json").read_text(encoding="utf-8"))
+        caps["run_id"] = 47600000009                                  # captures of another run in this artifact
+        arts[CAPTURE_RUN] = [("store-raw", 11, zipped({"captures.json": json.dumps(caps).encode()}))]
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t3", copy_path, api=api)
+        self.assertIn("says run 47600000009", str(cm.exception))
+        with self.assertRaises(SystemExit):
+            F.safe_extract(zipped({"../evil.txt": b"x"}), self.tmp / "t4")
+        self.assertEqual(F.pick_artifact({"artifacts": [{"name": "store-raw", "id": 1, "workflow_run": {"id": 5},
+                                                         "digest": None}]}, 5, "store-raw")[1],
+                         ["artifact 'store-raw' of run 5 has no sha256 digest in GitHub's record (None)"])
+
+    def test_rehearsal_log_check(self):
+        """the push-run rehearsal accepts only the four failures a store-graphics.yml push run cannot avoid"""
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import rehearsal as R
+        rid = 123
+        ok = "\n".join([f"artifact {n} of run {rid}: 9 files, zip sha256:{'a' * 64} = GitHub's digest"
+                        for n in ("store-raw-rehearsal", "control-matrix-report-rehearsal")]
+                       + ["FAIL " + w + " (details)" for w in R.expected_failures(rid)] + ["RESULT: FAIL"])
+        self.assertEqual(R.check_log(ok, rid), [])
+        self.assertTrue(R.check_log(ok + "\nFAIL provenance: something else", rid))
+        self.assertTrue(R.check_log(ok.replace("RESULT: FAIL", "RESULT: PASS"), rid))
+        self.assertTrue(R.check_log(ok.replace("= GitHub's digest", ""), rid))
 
     def test_release_rejects_swapped_raw_and_edited_lists(self):
         f = Fixture(self.tmp / "swap").build()
@@ -271,10 +471,19 @@ class GateTest(unittest.TestCase):
         self.assertFailsWith(f.gate()[0], "does not cover requires_controls ['sheet_bar.formula_bar']",
                              "'editor_bar.no_such_key', not a key", f"verified_by run {CLAIM_RUN}")
 
-    def test_stripped_placeholder_is_still_a_placeholder(self):
+    def committed_or_skip(self):
+        """store/graphics/out, when it is the render of the current inputs. A stale out/ (copy.json or a drawing script
+        changed and the CI render is not committed yet) is the committed-output gate's failure, not this test's."""
         committed = HERE / "out"
         if not (committed / "manifest.json").exists():
             self.skipTest("no committed outputs")
+        man = json.loads((committed / "manifest.json").read_text(encoding="utf-8"))
+        if man.get("inputs_sha256") != outputs.inputs_digest():
+            self.skipTest("committed outputs are stale (the committed-output gate fails on that)")
+        return committed, man
+
+    def test_stripped_placeholder_is_still_a_placeholder(self):
+        committed, _ = self.committed_or_skip()
         f = Fixture(self.tmp, placeholder_from=committed).build()             # every screen: stamp, no tEXt flag
         errs, _ = f.gate()
         self.assertFailsWith(errs, "carries the red PLACEHOLDER stamp", "it is NOT a real screenshot")
@@ -282,10 +491,7 @@ class GateTest(unittest.TestCase):
         self.assertFailsWith(errs, "carries the red PLACEHOLDER stamp")
 
     def test_placeholders_pass_only_outside_release(self):
-        committed = HERE / "out"
-        man = json.loads((committed / "manifest.json").read_text(encoding="utf-8")) if (committed / "manifest.json").exists() else None
-        if not man or not man.get("provenance", {}) or not (committed / "listing-images.json").exists():
-            self.skipTest("committed outputs predate listing-images.json")
+        committed, man = self.committed_or_skip()
         errs, warns, _ = G.run(committed, common.load_copy(), release=False, today=TODAY, controls=CONTROLS)
         self.assertEqual(errs, [])
         errs, _, _ = G.run(committed, common.load_copy(), release=True, today=TODAY, controls=CONTROLS)
@@ -293,15 +499,16 @@ class GateTest(unittest.TestCase):
 
     def test_provenance_recorded_in_this_github_actions_run(self):
         """In CI (push runs): record_captures.py fills captures.json from the real GITHUB_* environment, and every
-        field the gate compares with GitHub's own record of the run (gh api .../actions/runs/<id>) agrees. The only
-        failures left are the two this run cannot meet: store-graphics.yml is not a capture workflow, and the run has
-        not finished. Proves the recorder and the gate against a real run; it does not prove a real capture job."""
+        field the gate compares with GitHub's own record of the run (gh api .../actions/runs/<id>) agrees, including the
+        run attempt and the recorder's own captured_at against GitHub's run_started_at. The only failures left are the
+        two this run cannot meet: store-graphics.yml is not a capture workflow, and the run has not finished. Proves
+        the recorder and the gate against a real run; it does not prove a real capture job."""
         fx = os.environ.get("XR_THIS_RUN_FACTS")
         if os.environ.get("GITHUB_ACTIONS") != "true" or not fx:
             self.skipTest("only in a GitHub Actions push run (XR_THIS_RUN_FACTS)")
         real = json.loads(pathlib.Path(fx).read_text(encoding="utf-8"))
         today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-        f = Fixture(self.tmp).build(capture_env=dict(os.environ), captured_at=today)
+        f = Fixture(self.tmp).build(capture_env=dict(os.environ), captured_at=None)
         caps = json.loads((f.out / "captures.json").read_text(encoding="utf-8"))
         self.assertEqual((caps["ci"], caps["repo"], caps["commit"], caps["run_id"]),
                          (True, os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"],

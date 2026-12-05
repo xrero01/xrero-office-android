@@ -5,12 +5,14 @@ One source for each rule, no copies here:
     tools/release/{textfold,check_listing}.py (the release gates, feat/qa);
   * the control keys a claim may cite: docs/qa/controls.json (feat/qa);
   * the launcher icon the 512 store icon is compared with: app/src/main/res/mipmap-xxxhdpi/ic_launcher_{background,
-    foreground}.webp (feat/ui, made by scripts/ui/make_icons.py).
+    foreground}.webp (feat/ui, made by scripts/ui/make_icons.py);
+  * the app strings a capture shows (copy.json in_app_text): {ui,app}/src/main/res/values{,-ar}/strings.xml (feat/ui).
 In the merged repo these are found at their normal paths. While the branches are separate, CI checks them out at the
 pinned commits below and points to them with XR_RELEASE_TOOLS / XR_CONTROLS / XR_UI_ROOT
 (.github/workflows/store-graphics.yml); nothing is copied into store/graphics.
 """
-import importlib, os, pathlib, sys
+import importlib, os, pathlib, re, sys
+import xml.etree.ElementTree as ET
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 # the commits CI uses while feat/qa and feat/ui are not merged yet (same values as in store-graphics.yml)
@@ -39,6 +41,42 @@ def controls_path():
     p = os.environ.get("XR_CONTROLS")
     p = pathlib.Path(p) if p else REPO / "docs" / "qa" / "controls.json"
     return p if p.exists() else None
+
+
+STRINGS_DIRS = ("ui/src/main/res", "app/src/main/res")       # the app's string resources (feat/ui modules)
+
+
+def _unescape(s):
+    """Android string resource escapes (\\' \\" \\n \\t \\uXXXX \\@ \\?) and an enclosing pair of double quotes"""
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        s = s[1:-1]
+
+    def one(m):
+        e = m.group(1)
+        if e[0] == "u" and len(e) == 5:
+            return chr(int(e[1:], 16))
+        return {"n": "\n", "t": "\t"}.get(e, e)
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", one, s)
+
+
+def parse_strings(path):
+    """{name: text} of the <string> elements of one strings.xml"""
+    root = ET.parse(path).getroot()
+    return {el.get("name"): _unescape("".join(el.itertext())) for el in root.iter("string") if el.get("name")}
+
+
+def app_strings():
+    """{"en": {name: text}, "ar": {name: text}} as the app resolves them (values/ and values-ar/ of the ui and app
+    modules; a name missing from values-ar falls back to values/, as on Android), or None when not present"""
+    root = pathlib.Path(os.environ.get("XR_UI_ROOT") or REPO)
+    en, ar = {}, {}
+    for d in STRINGS_DIRS:
+        for sub, target in (("values", en), ("values-ar", ar)):
+            p = root / d / sub / "strings.xml"
+            if p.exists():
+                target.update(parse_strings(p))
+    return {"en": en, "ar": {**en, **ar}} if en else None
 
 
 def launcher_layers():

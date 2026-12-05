@@ -4,12 +4,26 @@ name: store-graphics
 # Rendered with the runner's own Google Chrome (headless) + Pillow. No secrets; nothing leaves the run except the
 # workflow artifacts. Runs only when store/graphics or this file changes.
 #
+# Release check of REAL captures (plan M8): run this workflow by hand with capture_run = the id of the capture run
+# whose artifact store-raw holds the raws. Job "release" (store/graphics/release.sh) fetches GitHub's record of that
+# run and of the verified_by run, downloads their artifacts (store-raw, control-matrix-report) through the API, checks
+# each zip against GitHub's artifact digest, renders the graphics again from those raws and runs
+# check_graphics.py --release on that render. Only its artifact store-graphics-release (uploaded only when the gate
+# passes) is meant for upload to Play. Each push run rehearses the same script on synthetic captures it records
+# itself (store/graphics/tests/rehearsal.py).
+#
 # One source for every shared rule (store/graphics/upstream.py): the word rules and Play image rules come from
 # tools/release (feat/qa), the control keys from docs/qa/controls.json (feat/qa), the launcher icon the store icon is
-# compared with from app/src/main/res/mipmap-xxxhdpi (feat/ui). While those branches are not merged, they are checked
-# out read-only at the pinned commits below (the same values as upstream.PIN_QA / PIN_UI; a self-test compares them).
+# compared with and the app strings the captures show from app/ and ui/ res (feat/ui). While those branches are not
+# merged, they are checked out read-only at the pinned commits below (the same values as upstream.PIN_QA / PIN_UI; a
+# self-test compares them).
 on:
   workflow_dispatch:
+    inputs:
+      capture_run:
+        description: "Release check: id of the capture run whose artifact store-raw holds the raws (empty = render only)"
+        required: false
+        default: ""
   push:
     branches: [main, feat/store-graphics]
     paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]
@@ -18,10 +32,10 @@ on:
 
 permissions:
   contents: read
-  actions: read        # gh api .../actions/runs/<this run>: the provenance self-test compares GitHub's own record
+  actions: read        # gh api .../actions/runs/<id> and .../artifacts: run records and artifact downloads
 
 concurrency:
-  group: store-graphics-${{ github.ref }}
+  group: store-graphics-${{ github.ref }}-${{ inputs.capture_run || 'render' }}
   cancel-in-progress: true
 
 env:
@@ -31,6 +45,7 @@ env:
 jobs:
   graphics:
     name: Render and check the store graphics
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.capture_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -50,7 +65,7 @@ jobs:
             tools/release
             docs/qa
 
-      - name: Launcher icon layers (feat/ui, pinned) - only while not merged
+      - name: Launcher icon layers + app strings (feat/ui, pinned) - only while not merged
         if: ${{ hashFiles('app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.webp') == '' }}
         uses: actions/checkout@v7
         with:
@@ -59,11 +74,16 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             app/src/main/res/mipmap-xxxhdpi
+            app/src/main/res/values
+            app/src/main/res/values-ar
+            ui/src/main/res/values
+            ui/src/main/res/values-ar
 
       - name: Paths
         run: |
           echo "FRESH=$RUNNER_TEMP/store-graphics" >> "$GITHUB_ENV"
           echo "REPORTS=$RUNNER_TEMP/reports" >> "$GITHUB_ENV"
+          echo "REHEARSAL=$RUNNER_TEMP/rehearsal" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/reports"
           if [ -d .upstream/qa/tools/release ]; then
             echo "XR_RELEASE_TOOLS=$GITHUB_WORKSPACE/.upstream/qa/tools/release" >> "$GITHUB_ENV"
@@ -93,10 +113,10 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/this-run.json"
           echo "XR_THIS_RUN_FACTS=$RUNNER_TEMP/this-run.json" >> "$GITHUB_ENV"
 
-      - name: Gate self-tests (words, provenance, placeholders, icon parity)
+      - name: Gate self-tests (words, in-app text, provenance, claims, fetch, placeholders, icon parity)
         run: python -m unittest discover -s store/graphics/tests -v 2>&1 | tee "$REPORTS/self-tests.txt"
 
-      - name: Words gate (rules from tools/release + graphics rows, Arabic typography, claim keys)
+      - name: Words gate (rules from tools/release + graphics rows, Arabic typography, claim keys, in-app text)
         working-directory: store/graphics
         run: python check_graphics.py --copy-only | tee "$REPORTS/words.txt"
 
@@ -117,6 +137,50 @@ jobs:
             echo "::warning::store/graphics/out has no committed outputs yet" | tee "$REPORTS/check-committed.txt"
           fi
 
+      # ---- release rehearsal (push runs): release.sh end to end against THIS run, on synthetic inputs it records
+      - name: Release rehearsal 1/3 - synthetic captures + matrix report recorded in this run (test inputs only)
+        if: ${{ github.event_name == 'push' }}
+        working-directory: store/graphics
+        run: |
+          python tests/rehearsal.py make-raws "$REHEARSAL/raw"
+          python record_captures.py --raw "$REHEARSAL/raw" --build-type release --version-code 1 \
+            --artifact store-raw-rehearsal
+          python tests/rehearsal.py make-matrix "$REHEARSAL/matrix/matrix-report.json"
+          python tests/rehearsal.py make-copy "$REHEARSAL/copy.json" "$GITHUB_RUN_ID"
+
+      - name: Release rehearsal 2/3 - upload the raws as this run's artifact
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-raw-rehearsal
+          path: ${{ env.REHEARSAL }}/raw
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Release rehearsal 2/3 - upload the matrix report as this run's artifact
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: control-matrix-report-rehearsal
+          path: ${{ env.REHEARSAL }}/matrix
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Release rehearsal 3/3 - release.sh (fetch + digest check + re-render + --release gate), 4 expected failures
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          bash store/graphics/release.sh "$GITHUB_RUN_ID" "$REHEARSAL/release" "$REHEARSAL/copy.json" \
+            store-raw-rehearsal control-matrix-report-rehearsal > "$REPORTS/rehearsal.txt" 2>&1
+          code=$?
+          set -e
+          cat "$REPORTS/rehearsal.txt"
+          echo "release.sh exit code $code (on a push run the --release gate must fail)"
+          python store/graphics/tests/rehearsal.py expect "$REPORTS/rehearsal.txt" "$GITHUB_RUN_ID" \
+            | tee "$REPORTS/rehearsal-verdict.txt"
+
       - name: Job summary
         if: ${{ always() }}
         run: |
@@ -131,6 +195,11 @@ jobs:
             echo "#### Committed outputs"
             echo '```'
             cat "$REPORTS/check-committed.txt" 2>/dev/null || echo "(no committed-output check)"
+            echo '```'
+            echo "#### Release rehearsal (synthetic captures recorded in this run)"
+            echo '```'
+            grep -E "^(FAIL|RESULT|artifact|run [0-9])" "$REPORTS/rehearsal.txt" 2>/dev/null || echo "(no rehearsal)"
+            cat "$REPORTS/rehearsal-verdict.txt" 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -147,5 +216,84 @@ jobs:
         with:
           name: store-graphics-reports
           path: ${{ env.REPORTS }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  release:
+    name: Release check of real captures (fetched from GitHub, digest-checked, re-rendered, --release gate)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shared release gates (feat/qa, pinned) - only while not merged
+        if: ${{ hashFiles('tools/release/check_listing.py') == '' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN_QA }}
+          path: .upstream/qa
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+            docs/qa
+
+      - name: Launcher icon layers + app strings (feat/ui, pinned) - only while not merged
+        if: ${{ hashFiles('app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.webp') == '' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN_UI }}
+          path: .upstream/ui
+          persist-credentials: false
+          sparse-checkout: |
+            app/src/main/res/mipmap-xxxhdpi
+            app/src/main/res/values
+            app/src/main/res/values-ar
+            ui/src/main/res/values
+            ui/src/main/res/values-ar
+
+      - name: Paths
+        run: |
+          echo "RELEASE=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+          if [ -d .upstream/qa/tools/release ]; then
+            echo "XR_RELEASE_TOOLS=$GITHUB_WORKSPACE/.upstream/qa/tools/release" >> "$GITHUB_ENV"
+            echo "XR_CONTROLS=$GITHUB_WORKSPACE/.upstream/qa/docs/qa/controls.json" >> "$GITHUB_ENV"
+          fi
+          if [ -d .upstream/ui/app ]; then
+            echo "XR_UI_ROOT=$GITHUB_WORKSPACE/.upstream/ui" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Pillow + numpy (pinned)
+        run: python -m pip install --disable-pip-version-check --no-input "pillow==12.3.0" "numpy==2.5.2"
+
+      - name: Fetch (digest-checked), render from the fetched raws, --release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAPTURE_RUN: ${{ inputs.capture_run }}
+        run: bash store/graphics/release.sh "$CAPTURE_RUN" "$RELEASE" 2>&1 | tee "$RUNNER_TEMP/release.txt"
+
+      - name: Upload set (only when the --release gate passed)
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-graphics-release
+          path: |
+            ${{ env.RELEASE }}/out
+            ${{ env.RELEASE }}/facts
+            ${{ env.RELEASE }}/fetch.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: store-graphics-release-log
+          path: ${{ runner.temp }}/release.txt
           if-no-files-found: warn
           retention-days: 30

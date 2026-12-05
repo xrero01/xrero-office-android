@@ -16,6 +16,10 @@ pictures, and none of its rows repeats a check_listing.py row.
    - a self-test runs first: known-bad probes must hit and known-good phrases must not.
 2. Claims: every screen lists requires_controls (control keys that must exist in docs/qa/controls.json);
    verified_by = '<https://github.com/xrero01/xrero-office-android/actions/runs/N> key,key,...' must name all of them.
+   In-app text: every screen's in_app_text names the app strings visible in its capture (string resource names,
+   resolved from the app's strings.xml, EN and AR) and describes any other visible text; the resolved strings go
+   through the claim rows (check_listing.run_rules + the graphics claim rows, not the caption typography rows), so a
+   capture that shows an in-app line the captions may not say (e.g. a Data safety contradiction) fails.
 3. Images (an output folder of build.py):
    - listing-images.json must equal what outputs.listing_images() derives from manifest.json + copy.json, and passes
      check_listing.check_images(): Play sizes / alpha / aspect / counts, the word gates on every image's caption,
@@ -26,22 +30,34 @@ pictures, and none of its rows repeats a check_listing.py row.
      digest (stale outputs fail);
    - placeholders: tEXt xrero-placeholder=1 AND the red PLACEHOLDER stamp found by its pixels (so a placeholder whose
      metadata was stripped by an optimiser or a JPEG conversion is still caught);
+   - every composed screenshot's tEXt Source record (written by compose_screens.py) names the raw whose SHA-256
+     manifest.json gives for it;
    - the 512 icon and the launcher icon layers show the same artwork (pixel comparison at the same framing).
-4. --release, in addition (plan M8, nothing typed by hand can pass):
-   - no placeholder, every claim verified (2.) and, with --matrix-report, PASS in that report;
+4. --release, in addition (plan M8): the inputs are consistency-checked against GitHub's own record of the runs.
+   - no placeholder, every claim verified (2.);
    - screenshot provenance: manifest.json carries the capture job's captures.json (record_captures.py; copied to
      out/captures.json, SHA-256 linked); it names a CI run of this repository at a 40-hex commit from an allowed
      capture workflow, build type "release"; every screenshot was composed from a raw whose SHA-256 is on that list;
-     with --raw DIR the raws themselves match; --run-facts DIR holds GitHub's own record of each run
+     --raw DIR is required and the raws themselves must match; --run-facts DIR holds GitHub's own record of each run
      (`gh api repos/xrero01/xrero-office-android/actions/runs/<id>` saved as <id>.json): the capture run must be this
-     repository's, at that commit, from that workflow file, concluded "success"; every verified_by run must be this
-     repository's and concluded "success";
-   - the launcher icon layers must be present for the icon comparison.
+     repository's, at that commit and run attempt, from that workflow file, concluded "success"; the recorded
+     captured_at must lie inside GitHub's run_started_at .. updated_at of that run, and the 7-day age (plan M8) is
+     also counted from GitHub's run_started_at, not only from the self-reported captured_at;
+   - claims: --matrix-report is required (tools/qa/matrix_report.py JSON of the verified_by run); every
+     requires_controls key must be PASS in it; every verified_by cites the same run, which must be this repository's
+     control-test workflow (CLAIM_WORKFLOWS) and concluded "success";
+   - the in-app strings and the launcher icon layers must be present (in-app text and icon comparison).
+   What this does NOT prove on its own: a person who controls every input file can edit all of them so that they
+   agree (e.g. compose any picture and write a matching Source record). Proof comes from where the inputs are
+   fetched: the store-graphics.yml "release" job (release.sh) downloads the capture run's store-raw artifact and the
+   verified_by run's control-matrix-report artifact through the GitHub API, checks each zip against GitHub's artifact
+   digest (fetch_release_inputs.py), re-renders the screenshots from those raws (build.py --raw) and runs this gate
+   on that render. Only that job's output (artifact store-graphics-release) is meant for upload.
 
 Usage:
     python check_graphics.py                       words + store/graphics/out
     python check_graphics.py --copy-only           words only
-    python check_graphics.py --out DIR [--release --run-facts DIR [--raw DIR] [--matrix-report FILE]]
+    python check_graphics.py --out DIR --release --raw DIR --run-facts DIR --matrix-report FILE
     python check_graphics.py --out out --compare FRESH_DIR    committed outputs = a fresh render (CI)
     python check_graphics.py --out DIR --list-runs  the run ids whose GitHub records --release needs
 Exit code 1 on any error.
@@ -68,7 +84,14 @@ RUN_URL = re.compile(r"^https://github\.com/xrero01/xrero-office-android/actions
 # emulator test workflows (screenshot tests, control matrix). The capture must still say build "release".
 CAPTURE_WORKFLOWS = {".github/workflows/store-shots.yml", ".github/workflows/ui.yml",
                      ".github/workflows/qa-gates-selftest.yml"}
+# workflows whose runs execute the control-matrix tests (feat/ui ui.yml, feat/qa qa-gates-selftest.yml androidtest):
+# a verified_by run must be one of them (a store-graphics.yml run passes no control test)
+CLAIM_WORKFLOWS = {".github/workflows/ui.yml", ".github/workflows/qa-gates-selftest.yml"}
 CAPTURES_SCHEMA = "xrero-store-captures/1"
+# captured_at (the runner's clock) vs GitHub's run_started_at / updated_at: both are NTP time; this only absorbs
+# seconds of skew and the 1 s resolution, it does not let a capture date move by days
+CLOCK_SKEW = datetime.timedelta(minutes=2)
+MAX_AGE_DAYS = 7                          # plan M8
 STAMP_MIN_PIXELS = 150                    # a real stamp has > 1000 stamp-red pixels; real backgrounds have none
 # feat/ui scripts/ui/make_icons.py (at upstream.PIN_UI): the 108 dp launcher layer is the square of AppIcon-1024
 # centred at (x, y) with this side, in source pixels (measured by running its layer_square()). The store icon is the
@@ -94,6 +117,12 @@ GFX_ANY = [
     ("G-UNLIMITED", r"(?i)every (format|file)|all (formats|file types|your files)|any (file|format|PDF)",
      "no unlimited format claims"),
     ("G-FONT", r"(?i)\b(Cairo|Tajawal|Amiri|Noto)\b", "font names are not promised in graphics"),
+    # plan 11.3 Data safety: name, email address AND user IDs are collected. No picture may say the account is only
+    # name + email, or that no data is collected.
+    ("G-DATASAFETY", r"(?i)only (your )?name,? and (e-?mail|email)( address)?|(account|it) is only (your )?name|"
+                     r"(we )?(do not|don't|never) collect|no (personal |user )?data (is )?(collected|stored)|"
+                     r"collects? no (personal |user )?data",
+     "contradicts the Data safety answers (plan 11.3: name, email and user ID are collected)"),
 ]
 GFX_AR = [
     ("G-OFFLINE", r"(دون|بدون|بلا|من غير) (ال)?حاجة (إلى (ال)?|لل|ل)(إنترنت|اتصال|شبكة)|(دون|بدون|بلا) الإنترنت|"
@@ -108,6 +137,9 @@ GFX_AR = [
     ("G-CTA", r"حمل الآن|نزل الآن|ثبت الآن|جربه الآن|اضغط هنا", "no calls to action"),
     ("G-UNLIMITED", r"كل الصيغ|جميع الصيغ|أي ملف|جميع ملفاتك|كل ملفاتك", "no unlimited format claims"),
     ("G-FONT", r"القاهرة|تجوّل|أميري|نوتو", "font names are not promised in graphics"),
+    ("G-DATASAFETY", r"اسمك وبريدك (ال)?إلكتروني فقط|(الحساب|حسابك)( في [^ .،]+( [^ .،]+)?)? (هو|هي) (فقط )?اسمك|"
+                     r"لا (نجمع|نحتفظ|نخزن)|لا (يتم )?جمع (أي )?(بيانات|معلومات)",
+     "contradicts the Data safety answers (plan 11.3: name, email and user ID are collected)"),
 ]
 NBSP_RULE = (r"\s\u00a0|\u00a0\s", "U+00A0 (no-break space) only between two words")
 TYPO_AR = [
@@ -127,39 +159,53 @@ PROBES_HIT = {
            "Convert PDFs to spreadsheets", "Arabic OCR", "Print your files", "Export to PDF", "The best office app",
            "#1 editor", "AI writing", "Microsoft Word files", "Google Sheets", "Download now", "100% free",
            "Edit Word documents", "Works on iPhone", "Cairo font", "No Wi-Fi needed", "Works without WiFi",
-           "Scan to PDF", "Cloud sync"],
+           "Scan to PDF", "Cloud sync", "The account is only your name and email on xrero.com.",
+           "Your Xrero account is only your name and email", "We don't collect any data"],
     "ar": ["يعمل دون إنترنت", "بدون الإنترنت", "مجاني ومفتوح المصدر", "مفتوحُ المصدرِ", "مفتـوح المصدر",
            "مفتوح‌المصدر", "بلا حساب", "تحويل PDF إلى جداول", "التعرّف الضوئي على الحروف", "اطبع مستنداتك",
            "الأفضل للمستندات", "ملفات مايكروسوفت وورد", "بلا إعلانات", "حمّل الآن", "٣ قوالب", "عاماً", "وPDF",
            "Xrero أوفيس", "اوبن سورس", "مزامنة سحابية", "اكسريرو أوفيس", "إكسريرو اوفيس", "دون الحاجة إلى الإنترنت",
            "بدون حاجة للإنترنت", "بلا حاجة إلى اتصال", "يعمل من غير حاجة للاتصال", "لا يحتاج إلى واي فاي",
-           "من\u00a0 اليمين", "لا يتطلب حسابا"],
+           "من\u00a0 اليمين", "لا يتطلب حسابا", "حسابك في إكسريرو هو اسمك وبريدك الإلكتروني فقط",
+           "الحساب هو اسمك وبريدك الإلكتروني فقط", "لا نجمع أي بيانات"],
 }
 PROBES_OK = {
     "en": ["Edit cells, formulas and sheets in .xlsx files", "Edit slides, then present", "word count",
            "excellent layout", "Signing up needs only your\u00a0name, email and a\u00a0password",
+           "Your documents stay on this device", "Search recent files by\u00a0name and open them",
            "Fill in PDF\u00a0forms and sign", "Start from a\u00a0template",
            "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget", "Aa"],
     "ar": ["المنطقة الحرة", "قابلة للتعديل", "مصمَّم للعربية أولًا، من\u00a0اليمين إلى اليسار", "جداول ومعادلات",
            "املأ نماذج\u00a0PDF ووقّعها",
            "مقابل", "أماكن", "لإنشاء حسابك نطلب اسمك وبريدك\u00a0الإلكتروني وكلمة\u00a0مرور فقط",
+           "مستنداتك تبقى على جهازك", "ابحث في\u00a0ملفاتك\u00a0الأخيرة بالاسم وافتحها",
            "مستندات وجداول وعروض\u00a0تقديمية وملفات PDF", "إكسريرو أوفيس",
            "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"],
 }
 
 
-def word_hits(text, lang):
-    """[(rule id, message)] for one visible string: check_listing's rows (FAIL and WARN), then the graphics rows"""
+def claim_hits(text, lang):
+    """[(rule id, message)] of the claim rows only: check_listing.run_rules (FAIL and WARN) + the graphics rows.
+    Used for in-app text shown in a capture, whose typography is the app's own gate (check_strings.py)."""
     rep = L.Report()
     L.run_rules(rep, text, "", False, False)            # scan_ships=False (Scan is off in this build), ocr_ships=False
-    if lang == "ar":
-        L.check_arabic(rep, text, "", "caption")
     hits = [(i["id"], i["msg"]) for i in rep.items]
     f = fold(text)
     for cid, pat, why in GFX_ANY + (GFX_AR if lang == "ar" else []):
         m = re.search(fold_rx(pat), f)
         if m:
             hits.append((cid, f"{why}: {m.group(0)!r}"))
+    return hits
+
+
+def word_hits(text, lang):
+    """[(rule id, message)] for one string drawn by the composer: the claim rows, check_listing's Arabic checks and
+    the caption typography rows"""
+    hits = claim_hits(text, lang)
+    if lang == "ar":
+        rep = L.Report()
+        L.check_arabic(rep, text, "", "caption")
+        hits += [(i["id"], i["msg"]) for i in rep.items]
     for pat, why in (TYPO_AR if lang == "ar" else TYPO_EN):
         m = re.search(pat, text)
         if m:
@@ -210,8 +256,44 @@ def control_keys(path):
     return {c["key"] for c in doc.get("controls", [])} | {g["key"] for g in doc.get("dynamic_groups", [])}
 
 
-def check_copy(copy, release, keys):
-    """keys: the control keys of docs/qa/controls.json, or None when that file is not available"""
+def check_in_app_text(screens, release, app_strings):
+    """the in-app text each capture shows (copy.json screens[].in_app_text = {"strings": [string resource names],
+    "other": "what else is visible"}): every named string, EN and AR as the app resolves it, through the claim rows"""
+    errs, warns = [], []
+    strict = errs if release else warns
+    if app_strings is None:
+        strict.append("the app's strings.xml not found (merge feat/ui or set XR_UI_ROOT): the in-app text of the "
+                      "captures is not checked")
+    for s in screens:
+        sid, t = s.get("id"), s.get("in_app_text")
+        if not isinstance(t, dict) or not isinstance(t.get("strings"), list) or not isinstance(t.get("other"), str):
+            errs.append(f"copy.json: {sid}: in_app_text must be {{\"strings\": [string names visible in the capture], "
+                        f"\"other\": \"any other visible text\"}}")
+            continue
+        if not t["strings"] and not t["other"].strip():
+            errs.append(f"copy.json: {sid}: in_app_text names no string and describes no other text")
+        for name in t["strings"]:
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                errs.append(f"copy.json: {sid}: in_app_text string {name!r} is not a string resource name")
+                continue
+            if app_strings is None:
+                continue
+            for lang in LANGS:
+                text = app_strings[lang].get(name)
+                if text is None:
+                    errs.append(f"copy.json: {sid}: in_app_text string {name!r} is not in the app's strings.xml")
+                    break
+                for cid, why in claim_hits(text, lang):
+                    errs.append(f"screens[{sid}].{lang}.in_app {name}: [{cid}] {why} in {text!r} (the capture shows "
+                                f"this app string: change the capture, or the string on feat/ui)")
+    return errs, warns
+
+
+def check_copy(copy, release, keys, app_strings=None):
+    """keys: the control keys of docs/qa/controls.json, or None when that file is not available. app_strings:
+    {"en": {name: text}, "ar": {...}} of the app (default: upstream.app_strings(), None when not available)"""
+    if app_strings is None:
+        app_strings = upstream.app_strings()
     errs, warns = [], []
     strict = errs if release else warns
     screens = copy.get("screens", [])
@@ -251,6 +333,9 @@ def check_copy(copy, release, keys):
             missing = [k for k in need if k not in cited]
             if missing:
                 errs.append(f"copy.json: {sid}: verified_by does not cover requires_controls {missing}")
+    e, w = check_in_app_text(screens, release, app_strings)
+    errs += e
+    warns += w
     for where, lang, text in visible_strings(copy):
         if not text or not text.strip():
             errs.append(f"{where}: empty")
@@ -299,8 +384,17 @@ def load_facts(facts_dir, run_id):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
-def check_provenance(out, man, raw_dir, facts_dir):
-    """problems with the capture provenance of the screenshots (empty list = proven)"""
+def iso_time(s):
+    """an ISO 8601 time ('2026-12-06T09:00:00Z') as an aware UTC datetime, or None"""
+    try:
+        t = datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+
+
+def check_provenance(out, man, raw_dir, facts_dir, today=None, release=False):
+    """problems with the capture provenance of the screenshots (empty list = consistent with GitHub's record)"""
     prov = man.get("provenance")
     if prov is None or prov.get("placeholder"):
         return ["no capture provenance: the screenshots are not built from a CI capture job's raws "
@@ -332,6 +426,9 @@ def check_provenance(out, man, raw_dir, facts_dir):
         probs.append(f"build type {caps.get('build_type')!r}: plan M8 needs captures from the release-config build")
     if not isinstance(caps.get("version_code"), int) or caps["version_code"] <= 0:
         probs.append(f"version_code {caps.get('version_code')!r} is not a positive integer")
+    captured = iso_time(caps.get("captured_at"))
+    if captured is None:
+        probs.append(f"captured_at {caps.get('captured_at')!r} is not an ISO time")
     recorded = {f["path"]: f["sha256"] for f in caps.get("files", [])}
     for e in man["files"]:
         if e["type"] in DEVICES:
@@ -344,19 +441,46 @@ def check_provenance(out, man, raw_dir, facts_dir):
             p = pathlib.Path(raw_dir) / key
             if not p.exists() or sha256(p) != h:
                 probs.append(f"{p}: missing or not the recorded capture")
+    elif release:
+        probs.append("--raw DIR is required in --release (the capture run's store-raw artifact): every raw must be "
+                     "the one captures.json lists")
     facts = load_facts(facts_dir, run_id)
     if facts is None:
         probs.append(f"no GitHub record of capture run {run_id} (--run-facts DIR with {run_id}.json from "
                      f"`gh api repos/{REPO_SLUG}/actions/runs/{run_id}`)")
+        return probs
+    if facts.get("id") != run_id or (facts.get("repository") or {}).get("full_name") != REPO_SLUG:
+        probs.append(f"GitHub run record {facts.get('id')} is not run {run_id} of {REPO_SLUG}")
+    if facts.get("head_sha") != commit:
+        probs.append(f"capture run {run_id} ran at {str(facts.get('head_sha'))[:12]}, captures.json says {commit[:12]}")
+    if facts.get("path") != workflow:
+        probs.append(f"capture run {run_id} is {facts.get('path')!r}, captures.json says {workflow!r}")
+    if facts.get("conclusion") != "success":
+        probs.append(f"capture run {run_id} concluded {facts.get('conclusion')!r}, not success")
+    if facts.get("run_attempt") != caps.get("run_attempt"):
+        probs.append(f"captures.json was recorded in attempt {caps.get('run_attempt')!r} of run {run_id}; GitHub's "
+                     f"record is attempt {facts.get('run_attempt')!r} (re-run the whole capture workflow, not only "
+                     f"its failed jobs)")
+    # the capture time is self-reported by the runner: it must fall inside GitHub's own record of that run (attempt),
+    # and the 7-day age is also counted from GitHub's run_started_at
+    started, updated = iso_time(facts.get("run_started_at")), iso_time(facts.get("updated_at"))
+    if started is None:
+        probs.append(f"GitHub's record of capture run {run_id} has no run_started_at")
     else:
-        if facts.get("id") != run_id or (facts.get("repository") or {}).get("full_name") != REPO_SLUG:
-            probs.append(f"GitHub run record {facts.get('id')} is not run {run_id} of {REPO_SLUG}")
-        if facts.get("head_sha") != commit:
-            probs.append(f"capture run {run_id} ran at {str(facts.get('head_sha'))[:12]}, captures.json says {commit[:12]}")
-        if facts.get("path") != workflow:
-            probs.append(f"capture run {run_id} is {facts.get('path')!r}, captures.json says {workflow!r}")
-        if facts.get("conclusion") != "success":
-            probs.append(f"capture run {run_id} concluded {facts.get('conclusion')!r}, not success")
+        if captured is not None and captured < started - CLOCK_SKEW:
+            probs.append(f"captured_at {caps.get('captured_at')} is before capture run {run_id} started "
+                         f"({facts.get('run_started_at')} in GitHub's record)")
+        day = datetime.date.fromisoformat(today) if today else datetime.datetime.now(datetime.timezone.utc).date()
+        age = (day - started.date()).days
+        if age > MAX_AGE_DAYS or age < 0:
+            probs.append(f"capture run {run_id} started on {started.date()} (GitHub's record), {age} days before "
+                         f"{day}: plan M8 needs captures at most {MAX_AGE_DAYS} days old")
+    if facts.get("status") == "completed":      # an unfinished run already fails on its conclusion above
+        if updated is None:
+            probs.append(f"GitHub's record of capture run {run_id} has no updated_at")
+        elif captured is not None and captured > updated + CLOCK_SKEW:
+            probs.append(f"captured_at {caps.get('captured_at')} is after capture run {run_id} ended "
+                         f"({facts.get('updated_at')} in GitHub's record)")
     return probs
 
 
@@ -369,15 +493,49 @@ def claim_runs(copy):
     return sorted(runs)
 
 
-def check_claim_runs(copy, facts_dir):
+def matrix_status(path):
+    """{control or dynamic-group key: status} of a tools/qa/matrix_report.py JSON report, or None if unreadable"""
+    try:
+        rpt = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {c.get("key"): c.get("status") for c in rpt.get("controls", []) + rpt.get("dynamic_groups", [])}
+
+
+def check_claim_runs(copy, facts_dir, matrix=None):
+    """--release: the claims are verified by one control-test run of this repository that succeeded, and its matrix
+    report shows every requires_controls key PASS"""
     probs = []
-    for run_id in claim_runs(copy):
+    runs = claim_runs(copy)
+    if len(runs) > 1:
+        probs.append(f"verified_by cites {len(runs)} runs {runs}: one control-matrix run must verify every claim "
+                     f"(its report is --matrix-report)")
+    for run_id in runs:
         facts = load_facts(facts_dir, run_id)
         if facts is None:
             probs.append(f"no GitHub record of verified_by run {run_id} (--run-facts)")
-        elif (facts.get("repository") or {}).get("full_name") != REPO_SLUG or facts.get("conclusion") != "success":
-            probs.append(f"verified_by run {run_id}: {(facts.get('repository') or {}).get('full_name')} "
-                         f"concluded {facts.get('conclusion')!r} (must be this repository's and success)")
+            continue
+        if facts.get("id") != run_id or (facts.get("repository") or {}).get("full_name") != REPO_SLUG:
+            probs.append(f"verified_by run {run_id}: GitHub's record is run {facts.get('id')} of "
+                         f"{(facts.get('repository') or {}).get('full_name')}, not of {REPO_SLUG}")
+        if facts.get("path") not in CLAIM_WORKFLOWS:
+            probs.append(f"verified_by run {run_id} is {facts.get('path')!r}, not a control-test workflow "
+                         f"({sorted(CLAIM_WORKFLOWS)})")
+        if facts.get("conclusion") != "success":
+            probs.append(f"verified_by run {run_id} concluded {facts.get('conclusion')!r}, not success")
+    if not matrix:
+        probs.append("--matrix-report is required in --release: the control-matrix report (artifact "
+                     "control-matrix-report) of the verified_by run, with every requires_controls key PASS")
+        return probs
+    status = matrix_status(matrix)
+    if status is None:
+        probs.append(f"--matrix-report {matrix}: not a readable matrix_report.py JSON report")
+        return probs
+    for s in copy["screens"]:
+        bad = [f"{k} {status.get(k) or 'not in the report'}" for k in s.get("requires_controls") or []
+               if status.get(k) != "PASS"]
+        if bad:
+            probs.append(f"{s['id']}: requires_controls not PASS in the matrix report: {', '.join(bad)}")
     return probs
 
 
@@ -392,7 +550,8 @@ def check_listing_images(out, copy, man, release, today, controls, matrix):
         errs.append("listing-images.json differs from what manifest.json + copy.json + captures.json give "
                     "(edited by hand, or copy.json changed: run build.py)")
     opts = types.SimpleNamespace(today=today, require_images=True, scan_ships=False, ocr_ships=False,
-                                 require_claims=release, controls=controls, matrix_report=matrix)
+                                 require_claims=release, controls=controls,
+                                 matrix_report=matrix if matrix and pathlib.Path(matrix).is_file() else None)
     rep = L.Report()
     L.check_images(rep, want, str(out), opts, list(outputs.LOCALE.values()))
     if release:
@@ -456,6 +615,7 @@ def check_images(out, copy, release, today=None, raw_dir=None, facts_dir=None, c
             errs.append(f"icon-512.png and the launcher icon (ic_launcher_* layers) show different artwork: mean "
                         f"{par[0]:.2f} / p99 {par[1]:.0f} > {ICON_PARITY_MAX} (rebuild one from the other's change)")
     ids = [s["id"] for s in copy["screens"]]
+    entry = {e["path"]: e for e in man["files"]}
     flagged = stamped = 0
     for device in DEVICES:
         for lang in LANGS:
@@ -465,9 +625,19 @@ def check_images(out, copy, release, today=None, raw_dir=None, facts_dir=None, c
             if names != ids:
                 errs.append(f"screens/{device}/{lang}: {names} != copy.json screens {ids}")
             for f in files:
+                rel = f.relative_to(out).as_posix()
                 with Image.open(f) as im:
                     w, h = im.size
                     ph = getattr(im, "text", {}).get(PLACEHOLDER_KEY) == "1"
+                    source = getattr(im, "text", {}).get("Source")
+                # compose_screens.py writes tEXt Source = '<screen id>.png sha256 <raw SHA-256>' into every screenshot
+                e = entry.get(rel, {})
+                want = f"{e.get('screen')}.png sha256 {e.get('raw_sha256')}"
+                if source is None:
+                    strict.append(f"{rel}: no Source record (tEXt) naming the raw it was composed from")
+                elif source != want:
+                    errs.append(f"{rel}: its Source record says {source!r}, manifest.json says it was composed from "
+                                f"raw {str(e.get('raw_sha256'))[:12]}")
                 st = stamp_pixels(f)
                 flagged += ph
                 stamped += st >= STAMP_MIN_PIXELS
@@ -486,8 +656,11 @@ def check_images(out, copy, release, today=None, raw_dir=None, facts_dir=None, c
     errs += e
     warns += w
     if not (flagged or stamped) or release:
-        for p in check_provenance(out, man, raw_dir, facts_dir) + (check_claim_runs(copy, facts_dir) if release else []):
+        for p in check_provenance(out, man, raw_dir, facts_dir, today, release):
             strict.append(f"provenance: {p}")
+    if release:
+        for p in check_claim_runs(copy, facts_dir, matrix):
+            errs.append(f"claims: {p}")
     return errs, warns, rows
 
 
@@ -540,10 +713,13 @@ def main():
     ap.add_argument("--copy-only", action="store_true")
     ap.add_argument("--release", action="store_true", help="placeholders, unverified claims, unproven captures fail")
     ap.add_argument("--compare", metavar="FRESH_DIR", help="also require the same pixels as a fresh build.py output")
-    ap.add_argument("--raw", default=None, help="the raw captures (artifact store-raw): must match captures.json")
+    ap.add_argument("--raw", default=None,
+                    help="the raw captures (artifact store-raw): must match captures.json (required with --release)")
     ap.add_argument("--run-facts", default=None, help="folder of <run id>.json = gh api .../actions/runs/<id>")
     ap.add_argument("--controls", default=None, help="docs/qa/controls.json (default: repo, or XR_CONTROLS)")
-    ap.add_argument("--matrix-report", default=None, help="tools/qa/matrix_report.py JSON: claims must be PASS")
+    ap.add_argument("--matrix-report", default=None,
+                    help="tools/qa/matrix_report.py JSON of the verified_by run (artifact control-matrix-report): "
+                         "every requires_controls key must be PASS (required with --release)")
     ap.add_argument("--today", default=None, help="ISO date for the 7-day capture rule (default: today, UTC)")
     ap.add_argument("--list-runs", action="store_true", help="print the run ids --run-facts must cover, then exit")
     a = ap.parse_args()
