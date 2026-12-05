@@ -85,3 +85,81 @@ Harness faults found in run 1 and fixed in c1fa4a4..99d5ae2 (the rows above are 
 - V5 counted headings by style id; the saved file renumbers the ids ("1375" = "heading 1") and keeps all 198 headings: counted by
   name now (V5 re-checked on the run-1 files: PASS);
 - the jank budget is not judged on the software-GPU emulator (numbers only, next to the system Settings list).
+
+### Run 2 - [47573914428](https://github.com/xrero01/xrero-office-android/actions/runs/47573914428) (test/real-user @ 99d5ae2, app `integration/dryrun-1` @ `c5a7ed2`)
+
+Phone 45 PASS / 15 FAIL, tablet 56 PASS / 11 FAIL. Two harness faults ended a test early (fixed in 3c92baf, rows that ran are kept):
+the phone's 200-page test stopped after B4.0 when the test keyboard did not answer its ping (`test keyboard: no answer to ...PING`),
+and the tablet's Open-with test stopped on a `StaleObjectException` in the system chooser. What ran confirms run 1 and adds:
+on screen 23.2 s (phone) / 25.5 s (tablet) after the open, while the engine's "ready" came at 15.5 s / 18.7 s; B1.5 (search while
+the pages are still laid out) FAIL on both; B3.3 "Page 1 of 200" with page 200 on screen on both; B12 with the proposed `xr-host.js`
+fix injected: "Page 82 of 200" with page 82 on screen (tablet); the deck took 31.1 s / 30.6 s to show (over the 30 s CI budget once).
+
+### Run 3 - [47576213554](https://github.com/xrero01/xrero-office-android/actions/runs/47576213554) (test/real-user @ 3c92baf, app `integration/dryrun-1` @ `c5a7ed2`)
+
+No harness faults: every test ran to its end on both profiles. Phone (pixel_6) **62 PASS / 14 FAIL**, tablet (pixel_tablet)
+**61 PASS / 15 FAIL** (7 info rows each). Every FAIL is one of the app defects listed below.
+
+| Step | Phone | Tablet | Screenshot looked at |
+|---|---|---|---|
+| Open with from the Files app (docx / xlsx / pptx) | FAIL x3: Xrero Office in the chooser, files layer `accepted=1` + request held, Home stays, no editor after 60 s | FAIL x3, same | tablet a-open-with-after-open-with-real-200p.docx.png (Home, empty Recent) |
+| Home's Recent (after Open with; after edit + Back) | FAIL / FAIL (empty) | FAIL / FAIL | b-200p-reopen-from-recent.png |
+| Open 200 pages (engine-direct): engine "ready" / document on screen | 11.7 s / **19.2 s** (at "ready" the screen shows the skeleton + "Loading document: 29 %") | 14.8 s / **19.8 s** | phone b-200p-open-direct-real-200p.docx.png, b-200p-on-screen-real-200p.docx.png |
+| All 200 pages counted | +4.7 s, 200 | +3.7 s, 200 | b-200p-page-001.png |
+| B1.5 find right after the document appears | FAIL: 3 matches, "Zanzibar" selected, view stays on page 1, pill "Page 1 of 1" | FAIL: same, pill "Page 30 of 1" | phone b-200p-find-b1.5.png (title page, "Page 1 of 1") |
+| Scroll 1 -> 200 (finger swipes) | 76 swipes, 57.5 s, end reached | 39 swipes, 32.5 s, end reached | page-020 ... page-200 |
+| Frames while scrolling (swiftshader; not judged) | 740 frames, 99.05 % janky, p50 150 ms, p95 200 ms; Settings list on the same emulator 96.55 %, p50 117 ms | 357 frames, 99.44 %; Settings 96.9 % | b-200p-gfxinfo-scroll.txt, calibration-gfxinfo-settings.txt |
+| B3.3 "Page X of Y" vs the page on screen | FAIL: "Page 1 of 200" with page 200 on screen | FAIL: same | tablet b-200p-editor-controls.png (footer "Page 200 of 200", pill "Page 1 of 200") |
+| B4.0 a Find control on the editor screen | FAIL: none (ribbon tabs only, no top bar) | FAIL in this run, but the web left-panel magnifier IS on screen (PASS in runs 1 and 2): the tablet row is unstable, not an app defect | tablet b-200p-editor-controls.png |
+| Find "Zanzibar" x3 after layout | PASS: pages 30 / 119 / 179, 21-55 ms | PASS: 30 / 119 / 179, 18-48 ms | b-200p-find-b4.1.png |
+| p.50 typo by keyboard / p.75 Arabic Bold / p.100 table cell | PASS / PASS / PASS | PASS / PASS / PASS | page-050-edited, page-075-bold, page-100-table |
+| Save 200 pages | 2.09 s, 1,962,539 B | 2.36 s | b-200p-saved.png |
+| Back -> reopen (engine-direct) -> every edit there | PASS, 200 pages | PASS | b-200p-reopened-page-075.png |
+| Memory PSS app + WebView renderer (open / after scroll / after save) | 632 / 599 / 682 MB | 628 / 607 / 684 MB | - |
+| B12 page pill without / with the proposed `xr-host.js` fix (INFO) | "Page 75 of 200" at page 80 / **"Page 87 of 200" at page 87** | "Page 75" at 79 / "Page 84" at 83 | phone b-200p-page-indicator-without-fix.png, -with-fix.png |
+| 60-second flow: read, typo, Bold, Save, Share | FAIL: 73.1 s on the engine-direct path (engine part 32.6 s); typo / Bold / Save PASS; no Share control | FAIL: 72.1 s (31.0 s); C3.1 search before layout did not move the view | tablet c-60s-share.png (ribbon, no Share) |
+| 30-sheet workbook: on screen / sheets 10, 20, 30 / save | 15.7 s / 0.90-0.95 s / 0.33 s | 15.1 s / 0.86-0.94 s / 0.31 s | d-xlsx-sheet-30.png |
+| 60-slide deck: on screen / slides 30, 60 / save | 25.5 s / 0.84 s / 0.36 s | 23.4 s / 0.82-0.83 s / 0.24 s | e-pptx-slide-60.png |
+| Python V1-V8 (edits saved, 2012 paragraphs unchanged, structure, 60 s file, 30 sheets + 5320 formulas, 60 slides) | PASS x8 | PASS x8 | - |
+
+## App defects found (owner, repro, fix)
+
+1. **Blocker - "Open with Xrero Office" never opens the document** (docx, xlsx, pptx; phone and tablet; runs 1-3).
+   Owner: `integration/dryrun-1` - `app/src/main/AndroidManifest.xml` (no `android:name` Application) and
+   `app/src/main/java/com/xrero/office/MainActivity.kt` (`AppServices.create(context, StubEditorLauncher, ...)`).
+   Repro: put a .docx in Downloads, Files app -> long-press -> Open with -> Xrero Office: Home stays, files layer log
+   `accepted=1`, the `OpenRequest` is held forever. Fix: an Application class (`android:name`) whose `onCreate` calls
+   `XreroFiles.install(this, AccountGate { XreroAccount.get(this).signedIn })`; replace `StubEditorLauncher` with a launcher
+   that starts `EditorActivity` with the request; `XreroFiles.attachLauncher(...)` in Home's `onStart` / `detachLauncher` in `onStop`.
+2. **Major - Home's Recent never lists opened or edited documents.** Owner: `integration/dryrun-1` -
+   `ui/.../shell/AppServices.kt` (`files = LocalHomeFiles.get(app)`, store `xr-home-recents.json`) while the files layer /
+   `DocumentSession` write `RecentFiles`. Repro: open and save any document, Back: "Files you open will appear here".
+   Fix: back Home's `HomeFiles` with `RecentFiles` (one store), or record into `LocalHomeFiles` from `DocumentSession`.
+3. **Major - no native editor chrome: no Find on the phone, no Share anywhere.** Owner: `integration/dryrun-1` -
+   `app/.../editor/EditorActivity.kt` (does not host `EditorChrome`; `app/build.gradle.kts` says "not wired yet").
+   Repro: open any .docx on the phone: only the web ribbon tabs; no Share on phone or tablet (the 60-second flow cannot share).
+   Fix: host the editor-chrome `EditorChrome` (Find `xr-menu-find`, Share `xr-nav-share`) with `EngineEditorBridge` and an
+   `EditorChromeHost` implementing `shareDocument()` and `leave()`.
+4. **Medium - the "Page X of Y" pill follows the caret, not the page on screen.** Owner: `feat/engine` - `web/xr-host.js`
+   (shared with iOS: port to xrero-office-ios too). sdkjs sends `asc_onCurrentPage` on scroll only in its mobile/view mode.
+   Repro: open the 200-page file, swipe to the end: "Page 1 of 200" with page 200 on screen. Fix (verified by B12, runs 2 + 3):
+   in the `asc_onDocumentContentReady` handler wrap `api.WordControl.OnScroll` so that it calls
+   `api.sendEvent('asc_onCurrentPage', api.GetCurrentVisiblePage())` when the visible page changes (the `PILL_FIX` probe in
+   `RealKit.kt` is the exact code).
+5. **Medium - Find right after the document appears selects the match but does not move the view.** Owner:
+   `feat/editor-chrome` (Find) with `feat/engine`. Repro: open the 200-page file, search "Zanzibar" within ~4-5 s of the
+   document showing: match selected, view stays on page 1, pill "Page 1 of 1"; the same search after the page count settles
+   jumps to page 30. Proposed fix (not run): repeat the jump to the current match once the page count stops changing, or keep
+   Find disabled until layout completes.
+6. **Medium - "ready" fires 5-8 s before the document is on screen.** Owner: `feat/engine` (`web/xr-host.js` posts
+   'ready' on `asc_onDocumentContentReady`) and `feat/perf` (`PerfTrace.kt` reports that moment as "document on screen and
+   editable"). Repro: open the 200-page file: at 'ready' the skeleton and "Loading document: 29 %" are on screen; the
+   document shows 7.5 s later (phone run 3). Proposed fix (not run): post a separate 'shown' after the load mask is hidden
+   plus one `requestAnimationFrame`, and time open from that.
+
+Not app defects: scroll jank on the software-GPU emulator (the system Settings list is 96-97 % janky on the same emulator;
+needs a hardware GPU or a device); the deck at 23-31 s against the 30 s CI budget; Find landing one page earlier for pages
+120 / 180 (the app's layout vs LibreOffice's).
+
+Not covered yet: the real Open-with path never reached the editor, so the open / reopen-from-Recent / 60-second steps ran
+engine-direct (`EditorActivity` started by the test); jank on a hardware GPU; the 60-second budget on the real path.
