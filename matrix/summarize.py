@@ -53,8 +53,13 @@ def crashed(cdir, suite):
     if not p.exists():
         return None
     t = p.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"(Process crashed[^\n]*|shortMsg=[^\n]*|INSTRUMENTATION_FAILED[^\n]*)", t)
+    m = re.search(r"(TIMEOUT after[^\n]*|Process crashed[^\n]*|shortMsg=[^\n]*|INSTRUMENTATION_FAILED[^\n]*)", t)
     return m.group(1).strip() if m else None
+
+
+def crash_status(msg):
+    """a suite that ran out of time (run-device.sh) is a FAIL of the flow; anything else is a crash"""
+    return "FAIL" if msg and msg.startswith("TIMEOUT") else "CRASH"
 
 
 def step_map(suite, editor=None):
@@ -135,7 +140,7 @@ def main():
             if "harness" in sm:
                 sts.append("FAIL")
             if crash and not cell:
-                sts.append("CRASH")
+                sts.append(crash_status(crash))
             v = verdict(sts)
             per_editor[k] = v
             cell_statuses += sts
@@ -150,8 +155,8 @@ def main():
         app_sm.update(step_map(cell, "app"))
         app_statuses = [s.get("status") for s in app_sm.values()]
         if crash:
-            app_statuses.append("CRASH")
-            details.append(f"- {label} / instrumentation: **CRASH** - {crash}")
+            app_statuses.append(crash_status(crash))
+            details.append(f"- {label} / editors instrumentation: **{crash_status(crash)}** - {crash}")
         for st, s in app_sm.items():
             if s.get("status") in ("FAIL", "BLOCKED"):
                 details.append(f"- {label} / app / {st}: **{s['status']}** - {short(s.get('detail'), 400)}"
@@ -162,8 +167,8 @@ def main():
         setup_crash = crashed(c["dir"], "setup")
         for what, cr in (("keyboard cases", kb_crash), ("setup", setup_crash)):
             if cr:
-                app_statuses.append("CRASH")
-                details.append(f"- {label} / {what} instrumentation: **CRASH** - {cr}")
+                app_statuses.append(crash_status(cr))
+                details.append(f"- {label} / {what} instrumentation: **{crash_status(cr)}** - {cr}")
         summary["cells"][cid] = {
             **facts,
             "label": label,

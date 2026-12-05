@@ -52,17 +52,23 @@ pull_cell() {  # <cell id> <dest>
     adb exec-out run-as $PKG sh -c "cd /sdcard/Android/data/$PKG/files/matrix-out/$1 && tar cf - ." | tar xf - -C "$2" || true
 }
 
-instrument() {  # <cell id> <dest> <name> <class> [extra -e args...]
-  local id="$1" dest="$2" name="$3" cls="$4"; shift 4
-  log "$id: $name"
-  timeout 3000 adb shell am instrument -w -r -e class "com.xrero.office.matrix.$cls" -e cell "$id" "$@" $RUNNER \
+instrument() {  # <cell id> <dest> <name> <class> <timeout s> [extra -e args...]
+  local id="$1" dest="$2" name="$3" cls="$4" limit="$5"; shift 5
+  log "$id: $name (at most ${limit}s)"
+  timeout "$limit" adb shell am instrument -w -r -e class "com.xrero.office.matrix.$cls" -e cell "$id" "$@" $RUNNER \
     > "$dest/instrument-$name.txt" 2>&1
   local rc=$?
   echo "exit=$rc" >> "$dest/instrument-$name.txt"
+  if [ "$rc" = "124" ]; then   # out of time: the instrumentation keeps running on the device until the app stops
+    echo "TIMEOUT after ${limit}s" >> "$dest/instrument-$name.txt"
+    adb shell am force-stop $PKG || true
+  fi
   if grep -qE "Process crashed|INSTRUMENTATION_FAILED|shortMsg=" "$dest/instrument-$name.txt"; then
     log "$id: $name - instrumentation reports a crash / failure"; grep -E "shortMsg|longMsg|Process crashed" "$dest/instrument-$name.txt" | head -5
   fi
   tail -n 3 "$dest/instrument-$name.txt"
+  # results after every suite, so a job that runs out of time still has everything up to here
+  pull_cell "$id" "$dest"
 }
 
 IFS=',' read -ra CELLS <<< "$SUBCELLS"
@@ -77,14 +83,14 @@ for sc in "${CELLS[@]}"; do
   adb shell pm clear $PKG >/dev/null 2>&1
   adb shell appops set $PKG WRITE_SETTINGS allow || true
   adb logcat -c || true
-  instrument "$ID" "$DEST" setup MatrixSetup -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
+  instrument "$ID" "$DEST" setup MatrixSetup 900 -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
   adb shell am force-stop $PKG
-  instrument "$ID" "$DEST" cell MatrixCellTest -e lang "$CLANG" -e kinds "$KINDS"
+  instrument "$ID" "$DEST" cell MatrixCellTest 2700 -e lang "$CLANG" -e kinds "$KINDS"
   if [ "$KB" = "true" ] && [ "$FONT" = "1.0" ]; then
     adb shell am force-stop $PKG
-    instrument "$ID" "$DEST" kb MatrixKeyboardTest -e lang "$CLANG"
+    instrument "$ID" "$DEST" kb MatrixKeyboardTest 1800 -e lang "$CLANG"
   fi
-  pull_cell "$ID" "$DEST"
+  adb shell am force-stop $PKG
   adb logcat -d -v threadtime > "$DEST/logcat-all.txt" 2>/dev/null || true
   grep -nE "FATAL EXCEPTION|ANR in $PKG|Process: $PKG|XrMatrix|XrEditor|chromium.*(Uncaught|Error)" "$DEST/logcat-all.txt" \
     > "$DEST/logcat-matrix.txt" 2>/dev/null || true
