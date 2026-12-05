@@ -398,6 +398,7 @@ public final class ImeInstrumentation extends Instrumentation {
         r.put("composition", doc.opt("comp"));
         r.put("events", doc.opt("trace"));
         r.put("fix", doc.opt("fix"));
+        if (doc.has("err")) r.put("readError", doc.optString("err"));
         r.put("imeCalls", ime.opt("calls"));
         r.put("imeUnexpectedSelectionMoves", ime.opt("unexpectedSelectionMoves"));
         r.put("controlImeCalls", ctl.optJSONObject("ime") != null ? ctl.getJSONObject("ime").opt("calls") : null);
@@ -659,7 +660,8 @@ public final class ImeInstrumentation extends Instrumentation {
                 + "var a=w&&w.__xrApi,ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;"
                 + "var ic=w&&w.AscCommon.g_inputContext;"
                 + "return JSON.stringify({ok:!!(rd&&ld&&ic),ready:rd,api:!!a,doc:!!ld,input:!!ic,ua:navigator.userAgent,"
-                + "fix:!!(w&&w.__xrAndroidInput),log:(top.__xrLog||[]).slice(-8)});"
+                + "fix:!!(w&&w.__xrAndroidInput),fixInstalled:!!(w&&w.__xrAndroidInput&&w.__xrAndroidInput.installed),"
+                + "log:(top.__xrLog||[]).slice(-8)});"
                 + "}catch(e){return JSON.stringify({ok:false,err:String(e),log:(top.__xrLog||[]).slice(-8)})}})()";
 
         static final String STATE = "(function(){" + FRAME + "var w=F();if(!w)return 'no editor frame';"
@@ -684,10 +686,11 @@ public final class ImeInstrumentation extends Instrumentation {
          *  elements' code points (Paragraph.GetText builds it with String.fromCharCode, which cuts emoji to 16 bits). */
         static final String READ = "(function(){" + FRAME + "var w=F();if(!w)return JSON.stringify({err:'no editor'});"
                 + "try{var a=w.__xrApi,ld=a.WordControl.m_oLogicDocument,ic=w.AscCommon.g_inputContext,out=[];"
-                + "var tx=function(el,o){if(!el)return;if(el.Type===w.para_Run&&el.Content){for(var k=0;k<el.Content.length;k++){"
-                + "var it=el.Content[k],t=it.Type;if((t===w.para_Text||t===w.para_Space)&&it.GetCodePoint)o.push(String.fromCodePoint(it.GetCodePoint()));"
-                + "else if(t===w.para_Tab)o.push('\\t');else if(t===w.para_NewLine)o.push('\\n');}return;}"
-                + "if(el.Content&&el.Content.length!==undefined)for(var j=0;j<el.Content.length;j++)tx(el.Content[j],o);};"
+                + "var R=w.AscWord&&w.AscWord.ParaRun;if(!R)return JSON.stringify({err:'AscWord.ParaRun is not exported'});"
+                + "var tx=function(el,o){if(!el)return;var c=el.Content;if(el instanceof R){for(var k=0;k<c.length;k++){var it=c[k];"
+                + "if((it.IsText&&it.IsText())||(it.IsSpace&&it.IsSpace()))o.push(String.fromCodePoint(it.GetCodePoint()));"
+                + "else if(it.IsTab&&it.IsTab())o.push('\\t');else if(it.IsBreak&&it.IsBreak())o.push('\\n');}return;}"
+                + "if(c&&typeof c.length==='number')for(var j=0;j<c.length;j++)tx(c[j],o);};"
                 + "for(var i=0;i<ld.Content.length;i++){var o=[];tx(ld.Content[i],o);out.push(o.join(''));}"
                 + "return JSON.stringify({text:out.join('\\n'),comp:!!(ic&&ic.IsComposition),area:ic?ic.HtmlArea.value:null,"
                 + "trace:(w.__xrImeTrace||[]).slice(-300),fix:w.__xrAndroidInput?w.__xrAndroidInput.stats:null});"
