@@ -23,6 +23,7 @@
     <string name="xrc_rename_exists">تعذّر تغيير الاسم — يوجد ملف بالاسم نفسه</string>
     <string name="xrc_rename_failed">تعذّر تغيير اسم الملف</string>
     <string name="xrc_copy_saved">حُفظت نسخة: %1$s</string>
+    <string name="xrc_copy_name">%1$s - نسخة</string>
     <string name="xrc_copy_failed">تعذّر إنشاء نسخة</string>
     <string name="xrc_edit">تحرير</string>
     <string name="xrc_done">تم</string>

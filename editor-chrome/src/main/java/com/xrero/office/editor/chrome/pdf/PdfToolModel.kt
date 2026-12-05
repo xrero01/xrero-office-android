@@ -44,7 +44,7 @@ class PdfToolModel(private val prefs: SharedPreferences?, val signatures: Signat
     /** The test tag of the button whose picture is being placed (its icon shows on), or null. */
     var placing by mutableStateOf<String?>(null)
 
-    fun setMode(m: Mode) {
+    fun chooseMode(m: Mode) {
         mode = m
         prefs?.edit()?.putString(K_MODE, m.wire)?.apply()
     }

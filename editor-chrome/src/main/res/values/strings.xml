@@ -26,6 +26,7 @@
     <string name="xrc_rename_exists">Couldn\'t rename — a file with that name exists</string>
     <string name="xrc_rename_failed">Couldn\'t rename the file</string>
     <string name="xrc_copy_saved">Copy saved: %1$s</string>
+    <string name="xrc_copy_name">%1$s copy</string>
     <string name="xrc_copy_failed">Couldn\'t duplicate</string>
     <!-- reading view -->
     <string name="xrc_edit">Edit</string>
