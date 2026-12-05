@@ -5,7 +5,9 @@
          INTERNET + ACCESS_NETWORK_STATE (gate G-perms); this module needs INTERNET only. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <application>
+    <!-- supportsRtl: every window of these screens (the dialogs and the account sheet too) is laid out right-to-left
+         in Arabic; the app's own manifest says the same -->
+    <application android:supportsRtl="true">
         <!-- Home's Share for files in the app's own "Xrero Office" folder (files/Documents): a content:// URI with a
              one-time read grant, never a file:// path. Its own subclass, so the manifest merger never mixes it up with
              another module's FileProvider. -->

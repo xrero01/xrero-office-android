@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers shared runners with 429 at times: more, slower retries for every download
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
 concurrency:
   group: ui-${{ github.ref }}
   cancel-in-progress: true
@@ -76,11 +80,11 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit + UI tests, screenshots
-        run: ./gradlew --no-daemon --stacktrace --continue :ui:testDebugUnitTest :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace --continue $RETRY :ui:testDebugUnitTest :app:testDebugUnitTest
 
       - name: Lint, debug APK + test APK, release APK (R8, unsigned)
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace --continue :ui:lintDebug :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace --continue $RETRY :ui:lintDebug :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
 
       - name: Release dex has no test session; locale list; APK contents
         if: ${{ always() }}
