@@ -333,7 +333,8 @@ class Ed(val activity: EditorActivity, val how: String) {
         var last = JSONObject()
         val ok = poll(timeoutMs, 200) {
             last = try { jsJson(Probes.SHOWN, 10_000) } catch (e: AssertionError) { JSONObject() }
-            !last.optBoolean("skeleton", true) && !last.optBoolean("mask", true) && last.optInt("pages", 0) >= 1
+            // pages: -1 where the editor has no page count (spreadsheets); 0 = no page laid out yet
+            !last.optBoolean("skeleton", true) && !last.optBoolean("mask", true) && last.optInt("pages", 0) != 0
         }
         if (ok) shownMs = now() - t0
         return ok
@@ -443,7 +444,7 @@ object Probes {
         "return c.display!=='none'&&c.visibility!=='hidden'&&e.getClientRects().length>0;}" +
         "var m=document.getElementById('loading-mask'),b=document.querySelector('.asc-loadmask-body')," +
         "t=document.getElementById('loadmask-text')||document.querySelector('.asc-loadmask-title');" +
-        "var a=window.__xrApi,n=-1;try{n=a.getCountPages()|0;}catch(e){}" +
+        "var a=window.__xrApi,n=-1;try{if(a&&typeof a.getCountPages==='function')n=a.getCountPages()|0;}catch(e){}" +
         "return JSON.stringify({skeleton:v(m),mask:v(b),maskText:t?String(t.textContent||'').trim():'',pages:n});"
 
     /** the status bar's page pill ("Page X of Y", web-apps #label-pages; the phone pill is the same label restyled) */
