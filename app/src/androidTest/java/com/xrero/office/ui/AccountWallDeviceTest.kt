@@ -49,8 +49,16 @@ class AccountWallDeviceTest {
         MainActivity.services(context).account.signOut()
     }
 
+    // Between two activities (Home -> editor -> Home) there is a moment with no Compose window at all; the lookup
+    // then throws "No compose hierarchies found" (seen on API 36), which here just means "not yet".
     private fun waitFor(tag: String, timeout: Long = 20_000) =
-        compose.waitUntil(timeout) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(timeout) {
+            try {
+                compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+            } catch (e: IllegalStateException) {
+                false
+            }
+        }
 
     @Test
     fun theAppStartsOnTheWallWithNoWayPast() {
