@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.xrero.office.editor.chrome.DocFileInfo
 import com.xrero.office.editor.chrome.DocKind
@@ -73,12 +76,12 @@ internal fun RenameDialog(current: String, onRename: (String) -> Unit, onDismiss
             )
         },
         confirmButton = {
-            TextButton(onClick = { onRename(value.text) }, modifier = Modifier.testTag("xr-rename-ok")) {
+            TextButton(colors = chromeTextButtonColors(), onClick = { onRename(value.text) }, modifier = Modifier.testTag("xr-rename-ok")) {
                 Text(stringResource(R.string.xrc_rename))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("xr-rename-cancel")) {
+            TextButton(colors = chromeTextButtonColors(), onClick = onDismiss, modifier = Modifier.testTag("xr-rename-cancel")) {
                 Text(stringResource(R.string.xrc_cancel))
             }
         },
@@ -118,9 +121,9 @@ internal fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onDismiss: () -> Un
             }
         },
         confirmButton = {
-            TextButton(onClick = go, modifier = Modifier.testTag("xr-read-page-go")) { Text(stringResource(R.string.xrc_go)) }
+            TextButton(colors = chromeTextButtonColors(), onClick = go, modifier = Modifier.testTag("xr-read-page-go")) { Text(stringResource(R.string.xrc_go)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.xrc_cancel)) } },
+        dismissButton = { TextButton(colors = chromeTextButtonColors(), onClick = onDismiss) { Text(stringResource(R.string.xrc_cancel)) } },
     )
 }
 
@@ -142,17 +145,26 @@ internal fun pageNumber(text: String): Int =
 @Composable
 internal fun LanguageConfirmDialog(target: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val ar = target == "ar"
+    // ... and laid out in that language's direction: an Arabic dialog right to left from the English UI, an English
+    // one left to right from the Arabic UI (its text on the left, its confirm button at the right end)
+    CompositionLocalProvider(LocalLayoutDirection provides if (ar) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        LanguageConfirmContent(ar, onConfirm, onDismiss)
+    }
+}
+
+@Composable
+private fun LanguageConfirmContent(ar: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (ar) R.string.xrc_switch_ar_title else R.string.xrc_switch_en_title)) },
         text = { Text(stringResource(if (ar) R.string.xrc_switch_ar_message else R.string.xrc_switch_en_message)) },
         confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.testTag("xr-lang-confirm")) {
+            TextButton(colors = chromeTextButtonColors(), onClick = onConfirm, modifier = Modifier.testTag("xr-lang-confirm")) {
                 Text(stringResource(if (ar) R.string.xrc_switch_ar_ok else R.string.xrc_switch_en_ok))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("xr-lang-cancel")) {
+            TextButton(colors = chromeTextButtonColors(), onClick = onDismiss, modifier = Modifier.testTag("xr-lang-cancel")) {
                 Text(stringResource(if (ar) R.string.xrc_switch_ar_cancel else R.string.xrc_switch_en_cancel))
             }
         },
@@ -174,6 +186,7 @@ internal fun SaveAsDialog(formats: List<String>, onPick: (String) -> Unit, onCan
                 Spacer(Modifier.size(8.dp))
                 for (ext in formats) {
                     TextButton(
+                        colors = chromeTextButtonColors(),
                         onClick = { onPick(ext) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xr-saveas-$ext"),
                     ) { Text(formatLabel(ext), modifier = Modifier.fillMaxWidth()) }
@@ -182,7 +195,7 @@ internal fun SaveAsDialog(formats: List<String>, onPick: (String) -> Unit, onCan
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onCancel, modifier = Modifier.testTag("xr-saveas-cancel")) { Text(stringResource(R.string.xrc_cancel)) }
+            TextButton(colors = chromeTextButtonColors(), onClick = onCancel, modifier = Modifier.testTag("xr-saveas-cancel")) { Text(stringResource(R.string.xrc_cancel)) }
         },
     )
 }
@@ -194,7 +207,7 @@ internal fun ChromeAlert(text: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("xr-file-alert-ok")) { Text(stringResource(R.string.xrc_ok)) }
+            TextButton(colors = chromeTextButtonColors(), onClick = onDismiss, modifier = Modifier.testTag("xr-file-alert-ok")) { Text(stringResource(R.string.xrc_ok)) }
         },
     )
 }
@@ -224,7 +237,7 @@ internal fun DocumentInfoSheet(model: DocumentMenuModel, kind: DocKind, info: Do
             Text(stringResource(R.string.xrc_doc_info), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.size(12.dp))
             val locale = if (ar) Locale.forLanguageTag("ar-AE-u-nu-latn") else Locale.UK
-            InfoRow(R.string.xrc_info_name, ltrIsolate(info?.name ?: fileName), "xr-docinfo-name")
+            InfoRow(R.string.xrc_info_name, firstStrongIsolate(info?.name ?: fileName), "xr-docinfo-name")
             InfoRow(
                 R.string.xrc_info_type,
                 stringResource(
@@ -238,7 +251,7 @@ internal fun DocumentInfoSheet(model: DocumentMenuModel, kind: DocKind, info: Do
                 "xr-docinfo-type",
             )
             if (info != null) {
-                InfoRow(R.string.xrc_info_size, ltrIsolate(westernDigits(Formatter.formatShortFileSize(context, info.sizeBytes))), "xr-docinfo-size")
+                InfoRow(R.string.xrc_info_size, westernDigits(Formatter.formatShortFileSize(context, info.sizeBytes)), "xr-docinfo-size")
             }
             InfoRow(R.string.xrc_info_location, info?.location ?: stringResource(R.string.xrc_info_not_saved), "xr-docinfo-location")
             info?.modifiedMillis?.let { ms ->

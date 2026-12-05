@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.xrero.office.editor.chrome.EditorChromeSession
 import com.xrero.office.editor.chrome.R
@@ -105,7 +107,8 @@ internal fun DocumentMenuButton(
                                 dismiss()
                                 if (code != session.lang) session.pendingLanguage = code
                             },
-                            modifier = Modifier.testTag("xr-nav-lang-$code"),
+                            // TalkBack: "English, selected" for the current language (the check mark is drawn only)
+                            modifier = Modifier.semantics { selected = session.lang == code }.testTag("xr-nav-lang-$code"),
                         )
                     }
                 }
@@ -170,3 +173,9 @@ internal fun formatLabel(ext: String): String {
 
 /** [s] as a left-to-right isolate (file names, extensions, e-mail addresses inside right-to-left text). */
 internal fun ltrIsolate(s: String): String = "\u2066" + s + "\u2069"
+
+/**
+ * A file name inside a sentence or a row: isolated in the direction of its own first letter (FSI .. PDI), so a Latin
+ * name keeps its ")" at the end in the Arabic UI and an Arabic name stays right to left in the English UI.
+ */
+internal fun firstStrongIsolate(s: String): String = "\u2068" + s + "\u2069"

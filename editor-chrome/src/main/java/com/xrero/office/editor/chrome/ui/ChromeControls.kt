@@ -30,8 +30,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /**
- * A two-state control in the iOS keyboard-bar look: the accent at 15 % behind it when on, 48 dp tall, its label for
- * TalkBack. Semantics: a checkbox-like toggle (TalkBack reads "on" / "off").
+ * A two-state control in the iOS keyboard-bar look: the accent at 15 % behind it when on (its glyph in
+ * [ChromeColors.onTint], which reads on that tint), 48 dp tall, its label for TalkBack. Semantics: a checkbox-like toggle (TalkBack reads "on" / "off").
  */
 @Composable
 internal fun ChromeToggle(
@@ -54,13 +54,13 @@ internal fun ChromeToggle(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (on) accent else MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides if (on) ChromeColors.onTint(accent) else MaterialTheme.colorScheme.onSurface) {
             content()
         }
     }
 }
 
-/** One of a group (direction, alignment, spacing, style): selected = the accent at 15 % and an outline. */
+/** One of a group (direction, alignment, spacing, style): selected = the accent at 15 %, an outline, and its label in [ChromeColors.onTint]. */
 @Composable
 internal fun ChromePill(
     selected: Boolean,
@@ -83,7 +83,7 @@ internal fun ChromePill(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (selected) accent else MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) ChromeColors.onTint(accent) else MaterialTheme.colorScheme.onSurface) {
             content()
         }
     }

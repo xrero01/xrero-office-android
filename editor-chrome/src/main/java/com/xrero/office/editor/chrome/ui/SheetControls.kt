@@ -35,7 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,7 +77,8 @@ internal fun SumCapsule(math: SelectionMath, onOpen: () -> Unit, modifier: Modif
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 3.dp,
         ) {
-            Row(Modifier.height(36.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 36 dp, taller with a large font size (the label and the total are never cut)
+            Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Spacer(Modifier.width(6.dp))
                 ForceLtr {           // digits are never mirrored
@@ -127,6 +130,7 @@ internal fun SumSheet(session: EditorChromeSession, math: SelectionMath) {
                             session.sumSheetShown = false
                             session.controller.cellFunc(row.fn)
                         },
+                        colors = chromeOutlinedButtonColors(),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .semantics { contentDescription = a11y }
@@ -138,7 +142,7 @@ internal fun SumSheet(session: EditorChromeSession, math: SelectionMath) {
             }
             Spacer(Modifier.size(8.dp))
             Text(
-                stringResource(R.string.xrc_cells_selected, math.count.toString()),
+                pluralStringResource(R.plurals.xrc_cells_selected, math.count, math.count.toString()),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -182,11 +186,20 @@ internal fun SheetKeyBar(session: EditorChromeSession) {
     }
 }
 
-/** A key that shows the character it inserts (a parenthesis keeps its meaning in a formula: never mirrored). */
+/**
+ * A key that shows the character it inserts. A parenthesis keeps its meaning in a formula, so the key is laid out
+ * left to right in Arabic too (a right-to-left paragraph draws '(' as its mirror image, ')'). The glyph is a key cap,
+ * not running text: a fixed 22 dp like the keyboard's own keys, so a large font size cannot push it out of its face.
+ */
 @Composable
 private fun KeyText(text: String, label: Int, id: String, onClick: () -> Unit) {
+    val density = LocalDensity.current
+    val size = with(density) { 22.dp.toSp() }
+    val line = with(density) { 26.dp.toSp() }
     KeyFace(label, id, null, onClick) {
-        Text(text, fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        ForceLtr {
+            Text(text, fontFamily = FontFamily.Monospace, fontSize = size, lineHeight = line, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
     }
 }
 
@@ -217,7 +230,7 @@ private fun KeyFace(label: Int, id: String, accent: Color?, onClick: () -> Unit,
             contentAlignment = Alignment.Center,
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.material3.LocalContentColor provides (accent ?: MaterialTheme.colorScheme.onSurface),
+                androidx.compose.material3.LocalContentColor provides (accent?.let { ChromeColors.onTint(it) } ?: MaterialTheme.colorScheme.onSurface),
             ) { content() }
         }
     }

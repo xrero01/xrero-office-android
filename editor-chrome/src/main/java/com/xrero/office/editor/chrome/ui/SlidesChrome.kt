@@ -83,7 +83,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -118,7 +117,8 @@ internal fun SlideStrip(session: EditorChromeSession, state: EditorState) {
                 state = list,
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.height(84.dp).padding(top = 7.dp).semantics { contentDescription = label },
+                // 84 dp; taller with a large font size, so the numbers under the thumbnails stay whole
+                modifier = Modifier.heightIn(min = 84.dp).padding(top = 7.dp).semantics { contentDescription = label },
             ) {
                 items(count) { i ->
                     SlideThumb(session, i, count, i == state.slide)
@@ -183,7 +183,7 @@ private fun SlideThumb(session: EditorChromeSession, index: Int, count: Int, cur
             Spacer(Modifier.height(3.dp))
             Text(
                 (index + 1).toString(),
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall,          // 11 sp on a 16 sp line (fits under the 54 dp thumbnail)
                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )

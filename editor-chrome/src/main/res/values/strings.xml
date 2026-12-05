@@ -152,7 +152,10 @@
     <string name="xrc_sum_hint">Shows average, minimum, maximum and count</string>
     <string name="xrc_insert_below">Insert below</string>
     <string name="xrc_insert_below_label">Insert %1$s below the selection</string>
-    <string name="xrc_cells_selected">%1$s cells selected</string>
+    <plurals name="xrc_cells_selected">
+        <item quantity="one">%1$s cell selected</item>
+        <item quantity="other">%1$s cells selected</item>
+    </plurals>
     <string name="xrc_selection">Selection</string>
     <string name="xrc_key_equals">Equals</string>
     <string name="xrc_key_autosum">AutoSum</string>

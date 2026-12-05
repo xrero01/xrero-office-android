@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -127,7 +128,10 @@ internal fun PdfToolBar(session: EditorChromeSession, host: EditorChromeHost, wi
                                 icon = {},
                                 label = {
                                     // phone: the two glyphs (labels stay for TalkBack); tablet: the words
-                                    if (compact) Icon(icon, null, Modifier.size(20.dp)) else Text(text, maxLines = 1)
+                                    // (a word's width is not the label's: the row sizes its two halves from the WHOLE
+                                    // label, so "تعبئة وتوقيع" is not cut to one word's room)
+                                    if (compact) Icon(icon, null, Modifier.size(20.dp))
+                                    else Text(text, maxLines = 1, softWrap = false, modifier = Modifier.width(IntrinsicSize.Max))
                                 },
                             )
                         }
@@ -310,7 +314,7 @@ private fun ActionButton(icon: ImageVector, label: Int, tag: String, on: Boolean
             contentAlignment = Alignment.Center,
         ) {
             // pen and text glyphs are drawn as they are in both languages
-            ForceLtr { Icon(icon, null, tint = if (on) accent else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp)) }
+            ForceLtr { Icon(icon, null, tint = if (on) ChromeColors.onTint(accent) else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp)) }
         }
     }
 }
@@ -370,11 +374,11 @@ internal fun SignatureSheet(arabicTypeface: Typeface?, onInsert: (ByteArray, Dou
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.xrc_pdf_signature), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (source == 0) {
-                    TextButton(onClick = { strokes.clear(); current = emptyList() }, modifier = Modifier.testTag("xr-sig-clear")) {
+                    TextButton(onClick = { strokes.clear(); current = emptyList() }, colors = chromeTextButtonColors(), modifier = Modifier.testTag("xr-sig-clear")) {
                         Text(stringResource(R.string.xrc_sig_clear))
                     }
                 }
-                TextButton(onClick = onCancel, modifier = Modifier.testTag("xr-sig-cancel")) { Text(stringResource(R.string.xrc_cancel)) }
+                TextButton(onClick = onCancel, colors = chromeTextButtonColors(), modifier = Modifier.testTag("xr-sig-cancel")) { Text(stringResource(R.string.xrc_cancel)) }
             }
             Text(
                 stringResource(R.string.xrc_sig_label), style = MaterialTheme.typography.bodySmall,
@@ -438,6 +442,7 @@ internal fun SignatureSheet(arabicTypeface: Typeface?, onInsert: (ByteArray, Dou
                 else -> {
                     OutlinedButton(
                         onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        colors = chromeOutlinedButtonColors(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xr-sig-photo"),
                     ) {
                         Icon(ChromeIcons.Photo, null)

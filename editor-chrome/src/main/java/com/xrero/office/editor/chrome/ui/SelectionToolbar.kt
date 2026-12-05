@@ -3,23 +3,45 @@ package com.xrero.office.editor.chrome.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -32,6 +54,7 @@ import com.xrero.office.editor.chrome.EditorChromeSession
 import com.xrero.office.editor.chrome.R
 import com.xrero.office.editor.chrome.bridge.MiniJson
 import com.xrero.office.editor.chrome.bridge.asDouble
+import kotlin.math.ceil
 
 /**
  * Where xr-host.js asks for the edit menu after a long press (iOS `EditMenu.Request`): the line around the finger in
@@ -73,6 +96,10 @@ class AndroidChromeClipboard(context: Context) : ChromeClipboard {
  * right-click menu on touch (xr-host.js swallows that one and sends 'editmenu'). Shown above the touched line (below it
  * when there is no room), it never takes focus: the editor keeps the keyboard and its caret. Reading view: Copy and
  * Select all only. Each action is one bridge call (__xrEditMenu; Paste reads the clipboard on that tap only).
+ *
+ * Back closes it before anything else (plan §2.3). Every action is a whole 48 dp target with its whole label: on a
+ * narrow window or at a large font size the actions that do not fit in one row go behind the toolbar's own ⋮
+ * ("xr-sel-more"), which opens them as a list under the row - nothing is squeezed or cut.
  */
 @Composable
 internal fun SelectionToolbar(session: EditorChromeSession, request: EditMenuRequest) {
@@ -92,7 +119,25 @@ internal fun SelectionToolbar(session: EditorChromeSession, request: EditMenuReq
         }
     }
     val close = { session.editMenu = null }
+    // added after the editor screen's own Back handler, so this one runs first: Back closes the toolbar only
+    BackHandler { close() }
     val cannotPaste = stringResource(R.string.xrc_cannot_paste)
+    val ro = request.readOnly
+    val actions = buildList {
+        if (request.selected && !ro) add(SelAction(stringResource(R.string.xrc_cut), "xr-sel-cut") { session.editMenuAction("cut") })
+        if (request.selected) add(SelAction(stringResource(R.string.xrc_copy), "xr-sel-copy") { session.editMenuAction("copy") })
+        if (!ro) add(SelAction(stringResource(R.string.xrc_paste), "xr-sel-paste") { session.editMenuAction("paste") { session.notify(cannotPaste) } })
+        add(SelAction(stringResource(R.string.xrc_select_all), "xr-sel-selectall") { session.editMenuAction("selectall") })
+        if (request.selected && request.type == "text" && !ro) {
+            add(SelAction(stringResource(R.string.xrc_fmt_bold), "xr-sel-bold", weight = FontWeight.Bold) { session.editMenuAction("bold") })
+            add(SelAction(stringResource(R.string.xrc_fmt_italic), "xr-sel-italic", style = FontStyle.Italic) { session.editMenuAction("italic") })
+        }
+    }
+    var overflowOpen by remember(request) { mutableStateOf(false) }
+    val moreLabel = stringResource(R.string.xrc_more)
+    val textStyle = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val fallbackWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
     Popup(popupPositionProvider = provider, onDismissRequest = close, properties = PopupProperties(focusable = false)) {
         Surface(
             shape = RoundedCornerShape(12.dp),
@@ -101,24 +146,91 @@ internal fun SelectionToolbar(session: EditorChromeSession, request: EditMenuReq
             shadowElevation = 6.dp,
             tonalElevation = 3.dp,
         ) {
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val ro = request.readOnly
-                if (request.selected && !ro) Action(R.string.xrc_cut, "xr-sel-cut") { session.editMenuAction("cut") }
-                if (request.selected) Action(R.string.xrc_copy, "xr-sel-copy") { session.editMenuAction("copy") }
-                if (!ro) Action(R.string.xrc_paste, "xr-sel-paste") { session.editMenuAction("paste") { session.notify(cannotPaste) } }
-                Action(R.string.xrc_select_all, "xr-sel-selectall") { session.editMenuAction("selectall") }
-                if (request.selected && request.type == "text" && !ro) {
-                    Action(R.string.xrc_fmt_bold, "xr-sel-bold", weight = FontWeight.Bold) { session.editMenuAction("bold") }
-                    Action(R.string.xrc_fmt_italic, "xr-sel-italic", style = FontStyle.Italic) { session.editMenuAction("italic") }
+            BoxWithConstraints {
+                // the room in one row: the window less the 8 dp kept on each side and the row's own 4 dp padding
+                val window = if (constraints.hasBoundedWidth) maxWidth else fallbackWidth
+                val room = with(density) { (window - 2 * 8.dp - 2 * 4.dp).toPx() }
+                val minTarget = with(density) { 48.dp.toPx() }
+                val padding = with(density) { (2 * ACTION_PADDING).toPx() }
+                val widths = actions.map { a ->
+                    val w = measurer.measure(
+                        a.label, textStyle.copy(fontWeight = a.weight, fontStyle = a.style), maxLines = 1, softWrap = false,
+                    ).size.width
+                    maxOf(minTarget, ceil(w.toFloat()) + padding)
+                }
+                val inRow = if (widths.sum() <= room) actions.size else {
+                    var used = minTarget                                   // the ⋮ button
+                    var n = 0
+                    while (n < actions.size && used + widths[n] <= room) { used += widths[n]; n++ }
+                    n
+                }
+                val rest = actions.drop(inRow)
+                Column(Modifier.width(IntrinsicSize.Max)) {
+                    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        for (a in actions.take(inRow)) RowAction(a, textStyle)
+                        if (rest.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .testTag("xr-sel-more")
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) { overflowOpen = !overflowOpen }
+                                    .semantics { contentDescription = moreLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(ChromeIcons.More, null, tint = ChromeColors.textAccent)
+                            }
+                        }
+                    }
+                    if (overflowOpen && rest.isNotEmpty()) {
+                        HorizontalDivider()
+                        for (a in rest) ListAction(a, textStyle)
+                    }
                 }
             }
         }
     }
 }
 
+private val ACTION_PADDING = 12.dp
+
+private class SelAction(
+    val label: String,
+    val tag: String,
+    val weight: FontWeight? = null,
+    val style: FontStyle? = null,
+    val onClick: () -> Unit,
+)
+
+/** One action in the row: at least 48 x 48 dp, 12 dp each side of its label (never narrower than the label). */
 @Composable
-private fun Action(label: Int, tag: String, weight: FontWeight? = null, style: FontStyle? = null, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).testTag(tag)) {
-        Text(stringResource(label), fontWeight = weight, fontStyle = style, maxLines = 1)
+private fun RowAction(a: SelAction, textStyle: TextStyle) {
+    Box(
+        Modifier
+            .testTag(a.tag)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = a.onClick)
+            .padding(horizontal = ACTION_PADDING),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(a.label, style = textStyle, color = ChromeColors.textAccent, fontWeight = a.weight, fontStyle = a.style, maxLines = 1, softWrap = false)
+    }
+}
+
+/** One action in the overflow list under the row: a full-width 48 dp line. */
+@Composable
+private fun ListAction(a: SelAction, textStyle: TextStyle) {
+    Box(
+        Modifier
+            .testTag(a.tag)
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = a.onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(a.label, style = textStyle, color = ChromeColors.textAccent, fontWeight = a.weight, fontStyle = a.style, maxLines = 1, softWrap = false)
     }
 }
