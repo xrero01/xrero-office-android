@@ -112,27 +112,40 @@ class EngineSpikeTest {
             }
         }
         Results.put("typing.$lang.failedRounds", JSONArray(failures))
+        // diagnosis only (not part of the GO verdict): the same typing with the editor's input kept editable while
+        // the engine is busy (sdkjs CTextInput.setReadOnlyWrapper(true) not applied) - tells whether the input
+        // restarts that split a composition come from that read-only switch
+        val experiment = JSONArray()
+        for (round in 1..EXPERIMENT_ROUNDS) {
+            val r = runCatching { typingRound(lang, round, holdEditable = true) }
+            experiment.put(r.exceptionOrNull()?.message?.take(400) ?: "PASS")
+        }
+        Results.put("typing.$lang.experimentHoldEditable", experiment)
         assertTrue("typing-safety ($lang) failed in ${failures.size} of $ROUNDS rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
-    private fun typingRound(lang: String, round: Int) {
+    private fun typingRound(lang: String, round: Int, holdEditable: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val tag = if (round == 1) lang else "$lang-r$round"
+        val tag = if (holdEditable) "$lang-x$round" else if (round == 1) lang else "$lang-r$round"
         val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
         Kit.open(f, lang).use { d ->
             d.waitReady()
             focusEditor(d)
+            // what the editor's input does while the keyboard types (focus, composition, clear, read-only, actions)
+            Results.put("typing.$tag.trace", d.js("var HOLD=$holdEditable;" + TRACE_JS))
             val parts = seq.getJSONArray("parts")
             val reports = JSONArray()
+            val partStarts = JSONArray()
             for (i in 0 until parts.length()) {
                 if (i == parts.length() - 1) {
                     // Bold through the bridge (the native Bold of M4/M5 calls the same hook), then the last word
                     val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
                     assertEquals("Bold toggle", "ok", r)
                 }
+                partStarts.put(System.currentTimeMillis())
                 val rep = imeRun("typing-$tag-part$i", parts.getJSONObject(i).getJSONArray("steps"), delay)
                 reports.put(JSONObject().put("ok", rep.optBoolean("ok")).put("steps", rep.optInt("steps"))
                     .put("ms", rep.optLong("ms")).put("failedCalls", failedCalls(rep)))
@@ -145,6 +158,11 @@ class EngineSpikeTest {
                 Kit.waitFor("typed text in the document", 20_000, 500) {
                     paras(d.jsJson(Doc.WORD_PROBE)).take(expect.size) == expect
                 }
+            }
+            runCatching {
+                val t = JSONObject(d.js("return JSON.stringify({t0:window.__xrTraceT0||0,trace:window.__xrTrace||[]});")?.toString() ?: "{}")
+                t.put("partStarts", partStarts)
+                File(Kit.out, "xr-jstrace-$tag.json").writeText(t.toString(1))
             }
             val probe = d.jsJson(Doc.WORD_PROBE)
             val got = paras(probe)
@@ -350,6 +368,29 @@ class EngineSpikeTest {
     companion object {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
+
+        /** diagnostic rounds per language with the editor's input held editable (see typingSafety) */
+        const val EXPERIMENT_ROUNDS = 2
+
+        /**
+         * Records into window.__xrTrace (ms since install, event, value) what sdkjs's hidden input does while the
+         * keyboard types: focus / blur / composition start + end of the input element, CTextInput.clear (with the
+         * text it drops), CTextInput.setReadOnlyWrapper (the read-only switch while the engine is busy) and the
+         * engine's start / end actions. Needs `var HOLD=true|false;` first: true = read-only is not applied.
+         */
+        const val TRACE_JS = "var a=window.__xrApi,c=window.AscCommon&&AscCommon.g_inputContext;" +
+            "if(!a||!c)return 'no input context';" +
+            "var T=window.__xrTrace=[],t0=window.__xrTraceT0=Date.now();" +
+            "function r(k,v){T.push([Date.now()-t0,k,v===undefined?'':String(v)]);}" +
+            "try{a.asc_registerCallback('asc_onStartAction',function(t,i){r('startAction',t+':'+i);});" +
+            "a.asc_registerCallback('asc_onEndAction',function(t,i){r('endAction',t+':'+i);});}catch(e){r('noActionCallbacks',e);}" +
+            "var w=c.setReadOnlyWrapper;c.setReadOnlyWrapper=function(v){r('readOnly',String(v)+(HOLD&&v?' (not applied)':''));" +
+            "if(HOLD&&v)return;return w.apply(this,arguments);};" +
+            "var cl=c.clear;c.clear=function(){r('clear',(c.IsComposition?'composing ':'')+JSON.stringify(c.HtmlArea?c.HtmlArea.value:''));" +
+            "return cl.apply(this,arguments);};" +
+            "var A=c.HtmlArea;if(A){['focus','blur','compositionstart','compositionend'].forEach(function(e){" +
+            "A.addEventListener(e,function(ev){r(e,ev.data||'');},true);});}" +
+            "return 'ok';"
 
         /** the iOS repo's test documents (tests/, synced byte for byte) */
         val FIXTURES = listOf(

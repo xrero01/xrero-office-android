@@ -116,7 +116,7 @@ public final class ScriptIme extends InputMethodService {
         info = attribute;
         startInputs++;
         event("@startInput", restarting, attribute != null ? attribute.initialSelStart : -1,
-              attribute != null ? attribute.initialSelEnd : -1);
+              attribute != null ? attribute.initialSelEnd : -1, attribute != null ? attribute.inputType : -1);
     }
 
     @Override

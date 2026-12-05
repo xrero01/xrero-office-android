@@ -59,7 +59,7 @@ def ime_trace(eo):
         except Exception as e:  # noqa: BLE001
             notes.append("%s unreadable: %s" % (os.path.basename(path), e))
             continue
-        composing, since, dropped, restarts = None, 0, [], 0
+        composing, since, dropped, restarts = None, 0, [], []
         for c in calls:
             if not c:
                 continue
@@ -69,12 +69,36 @@ def ime_trace(eo):
             elif op in ("commitText", "finishComposingText"):
                 composing = None
             elif op == "@startInput" and c[1] is True:
-                restarts += 1
-            elif op == "@sel" and composing and c[3] == -1 and t - since > 40:
+                restarts.append("at %s ms while composing %r" % (t, composing) if composing else "at %s ms between words" % t)
+            # the input holds only the current word (sdkjs clears it after each commit, selection 0): a span gone
+            # while the selection is still inside a word = the composition ended under the keyboard
+            elif op == "@sel" and composing and c[3] == -1 and c[1] > 0 and t - since > 40:
                 dropped.append("'%s' at %s ms" % (composing, t))
         if dropped or restarts:
-            notes.append("%s: editor reported no composition mid-word %d x (%s); input restarted %d x" % (
-                os.path.basename(path), len(dropped), ", ".join(dropped[:6]), restarts))
+            notes.append("%s: input restarted %d x (%s); composing span gone mid-word %d x (%s)" % (
+                os.path.basename(path), len(restarts), "; ".join(restarts), len(dropped), ", ".join(dropped[:6])))
+
+
+def js_trace(eo):
+    """The editor input's own timeline per typing round (xr-jstrace-*.json, EngineSpikeTest.TRACE_JS): read-only
+    switches, focus / blur and the engine's busy actions while the keyboard typed. Informational."""
+    for path in sorted(glob.glob(os.path.join(eo, "xr-jstrace-*.json"))):
+        try:
+            t = json.load(open(path, encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            notes.append("%s unreadable: %s" % (os.path.basename(path), e))
+            continue
+        ev = t.get("trace", [])
+        t0 = t.get("t0", 0)
+        starts = [s - t0 for s in t.get("partStarts", [])]
+        ro = [e for e in ev if e[1] == "readOnly"]
+        fb = [e for e in ev if e[1] in ("focus", "blur")]
+        act = [e for e in ev if e[1] in ("startAction", "endAction")]
+        notes.append("%s: keyboard parts started at %s ms; read-only %s; focus/blur %s; actions %s" % (
+            os.path.basename(path), starts,
+            ", ".join("%s@%s" % (e[2], e[0]) for e in ro[:8]) or "none",
+            ", ".join("%s@%s" % (e[1], e[0]) for e in fb[:8]) or "none",
+            ", ".join("%s %s@%s" % (e[1], e[2], e[0]) for e in act[:8]) or "none"))
 
 
 def paragraphs(path):
@@ -184,6 +208,15 @@ def main():
         flat = re.sub(r"\s+", "", sel)
         line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % LBL)
     ime_trace(eo)
+    js_trace(eo)
+    # diagnosis rounds (input held editable while the engine is busy): reported, not part of the verdict
+    for lang, (expect, _bold) in TYPING.items():
+        for f in sorted(glob.glob(os.path.join(eo, "xr-typing-%s-x*.docx" % lang))):
+            got = paragraphs(f)
+            same = got[:len(expect)] == expect and all(not q for q in got[len(expect):])
+            notes.append("diagnosis %s (editor input held editable): %s%s" % (
+                os.path.basename(f), "typed text exact" if same else "DIFFERS",
+                "" if same else " - got %r" % got[:2]))
 
     # ---- transports, ON_STOP, recovery
     a, b = os.path.join(eo, "saved-arraybuffer-reading_6p.docx"), os.path.join(eo, "saved-base64-reading_6p.docx")
