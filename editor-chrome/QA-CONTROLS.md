@@ -63,6 +63,7 @@ editor, survives save → reopen, typing-safety) belong to the emulator / real-d
 | Clipboard bridge (no control) | all | 'copied' ok=false → Android clipboard; ribbon 'paste' → `__xrPaste` | EditorEventsTest.clipboard_bridge_copied_and_paste |
 | Recovery snackbar `xr-recovered` / too-large `xr-recovery` › Share `xr-recovery-share` / Back `xr-recovery-back` | all | from engine events | EditorEventsTest |
 | Keyboard switch (no control) | Word | `__xrKbDirection(rtl)` for an empty paragraph | EditorEventsTest.keyboard_switch_* |
+| The editor page's own commands (no native control; iOS EditorScreen.handle) | all | 'close' → save if modified → host.leave · 'xrero:share' → save → host.shareDocument · 'xrero:lang:<code>' → save → host.switchLanguage · 'xrero:account' / 'xrero:signin' → host.openAccount · 'xrero:signout' → host.signOut · 'modified' 1 → host.onFirstEdit · 'export' → host.shareExport only for a file directly in cacheDir/xr-export | TopBarAndMenuTest.page_close_saves_when_changed_then_leaves, page_share_saves_then_shares, page_language_saves_then_reopens_in_it, page_account_and_sign_in_open_the_account_sheet, page_sign_out_signs_out, first_edit_tells_the_host, page_export_shares_only_a_copy_in_xr_export; ChromeUtilTest.export_copies_* |
 
 **Absent everywhere (asserted):** Print, PDF export, TXT, CSV, ODS - `ChromeUtilTest.export_formats_are_exactly_what_x2t_writes`,
 `TopBarAndMenuTest.export_lists_exactly_what_x2t_writes`, `pdf_has_no_export_entry`.

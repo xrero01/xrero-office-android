@@ -20,6 +20,7 @@ import com.xrero.office.editor.chrome.ui.EditMenuRequest
 import com.xrero.office.editor.chrome.pdf.PdfToolModel
 import com.xrero.office.editor.chrome.pdf.SignatureStore
 import com.xrero.office.editor.chrome.slides.SlidesModel
+import java.io.File
 
 /**
  * Everything the native chrome of ONE open document holds: the bridge, the hook calls, and the small models of the
@@ -42,6 +43,8 @@ class EditorChromeSession(
     val pdfModel: PdfToolModel,
     /** The spreadsheet formula key row above the keyboard (iOS: behind a flag, default OFF until its device gate). */
     val formulaKeyRow: Boolean = false,
+    /** `cacheDir/xr-export`, where the engine writes Export / Save As copies: the only folder 'export' may name. */
+    val exportDir: File? = null,
 ) {
     val controller = EditorChromeController(bridge)
     val barStatus = EditorBarStatus()
@@ -81,7 +84,10 @@ class EditorChromeSession(
     private var afterSaveOp: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
 
-    /** One editor event: status line, ⋮ menu, reading view, Save As, export failure. */
+    /** The app around the chrome, for the page's own commands ([hostCommand]); kept by [EditorChrome] while it is up. */
+    internal var host: EditorChromeHost? = null
+
+    /** One editor event: status line, ⋮ menu, reading view, Save As, export failure, then the page's own commands. */
     fun onEvent(e: EditorEvent, strings: (Int) -> String) {
         barStatus.note(e.cmd, e.param)
         menu.note(e.cmd, e.param)
@@ -104,6 +110,41 @@ class EditorChromeSession(
             "editmenu" -> editMenu = EditMenuRequest.parse(e.param)
             "copied" -> copied(e.param)
             "paste" -> paste { notify(strings(R.string.xrc_cannot_paste)) }
+        }
+        host?.let { hostCommand(e, it) }
+    }
+
+    /**
+     * The page's own commands that need the app, routed exactly as iOS `EditorScreen.handle`: File ▸ Close and the
+     * folder button ('close'), its header's Share and EN / AR ('xrero:share', 'xrero:lang:<code>') and account entries
+     * ('xrero:account', 'xrero:signin', 'xrero:signout'), the first edit ('modified' 1) and an exported copy ('export').
+     * O(1) for every other event (log lines arrive while typing).
+     */
+    internal fun hostCommand(e: EditorEvent, host: EditorChromeHost) {
+        val cmd = e.cmd
+        when {
+            cmd == "modified" -> if (e.param == "1") host.onFirstEdit()
+            cmd == "close" -> close { host.leave() }
+            cmd == "xrero:account" || cmd == "xrero:signin" -> host.openAccount()
+            cmd == "xrero:signout" -> host.signOut()
+            cmd == "export" -> {
+                // only the bridge's own Save As / Export copies: a path outside xr-export never reaches the share sheet
+                val file = exportDir?.let { ExportFiles.confined(e.param, it) }
+                if (file != null) host.shareExport(file) else controller.log("export: refused, not a copy in xr-export")
+            }
+            cmd == "xrero:share" -> bridge.requestSave { host.shareDocument() }
+            cmd.startsWith("xrero:lang:") -> {
+                val target = if (cmd.removePrefix("xrero:lang:") == "ar") "ar" else "en"
+                if (target != lang) switchLanguage(target, host)
+            }
+        }
+    }
+
+    /** The page reopens in [target]: save, then the host sets the per-app language and reloads (iOS `xrero:lang:`). */
+    fun switchLanguage(target: String, host: EditorChromeHost) {
+        bridge.requestSave {
+            barStatus.reopening()
+            host.switchLanguage(target)
         }
     }
 
@@ -246,6 +287,7 @@ fun rememberEditorChromeSession(
                 SignatureStore(context.noBackupFilesDir),
             ),
             formulaKeyRow = formulaKeyRow,
+            exportDir = File(context.cacheDir, "xr-export"),     // the engine's Export / Save As copies (EditorEngine.export)
         ).also { it.clipboard = AndroidChromeClipboard(context) }
     }
     val res = LocalResources.current

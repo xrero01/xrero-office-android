@@ -30,9 +30,26 @@ EditorChrome(session, host = editorHost) { modifier ->
 }
 ```
 
-`EditorChromeHost` (all optional): `leave`, `shareDocument`, `openAccount`, `openAbout`, `switchLanguage(lang)`,
-`fileOps` (Rename / Duplicate / Move on the file itself; `null` = no title menu), `fileInfo()` (Document info),
-`arabicSignatureTypeface()` (Amiri from the editors' fonts for typed Arabic signatures).
+`EditorChromeHost` (all optional, main thread): `leave`, `shareDocument`, `openAccount`, `signOut`, `openAbout`,
+`switchLanguage(lang)`, `onFirstEdit`, `shareExport(file)`, `fileOps` (Rename / Duplicate / Move on the file itself;
+`null` = no title menu), `fileInfo()` (Document info), `arabicSignatureTypeface()` (Amiri from the editors' fonts for
+typed Arabic signatures).
+
+### Host duties for the editor page's own commands
+
+The web editor's header (Share, EN / AR, account), its File ▸ Close / folder button and the engine's save / export
+messages arrive as `EditorEvent`s; `EditorChromeSession.onEvent` routes them exactly as iOS `EditorScreen.handle`
+(`app/XreroOffice/Editor/EditorScreen.swift`) to the host `EditorChrome` is drawn with:
+
+| Page command | The chrome does | The host does |
+|---|---|---|
+| `close` | saves if changed (10 s at most), whatever `onBack` is | `leave()`: back to the documents |
+| `xrero:share` | saves | `shareDocument()`: the share sheet for the file as saved |
+| `xrero:lang:<code>` | `ar`, else `en`; nothing when it is the current language; saves, shows "Opening…" | `switchLanguage(lang)`: sets the per-app language and reloads the editor page (no question first, as iOS; the ⋮ menu's Language asks first) |
+| `xrero:account`, `xrero:signin` | - | `openAccount()`: the account sheet; when no one is signed in the account wall already covers the editor, so nothing to open |
+| `xrero:signout` | - | `signOut()`; then, as for any sign-out, cover the editor with the account wall after `bridge.hideKeyboard()` + `bridge.requestSave(onlyIfModified = true)` (iOS) |
+| `modified` `1` | - | `onFirstEdit()`: keep an untouched new file, start the copy of an attachment opened from another app; comes again after each save, so O(1) and idempotent |
+| `export` `<path>` | passes the canonical file only when it lies DIRECTLY in `cacheDir/xr-export` (where the engine writes Export / Save As copies); any other path is refused and logged - a script in the page can send any command | `shareExport(file)`: the share sheet for that copy |
 
 The IME layer (feat/ime) calls `session.keyboardLanguageChanged(languageTag, composing)` once per keyboard switch
 (plan C1: an EMPTY Word paragraph follows the keyboard's direction; on by default in Arabic).
@@ -43,13 +60,14 @@ The IME layer (feat/ime) calls `session.keyboardLanguageChanged(languageTag, com
 |---|---|
 | `call(body, done)` | Runs `body` - a JavaScript **function body** (ends in `return <value>` when it wants one) - in the **editor iframe's realm**, exactly as iOS `Coordinator.call`: `(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;if(!w\|\|!w.Function)return {e:'no editor frame'};try{var v=(new w.Function(BODY)).call(w);return {v:(v===undefined?null:v)};}catch(e){return {e:'error: '+(e&&e.message\|\|e)};}})()` via `evaluateJavascript`; decode the JSON answer into `CallResult(value)` or `CallResult(null, error)`. `done` on the main thread. |
 | `state: StateFlow<EditorState>` | On every `ui` message with `c == "state"`: `state.value = state.value.applyDiff(p)` (O(keys)). Reset to `EditorState()` when the page reloads. |
-| `events: SharedFlow<EditorEvent>` | Every other `ui` command as `EditorEvent(c, p)` (`ready`, `saved`, `modified`, `exporting`, `export`, `export-failed`, `docinfo`, `saveas`, `paste-failed`, `pdf-placed`, `recovered`, `too-large`, `close`, `editmenu`, `copied`, `paste`) and every `log` message as `EditorEvent("log", m)`. Buffered (`extraBufferCapacity` >= 64), main thread. The chrome handles `editmenu` (selection toolbar), `copied` (writes the plain text to the clipboard when the WebView could not) and `paste` (reads the clipboard on that tap, `__xrPaste`) itself - the engine only forwards them. The engine suppresses the WebView's own ActionMode. |
+| `events: SharedFlow<EditorEvent>` | Every other `ui` command as `EditorEvent(c, p)` (`ready`, `saved`, `modified`, `exporting`, `export`, `export-failed`, `docinfo`, `saveas`, `paste-failed`, `pdf-placed`, `recovered`, `too-large`, `close`, `editmenu`, `copied`, `paste`, and the header's `xrero:share`, `xrero:lang:<code>`, `xrero:account`, `xrero:signin`, `xrero:signout`) and every `log` message as `EditorEvent("log", m)`. Buffered (`extraBufferCapacity` >= 64), main thread. The chrome handles `editmenu` (selection toolbar), `copied` (writes the plain text to the clipboard when the WebView could not) and `paste` (reads the clipboard on that tap, `__xrPaste`) itself - the engine only forwards them. The engine suppresses the WebView's own ActionMode. |
 | `stagePick(name, bytes)` / `clearStagedPick()` | The answer to the editor's NEXT `pick` request (iOS `PDFStagedPick`): the PDF bar's signature / mark. Taken once; dropped after 10 s so a later Insert > Image shows the system photo picker. |
 | `hideKeyboard()` / `focusEditor()` | IME down (the engine keeps its caret) / focus + IME back to the editor input (after the Aa sheet). |
 | `requestSave(onlyIfModified, done)` | The shell's save entry point (iOS `requestSave`: `DesktopOfflineAppDocumentStartSave` / `AscDesktopEditor_Save`); `done` when the file is written, or at once when there was nothing to save or it failed. |
 | `typeText(text)` | Types through the keyboard path (`InputConnection.commitText`), for a formula key pressed with no cell open. |
 
-A `FakeEditorBridge` (`testing/`) records calls and replays scripted answers; it is what every test here uses.
+A `FakeEditorBridge` (`src/test`, package `…chrome.testing`) records calls and replays scripted answers; it is what
+every test here uses, and it is never compiled into the library (CI checks the release AAR).
 
 ## Hooks used (all in `web/xr-host.js`, unchanged from iOS)
 
@@ -87,9 +105,13 @@ The selection toolbar's place comes in web view CSS px; the chrome treats them a
 
 - `EditorChromeControllerTest` - every hook string.
 - `TopBarAndMenuTest`, `FormatSheetTest`, `KindChromeTest`, `EditorEventsTest` - each control sends its hook and
-  reflects the state, with the fake bridge.
+  reflects the state, with the fake bridge; `TopBarAndMenuTest` also sends each of the page's own commands above
+  (`page_close_…`, `page_share_…`, `page_language_…`, `page_account_…`, `page_sign_out_…`, `first_edit_…`,
+  `page_export_…`) and checks the host call.
 - `AccessibilityRtlTest` - every clickable has a TalkBack label in EN and AR; 48 dp targets; Arabic mirrors.
 - `ChromeScreenshots` - 10 scenes × EN/AR × light/dark × phone/tablet, recorded to
   `editor-chrome/build/outputs/roborazzi/` (CI artifact `editor-chrome-screenshots`).
 
-CI: `.github/workflows/editor-chrome.yml` (this branch; main's `build.yml` runs the same tests once merged).
+CI: `.github/workflows/editor-chrome.yml` - on every push to `main` that touches this module or the Gradle build,
+and by hand (`workflow_dispatch`, any branch); main's `build.yml` also runs `testDebugUnitTest` + `lint` for every
+module.

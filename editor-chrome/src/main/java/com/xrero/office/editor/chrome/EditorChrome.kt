@@ -32,6 +32,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -80,6 +81,11 @@ import com.xrero.office.editor.chrome.ui.TooLargeScreen
  * Back (predictive back): Present ends the show; sheets and dialogs close themselves; otherwise [onBack] runs - by
  * default "save if changed, then leave" (EditorChromeSession.close). A host that first closes an open web menu passes
  * its own [onBack] and calls `session.close { host.leave() }` itself.
+ *
+ * The page's own commands (iOS EditorScreen.handle) reach [host] through [EditorChromeSession.hostCommand] while this
+ * screen is up: 'close' saves if changed, then leaves (whatever [onBack] does); 'xrero:share' saves, then shares;
+ * 'xrero:lang:<code>' saves, then switches; 'xrero:account' / 'xrero:signin' / 'xrero:signout'; 'modified' 1 is the
+ * first edit; 'export' shares a copy only when it lies in cacheDir/xr-export.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -96,6 +102,12 @@ fun EditorChrome(
     val reading = session.reading
     val fileOps = host.fileOps
     val back: () -> Unit = onBack ?: { session.close { host.leave() } }
+    // the page's own commands that need the app (close, Share, EN / AR, account, first edit, export): session.onEvent
+    // hands them to the host on screen (set again only when the session or the host changes, never per keystroke)
+    DisposableEffect(session, host) {
+        session.host = host
+        onDispose { if (session.host === host) session.host = null }
+    }
 
     if (kind == DocKind.SLIDE) {
         LaunchedEffect(session) {
@@ -223,10 +235,7 @@ fun EditorChrome(
                 onConfirm = {
                     session.pendingLanguage = null
                     // the page reopens in the other language: save first, then the host switches and reloads
-                    session.bridge.requestSave {
-                        session.barStatus.reopening()
-                        host.switchLanguage(target)
-                    }
+                    session.switchLanguage(target, host)
                 },
                 onDismiss = { session.pendingLanguage = null },
             )

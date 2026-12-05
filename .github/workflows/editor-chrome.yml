@@ -1,12 +1,21 @@
 name: editor-chrome
 # The native editor chrome module (feat/editor-chrome): compile, JVM unit tests, Compose UI tests with the fake
 # bridge, EN / AR × light / dark × phone / tablet screenshots (Robolectric + Roborazzi), lint, release build of the
-# library (R8 consumer rules). No secrets, no signing, no web assets needed. Runs on this branch only; once merged,
-# main's build.yml runs the same tests (testDebugUnitTest + lint cover every module).
+# library (R8 consumer rules) and a check that it carries no test code. No secrets, no signing, no web assets needed.
+# Runs on every push to main that touches the module or the Gradle build (it keeps running after the merge), and by
+# hand on any branch: gh workflow run editor-chrome.yml --ref <branch>. main's build.yml also runs testDebugUnitTest +
+# lint for every module.
 on:
   workflow_dispatch:
   push:
-    branches: [feat/editor-chrome]
+    branches: [main]
+    paths:
+      - editor-chrome/**
+      - build.gradle.kts
+      - settings.gradle.kts
+      - gradle.properties
+      - gradle/**
+      - .github/workflows/editor-chrome.yml
 
 permissions:
   contents: read
@@ -42,6 +51,19 @@ jobs:
       - name: Lint + release build of the module
         if: ${{ always() }}
         run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:lintDebug :editor-chrome:assembleRelease
+
+      - name: The release AAR carries no test code (FakeEditorBridge lives in src/test)
+        run: |
+          set -euo pipefail
+          AAR=editor-chrome/build/outputs/aar/editor-chrome-release.aar
+          unzip -p "$AAR" classes.jar > "$RUNNER_TEMP/classes.jar"
+          unzip -Z1 "$RUNNER_TEMP/classes.jar" > "$RUNNER_TEMP/classes.txt"
+          echo "release AAR: $(grep -c '\.class$' "$RUNNER_TEMP/classes.txt") classes"
+          if grep -E '/chrome/testing/|Fake[A-Za-z0-9_$]*\.class$' "$RUNNER_TEMP/classes.txt"; then
+            echo "::error::test code in the release AAR"
+            exit 1
+          fi
+          echo "release AAR: no test double"
 
       - name: Test summary
         if: ${{ always() }}

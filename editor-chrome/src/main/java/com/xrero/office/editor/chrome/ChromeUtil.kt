@@ -1,5 +1,6 @@
 package com.xrero.office.editor.chrome
 
+import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -61,6 +62,24 @@ object FileNames {
     fun extension(fileName: String): String {
         val dot = fileName.lastIndexOf('.')
         return if (dot > 0 && dot < fileName.length - 1) fileName.substring(dot + 1) else ""
+    }
+}
+
+/**
+ * Export ▸ / Save As copies (iOS EditorScreen 'export'): the engine writes them to `cacheDir/xr-export` and sends
+ * their path. A script in the page can send any command, so only a file directly in that folder is ever shared.
+ */
+object ExportFiles {
+    /**
+     * The file [path] names when it lies directly in [dir] - both canonical: "..", "." and symbolic links resolved,
+     * so a link inside the folder that points out of it is refused too - else null (also for a relative or empty path).
+     */
+    fun confined(path: String, dir: File): File? {
+        if (path.isEmpty() || !File(path).isAbsolute) return null
+        return runCatching {
+            val f = File(path).canonicalFile
+            if (f.name.isNotEmpty() && f.parentFile == dir.canonicalFile) f else null
+        }.getOrNull()
     }
 }
 

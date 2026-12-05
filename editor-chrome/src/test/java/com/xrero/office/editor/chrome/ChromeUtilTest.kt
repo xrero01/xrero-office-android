@@ -4,9 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
 
 class ChromeUtilTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     @Test fun keyboard_direction_from_language_tags() {
         for (t in listOf("ar", "ar-AE", "ar_EG", "fa-IR", "he", "iw-IL", "ur", "ckb")) assertEquals(t, true, KeyboardDirection.rightToLeft(t))
         for (t in listOf("en", "en-US", "fr_FR", "ku", "tr", "zh-Hans")) assertEquals(t, false, KeyboardDirection.rightToLeft(t))
@@ -65,6 +72,42 @@ class ChromeUtilTest {
         for (k in DocKind.entries) for (bad in listOf("pdf", "txt", "csv", "ods", "print")) {
             assertFalse("$k offers $bad", bad in k.exportFormats)
         }
+    }
+
+    @Test fun export_copies_only_directly_in_xr_export() {
+        val dir = File(tmp.root, "cache/xr-export").apply { mkdirs() }
+        val copy = File(dir, "Letter.odt").apply { writeText("odt") }
+        val secret = File(tmp.root, "files/secret.docx").apply { parentFile?.mkdirs(); writeText("private") }
+        assertEquals(copy.canonicalFile, ExportFiles.confined(copy.path, dir))
+        assertEquals(copy.canonicalFile, ExportFiles.confined(dir.path + "/./Letter.odt", dir))
+        assertEquals(File(dir, "Not yet.docx").canonicalFile, ExportFiles.confined(File(dir, "Not yet.docx").path, dir))
+        for (p in listOf(
+            secret.path,                                        // any other file of the app
+            dir.path + "/../../files/secret.docx",              // climbing out of the folder
+            File(dir, "sub/x.odt").path,                        // below it: only the folder itself
+            File(tmp.root, "cache/xr-export2/x.odt").path,      // a sibling whose name starts the same
+            dir.path,                                           // the folder itself
+            dir.path + "/..",
+            "xr-export/Letter.odt",                             // relative
+            "",
+            dir.path + "/a\u0000b.odt",                         // not a path at all
+        )) {
+            assertNull(p, ExportFiles.confined(p, dir))
+        }
+    }
+
+    @Test fun export_copies_never_through_a_link_out_of_xr_export() {
+        val dir = File(tmp.root, "cache/xr-export").apply { mkdirs() }
+        val secret = File(tmp.root, "files/secret.docx").apply { parentFile?.mkdirs(); writeText("private") }
+        val link = File(dir, "Letter.docx")
+        val made = runCatching { Files.createSymbolicLink(link.toPath(), secret.toPath()) }.isSuccess
+        assumeTrue("symbolic links unavailable here", made)
+        assertNull(ExportFiles.confined(link.path, dir))
+        // a folder reached through a link is the same folder
+        val alias = File(tmp.root, "alias")
+        assumeTrue(runCatching { Files.createSymbolicLink(alias.toPath(), dir.toPath()) }.isSuccess)
+        val copy = File(dir, "Letter.odt").apply { writeText("odt") }
+        assertEquals(copy.canonicalFile, ExportFiles.confined(File(alias, "Letter.odt").path, dir))
     }
 
     @Test fun kinds() {
