@@ -45,7 +45,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests + lint (:files) and the app with :files merged in
-        run: ./gradlew --no-daemon --stacktrace :files:testDebugUnitTest :files:lintDebug :app:assembleDebug :app:lintDebug
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :files:testDebugUnitTest :files:lintDebug :app:assembleDebug :app:lintDebug
 
       - name: Merged manifest - no new permission, the files components with the app's authorities
         run: |
@@ -102,7 +102,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Test APK + the fixtures app
-        run: ./gradlew --no-daemon --stacktrace -PxrFilesFixtures=true :files:assembleDebugAndroidTest :files-fixtures:assembleDebug
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace -PxrFilesFixtures=true :files:assembleDebugAndroidTest :files-fixtures:assembleDebug
 
       - name: Enable KVM
         run: |

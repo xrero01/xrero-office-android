@@ -46,11 +46,11 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Compile, unit + UI tests, screenshots
-        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:testDebugUnitTest
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY :editor-chrome:testDebugUnitTest
 
       - name: Lint + release build of the module
         if: ${{ always() }}
-        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:lintDebug :editor-chrome:assembleRelease
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY :editor-chrome:lintDebug :editor-chrome:assembleRelease
 
       - name: The release AAR carries no test code (FakeEditorBridge lives in src/test)
         run: |

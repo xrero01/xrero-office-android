@@ -191,8 +191,8 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Debug APK, test APK, release APK (R8, unsigned)
-        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY assembleDebug assembleDebugAndroidTest assembleRelease
+      - name: Debug APK, test APK, release APK + bundle (R8, unsigned)
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease
 
       - name: The release dex has no test session
         run: |
@@ -203,10 +203,13 @@ jobs:
           echo "release dex: no test session"
 
       - name: APK gate and size report
+        # The 190 MB download budget (plan section 5) applies to the release bundle (R8: base + the editors asset
+        # pack); the debug APK (unminified code) is checked for its assets, native code and launcher, and its size is
+        # reported. The exact Play figure is bundletool get-size total (G-size, release pipeline).
         run: |
           set +e
           python3 scripts/gates/apk_report.py app/build/outputs/apk/debug/app-debug.apk editors/src/main/assets/web \
-            --limit-mb 190 --out size-report.md
+            --limit-mb 190 --aab "$(find app/build/outputs/bundle/release -name '*.aab' | head -1)" --out size-report.md
           RC=$?
           [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
           ( cd app/build/outputs/apk/debug && sha256sum app-debug.apk | tee app-debug.apk.sha256 ) >> "$GITHUB_STEP_SUMMARY"
