@@ -219,6 +219,8 @@ object SafSave {
     /**
      * Writes a copy the editor converted (`bytes`, in `format`) to the place the user picked, keeps access to it and
      * lists it in Recent right after the open document. The open document itself is unchanged (iOS "Save a copy as").
+     * A copy in a format the app does not open (.odt, .rtf, templates...: [OfficeFormats.openable]) is written but not
+     * listed: a tap on its row could not open it.
      */
     @WorkerThread
     fun writeCopy(context: Context, picked: PickedDocument, format: OfficeFormat, bytes: ByteArray): SaveResult {
@@ -229,7 +231,8 @@ object SafSave {
             val ref = if (own != null) {
                 XreroDocuments.writeAtomically(own, bytes)
                 XreroDocuments.notifyChanged(app)
-                XreroFiles.ownRef(app, own) ?: throw IOException("not in the folder")
+                val key = XreroDocuments.keyFor(app, own) ?: throw IOException("not in the folder")
+                FileRef(key = key, name = own.name, format = format, origin = Origin.OWN, file = own.canonicalFile)
             } else {
                 val kept = UriAccess.persist(app, uri, picked.flags)
                 if (kept == null) UriAccess.selfGrant(app, uri, write = true)
@@ -244,7 +247,7 @@ object SafSave {
                     persisted = kept?.first == true, place = uri.authority.orEmpty(),
                 )
             }
-            RecentFiles.get(app).add(ref, behindFirst = true)
+            if (format in OfficeFormats.openable) RecentFiles.get(app).add(ref, behindFirst = true)
             Log.i(TAG, "saved a copy as .${format.ext} at ${ref.place}")
             SaveResult.Saved(ref)
         } catch (e: Exception) {

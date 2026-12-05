@@ -21,7 +21,9 @@ data class OfficeFormat(
 /**
  * Every format the files layer knows, in one table (no other file lists extensions or MIME types).
  *
- * - [openable]: what other apps can hand to Xrero Office (VIEW / SEND / SEND_MULTIPLE / EDIT) and what Browse offers.
+ * - [openable]: what other apps can hand to Xrero Office (VIEW / SEND / SEND_MULTIPLE / EDIT) and what Browse offers:
+ *   the four formats iOS 21.0.1 opens (Info.plist CFBundleDocumentTypes, DocumentOpener.browse,
+ *   OfficeDocument.readableContentTypes): docx, xlsx, pptx, pdf.
  * - [saveAs]: what the x2t WebAssembly converter writes (xr-host.js SAVE_AS, the editor's Save As tiles).
  * - [export]: the Export ▸ subset that iOS exports and reopens in CI (DocumentMenuModel.exportFormats).
  *
@@ -42,11 +44,14 @@ object OfficeFormats {
     val OTP = OfficeFormat("otp", OfficeKind.SLIDE, "application/vnd.oasis.opendocument.presentation-template")
     val PDF = OfficeFormat("pdf", OfficeKind.PDF, "application/pdf", listOf("application/x-pdf"))
 
-    /** Opened from other apps and from the system picker. */
-    val openable: List<OfficeFormat> = listOf(DOCX, XLSX, PPTX, PDF, ODT, ODP, RTF, DOTX, XLTX, POTX, PPSX)
+    /** Opened from other apps and from the system picker (iOS 21.0.1 parity: nothing else). */
+    val openable: List<OfficeFormat> = listOf(DOCX, XLSX, PPTX, PDF)
 
-    /** Every format the app opens or writes. */
-    val all: List<OfficeFormat> = openable + listOf(OTT, OTP)
+    /**
+     * Every format the app opens or writes: the openable ones and the Save As / Export ones (named and typed in the
+     * "Xrero Office" folder, which Save As may target; never opened).
+     */
+    val all: List<OfficeFormat> = openable + listOf(DOTX, ODT, OTT, RTF, XLTX, POTX, PPSX, ODP, OTP)
 
     /** Every MIME type an incoming intent may carry for an openable format (canonical types and aliases). */
     val openMimeTypes: Array<String> = openable.flatMap { it.mimeTypes }.distinct().toTypedArray()

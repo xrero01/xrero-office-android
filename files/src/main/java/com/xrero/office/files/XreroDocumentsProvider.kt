@@ -230,7 +230,7 @@ class XreroDocumentsProvider : DocumentsProvider() {
         flags = if (dir) {
             flags or Document.FLAG_DIR_SUPPORTS_CREATE
         } else {
-            val thumb = OfficeFormats.detect(f.name, null) != null
+            val thumb = OfficeFormats.byExt(FileNames.extension(f.name)) != null
             flags or Document.FLAG_SUPPORTS_WRITE or (if (thumb) Document.FLAG_SUPPORTS_THUMBNAIL else 0)
         }
         if (docId == ROOT_DOC_ID) flags = Document.FLAG_DIR_SUPPORTS_CREATE

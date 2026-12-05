@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="files_root_title">إكسريرو أوفيس</string>
     <string name="files_root_summary">على هذا الجهاز</string>
 
     <string name="files_copy_notice_title">تعديل نسخة محفوظة في إكسريرو أوفيس</string>
