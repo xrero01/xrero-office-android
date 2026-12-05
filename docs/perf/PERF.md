@@ -58,8 +58,11 @@ therefore cannot tell when the document is on screen. The contract fixes that wi
 | `XR.editor.load` | async | right before `WebView.loadUrl(xr-editor.html ...)` | the next `ready` | `editorLoadFirstMs` |
 | `XR.editor.webview` | sync | before `WebView(activity)` | after it returns | `editorWebViewFirstMs` |
 
-and on the first `ready`, `Activity.reportFullyDrawn()` (Android logs `Fully drawn com.xrero.office/...`: the
-benchmark's wait signal; `StartupTimingMetric` reports it as `timeToFullDisplayMs`).
+and on the first `ready`, `Activity.reportFullyDrawn()`. Android then logs `Fully drawn com.xrero.office/...: +6s617ms`
+(tag `ActivityTaskManager`, **main** log buffer): the benchmark's wait signal, and its value (launch intent -> ready,
+process start included) is reported per iteration next to `Displayed ...` (launch -> first frame) in
+`launch-<test>.json`. `StartupTimingMetric` is not used for the editor: its full-display query fails the test when no
+frame follows `reportFullyDrawn` (a still document; CI run 47569582631).
 
 Exact integration (what `engine_trace_preview.py` does in CI, and what the engine should commit):
 
@@ -109,6 +112,20 @@ in the app for testing.
   `isLowRamDevice` is reported as the device says.
 - **Renderer PSS** is attributed by "renderer processes that appeared with this open" (the CI emulator runs no other
   WebView). Every process's PSS and pid is in `memory-ar50p.json`.
+
+## Merging with the other feature branches
+
+Checked by trial merges of `feat/perf` into each branch head of 2026-12-05 (no push):
+
+- `feat/engine`, `feat/release`, `feat/ime`, `feat/store-graphics`: merge cleanly.
+- `feat/ui`, `feat/files`, `feat/scan`, `feat/qa`, `feat/editor-chrome`: `settings.gradle.kts` (each adds its own
+  `include(":x")` block after `include(":app", ":editors")`, as `:benchmark` does) and, for ui/files/scan,
+  `app/build.gradle.kts` (each appends its `implementation(project(":x"))` after `webkit`, where this branch appends
+  `profileinstaller` + `baselineProfile(project(":benchmark"))`). Both are append-only: keep both sides.
+- `feat/release` adds `signingConfig = null`, `isShrinkResources = true` and `src/release/` (the no-op `TestSession`) to
+  `release`; the Baseline Profile plugin derives `benchmarkRelease` / `nonMinifiedRelease` from `release` (debug
+  signing when release has none, shrinking off for `nonMinifiedRelease`, `src/release` sources included), so the
+  benchmark builds stay release-like and carry no test session.
 
 ## Running it yourself
 

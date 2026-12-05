@@ -69,6 +69,10 @@ def main():
     for p in glob.glob(os.path.join(a.out, "device-out", "**", "skip-*.json"), recursive=True):
         s = load(p)
         skips[s["test"]] = s["reason"]
+    launches = {}
+    for p in glob.glob(os.path.join(a.out, "device-out", "**", "launch-*.json"), recursive=True):
+        l = load(p)
+        launches[l["test"]] = l["runs"]
     mem = glob.glob(os.path.join(a.out, "device-out", "**", "memory-ar50p.json"), recursive=True)
     if mem:
         memory = load(mem[0])
@@ -114,11 +118,16 @@ def main():
             continue
         row(what + " - XR.editor.ready", test, fmt(m), "<= 5000 ms", "PASS" if m["median"] <= EDITOR_TARGET else "FAIL")
         for key, label in (("editorLoadFirstMs", "XR.editor.load (loadUrl -> ready)"),
-                           ("editorWebViewFirstMs", "XR.editor.webview (WebView creation)"),
-                           ("timeToInitialDisplayMs", "launch -> first frame"),
-                           ("timeToFullDisplayMs", "launch -> ready (reportFullyDrawn)")):
+                           ("editorWebViewFirstMs", "XR.editor.webview (WebView creation)")):
             if key in b["metrics"]:
                 row("&nbsp;&nbsp;" + label, test, fmt(b["metrics"][key]), "-", "reported")
+        # Android's own launch times (EditorBenchmark launch-<test>.json): from the launch intent, process start included
+        for key, label in (("displayedMs", "launch -> first frame (Android 'Displayed')"),
+                           ("fullyDrawnMs", "launch -> ready (Android 'Fully drawn')")):
+            vals = [r[key] for r in launches.get(test, []) if isinstance(r.get(key), int)]
+            if vals:
+                row("&nbsp;&nbsp;" + label, test, fmt({"median": statistics.median(vals), "minimum": min(vals),
+                                                       "maximum": max(vals), "runs": vals}), "-", "reported")
 
     test = "memoryAfterOpenArabic50Pages"
     what = "Memory after opening the 50-page Arabic docx (app + renderer PSS)"
