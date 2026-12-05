@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """collect_profile.py <device-out dir> <out dir> - the baseline profile from a BaselineProfileGenerator run.
 
-BaselineProfileRule writes <Class>_<test>-baseline-prof.txt (and -startup-prof.txt for includeInStartupProfile) plus
-timestamped copies into the run's output folder. This merges every non-timestamped file of each kind (sorted, unique
-rules: the same as the Gradle plugin's merge without a filter) into <out>/baseline-prof.txt and <out>/startup-prof.txt,
-which the bench jobs copy to app/src/release/generated/baselineProfiles/ before building benchmarkRelease.
+BaselineProfileRule writes <Class>_<test>-baseline-prof.txt, or for includeInStartupProfile = true only
+<Class>_<test>-startup-prof.txt (benchmark 1.5.0, CI run 47564675863), plus timestamped copies, into the run's output
+folder. A startup rule is also a baseline rule (the Gradle plugin merges both kinds into the baseline profile), so:
+<out>/baseline-prof.txt = every non-timestamped file of both kinds, <out>/startup-prof.txt = the startup files only
+(sorted, unique rules: the plugin's merge without a filter). The bench jobs copy baseline-prof.txt to
+app/src/release/generated/baselineProfiles/ before building benchmarkRelease.
 Exit 1 when no baseline profile was produced, or when it holds no rule for the app's own package."""
 import os
 import re
@@ -21,6 +23,7 @@ def main():
             if m and not re.search(r"-prof-\d", f):
                 found[m.group(1)].append(os.path.join(d, f))
     status = 0
+    found["baseline"] = found["baseline"] + found["startup"]
     for kind, paths in found.items():
         rules = set()
         for p in paths:
