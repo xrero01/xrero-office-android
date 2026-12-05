@@ -1,0 +1,477 @@
+"""Self-tests for the control-matrix tools: controls_lib (validation), gen_matrix_doc / gen_android_tests (--check),
+matrix_report (PASS / FAIL / UNTESTED / READY rules) and check_tags (G-promise static part)."""
+import contextlib
+import copy
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from xml.sax.saxutils import quoteattr
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import check_tags  # noqa: E402
+import controls_lib as cl  # noqa: E402
+import gen_android_tests  # noqa: E402
+import gen_matrix_doc  # noqa: E402
+import matrix_report  # noqa: E402
+
+DOC = cl.load()
+
+
+def quiet(fn, *a, **kw):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = fn(*a, **kw)
+    return code, out.getvalue()
+
+
+def junit_xml(cases, suite='connected'):
+    """cases: [(classname, name, outcome, message)] -> AGP-style JUnit XML text."""
+    rows = []
+    for cls, name, outcome, msg in cases:
+        inner = ''
+        if outcome == 'skipped':
+            inner = '<skipped />'
+        elif outcome == 'failed':
+            inner = '<failure message=%s>java.lang.AssertionError: %s</failure>' % (quoteattr(msg), msg)
+        rows.append('<testcase name="%s" classname="%s" time="0.01">%s</testcase>' % (name, cls, inner))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s" tests="%d" failures="0" errors="0" '
+            'skipped="0" time="1.0" timestamp="2026-12-05T20:00:00" hostname="localhost">\n<properties>'
+            '<property name="device" value="Pixel_8(AVD) - 16" /><property name="flavor" value="" />'
+            '<property name="project" value=":qa-tests" /></properties>\n%s\n</testsuite>\n'
+            % (suite, len(cases), '\n'.join(rows)))
+
+
+def all_cases(outcome='passed', doc=DOC):
+    return [(cl.TEST_PACKAGE + '.' + cl.class_name(doc, c), cl.method_name(c['key']), outcome, '')
+            for c in doc['controls']]
+
+
+class ValidateTest(unittest.TestCase):
+    def test_repo_matrix_is_valid(self):
+        self.assertEqual(cl.validate(DOC), [])
+        self.assertGreaterEqual(len(DOC['controls']), 200)
+
+    def mutated(self, fn):
+        d = copy.deepcopy(DOC)
+        fn(d['controls'][0], d)
+        return cl.validate(d)
+
+    def test_vague_expected_rejected(self):
+        errs = self.mutated(lambda c, d: c.update(expected='Responds to click on the button, nothing else'))
+        self.assertTrue(any('VISIBLE' in e for e in errs), errs)
+
+    def test_missing_persistence_check(self):
+        errs = self.mutated(lambda c, d: c['persistence'].update(check=''))
+        self.assertTrue(any('save + reopen' in e for e in errs), errs)
+
+    def test_document_needs_host_check(self):
+        d = copy.deepcopy(DOC)
+        c = next(x for x in d['controls'] if x['persistence']['type'] == 'document')
+        c['persistence'].pop('host_check')
+        self.assertTrue(any('host_check' in e for e in cl.validate(d)))
+
+    def test_missing_regression(self):
+        errs = self.mutated(lambda c, d: c['regression'].update(probes=[]))
+        self.assertTrue(any('regression.probes' in e for e in errs), errs)
+
+    def test_unknown_probe(self):
+        errs = self.mutated(lambda c, d: c['regression'].update(probes=['REG-NOPE']))
+        self.assertTrue(any('REG-NOPE' in e for e in errs), errs)
+
+    def test_duplicate_key(self):
+        d = copy.deepcopy(DOC)
+        d['controls'].append(copy.deepcopy(d['controls'][0]))
+        self.assertTrue(any('duplicate key' in e for e in cl.validate(d)))
+
+    def test_bad_tag(self):
+        errs = self.mutated(lambda c, d: c.update(tag='acctLang'))
+        self.assertTrue(any('tag' in e for e in errs), errs)
+
+    def test_forbidden_needs_absent(self):
+        errs = self.mutated(lambda c, d: c.update(status='forbidden'))
+        self.assertTrue(any('absent' in e for e in errs), errs)
+
+    def test_conditional_needs_condition(self):
+        errs = self.mutated(lambda c, d: c.update(status='conditional'))
+        self.assertTrue(any('condition' in e for e in errs), errs)
+
+    def test_banned_label(self):
+        errs = self.mutated(lambda c, d: c['label'].update(ar='مجاني ومفتوح المصدر'))
+        self.assertTrue(any('open-source' in e for e in errs), errs)
+
+    def test_brand_spelling_in_label(self):
+        errs = self.mutated(lambda c, d: c['label'].update(ar='مرحبًا بك في اكسريرو اوفيس'))
+        self.assertTrue(any('brand' in e for e in errs), errs)
+
+    def test_editor_control_needs_doc_types(self):
+        d = copy.deepcopy(DOC)
+        c = next(x for x in d['controls'] if x['screen'] == 'editor_bar')
+        c.pop('doc_types')
+        self.assertTrue(any('doc_types' in e for e in cl.validate(d)))
+
+    def test_key_prefix_matches_screen(self):
+        errs = self.mutated(lambda c, d: c.update(key='home.lang'))
+        self.assertTrue(any('prefix' in e for e in errs), errs)
+
+    def test_method_names_round_trip(self):
+        for c in DOC['controls']:
+            self.assertEqual(cl.key_from_method(cl.method_name(c['key'])), c['key'])
+
+
+class GeneratorsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_markdown_up_to_date(self):
+        code, out = quiet(gen_matrix_doc.main, ['--check'])
+        self.assertEqual(code, 0, out)
+
+    def test_markdown_stale_detected(self):
+        md = os.path.join(self.tmp.name, 'm.md')
+        shutil.copy(gen_matrix_doc.DEFAULT_MD, md)
+        with open(md, 'a', encoding='utf-8') as fh:
+            fh.write('x')
+        d = copy.deepcopy(DOC)
+        d['controls'][0]['expected'] += ' (changed)'
+        cj = os.path.join(self.tmp.name, 'c.json')
+        with open(cj, 'w', encoding='utf-8') as fh:
+            json.dump(d, fh, ensure_ascii=False)
+        code, out = quiet(gen_matrix_doc.main, ['--check', '--md', md, '--controls', cj])
+        self.assertEqual(code, 1, out)
+
+    def test_generated_tests_up_to_date(self):
+        code, out = quiet(gen_android_tests.main, ['--check'])
+        self.assertEqual(code, 0, out)
+
+    def test_generated_tests_one_per_control_and_ignored(self):
+        files = gen_android_tests.generate(DOC, cl.DEFAULT_CONTROLS)
+        tests = sum(t.count('    @Test\n') for t in files.values())
+        self.assertEqual(tests, len(DOC['controls']))
+        ignores = sum(t.count('    @Ignore("UNTESTED: screen not built yet') for t in files.values())
+        self.assertEqual(ignores, sum(1 for c in DOC['controls'] if not DOC['screens'][c['screen']]['built']))
+        self.assertIn('"account_wall.submit" to "AccountWallControlsTest#account_wall__submit"',
+                      files['GeneratedInventory.kt'])
+
+    def test_built_screen_drops_ignore(self):
+        d = copy.deepcopy(DOC)
+        d['screens']['account_wall']['built'] = True
+        files = gen_android_tests.generate(d, cl.DEFAULT_CONTROLS)
+        text = files['AccountWallControlsTest.kt']
+        self.assertNotIn('@Ignore', text)
+        self.assertNotIn('import org.junit.Ignore', text)
+        self.assertIn('fun account_wall__submit() = harness.run("account_wall.submit")', text)
+
+    def test_kotlin_string_escaping(self):
+        self.assertEqual(gen_android_tests.kstr('a "b" $c \\d'), 'a \\"b\\" \\$c \\\\d')
+
+    def test_stale_generated_file_detected(self):
+        out_dir = os.path.join(self.tmp.name, 'gen')
+        quiet(gen_android_tests.main, ['--out', out_dir])
+        with open(os.path.join(out_dir, 'OldControlsTest.kt'), 'w') as fh:
+            fh.write('// stale\n')
+        code, out = quiet(gen_android_tests.main, ['--check', '--out', out_dir])
+        self.assertEqual(code, 1, out)
+        self.assertIn('stale OldControlsTest.kt', out)
+
+
+class MatrixReportTest(unittest.TestCase):
+    PROFILES = ('pixel8-api36', 'pixel-tablet-api36', 'pixel-fold-api36', 'pixel4a-api29')
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, text):
+        p = os.path.join(self.d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        return p
+
+    def full_pass_inputs(self, cases_fn=None, extra_cases=()):
+        args = []
+        for prof in self.PROFILES:
+            cases = cases_fn(prof) if cases_fn else all_cases('passed')
+            cases = list(cases) + list(extra_cases)
+            self.write('%s/TEST-%s.xml' % (prof, prof), junit_xml(cases))
+            args += ['--junit', '%s=%s' % (prof, os.path.join(self.d, prof))]
+        ev = [{'key': c['key'], 'aspect': 'host', 'status': 'pass', 'detail': 'check_saved PASS'}
+              for c in DOC['controls'] if c['persistence']['type'] == 'document']
+        args += ['--evidence', self.write('evidence.jsonl', '\n'.join(json.dumps(e) for e in ev))]
+        dyn = [{'group': g['key'], 'profile': 'pixel8-api36',
+                'controls': [{'id': 'btn-bold', 'status': 'pass'}, {'id': 'btn-italic', 'status': 'pass'}]}
+               for g in DOC['dynamic_groups']]
+        args += ['--dynamic', self.write('dynamic.json', json.dumps(dyn))]
+        return args
+
+    def report(self, args, gate=True):
+        out_json = os.path.join(self.d, 'r.json')
+        a = args + ['--out-md', os.path.join(self.d, 'r.md'), '--out-json', out_json] + (['--gate'] if gate else [])
+        code, out = quiet(matrix_report.main, a)
+        with open(out_json, encoding='utf-8') as fh:
+            data = json.load(fh)
+        return code, out, data, {c['key']: c for c in data['controls']}
+
+    def test_all_pass_is_ready(self):
+        code, out, data, by = self.report(self.full_pass_inputs())
+        self.assertEqual(data['verdict'], 'READY', out)
+        self.assertEqual(code, 0)
+        self.assertEqual(data['counts']['PASS'], len(DOC['controls']))
+
+    def test_current_state_all_ignored_is_not_ready(self):
+        """What CI sees today: every generated test is @Ignore'd -> every control UNTESTED -> NOT READY."""
+        cases = all_cases('skipped') + [('com.xrero.office.qa.MatrixInventoryTest', 'everyControlHasOneGeneratedTest',
+                                         'passed', '')]
+        p = self.write('run/TEST-x.xml', junit_xml(cases))
+        code, out, data, by = self.report(['--junit', 'pixel8-api36=' + p])
+        self.assertEqual(code, 1)
+        self.assertEqual(data['verdict'], 'NOT READY')
+        self.assertEqual(data['counts']['UNTESTED'], len(DOC['controls']))
+        self.assertIn('skipped', by['account_wall.submit']['detail'])
+        code, out, data, by = self.report(['--junit', 'pixel8-api36=' + p], gate=False)
+        self.assertEqual(code, 0)
+
+    def test_no_input_everything_untested(self):
+        code, out, data, by = self.report([])
+        self.assertEqual(data['verdict'], 'NOT READY')
+        self.assertEqual(by['home.browse']['detail'], 'no test result (generated test not run)')
+
+    def test_one_failure_fails_control(self):
+        def cases(prof):
+            cs = all_cases('passed')
+            if prof == 'pixel4a-api29':
+                cs = [(c, n, 'failed' if n == 'word_format__bold' else o, 'bold not applied') for c, n, o, _m in cs]
+            return cs
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual(by['word_format.bold']['status'], 'FAIL')
+        self.assertIn('pixel4a-api29', by['word_format.bold']['detail'])
+        self.assertEqual(data['verdict'], 'NOT READY')
+        self.assertEqual(code, 1)
+
+    def test_missing_required_profile_is_untested(self):
+        def cases(prof):
+            cs = all_cases('passed')
+            return [x for x in cs if not (prof == 'pixel-tablet-api36' and x[1] == 'home__browse')]
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual(by['home.browse']['status'], 'UNTESTED')
+        self.assertIn('pixel-tablet-api36', by['home.browse']['detail'])
+
+    def test_wide_only_control_needs_only_wide_profiles(self):
+        def cases(prof):
+            cs = all_cases('passed')
+            return [x if not (x[1] == 'editor_bar__redo' and prof in ('pixel8-api36', 'pixel4a-api29'))
+                    else (x[0], x[1], 'skipped', '') for x in cs]
+        code, out, data, by = self.report(self.full_pass_inputs(cases))
+        self.assertEqual(by['editor_bar.redo']['status'], 'PASS', by['editor_bar.redo'])
+
+    def test_document_control_without_host_evidence_is_untested(self):
+        args = self.full_pass_inputs()
+        ev = [{'key': c['key'], 'aspect': 'host', 'status': 'pass'} for c in DOC['controls']
+              if c['persistence']['type'] == 'document' and c['key'] != 'word_format.italic']
+        args[args.index('--evidence') + 1] = self.write('ev2.jsonl', '\n'.join(json.dumps(e) for e in ev))
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['word_format.italic']['status'], 'UNTESTED')
+        self.assertIn('host', by['word_format.italic']['detail'])
+
+    def test_failed_evidence_fails_control(self):
+        args = self.full_pass_inputs()
+        args += ['--evidence', self.write('ev3.jsonl', json.dumps(
+            {'key': 'home.search', 'aspect': 'regression', 'status': 'fail', 'detail': 'Recent list lost'}))]
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['home.search']['status'], 'FAIL')
+
+    def test_dynamic_group_missing_or_failing(self):
+        args = self.full_pass_inputs()
+        i = args.index('--dynamic')
+        dyn = [{'group': 'web_ribbon.word', 'controls': [{'id': 'btn-bold', 'status': 'fail'}]}]
+        args[i + 1] = self.write('dyn2.json', json.dumps(dyn))
+        code, out, data, by = self.report(args)
+        st = {g['key']: g['status'] for g in data['dynamic_groups']}
+        self.assertEqual(st['web_ribbon.word'], 'FAIL')
+        self.assertEqual(st['web_ribbon.cell'], 'UNTESTED')
+        self.assertEqual(data['verdict'], 'NOT READY')
+
+    def ui_dump(self, nodes):
+        rows = ''.join('<node index="%d" text=%s resource-id=%s class="%s" package="%s" content-desc=%s '
+                       'clickable="%s" visible-to-user="true" bounds="[0,0][10,10]" />'
+                       % (i, quoteattr(t), quoteattr(r), cls, pkg, quoteattr(desc), 'true' if clk else 'false')
+                       for i, (r, t, desc, clk, pkg, cls) in enumerate(nodes))
+        return self.write('dumps/menu.xml', '<?xml version="1.0"?><hierarchy rotation="0"><node index="0" '
+                                             'class="android.widget.FrameLayout" package="com.xrero.office" '
+                                             'resource-id="" text="" content-desc="" clickable="false" '
+                                             'visible-to-user="true" bounds="[0,0][1,1]">%s</node></hierarchy>' % rows)
+
+    def test_unknown_visible_tag_not_ready(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+            ('xr-home-browse', 'Browse files', '', True, 'com.xrero.office', 'android.view.View'),
+            ('xr-home-magic', 'Magic', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(data['unknown_tags'], ['xr-home-magic'])
+        self.assertEqual(data['verdict'], 'NOT READY')
+
+    def test_family_tag_is_known(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+            ('xr-fmt-color-1F7A8C', '', 'Teal', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(data['unknown_tags'], [])
+
+    def test_untagged_clickable_not_ready_but_webview_content_ignored(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+            ('', 'Mystery', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(data['untagged_controls'], ['Mystery'])
+        self.assertEqual(data['verdict'], 'NOT READY')
+
+    def test_forbidden_label_visible_fails(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+            ('xr-menu-save', 'Print', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['forbidden.print']['status'], 'FAIL')
+        self.assertIn('Print', by['forbidden.print']['detail'])
+
+    def test_forbidden_arabic_label_visible_fails(self):
+        args = self.full_pass_inputs() + ['--ui-dump', self.ui_dump([
+            ('xr-export-docx', 'تصدير إلى PDF', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['forbidden.export_pdf']['status'], 'FAIL')
+
+    def test_conditional_not_ported_is_na(self):
+        def cases(prof):
+            return [x if x[1] != 'word_format__highlight' else (x[0], x[1], 'skipped', '') for x in all_cases('passed')]
+        args = self.full_pass_inputs(cases) + ['--ui-dump', self.ui_dump([
+            ('xr-fmt-bold', 'Bold', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['word_format.highlight']['status'], 'N/A')
+        self.assertEqual(data['verdict'], 'READY', data['reasons'])
+
+    def test_conditional_shown_but_untested_is_untested(self):
+        def cases(prof):
+            return [x if x[1] != 'word_format__highlight' else (x[0], x[1], 'skipped', '') for x in all_cases('passed')]
+        args = self.full_pass_inputs(cases) + ['--ui-dump', self.ui_dump([
+            ('xr-fmt-highlight', 'Highlight', '', True, 'com.xrero.office', 'android.view.View')])]
+        code, out, data, by = self.report(args)
+        self.assertEqual(by['word_format.highlight']['status'], 'UNTESTED')
+
+    def test_other_test_failure_not_ready(self):
+        args = self.full_pass_inputs(extra_cases=[('com.xrero.office.qa.TypingSafetyTest', 'arabicSentence',
+                                                   'failed', 'lost 2 characters')])
+        code, out, data, by = self.report(args)
+        self.assertEqual(data['verdict'], 'NOT READY')
+        self.assertIn('4 other test(s) failed', data['reasons'])  # one per profile
+
+    def test_scope_limits_the_verdict(self):
+        """At M2 only the M0-M2 controls must PASS; later ones are reported but do not block."""
+        def cases(prof):
+            m2 = {cl.method_name(c['key']) for c in DOC['controls'] if int(c['milestone'][1:]) <= 2}
+            return [(c, n, o if n in m2 else 'skipped', m) for c, n, o, m in all_cases('passed')]
+        args = self.full_pass_inputs(cases)
+        dyn_i = args.index('--dynamic')
+        del args[dyn_i:dyn_i + 2]
+        code, out, data, by = self.report(args + ['--scope', 'M2'])
+        self.assertEqual(data['verdict'], 'READY', data['reasons'])
+        code, out, data, by = self.report(args + ['--scope', 'M9'])
+        self.assertEqual(data['verdict'], 'NOT READY')
+
+    def test_markdown_written(self):
+        self.report(self.full_pass_inputs())
+        with open(os.path.join(self.d, 'r.md'), encoding='utf-8') as fh:
+            md = fh.read()
+        self.assertIn('**READY**', md)
+        self.assertIn('## Account wall (M2)', md)
+
+
+class CheckTagsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = os.path.join(self.tmp.name, 'main')
+        os.makedirs(os.path.join(self.src, 'java'))
+        os.makedirs(os.path.join(self.src, 'res', 'values'))
+        self.strings('<string name="app_name">Xrero Office</string>')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def kt(self, text, name='Screen.kt'):
+        with open(os.path.join(self.src, 'java', name), 'w', encoding='utf-8') as fh:
+            fh.write(text)
+
+    def strings(self, body):
+        with open(os.path.join(self.src, 'res', 'values', 'strings.xml'), 'w', encoding='utf-8') as fh:
+            fh.write('<?xml version="1.0" encoding="utf-8"?><resources>%s</resources>' % body)
+
+    def run_check(self, doc=DOC):
+        cj = os.path.join(self.tmp.name, 'c.json')
+        with open(cj, 'w', encoding='utf-8') as fh:
+            json.dump(doc, fh, ensure_ascii=False)
+        return quiet(check_tags.main, ['--controls', cj, '--src', self.src])
+
+    def test_known_tags_pass(self):
+        self.kt('Modifier.testTag("xr-home-browse")\nval t = "xr-fmt-color-$hex"\nval f = "xr-editor.html"\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+
+    def test_unknown_tag_fails(self):
+        self.kt('Modifier.testTag("xr-home-magic")\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-UNKNOWN tag "xr-home-magic"', out)
+
+    def test_built_screen_missing_control_fails(self):
+        d = copy.deepcopy(DOC)
+        d['screens']['account_delete']['built'] = True
+        self.kt('Modifier.testTag("xr-acct-delete-password")\nModifier.testTag("xr-acct-delete-confirm")\n')
+        code, out = self.run_check(d)
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-MISSING account_delete.cancel', out)
+
+    def test_forbidden_string_fails(self):
+        self.strings('<string name="menu_print">Print</string>')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-FORBIDDEN', out)
+
+    def test_forbidden_arabic_string_fails(self):
+        self.strings('<string name="menu_print">طباعة</string>')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+
+    def test_non_ui_file_literals_are_not_tags(self):
+        self.kt('private const val FOLDER = "xr-inbox"\nFile(cache, "xr-thumbs")\n', name='Inbox.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        cj = os.path.join(self.tmp.name, 'c2.json')
+        with open(cj, 'w', encoding='utf-8') as fh:
+            json.dump(DOC, fh, ensure_ascii=False)
+        code, out = quiet(check_tags.main, ['--controls', cj, '--src', self.src, '--all-literals'])
+        self.assertEqual(code, 1, out)
+
+    def test_tag_constants_file_is_read(self):
+        self.kt('object ScanTags { const val HOME = "xr-home-magic" }\n', name='ScanTags.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+
+    def test_testtag_without_prefix_warns(self):
+        self.kt('Modifier.testTag("homeBrowse")\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn('WARN T-NOPREFIX', out)
+
+    def test_foundation_app_passes(self):
+        code, out = quiet(check_tags.main, [])
+        self.assertEqual(code, 0, out)
+
+
+if __name__ == '__main__':
+    unittest.main()

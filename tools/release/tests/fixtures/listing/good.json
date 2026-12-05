@@ -1,0 +1,35 @@
+{
+ "_comment": "Self-test fixture for tools/release/check_listing.py: a listing that must PASS with zero warnings. Not the store text (that is store/, owned by the store session).",
+ "app": {
+  "package": "com.xrero.office",
+  "price": "free",
+  "contains_ads": false,
+  "in_app_purchases": false,
+  "target_audience_min_age": 13,
+  "privacy_policy_min_age": 13,
+  "families_program": false,
+  "content_rating": "Everyone",
+  "privacy_policy_url": "https://xrero.com/privacy",
+  "website": "https://xrero.com/office",
+  "email": "info@xrero.com"
+ },
+ "locales": {
+  "en-US": {
+   "title": "Xrero Office: Documents & PDF",
+   "short_description": "Arabic-first documents, spreadsheets, presentations and PDF forms on your phone.",
+   "full_description": "Xrero Office opens your documents, spreadsheets and presentations on your phone and tablet.\n\nOpen and edit the files you already have\n• Documents (.docx), spreadsheets (.xlsx) and presentations (.pptx) open in a full editor.\n• Fill in and sign PDF forms, and add notes and highlights to PDF files.\n\nArabic-first\n• New Arabic documents are written right to left, with Arabic fonts that look right.\n• The whole app is available in Arabic and English.\n\nUAE templates\n• An official letter, a tax invoice, a CV, meeting minutes and a monthly budget, in Arabic and English.\n\nYour files stay on this device\n• Documents are saved on your phone in the app's folder, which you also see in the Files app. Uninstalling the app deletes that folder.\n\nA free Xrero account is required\n• Sign in or create your account on the first screen. The account is only your name and email on xrero.com, and you can delete it in the app at any time.\n\nSupport: https://xrero.com/office"
+  },
+  "ar": {
+   "title": "إكسريرو أوفيس للمستندات",
+   "short_description": "مستندات وجداول وعروض تقديمية ونماذج PDF على هاتفك، مصمَّمة للعربية أولًا.",
+   "full_description": "مع إكسريرو أوفيس تفتح مستنداتك وجداولك وعروضك التقديمية على هاتفك وجهازك اللوحي.\n\nافتح ملفاتك وعدّلها\n• المستندات (.docx) وجداول البيانات (.xlsx) والعروض التقديمية (.pptx) تفتح في محرر كامل.\n• املأ نماذج PDF ووقّعها، وأضف الملاحظات والتمييز إلى ملفات PDF.\n\nالعربية أولًا\n• تُكتب المستندات العربية الجديدة من اليمين إلى اليسار، بخطوط عربية واضحة.\n• التطبيق كله متاح بالعربية والإنجليزية.\n\nقوالب إماراتية\n• خطاب رسمي وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية شهرية، بالعربية والإنجليزية.\n\nملفاتك تبقى على جهازك\n• تُحفظ المستندات على هاتفك في مجلد التطبيق الذي تراه أيضًا في تطبيق الملفات. حذف التطبيق يحذف هذا المجلد.\n\nيلزم حساب إكسريرو مجاني\n• سجّل الدخول أو أنشئ حسابك في الشاشة الأولى. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com، ويمكنك حذفه من داخل التطبيق في أي وقت.\n\nالدعم: https://xrero.com/office"
+  }
+ },
+ "claims": [
+  {"locale": "en-US", "text": "Documents (.docx), spreadsheets (.xlsx) and presentations (.pptx) open in a full editor.", "tests": ["home.browse", "files.open_with"]},
+  {"locale": "en-US", "text": "Fill in and sign PDF forms", "tests": ["pdf_bar.text", "pdf_bar.signature"]},
+  {"locale": "en-US", "text": "New Arabic documents are written right to left", "tests": ["home.new_word", "word_format.rtl"]},
+  {"locale": "en-US", "text": "UAE templates in Arabic and English", "tests": ["templates.tpl_official_letter", "templates.lang_ar"]},
+  {"locale": "en-US", "text": "you can delete it in the app at any time", "tests": ["account_delete.confirm"]}
+ ]
+}

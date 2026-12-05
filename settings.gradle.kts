@@ -38,3 +38,6 @@ include(":scan")
 
 // editor-chrome: the native editor chrome (Compose top bar, menus, sheets, bars), driven through EditorBridge
 include(":editor-chrome")
+
+// qa-tests: the control-matrix instrumented tests (docs/qa/CONTROL-MATRIX.md), a com.android.test module targeting :app
+include(":qa-tests")
