@@ -26,3 +26,9 @@ rootProject.name = "xrero-office-android"
 // editors: install-time asset pack "editors" = the web editors, x2t, fonts and templates (plan section 5);
 //          its assets/web folder is filled by scripts/assemble_web.sh and never committed
 include(":app", ":editors")
+
+// files: the files layer (open-in, "Xrero Office" in the system Files app, Recent, Save As / Export, share), merged
+//        into :app. files-fixtures: a TEST-ONLY second app that hands documents over (feat/files CI passes
+//        -PxrFilesFixtures=true); never part of the product build.
+include(":files")
+if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":files-fixtures")

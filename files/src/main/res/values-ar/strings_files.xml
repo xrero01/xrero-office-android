@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="files_root_summary">على هذا الجهاز</string>
+
+    <string name="files_copy_notice_title">تعديل نسخة محفوظة في إكسريرو أوفيس</string>
+    <string name="files_copy_notice_detail">لم يتغيّر الملف الأصلي. الملفات › إكسريرو أوفيس</string>
+    <string name="files_save_fallback_title">تعذّر الحفظ في الملف الأصلي</string>
+    <string name="files_save_fallback_detail">تعديلاتك محفوظة في نسخة داخل إكسريرو أوفيس.</string>
+    <string name="files_show_in_files">عرض في الملفات</string>
+    <string name="files_close">إغلاق</string>
+
+    <string name="files_cannot_open">تعذّر فتح الملف</string>
+    <string name="files_cannot_save">تعذّر حفظ الملف</string>
+    <string name="files_saved_copy">حُفظت نسخة: %1$s</string>
+    <string name="files_share">مشاركة</string>
+    <string name="files_place_device">على هذا الجهاز</string>
+
+    <string name="files_default_name_word">مستند</string>
+    <string name="files_default_name_cell">جدول بيانات</string>
+    <string name="files_default_name_slide">عرض تقديمي</string>
+
+    <string name="files_format_label">%1$s (.%2$s)</string>
+    <string name="files_format_docx">مستند</string>
+    <string name="files_format_dotx">قالب مستند</string>
+    <string name="files_format_odt">نص OpenDocument</string>
+    <string name="files_format_ott">قالب نص OpenDocument</string>
+    <string name="files_format_rtf">نص منسّق</string>
+    <string name="files_format_xlsx">جدول بيانات</string>
+    <string name="files_format_xltx">قالب جدول بيانات</string>
+    <string name="files_format_pptx">عرض تقديمي</string>
+    <string name="files_format_potx">قالب عرض تقديمي</string>
+    <string name="files_format_ppsx">عرض شرائح</string>
+    <string name="files_format_odp">عرض OpenDocument</string>
+    <string name="files_format_otp">قالب عرض OpenDocument</string>
+</resources>
