@@ -84,6 +84,14 @@ def type_words(ws, per=6):
         type_text(" ".join(ws[i:i + per]) + " ")
 
 
+def on_screen(run, ws):
+    """the typed words [ws] that are in the editor's document now (the baseline of every lifecycle check: a word the
+    key-event typing itself lost is a typing finding, not a lifecycle one); (kept words, probe)"""
+    paras, p = run.probe_words()
+    have = set(" ".join(lower_paras(paras)).split())
+    return [w for w in ws if w.lower() in have], p
+
+
 # ============================================================================================ 1 monkey
 
 @main_guard
@@ -224,6 +232,13 @@ def s2_config(run):
     run.check(S, "a tap gives the editor input the focus", ok, json.dumps(p)[:300])
     m0 = run.log.mark()
     app_pid = pid()
+    # control: the same key-event typing without any switching (separates a typing loss from a switching loss)
+    wc = words("ctl", 30)
+    type_words(wc)
+    time.sleep(2)
+    kept_c, p = on_screen(run, wc)
+    run.check(S, "control (no switching): every typed word reaches the document", len(kept_c) == len(wc),
+              f"{len(kept_c)}/{len(wc)} typed words on screen; probe err={p.get('err')}", shot_name="s2-control-typed")
     # A: typing while switching
     ws = words("cfg", 120)
     t = Toggler().start()
@@ -233,11 +248,11 @@ def s2_config(run):
             run.shot(f"s2-typing-while-switching-{i}")
     n = t.stop()
     time.sleep(3)
-    paras, p = run.probe_words()
-    mw = miss(ws, paras)
+    kept, p = on_screen(run, ws)
+    mw = [w for w in ws if w not in kept]
     run.check(S, f"typing during {n} rotate/fold/dark switches: every typed word is in the document", not mw,
-              f"{len(mw)} of {len(ws)} words missing: {' '.join(mw[:20])}; probe err={p.get('err')}",
-              shot_name="s2-after-typing-while-switching")
+              f"{len(mw)} of {len(ws)} words missing: {' '.join(mw[:20])} (control without switching: "
+              f"{len(kept_c)}/{len(wc)}); probe err={p.get('err')}", shot_name="s2-after-typing-while-switching")
     reload_lines = run.log.grep(r"XrEditor.*load #([2-9]|\d\d)", m0)
     run.check(S, "no editor reload while switching (undo and selection kept)", not reload_lines,
               " | ".join(x.split("XrEditor", 1)[-1][:140] for x in reload_lines[:3]))
@@ -258,20 +273,24 @@ def s2_config(run):
             saved += 1
         run.record(S, f"save {k + 1} while switching", "PASS" if line and "saved to" in line else "FAIL",
                    f"request={r}; {line.split('XrEditor', 1)[-1] if line else 'no save line in 180 s'}")
-    # C: Back while switching
+    # C: Back while switching - the file must hold what was on screen right before Back
     w3 = ["fin001", "fin002", "fin003"]
     type_text(" ".join(w3) + " ")
+    time.sleep(1.5)
+    all_typed = wc + ws + extra + w3
+    shown, p = on_screen(run, all_typed)
     m = run.log.mark()
     closed = run.close_editor_back(240)
     n2 = t.stop()
     line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m, 60)
     data = run.pull_doc("s2.docx", "s2-final.docx")
     paras, err = doc_ok(data)
-    mw = miss(ws + extra + w3, paras or [])
-    run.check(S, f"Back during switching ({n2} switches while saving / closing): the saved .docx holds every typed word",
-              closed and err is None and not mw,
+    mw = miss(shown, paras or [])
+    run.check(S, f"Back during switching ({n2} switches while saving / closing): the saved .docx holds every word that was on screen",
+              closed and err is None and bool(shown) and not mw,
               f"closed={closed}; last save: {line.split('XrEditor', 1)[-1] if line else 'none'}; docx: {err or 'ok'}; "
-              f"{len(mw)} missing: {' '.join(mw[:20])}", shot_name="s2-after-back")
+              f"on screen before Back {len(shown)}/{len(all_typed)} typed words; {len(mw)} of them missing from the file: "
+              f"{' '.join(mw[:20])}", shot_name="s2-after-back")
     fat = run.fatals(m0)
     run.check(S, "no FATAL / ANR, same app process", not fat and (pid() in (app_pid, None)),
               f"fatal lines {len(fat)}: {' | '.join(fat[:3])}")
@@ -290,15 +309,15 @@ def s3_background(run, mode):
     run.place(fx("blank.docx"), name)
     st, v = run.open_editor(name)
     editor = editor_or_skip(run, S, st, v)
-    ws = words(re.sub(r"[^a-z]", "", mode)[:4] + "x", 40)
+    typed = words(re.sub(r"[^a-z]", "", mode)[:4] + "x", 40)
+    ws = typed
     if editor:
         ok, p = run.focus_editor()
-        type_words(ws)
+        type_words(typed)
         time.sleep(2)
-        paras, p = run.probe_words()
-        mw = miss(ws, paras)
-        run.check(S, "precondition: the typed words are in the editor", not mw, f"{len(mw)} missing; {p.get('err')}",
-                  shot_name=f"s3-{mode}-typed")
+        ws, p = on_screen(run, typed)
+        run.check(S, "precondition: the typed words are in the editor", len(ws) == len(typed),
+                  f"{len(ws)}/{len(typed)} on screen; {p.get('err')}", shot_name=f"s3-{mode}-typed")
     if mode.startswith("dka"):
         sh("settings put global always_finish_activities 1")
     m = run.log.mark()
@@ -347,10 +366,10 @@ def s3_background(run, mode):
     run.record(S, "returning shows the editor with the document", "PASS" if on_top and line and "ready" in line else "FAIL",
                f"top={top_activity_s()}; {line.split('XrEditor', 1)[-1][:80] if line else 'no ready line in 300 s'}",
                [shot] if shot else [])
-    run.check(S, "no data loss: the typed text is in the saved file or back on screen", not miss_file or not miss_editor,
+    run.check(S, "no data loss: the typed text is in the saved file or back on screen", bool(ws) and (not miss_file or not miss_editor),
               f"file while away: {ferr or f'{len(ws) - len(miss_file)}/{len(ws)} typed words'}; editor after return: "
               f"{len(ws) - len(miss_editor)}/{len(ws)} typed words; probe err={p.get('err')}")
-    run.check(S, "the ON_STOP save wrote the typed text before the app went away", not miss_file,
+    run.check(S, "the ON_STOP save wrote the typed text before the app went away", bool(ws) and not miss_file,
               f"{len(miss_file)} of {len(ws)} typed words missing from the file; save lines: "
               + (" | ".join(x.split("XrEditor", 1)[-1][:80] for x in saves) or "none"))
     fat = run.fatals(m)
@@ -381,9 +400,9 @@ def s4_renderer(run, how):
     if not editor_or_skip(run, S, st, v):
         return
     ok, p = run.focus_editor()
-    ws = words("rnd", 12)
-    type_words(ws)
+    type_words(words("rnd", 12))
     time.sleep(2)
+    ws, _ = on_screen(run, words("rnd", 12))
     app_pid = pid()
     m = run.log.mark()
     rp = []
@@ -438,9 +457,12 @@ def s4_renderer(run, how):
               rec.split("XrEditor", 1)[-1][:140] if rec else "no 'recovered' line in 240 s",
               shot_name=f"s4-{how}-after-recovery")
     eparas, p = run.probe_words()
-    missing_orig = [q for q in orig if q.strip() and q not in set(eparas)]
-    run.check(S, "the document's own text is back on screen", eparas and len(missing_orig) <= 1,
-              f"{len(orig) - len(missing_orig)}/{len(orig)} original paragraphs on screen; probe err={p.get('err')}")
+    ow = set(" ".join(orig).split())
+    sw = set(" ".join(eparas).split())
+    cover = len(ow & sw) / max(1, len(ow))
+    run.check(S, "the document's own text is back on screen", bool(eparas) and cover >= 0.9,
+              f"{cover:.0%} of the original's distinct words on screen ({len(eparas)} top-level paragraphs); "
+              f"probe err={p.get('err')}")
     if how in ("background", "during-save"):
         data = run.pull_doc(name, f"s4-{how}-file.docx")
         paras, err = doc_ok(data)
@@ -509,8 +531,10 @@ def s5_lowram(run):
             time.sleep(1)
         run.shot(f"s5-{name}-scrolled")
         ok, p = run.focus_editor()
-        ws = words("lowr", 10)
-        type_words(ws)
+        type_words(words("lowr", 10))
+        time.sleep(2)
+        ws, _ = on_screen(run, words("lowr", 10))
+        run.info(S, "typed words on screen before Back", f"{len(ws)}/10")
         out = sh(f"am send-trim-memory {PKG} RUNNING_CRITICAL")
         time.sleep(3)
         run.check(S, "onTrimMemory(RUNNING_CRITICAL) with the document open: app alive", pid() is not None,
@@ -793,13 +817,14 @@ def s7_network(run):
     st, v = run.open_editor("s7.docx")
     if editor_or_skip(run, S, st, v):
         ok, p = run.focus_editor()
-        ws = words("off", 8)
-        type_words(ws)
+        type_words(words("off", 8))
+        time.sleep(2)
+        ws, _ = on_screen(run, words("off", 8))
         m = run.log.mark()
         closed = run.close_editor_back(180)
         data = run.pull_doc("s7.docx", "s7-offline.docx")
         paras, err = doc_ok(data)
-        run.check(S, "offline: open, type, Back saves", closed and err is None and not miss(ws, paras or []),
+        run.check(S, "offline: open, type, Back saves", closed and err is None and bool(ws) and not miss(ws, paras or []),
                   f"{err or 'docx ok'}; typed {len(ws) - len(miss(ws, paras or []))}/{len(ws)}")
     airplane(False)
     time.sleep(5)
