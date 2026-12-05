@@ -86,6 +86,30 @@ app's own folder. Photos/files are therefore not "collected".
   name -> PdfRenderer page count/size/pixels -> editor; account-wall queue; alerts; cancel; no entry without a
   scanner) for both flag values, plus a real ML Kit start smoke test in the flag-on build.
 
+CI run 47556784539 (commit c3aed9a): JVM tests + lint green for both flag values; `qpdf --check` passes on every
+PDF the writer made (2, 3 and 30 pages, Arabic title); instrumented tests on emulator API 29 and API 35: default build
+15 passed + 2 skipped (the ML Kit-only tests), ML Kit build 17 of 17 passed. The real ML Kit start: on API 35 Google
+Play services handed back the scanner screen; on the API 29 image (old Play services) it answered "Feature not
+available in the current version of the Google Play services", which the app turns into the honest "Scanning isn't
+available" alert. A real camera scan still needs a real phone (plan M7 done-test 2).
+
+## 4. Wiring (for the lead, when Home and the editor land)
+
+```kotlin
+// high in MainActivity's content, above the account-wall / Home switch
+val scan = rememberScanController(
+    gate = AccountGate { action -> accountWall.runWhenSignedIn(action) },   // feat/ui
+    editor = EditorLauncher { pdf -> editorLauncher.open(pdf) },              // feat/engine (PDF editor + Recent)
+)
+// in Home's "Open" section, after Browse / Open a PDF
+ScanHomeEntry(scan)
+ScanAlerts(scan)
+// a Scan app shortcut (only when ScanFeature.mlKitShipped): call scan.start()
+```
+
+Release AAB with the scanner: `./gradlew bundleRelease -Pxr.scan.mlkit=true` (only after the owner's decision and the
+Data safety form update). Without the flag nothing about Scan is in the app.
+
 ## Sources
 
 1. ML Kit document scanner, Android guide: https://developers.google.com/ml-kit/vision/doc-scanner/android
