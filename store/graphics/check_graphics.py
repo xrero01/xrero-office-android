@@ -358,9 +358,12 @@ def check_images(out, copy, release):
     return errs, warns, rows
 
 
-def compare(out, fresh, tol_mean=1.0, tol_share=0.005):
+def compare(out, fresh, tol_mean=1.0, tol_share=0.03):
     """the committed outputs must show the same pixels as a fresh render (mean |diff| <= tol_mean levels and at most
-    tol_share of the pixels off by more than 8 levels), so nobody commits graphics that the scripts no longer make"""
+    tol_share of the pixels off by more than 8 levels), so nobody commits graphics that the scripts no longer make.
+    The tolerance absorbs text anti-aliasing drift between Chrome builds (measured 5 Dec 2026: Windows Chrome vs the
+    CI's Linux Chrome 158 = worst mean 0.68, worst share 2.2 %); the same runner image gives 0. The inputs digest in
+    manifest.json is the primary staleness check."""
     import numpy as np
     errs = []
     out, fresh = pathlib.Path(out), pathlib.Path(fresh)
