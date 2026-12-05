@@ -1,6 +1,9 @@
 package com.xrero.office.editor.chrome
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -223,5 +226,31 @@ class TalkBackDetailsTest {
         val headings = rule.onAllNodes(isHeading(), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
         assertTrue("Text colour / Highlight as headings: $headings", headings.containsAll(listOf("Text colour", "Highlight selected text")))
+    }
+}
+
+/**
+ * The gate's own control: Google's Accessibility Test Framework must really run in this JVM set-up (Compose warns that
+ * Robolectric is not a supported host). A 20 dp button with no label has to be reported; if this fails, the `atf_*`
+ * walks above prove nothing and the device run (feat/qa, Espresso AccessibilityChecks) is the only ATF evidence.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
+class AtfRunsTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun atf_reports_a_small_unlabelled_button() {
+        rule.enableAccessibilityChecks()
+        rule.setContent {
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier
+                    .size(20.dp)
+                    .clickable { }
+                    .testTag("xr-test-bad"),
+            )
+        }
+        val error = runCatching { rule.onAllNodes(isRoot()).tryPerformAccessibilityChecks() }.exceptionOrNull()
+        assertTrue("ATF did not report a 20 dp button with no label: it does not run here", error != null)
     }
 }
