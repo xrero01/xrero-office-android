@@ -39,8 +39,8 @@ android {
     }
 }
 
-// Robolectric + Roborazzi (JVM): Compose UI tests with the fake bridge and the EN / AR × light / dark × phone /
-// tablet screenshots. Screenshots are RECORDED to build/outputs/roborazzi (CI uploads them); baselines + verify
+// Robolectric + Roborazzi (JVM): Compose UI tests with the fake bridge, the accessibility gate (AccessibilityGate.kt)
+// and the EN / AR × light / dark × phone / tablet (+ font 130 / 200 %, 360 dp, landscape, foldable) screenshots. Screenshots are RECORDED to build/outputs/roborazzi (CI uploads them); baselines + verify
 // come with the QA gate (feat/qa).
 tasks.withType<Test>().configureEach {
     systemProperty("robolectric.graphicsMode", "NATIVE")
@@ -61,6 +61,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    // Google's Accessibility Test Framework behind Compose's enableAccessibilityChecks (the accessibility gate)
+    testImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
