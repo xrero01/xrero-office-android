@@ -6,7 +6,9 @@ tools/release/check_aab.py from the QA track. Standard library only, plus bundle
 (an .aab stores AndroidManifest.xml as a protobuf, so `bundletool dump manifest` decodes it).
 
 Gates (any FAIL -> exit 1):
-  G-native     no native libraries (*.so) anywhere in the bundle (ABI-neutral by design)
+  G-native     Xrero has no native code of its own: every *.so must be on the allow-list of
+               scripts/gates/apk_report.py (ALLOWED_NATIVE, today Compose's androidx graphics-path helper) and, on the
+               64-bit ABIs, have every ELF LOAD segment aligned to >= 16 KB (Play's 16 KB page-size rule)
   G-size       base module compressed size <= --max-base-mb; whole .aab <= --max-aab-mb
   G-manifest   package, minSdk, targetSdk, versionCode/versionName as expected; not debuggable,
                not testOnly, no cleartext traffic
@@ -27,6 +29,10 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+
+# One allow-list and one ELF reader for the whole repo: the foundation's APK gate (scripts/gates/apk_report.py).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gates'))
+from apk_report import ABI_64, ALLOWED_NATIVE, PAGE_16K, load_aligns  # noqa: E402
 
 ANDROID_NS = '{http://schemas.android.com/apk/res/android}'
 DEFAULT_ALLOWED_PERMS = ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE']
@@ -84,9 +90,32 @@ def main():
     gate('G-size', base_mb <= a.max_base_mb and aab_mb <= a.max_aab_mb,
          'base module %.1f MB (max %.0f), .aab %.1f MB (max %.0f)' % (base_mb, a.max_base_mb, aab_mb, a.max_aab_mb))
 
-    # ---- native code
+    # ---- native code: dependency libraries only, by allow-list, 16 KB-ready on 64-bit ABIs
     so = [n for n in names if n.lower().endswith('.so')]
-    gate('G-native', not so, 'no .so files' if not so else '%d .so files, first: %s' % (len(so), so[:5]))
+    native_problems, native_rows = [], []
+    for n in so:
+        parts = n.split('/')
+        name = parts[-1]
+        abi = parts[-2] if len(parts) >= 2 else '?'
+        try:
+            aligns = load_aligns(zf.read(n))
+        except Exception as e:  # not an ELF file
+            aligns = []
+            native_problems.append('%s is not a readable ELF file (%s)' % (n, e))
+        seg_ok = bool(aligns) and min(aligns) >= PAGE_16K
+        if name not in ALLOWED_NATIVE:
+            native_problems.append('not on the allow-list: ' + n)
+        elif abi in ABI_64 and not seg_ok:
+            native_problems.append('16 KB page-size check fails: %s (LOAD align %s)' % (n, aligns))
+        native_rows.append('%s (min LOAD align %s)' % (n, ('%d KB' % (min(aligns) // 1024)) if aligns else '?'))
+    for r in native_rows:
+        print('      native ' + r)
+    if not so:
+        gate('G-native', True, 'no native libraries')
+    else:
+        gate('G-native', not native_problems,
+             ('%d dependency libraries, all allow-listed, 64-bit ones 16 KB-aligned' % len(so)) if not native_problems
+             else '; '.join(native_problems))
 
     # ---- manifest (decoded by bundletool)
     proc = subprocess.run([a.java, '-jar', a.bundletool, 'dump', 'manifest', '--bundle=' + a.aab],

@@ -136,7 +136,7 @@ jobs:
       - name: bundletool validate
         run: java -jar "$BT" validate --bundle="out/${{ steps.ver.outputs.aab_name }}" | tail -20
 
-      - name: Release gates (no .so, size, SDK levels, not debuggable, permissions, no test session, unsigned)
+      - name: Release gates (native allow-list + 16 KB, size, SDK levels, not debuggable, permissions, no test session, unsigned)
         run: |
           set -e
           AAB="out/${{ steps.ver.outputs.aab_name }}"
@@ -194,7 +194,10 @@ jobs:
           "$BTOOLS/aapt2" dump badging "$APK" > out/universal-badging.txt
           grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-debuggable|^uses-permission|^native-code" out/universal-badging.txt || true
           if grep -q "^application-debuggable" out/universal-badging.txt; then echo "::error::release APK is debuggable"; exit 1; fi
-          if grep -q "^native-code" out/universal-badging.txt; then echo "::error::release APK has native code"; exit 1; fi
+          # the foundation's APK gate on the release APK: every web file present, size <= 190 MB, native libraries only
+          # from the allow-list and 16 KB-aligned (ELF LOAD segments + zip data) on 64-bit ABIs, MainActivity kept by R8
+          python3 scripts/gates/apk_report.py "$APK" editors/src/main/assets/web --limit-mb 190 --out out/universal-apk-report.md
+          cat out/universal-apk-report.md >> "$GITHUB_STEP_SUMMARY"
           grep -q "^sdkVersion:'29'" out/universal-badging.txt || { echo "::error::minSdk is not 29"; exit 1; }
           grep -q "^targetSdkVersion:'36'" out/universal-badging.txt || { echo "::error::targetSdk is not 36"; exit 1; }
           mkdir -p smoke && cp "$APK" "smoke/DO-NOT-UPLOAD-throwaway-universal.apk"
