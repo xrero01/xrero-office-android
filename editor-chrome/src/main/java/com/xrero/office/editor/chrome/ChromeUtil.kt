@@ -43,7 +43,7 @@ object FileNames {
      */
     fun clean(typed: String, ext: String): String {
         var s = typed.trim()
-        s = s.filter { !it.isISOControl() && it != '/' && it != ':' && it != '\\' && it != ' ' && it != ' ' }
+        s = s.filter { !it.isISOControl() && it != '/' && it != ':' && it != '\\' && it != '\u2028' && it != '\u2029' }
         if (ext.isNotEmpty() && s.lowercase(Locale.ROOT).endsWith("." + ext.lowercase(Locale.ROOT))) {
             s = s.dropLast(ext.length + 1)
         }

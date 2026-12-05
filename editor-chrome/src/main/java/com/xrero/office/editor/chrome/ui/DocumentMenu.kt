@@ -169,4 +169,4 @@ internal fun formatLabel(ext: String): String {
 }
 
 /** [s] as a left-to-right isolate (file names, extensions, e-mail addresses inside right-to-left text). */
-internal fun ltrIsolate(s: String): String = "⁦" + s + "⁩"
+internal fun ltrIsolate(s: String): String = "\u2066" + s + "\u2069"

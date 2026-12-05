@@ -38,7 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -87,7 +87,7 @@ fun EditorChrome(
     editor: @Composable (Modifier) -> Unit,
 ) {
     val state by session.bridge.state.collectAsState()
-    val context = LocalContext.current
+    val res = LocalResources.current
     val kind = session.kind
     val reading = session.reading
     val fileOps = host.fileOps
@@ -129,7 +129,7 @@ fun EditorChrome(
                     session = session, state = state, wide = wide, fileOps = fileOps != null,
                     onBack = back,
                     onRename = { session.renaming = true },
-                    onDuplicate = { duplicate(session, fileOps, context.getString(R.string.xrc_copy_name, FileNames.baseName(session.fileName)), context::getString) },
+                    onDuplicate = { duplicate(session, fileOps, res.getString(R.string.xrc_copy_name, FileNames.baseName(session.fileName)), res::getString) },
                     onMove = { move(session, fileOps) },
                     onShare = { session.bridge.requestSave { host.shareDocument() } },
                     onAccount = { host.openAccount() },
@@ -200,7 +200,7 @@ fun EditorChrome(
                 current = FileNames.baseName(session.fileName),
                 onRename = { typed ->
                     session.renaming = false
-                    rename(session, fileOps, typed, context::getString)
+                    rename(session, fileOps, typed, res::getString)
                 },
                 onDismiss = { session.renaming = false },
             )

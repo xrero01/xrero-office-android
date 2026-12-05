@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
 import com.xrero.office.editor.chrome.pdf.PdfToolModel
@@ -153,8 +154,9 @@ fun rememberEditorChromeSession(
             formulaKeyRow = formulaKeyRow,
         )
     }
+    val res = LocalResources.current
     LaunchedEffect(session) {
-        session.bridge.events.collect { e -> session.onEvent(e) { id -> context.getString(id) } }
+        session.bridge.events.collect { e -> session.onEvent(e) { id -> res.getString(id) } }
     }
     return session
 }

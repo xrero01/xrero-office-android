@@ -11,6 +11,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.FormatTextdirectionLToR
+import androidx.compose.material.icons.automirrored.rounded.FormatTextdirectionRToL
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -32,8 +35,6 @@ import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.FormatStrikethrough
-import androidx.compose.material.icons.rounded.FormatTextdirectionLToR
-import androidx.compose.material.icons.rounded.FormatTextdirectionRToL
 import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
@@ -57,7 +58,6 @@ import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -100,8 +100,9 @@ object ChromeIcons {
     val Italic: ImageVector get() = Icons.Rounded.FormatItalic
     val Underline: ImageVector get() = Icons.Rounded.FormatUnderlined
     val Strike: ImageVector get() = Icons.Rounded.FormatStrikethrough
-    val Ltr: ImageVector get() = Icons.Rounded.FormatTextdirectionLToR
-    val Rtl: ImageVector get() = Icons.Rounded.FormatTextdirectionRToL
+    // direction glyphs are drawn inside a forced left-to-right row (never mirrored)
+    val Ltr: ImageVector get() = Icons.AutoMirrored.Rounded.FormatTextdirectionLToR
+    val Rtl: ImageVector get() = Icons.AutoMirrored.Rounded.FormatTextdirectionRToL
     // alignment pills are VISUAL edges (drawn in a forced left-to-right row): the plain, never-mirrored glyphs
     @Suppress("DEPRECATION") val AlignLeft: ImageVector get() = Icons.Rounded.FormatAlignLeft
     val AlignCenter: ImageVector get() = Icons.Rounded.FormatAlignCenter
@@ -113,7 +114,7 @@ object ChromeIcons {
     val Indent: ImageVector get() = Icons.AutoMirrored.Rounded.FormatIndentIncrease
     val Table: ImageVector get() = Icons.Rounded.TableChart
     val Photo: ImageVector get() = Icons.Rounded.Image
-    val PageBreak: ImageVector get() = Icons.Rounded.WrapText
+    val PageBreak: ImageVector get() = Icons.AutoMirrored.Rounded.WrapText
     // sheets
     val Sum: ImageVector get() = Icons.Rounded.Functions
     val NextCell: ImageVector get() = Icons.AutoMirrored.Rounded.KeyboardTab

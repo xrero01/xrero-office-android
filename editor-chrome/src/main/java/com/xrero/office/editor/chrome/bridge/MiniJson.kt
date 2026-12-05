@@ -44,8 +44,8 @@ object MiniJson {
                 '\t' -> b.append("\\t")
                 '\b' -> b.append("\\b")
                 '\u000C' -> b.append("\\f")
-                ' ' -> b.append("\\u2028")
-                ' ' -> b.append("\\u2029")
+                '\u2028' -> b.append("\\u2028")
+                '\u2029' -> b.append("\\u2029")
                 '<' -> b.append("\\u003c")       // never "</script>" inside a literal
                 else -> if (c < ' ') b.append(String.format("\\u%04x", c.code)) else b.append(c)
             }

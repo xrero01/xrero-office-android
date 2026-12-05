@@ -284,10 +284,10 @@ internal fun westernDigits(s: String): String = buildString(s.length) {
     for (c in s) {
         append(
             when (c) {
-                in '٠'..'٩' -> '0' + (c - '٠')
-                in '۰'..'۹' -> '0' + (c - '۰')
-                '٫' -> '.'
-                '٬' -> ','
+                in '\u0660'..'\u0669' -> '0' + (c - '\u0660')
+                in '\u06F0'..'\u06F9' -> '0' + (c - '\u06F0')
+                '\u066B' -> '.'
+                '\u066C' -> ','
                 else -> c
             },
         )

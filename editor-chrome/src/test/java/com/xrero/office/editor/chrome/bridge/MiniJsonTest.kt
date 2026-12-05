@@ -39,11 +39,11 @@ class MiniJsonTest {
     }
 
     @Test fun quote_round_trips() {
-        for (s in listOf("plain", "مرحبا بالعالم", "it's \"quoted\"", "back\\slash", "line\nbreak", "</script>", " x ", "\u0001")) {
+        for (s in listOf("plain", "مرحبا بالعالم", "it's \"quoted\"", "back\\slash", "line\nbreak", "</script>", "\u2028x\u2029", "\u0001")) {
             val q = MiniJson.quote(s)
             assertTrue(q.startsWith("\"") && q.endsWith("\""))
             assertEquals(s, MiniJson.parse(q))
-            assertTrue("no raw line separators in $q", !q.contains(' ') && !q.contains('\n') && !q.contains("</"))
+            assertTrue("no raw line separators in $q", !q.contains('\u2028') && !q.contains('\n') && !q.contains("</"))
         }
     }
 }
