@@ -648,21 +648,39 @@ public final class ImeInstrumentation extends Instrumentation {
         return s.substring(0, end);
     }
 
-    /** Waits until the document text stops changing (fonts for a new script load asynchronously). */
+    /**
+     * Waits until the editor has taken in every keyboard call: the document text, the composition, the input field
+     * and the field's event trace unchanged for 800 ms (3 s if a composition is still open), at most 30 s. The keyboard
+     * finishing its calls is not enough: a burst (all calls within a few ms) is queued in the WebView, and on the
+     * emulator the slide editor takes ~200 ms per event (run 47577795516 read the slide at "...over the la" after the
+     * old fixed 6 s). Fonts for a new script also load asynchronously.
+     */
     private JSONObject settle(String readJs) throws Exception {
         SystemClock.sleep(300);
         JSONObject last = null;
-        int same = 0;
-        long until = SystemClock.uptimeMillis() + 6000;
+        String lastSig = null;
+        long since = 0;
+        long until = SystemClock.uptimeMillis() + 30000;
         while (SystemClock.uptimeMillis() < until) {
             JSONObject d = jsObj(readJs, 5000);
-            if (last != null && d.optString("text").equals(last.optString("text")) && !d.optBoolean("comp")) {
-                if (++same >= 2) return d;
-            } else same = 0;
+            long now = SystemClock.uptimeMillis();
+            String sig = settleSignature(d);
+            if (sig.equals(lastSig)) {
+                if (now - since >= (d.optBoolean("comp") ? 3000 : 800)) return d;
+            } else {
+                lastSig = sig;
+                since = now;
+            }
             last = d;
             SystemClock.sleep(150);
         }
         return last == null ? new JSONObject() : last;
+    }
+
+    private static String settleSignature(JSONObject d) {
+        JSONArray t = d.optJSONArray("trace");
+        return d.optString("text") + '\u0000' + d.optBoolean("comp") + '\u0000' + d.optString("area") + '\u0000'
+                + (t == null ? "-" : t.length() + ":" + t.opt(t.length() - 1));
     }
 
     // ------------------------------------------------------------------------------------------------ typing-safety
