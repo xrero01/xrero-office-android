@@ -32,3 +32,6 @@ include(":app", ":editors")
 //        -PxrFilesFixtures=true); never part of the product build.
 include(":files")
 if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":files-fixtures")
+
+// scan: Scan to PDF (plan M7) - its own module so the scanner stays one build flag (-Pxr.scan.mlkit=true)
+include(":scan")

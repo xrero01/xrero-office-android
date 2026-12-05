@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scan to PDF (iOS ScanText, EN). Arabic in values-ar. -->
+<resources>
+    <string name="xr_scan_row_title">Scan to PDF</string>
+    <string name="xr_scan_row_detail">Use the camera to turn paper into a PDF</string>
+    <string name="xr_scan_row_hint">scan pages with the camera</string>
+    <string name="xr_scan_saving">Saving the scan</string>
+    <string name="xr_scan_unavailable_title">Scanning isn\'t available</string>
+    <string name="xr_scan_unavailable_message">This device can\'t scan documents right now. You can open an existing PDF instead.</string>
+    <string name="xr_scan_failed_title">Couldn\'t save the scan</string>
+    <string name="xr_scan_failed_message">The scanned pages couldn\'t be saved as a PDF. Try scanning again.</string>
+    <string name="xr_scan_ok">OK</string>
+    <!-- First word of a scan's file name: "Scan 2026-12-05.pdf". Not a sentence. -->
+    <string name="xr_scan_file_prefix">Scan</string>
+</resources>

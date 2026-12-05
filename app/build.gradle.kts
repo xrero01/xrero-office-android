@@ -100,6 +100,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.webkit)
     implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
+    implementation(project(":scan")) // Scan to PDF (no scanner unless built with -Pxr.scan.mlkit=true)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // engine spike tests (M1): ActivityScenario + AndroidJUnitRunner; the test keyboard (ScriptIme) uses framework APIs only
