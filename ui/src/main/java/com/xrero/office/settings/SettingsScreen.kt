@@ -142,7 +142,7 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f).padding(horizontal = XrSpace.l)) {
                                 Text(info.name, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "⁦${info.email}⁩",
+                                    "\u2066${info.email}\u2069",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

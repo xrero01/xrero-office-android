@@ -49,9 +49,12 @@ class AccessibilityTest(private val arabic: Boolean) {
             val tag = n.config.getOrNull(SemanticsProperties.TestTag)
             val editable = n.config.getOrNull(SemanticsActions.SetText) != null
             if (label.isBlank() && !editable) problems += "no label: tag=$tag"
+            // the touch target: a 40 dp icon button is touchable over 48 dp (Material's minimum interactive size,
+            // which is also the size TalkBack and Accessibility Scanner are given)
             val density = n.layoutInfo.density.density
-            val w = n.size.width / density
-            val h = n.size.height / density
+            val touch = n.touchBoundsInRoot
+            val w = maxOf(n.size.width.toFloat(), touch.width) / density
+            val h = maxOf(n.size.height.toFloat(), touch.height) / density
             if (w < 47.5f || h < 47.5f) problems += "smaller than 48 dp (%.0f x %.0f): tag=$tag label=$label".format(w, h)
             if (arabic && !latinOk && label.isNotBlank() && !editable && label !in LATIN_OK && !label.any { it in '؀'..'ۿ' }) {
                 problems += "not Arabic: \"$label\" tag=$tag"

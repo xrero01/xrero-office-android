@@ -275,7 +275,7 @@ private fun TemplateCard(t: GalleryTemplate, lang: String, enabled: Boolean, onC
         }
         Box(Modifier.padding(start = 28.dp)) {
             Text(
-                "⁦.${t.kind.ext}⁩",
+                "\u2066.${t.kind.ext}\u2069",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

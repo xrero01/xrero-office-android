@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.xrero.office.account.AccountSheet
 import com.xrero.office.account.AccountWall
+import com.xrero.office.account.DeleteAccountDialog
 import com.xrero.office.design.XreroTheme
 import com.xrero.office.design.isArabicUi
 import com.xrero.office.home.HomeScreen
@@ -63,6 +64,7 @@ fun XreroOfficeApp(services: AppServices, language: LanguageController, modifier
         val arabic = isArabicUi()
         var stackText by rememberSaveable { mutableStateOf("") }
         var sheet by rememberSaveable { mutableStateOf(false) }
+        var deleting by rememberSaveable { mutableStateOf(false) }
         var seenSignedIn by rememberSaveable { mutableStateOf(state.signedIn) }
         val stack = Stack(stackText)
         fun push(route: String) {
@@ -79,6 +81,7 @@ fun XreroOfficeApp(services: AppServices, language: LanguageController, modifier
                 seenSignedIn = state.signedIn
                 stackText = ""
                 sheet = false
+                deleting = false
             }
         }
         BackHandler(enabled = stack.routes.isNotEmpty()) { pop() }
@@ -129,6 +132,21 @@ fun XreroOfficeApp(services: AppServices, language: LanguageController, modifier
                 onAbout = {
                     sheet = false
                     push(Routes.ABOUT)
+                },
+                onDelete = {
+                    sheet = false
+                    deleting = true
+                },
+            )
+        }
+        // the delete dialog alone (the sheet closed): Cancel goes back to the sheet; once the account is gone the
+        // wall takes over (signed-in change above)
+        if (deleting && info != null) {
+            DeleteAccountDialog(
+                account = services.account,
+                onDismiss = {
+                    deleting = false
+                    sheet = true
                 },
             )
         }

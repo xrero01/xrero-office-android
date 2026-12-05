@@ -157,6 +157,12 @@ class AccountWallUiTest {
         // nothing is sent before a password is typed and confirmed
         compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
         assertTrue(api.called(AccountApi.DELETE).isEmpty())
+        // Cancel goes back to the account sheet, still signed in
+        compose.onNodeWithTag(SheetTags.DELETE_CANCEL).performClick()
+        compose.onNodeWithTag(SheetTags.DELETE_DIALOG).assertDoesNotExist()
+        compose.onNodeWithTag(SheetTags.SHEET).assertExists()
+        assertTrue(account.signedIn.value)
+        compose.onNodeWithTag(SheetTags.DELETE).performClick()
         compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("my-password")
         compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(WallTags.WALL)).fetchSemanticsNodes().isNotEmpty() }

@@ -430,7 +430,7 @@ private class HomeActions(
 private fun slot(content: @Composable () -> Unit): @Composable () -> Unit = content
 
 /** File names and extensions inside a sentence: isolated, so ".pptx" never jumps sides in Arabic (plan 9.6). */
-internal fun isolate(text: String): String = "⁨$text⁩"
+internal fun isolate(text: String): String = "\u2068$text\u2069"
 
 // ---- sections
 
@@ -603,7 +603,7 @@ private fun NewTiles(a: HomeActions) {
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "⁦.${kind.ext}⁩",
+                            "\u2066.${kind.ext}\u2069",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
