@@ -61,9 +61,9 @@ class SelectionToolbarFitTest {
                 tag("xr-sel-more").performClick()
             }
             val node = tag(t).fetchSemanticsNode()
-            val w = maxOf(node.size.width.toFloat(), node.touchBoundsInRoot.width)
-            val h = maxOf(node.size.height.toFloat(), node.touchBoundsInRoot.height)
-            assertTrue("$where: $t is $w x $h px, under 48 dp", w >= min && h >= min)
+            // its laid-out box (tapBox), not Compose's touch bounds: those are 48 dp for any clickable
+            val box = node.tapBox()
+            assertTrue("$where: $t is ${box.width} x ${box.height} px, under 48 dp", box.width >= min && box.height >= min)
             for (text in texts(node)) {
                 assertTrue("$where: $t label '${text.layoutInput.text}' is cut (${text.cutDetail()})", !text.drawnCut())
             }

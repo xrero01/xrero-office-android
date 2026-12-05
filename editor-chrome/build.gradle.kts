@@ -18,6 +18,13 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
 
+    // The fake bridge, the chrome harness, the accessibility checks and the state walk serve both the JVM tests
+    // (src/test, Robolectric) and the device suite (src/androidTest); none of it is in the library or its AAR.
+    sourceSets {
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -65,4 +72,5 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+
 }

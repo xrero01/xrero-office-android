@@ -101,11 +101,12 @@ class AccessibilityRtlTest {
 
     @Test fun bar_targets_are_48dp() {
         rule.chrome(DocKind.WORD, reading = false, state = EditorState(canUndo = true))
-        // Material icon buttons draw 40 dp and reserve a 48 dp touch area: the TOUCH bounds are the target
+        // Material icon buttons draw 40 dp inside a 48 dp box (minimumInteractiveComponentSize): the laid-out box is the
+        // target (tapBox). Not Compose's touch bounds - those are 48 dp for any clickable, however small.
         val min = with(rule.density) { 48.dp.toPx() } - 1f
         for (t in listOf("xr-bar-back", "xr-bar-undo", "xr-bar-format", "xr-bar-more", "xr-bar-title-menu")) {
-            val b = tag(t).fetchSemanticsNode().touchBoundsInRoot
-            assertTrue("$t touch target ${b.width} x ${b.height} px", b.width >= min && b.height >= min)
+            val b = tag(t).fetchSemanticsNode().tapBox()
+            assertTrue("$t target ${b.width} x ${b.height} px", b.width >= min && b.height >= min)
         }
     }
 
