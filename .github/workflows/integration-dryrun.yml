@@ -1,0 +1,144 @@
+name: integration-dryrun
+# THROW-AWAY: the early merge dry-run of every feat/* branch onto main (branch integration/dryrun-1 only).
+# Proves the merged tree compiles and its unit tests pass; it changes no feature. Not for main: delete with the branch.
+#   compile   every module: unit tests, lint, debug APK, androidTest APKs (engine + ime test keyboards together,
+#             files, scan), the qa-tests module against :app, the R8 release bundle (no web assets: compile + R8 only)
+#   scan-on   the same app built with -Pxr.scan.mlkit=true (ML Kit scanner) in debug and in the R8 release bundle
+#   gates     the static gates of the merged tree: JS syntax, G-promise (check_tags) for every module, G-strings
+on:
+  workflow_dispatch:
+  push:
+    branches: [integration/dryrun-1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-dryrun-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Merged tree - unit tests, lint, debug + androidTest APKs, qa-tests, release bundle (R8)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Unit tests (every module)
+        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest
+
+      - name: Lint (every module)
+        if: ${{ always() }}
+        run: ./gradlew --no-daemon --stacktrace --continue lint
+
+      - name: Debug APK + androidTest APKs (app, files, scan) + qa-tests
+        if: ${{ always() }}
+        run: ./gradlew --no-daemon --stacktrace --continue assembleDebug assembleDebugAndroidTest :qa-tests:assembleDebug
+
+      - name: Release bundle (R8 + resource shrinking, unsigned, no web assets)
+        if: ${{ always() }}
+        run: ./gradlew --no-daemon --stacktrace :app:bundleRelease
+
+      - name: Merged manifest facts (debug APK)
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$AAPT2" dump permissions "$APK" | tee permissions.txt
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          grep -nE "E: (activity|provider|service|receiver|intent-filter|action)|A: android:(name|authorities|exported)" manifest.txt > manifest-components.txt || true
+          wc -l manifest-components.txt
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-compile-reports
+          path: |
+            */build/reports/
+            */build/test-results/
+            permissions.txt
+            manifest.txt
+            manifest-components.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  scan-on:
+    name: ML Kit scanner build flag (-Pxr.scan.mlkit=true) - debug APK + R8 release bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK + release bundle with the scanner
+        run: ./gradlew --no-daemon --stacktrace -Pxr.scan.mlkit=true :app:assembleDebug :app:bundleRelease
+
+      - name: Permissions with the scanner
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions app/build/outputs/apk/debug/app-debug.apk | tee permissions-scan-on.txt
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: integration-scan-on
+          path: |
+            permissions-scan-on.txt
+            app/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gates:
+    name: Static gates of the merged tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: JS syntax (web-android) + bridge JS test
+        run: |
+          set -euo pipefail
+          for f in web-android/*.js; do node --check "$f"; echo "syntax OK: $f"; done
+          node scripts/engine/bridge_js_test.js
+
+      - name: G-promise (static) per module + G-strings
+        run: |
+          set +e
+          RC=0
+          for src in */src/main; do python3 tools/qa/check_tags.py --src "$src" || RC=1; done
+          python3 tools/release/check_strings.py || RC=1
+          exit $RC
+
+      - name: QA + release gate self-tests
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          python3 tools/qa/controls_lib.py
+          python3 tools/qa/gen_matrix_doc.py --check
+          python3 tools/qa/gen_android_tests.py --check
+          python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
+          python3 -m unittest discover -s tools/qa/tests -p 'test_*.py'
+
+      - name: Store listing against the QA listing gate (draft text, warnings allowed)
+        if: ${{ always() }}
+        run: python3 tools/release/check_listing.py docs/play/listing.json --controls docs/qa/controls.json
