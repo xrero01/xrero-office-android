@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -114,11 +117,23 @@ internal fun Swatch(hex: String?, selected: Boolean, label: String, tag: String,
     }
 }
 
-/** Draws [content] left to right whatever the app's direction: B I U S, alignment edges, direction glyphs, digits. */
+/**
+ * Draws [content] left to right whatever the app's direction: B I U S, alignment edges, direction glyphs, digits.
+ * The layout direction alone does not do it for text: a Text with no text direction takes its paragraph direction
+ * from the LOCALE, so in Arabic "-15" read "15-", "3 / 12" read "12 / 3" and a formula key's "(" was drawn as ")".
+ * The texts inside get a left-to-right paragraph too (a Text given its own style sets [ltrText] on it).
+ */
 @Composable
 internal fun ForceLtr(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalTextStyle provides LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+        content = content,
+    )
 }
+
+/** [style] with a left-to-right paragraph, for a Text inside [ForceLtr] that passes its own style. */
+internal fun ltrText(style: TextStyle): TextStyle = style.copy(textDirection = TextDirection.Ltr)
 
 /** A glyph for a toggle / pill. */
 @Composable

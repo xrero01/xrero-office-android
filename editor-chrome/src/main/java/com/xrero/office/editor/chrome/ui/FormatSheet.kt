@@ -342,7 +342,7 @@ private fun SizeRow(state: EditorState, apply: (String, String) -> Unit) {
         ForceLtr {
             Text(
                 if (size > 0) pt(size) else "—",
-                style = MaterialTheme.typography.bodyLarge,
+                style = ltrText(MaterialTheme.typography.bodyLarge),
                 modifier = Modifier.widthIn(min = 44.dp).testTag("xr-fmt-size"),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )

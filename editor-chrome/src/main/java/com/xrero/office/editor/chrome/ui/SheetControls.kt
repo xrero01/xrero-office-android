@@ -120,7 +120,7 @@ internal fun SumSheet(session: EditorChromeSession, math: SelectionMath) {
                         Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         ForceLtr {
                             Text(
-                                SheetNumber.format(row.value), style = MaterialTheme.typography.titleLarge,
+                                SheetNumber.format(row.value), style = ltrText(MaterialTheme.typography.titleLarge),
                                 modifier = Modifier.testTag("xr-sum-value-${row.id}"),
                             )
                         }
