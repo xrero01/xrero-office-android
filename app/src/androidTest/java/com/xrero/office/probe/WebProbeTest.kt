@@ -141,15 +141,15 @@ class WebProbeTest {
         report("clip.item.tap", clipTest(w, "tap-item") { tap(w, "b-item"); poll(w, "item-tap", 10_000) })
 
         // ---- clipboard the way the native selection toolbar calls it (feat/editor-chrome SelectionToolbar: a
-        // non-focusable Popup, so the page keeps its focus): the page focused by an earlier touch on it (the selection),
-        // the toolbar's Copy tapped later, the copy run through evaluateJavascript. 1 s after the touch (inside the
-        // browser's 5 s user-activation window) and 6 s after it (outside).
-        for (delay in longArrayOf(1_000, 6_000)) {
-            val s = "f${delay / 1000}s"
-            report("clip.exec.focused$s", clipTest(w, "$s-exec") { tap(w, "t"); SystemClock.sleep(delay); js(w, "return execCopy('$s');") })
-            report("clip.async.focused$s", clipTest(w, "$s-async") { tap(w, "t"); SystemClock.sleep(delay); js(w, "asyncCopy('$s'); return 'started';"); poll(w, "async-$s", 10_000) })
-            report("clip.item.focused$s", clipTest(w, "$s-item") { tap(w, "t"); SystemClock.sleep(delay); js(w, "itemCopy('$s'); return 'started';"); poll(w, "item-$s", 10_000) })
-        }
+        // non-focusable Popup outside the page, so the WebView keeps its focus but the tap gives the page no user
+        // activation): the WebView focused from the native side, every activation from the taps above expired (5 s),
+        // the copy run through evaluateJavascript
+        inst.runOnMainSync { w.requestFocus() }
+        SystemClock.sleep(6_000)
+        report("clip.focusedNoActivation.state", js(w, "return JSON.stringify(act());"))
+        report("clip.exec.focusedNoActivation", clipTest(w, "fna-exec") { js(w, "return execCopy('fna');") })
+        report("clip.async.focusedNoActivation", clipTest(w, "fna-async") { js(w, "asyncCopy('fna'); return 'started';"); poll(w, "async-fna", 10_000) })
+        report("clip.item.focusedNoActivation", clipTest(w, "fna-item") { js(w, "itemCopy('fna'); return 'started';"); poll(w, "item-fna", 10_000) })
 
         // ---- x2t in a dedicated worker on this origin (before the memory probe: no address space taken by it)
         val docs = (testAssets.list("probe-docs") ?: emptyArray()).sorted()
