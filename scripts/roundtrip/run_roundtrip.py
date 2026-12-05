@@ -299,9 +299,19 @@ CALL_JS = """(src) => { var f=document.querySelector('iframe');var w=f&&f.conten
   try{var v=(new w.Function(src)).call(w);return {v:(v===undefined?null:v)};}
   catch(e){return {e:'error: '+(e&&e.message||e)};} }"""
 
-# EditorEngine.requestSave (onlyIfModified = false)
+# The app's two save paths (both end in xr-host.js LocalFileSave -> x2t -> the bridge's "save" message):
+#  1. EditorEngine.requestSave (feat/engine; iOS requestSave): the shell's save hook, run by Back and Lifecycle
+#     ON_STOP. It calls DesktopOfflineAppDocumentStartSave directly, so the engine's undo-history save mark does
+#     NOT move: the engine keeps reporting the document modified afterwards (iOS EditorWebView.swift userSave doc).
+#  2. EditorChromeController.userSave (feat/editor-chrome, the bar's ⋮ > Save; iOS userSave): the engine's asc_Save,
+#     which moves that mark, so the bar can say "Saved" and the next Back / ON_STOP skips the save.
 SAVE_JS = ("var w=window;if(w.DesktopOfflineAppDocumentStartSave){w.DesktopOfflineAppDocumentStartSave(false);return 'ok';}"
            "if(w.AscDesktopEditor_Save){w.AscDesktopEditor_Save();return 'ok';}return 'no save entry';")
+USER_SAVE_JS = "var a=window.__xrApi;if(a&&a.asc_Save){a.asc_Save();return 'ok';}return 'no asc_Save';"
+# requestSave(onlyIfModified = true)'s own test (Back / ON_STOP): 'unmodified' = no save would run
+ONLY_IF_MODIFIED_JS = ("var w=window;try{var a=w.Asc&&w.Asc.editor||w.editor;if(a){var m=a.isDocumentModified?"
+                       "a.isDocumentModified():(a.asc_isDocumentModified?a.asc_isDocumentModified():true);"
+                       "if(!m)return 'unmodified';}}catch(e){}return 'modified';")
 FOCUS_JS = ("var c=window.AscCommon&&AscCommon.g_inputContext;if(c&&c.HtmlArea){c.HtmlArea.focus();"
             "return 'ok:'+(document.activeElement&&document.activeElement.id);}return 'no input';")
 # centre of an element of the editor frame, in top-page CSS px: [x, y, w, h] or null
@@ -530,6 +540,33 @@ class Run:
             got = self.pdf_field(page, name).get("value")
             res.check("field-%s-typed-in-editor" % name, got == text, "editor value %r" % got)
 
+    # ---- one save through [js]: waits for the bridge's "save" message, writes the bytes to <out>/<folder>/<name>
+    def save_via(self, page, nat, e, res, js, label, folder, timing):
+        n0 = len(nat.saves)
+        s0 = nat.ms()
+        r, err = call(page, js)
+        if not res.check(label + "-request", r == "ok", "save request: %s" % (r or err)):
+            return False
+        end = time.monotonic() + SAVE_TIMEOUT_S
+        while time.monotonic() < end and len(nat.saves) == n0:
+            if any("save failed" in l for t, l in nat.logs if t >= s0):
+                break
+            page.wait_for_timeout(200)
+        if len(nat.saves) == n0:
+            bad = [l for t, l in nat.logs if t >= s0 and ("save" in l)]
+            res.check(label + "-through-bridge", False, "no save message within %d s; log: %s" % (SAVE_TIMEOUT_S, bad[-3:]))
+            return False
+        t, name, saved = nat.saves[-1]
+        res.timings[timing] = t - s0
+        res.sizes[folder.replace("-", "_")] = len(saved)
+        os.makedirs(os.path.join(self.args.out, folder), exist_ok=True)
+        with open(os.path.join(self.args.out, folder, e["name"]), "wb") as f:
+            f.write(saved)
+        ok = res.check(label + "-through-bridge", name == e["name"], "%d bytes for %r in %d ms (transport %s)"
+                       % (len(saved), name, t - s0, e["transport"]))
+        page.wait_for_timeout(1500)                 # the engine's end-of-save callbacks and the state diff
+        return ok
+
     # ---- the whole round trip of one file
     def run(self, e, playwright):
         res = Result(e["name"])
@@ -565,35 +602,21 @@ class Run:
             res.timings["type_ms"] = int((time.monotonic() - t0) * 1000)
             res.note("typing: %d IME / key operations" % ty.ops)
             res.shots.append(self.shot(page, safe + "-2-typed"))
-            # save through the app's hook
-            n0 = len(nat.saves)
-            s0 = nat.ms()
-            r, err = call(page, SAVE_JS)
-            res.check("save-request", r == "ok", "native save request: %s" % (r or err))
-            end = time.monotonic() + SAVE_TIMEOUT_S
-            while time.monotonic() < end and len(nat.saves) == n0:
-                if any("save failed" in l for t, l in nat.logs if t >= s0):
-                    break
-                page.wait_for_timeout(200)
-            if len(nat.saves) > n0:
-                t, name, saved = nat.saves[-1]
-                res.timings["save_ms"] = t - s0
-                res.sizes["saved"] = len(saved)
-                os.makedirs(os.path.join(self.args.out, "saved"), exist_ok=True)
-                with open(os.path.join(self.args.out, "saved", e["name"]), "wb") as f:
-                    f.write(saved)
-                res.check("saved-through-bridge", name == e["name"], "%d bytes for %r in %d ms (transport %s)"
-                          % (len(saved), name, t - s0, e["transport"]))
-                page.wait_for_timeout(1500)
-                hm = [re.search(r"saved .* (\d+) bytes .*in (\d+) ms", l) for t2, l in nat.logs if t2 >= s0 and l.startswith("saved ")]
-                hm = [x for x in hm if x]
-                if hm:
-                    res.timings["save_host_ms"] = int(hm[-1].group(2))
-                res.check("editor-reports-saved", nat.state.get("saved") is True,
-                          "xr-host state saved=%r modified=%r" % (nat.state.get("saved"), nat.state.get("modified")))
-            else:
-                bad = [l for t, l in nat.logs if t >= s0 and ("save" in l)]
-                res.check("saved-through-bridge", False, "no save message within %d s; log: %s" % (SAVE_TIMEOUT_S, bad[-3:]))
+            # 1. the shell's save hook (Back / ON_STOP) -> saved-hook/<name>
+            if self.save_via(page, nat, e, res, SAVE_JS, "hook", "saved-hook", "save_ms"):
+                st = (nat.state.get("saved"), nat.state.get("modified"))
+                r, err = call(page, ONLY_IF_MODIFIED_JS)
+                # iOS parity, by design: this path leaves the engine's save mark, so the next Back / ON_STOP saves again
+                res.check("hook-save-state", st[0] is True, "after the shell's save hook: xr-host saved=%r modified=%r; "
+                          "requestSave(onlyIfModified) would see %s" % (st[0], st[1], r or err), hard=False)
+            # 2. the user's Save (the bar's ⋮ > Save = asc_Save) -> saved/<name>, the file validated and reopened
+            if self.save_via(page, nat, e, res, USER_SAVE_JS, "user-save", "saved", "user_save_ms"):
+                r, err = call(page, ONLY_IF_MODIFIED_JS)
+                res.check("user-save-reports-saved", nat.state.get("saved") is True and nat.state.get("modified") is False,
+                          "after the user's Save: xr-host saved=%r modified=%r (the bar's Saved / Edited line)"
+                          % (nat.state.get("saved"), nat.state.get("modified")))
+                res.check("back-skips-resave", r == "unmodified",
+                          "requestSave(onlyIfModified) after the user's Save sees: %s" % (r or err))
             res.shots.append(self.shot(page, safe + "-3-saved"))
             res.finish(nat, console, errors)
         finally:
