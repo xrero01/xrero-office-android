@@ -41,3 +41,8 @@ include(":editor-chrome")
 
 // qa-tests: the control-matrix instrumented tests (docs/qa/CONTROL-MATRIX.md), a com.android.test module targeting :app
 include(":qa-tests")
+
+// ui: the design system (Material 3 tokens) and the native screens - account wall, account sheet, Home, template
+//     gallery, Settings, About & Licences (plan sections 8 and 9, milestones M2 + M3). A library of its own so it
+//     builds and tests (Robolectric + Roborazzi) without the engine; the editor is reached through EditorLauncher.
+include(":ui")

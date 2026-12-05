@@ -27,7 +27,8 @@ android {
         // (values: version.properties, see the top of this file)
         versionCode = xrVersionCode
         versionName = xrVersionName
-        // engine instrumented tests (M1): app/src/androidTest, run on CI emulators (.github/workflows/engine.yml)
+        // instrumented tests in app/src/androidTest: engine (M1, .github/workflows/engine.yml), ime (ime.yml) and
+        // UI (M2/M3, .github/workflows/ui.yml), run on CI emulators
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -75,6 +76,12 @@ android {
     // Release bundles carry the web editors in the install-time asset pack (../editors).
     assetPacks.add(":editors")
 
+    // English + Arabic in the system's per-app language settings (Android 13+): res/xml locale list generated from
+    // the resource folders (values, values-ar) and res/resources.properties (unqualifiedResLocale=en-US)
+    androidResources {
+        generateLocaleConfig = true
+    }
+
     lint {
         abortOnError = true
     }
@@ -102,10 +109,16 @@ dependencies {
     implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
     implementation(project(":scan")) // Scan to PDF (no scanner unless built with -Pxr.scan.mlkit=true)
     implementation(project(":editor-chrome")) // DRY-RUN GLUE: EngineEditorBridge compile proof (not wired yet)
+    // the native screens and the design system (M2 + M3): account wall, Home, templates, Settings, About
+    implementation(project(":ui"))
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
-    // engine spike tests (M1): ActivityScenario + AndroidJUnitRunner; the test keyboard (ScriptIme) uses framework APIs only
+    // instrumented tests: engine spike (M1; the test keyboard ScriptIme uses framework APIs only), ime, and the UI
+    // (M2/M3: the account wall and Home on real emulators, Compose test + AndroidJUnitRunner)
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
