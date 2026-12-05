@@ -1,6 +1,5 @@
 package com.xrero.office.engine
 
-import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.bridge.WebViewSupport
@@ -284,10 +283,10 @@ class EngineSpikeTest {
             Ime.run(c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
             Kit.waitFor("typed", 20_000, 500) { paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull() == "Saved text" }
             val from = d.log().size
-            d.scenario.moveToState(Lifecycle.State.CREATED)              // onStop
+            Kit.shell("input keyevent KEYCODE_HOME")                     // the app leaves the screen: onStop
+            Kit.waitFor("activity stopped", 20_000, 200) { !d.main { it.engine!!.visible } }
             val line = d.waitLog(Regex("^saved to the document:"), from, 120_000)
             Results.put("onStop.line", line)
-            d.scenario.moveToState(Lifecycle.State.RESUMED)
             d.keepFile("xr-onstop.docx")
         }
         assertFalse("the file changed on ON_STOP", before.contentEquals(EditorDocument.sha256(f.readBytes())))
