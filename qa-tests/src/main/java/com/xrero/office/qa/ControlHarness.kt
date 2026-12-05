@@ -4,7 +4,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
@@ -28,7 +28,10 @@ const val APP_PACKAGE = "com.xrero.office"
  * the matrix report counts as UNTESTED (never as PASS).
  */
 class ControlHarness : TestRule {
-    /** Works with any activity of the app (the app is launched by intent, not by a class reference). */
+    /**
+     * Works with any activity of the app (the app is launched by intent, not by a class reference). The v2 rule
+     * queues coroutines on a StandardTestDispatcher: step implementations wait with waitForIdle / waitUntil.
+     */
     val compose: ComposeTestRule = createEmptyComposeRule()
 
     val instrumentation: Instrumentation get() = InstrumentationRegistry.getInstrumentation()
