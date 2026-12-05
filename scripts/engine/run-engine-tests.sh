@@ -6,18 +6,42 @@
 #   3. EngineSpikeTest            - fixtures + blanks open/save, typing-safety EN/AR through the test keyboard,
 #                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
-# Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all.
+# Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
+# system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
 set -uo pipefail
 APP="$1"; TEST="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PKG=com.xrero.office
 RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
 mkdir -p "$OUT"
-adb wait-for-device
-adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+# the emulator is up: booted, the activity and package services answer, screen awake and unlocked
+device_ready() {
+  adb wait-for-device
+  local i
+  for i in $(seq 1 90); do
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+       && adb shell service check activity 2>/dev/null | grep -q ': found' \
+       && adb shell pm path android 2>/dev/null | grep -q '^package:'; then break; fi
+    sleep 2
+  done
+  adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+  adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+}
+# the test keyboard is enabled (right after the install the system may not list the new input method yet)
+ime_ready() {
+  local i
+  for i in $(seq 1 30); do
+    if adb shell ime list -a -s 2>/dev/null | tr -d '\r' | grep -qx "$IME"; then
+      adb shell ime enable "$IME" && return 0
+    fi
+    sleep 2
+  done
+  echo "test keyboard $IME not listed by the system after 60 s"
+  return 1
+}
+IME=$PKG.test/com.xrero.office.engine.ScriptIme
+device_ready
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
-adb shell input keyevent KEYCODE_WAKEUP || true
-adb shell wm dismiss-keyguard || true
 {
   echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "device: $(adb shell getprop ro.product.model | tr -d '\r') ($(adb shell getprop ro.build.fingerprint | tr -d '\r'))"
@@ -36,7 +60,7 @@ adb shell mkdir -p /data/local/tmp/xr-fixtures
 for f in "$ROOT"/tests/*.docx "$ROOT"/tests/*.pdf; do adb push "$f" /data/local/tmp/xr-fixtures/ >/dev/null; done
 adb shell chmod 644 '/data/local/tmp/xr-fixtures/*'
 adb shell ls -l /data/local/tmp/xr-fixtures
-adb shell ime enable $PKG.test/com.xrero.office.engine.ScriptIme || true
+ime_ready || true
 adb shell ime list -s | tee "$OUT/ime-list.txt"
 adb logcat -c || true
 
@@ -44,7 +68,17 @@ BAD=0
 run() {
   local name="$1"; shift
   echo "== am instrument $name ($*)"
+  device_ready
   timeout 3600 adb shell am instrument -w -r "$@" $RUNNER > "$OUT/instrument-$name.txt" 2>&1
+  # the emulator's own system process crashed under the run (not a test result): once more, and said in the report
+  if grep -qE "INSTRUMENTATION_ABORTED: System has crashed|Failure calling service activity" "$OUT/instrument-$name.txt"; then
+    mv "$OUT/instrument-$name.txt" "$OUT/instrument-$name.system-crash.txt"
+    echo "   EMULATOR SYSTEM CRASH during '$name' ($(grep -m1 -oE 'INSTRUMENTATION_ABORTED: System has crashed|Failure calling service activity' "$OUT/instrument-$name.system-crash.txt")): waiting for the emulator, then '$name' once more (first output: instrument-$name.system-crash.txt)" | tee -a "$OUT/retries.txt"
+    device_ready
+    ime_ready || true
+    adb shell am force-stop $PKG || true
+    timeout 3600 adb shell am instrument -w -r "$@" $RUNNER > "$OUT/instrument-$name.txt" 2>&1
+  fi
   grep -E "^(OK|FAILURES|Tests run|INSTRUMENTATION_RESULT|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE)|Process crashed|shortMsg" \
     "$OUT/instrument-$name.txt" | head -20
   # per test: FAILED (status -2) or SKIPPED (-4: an assumption, the WebView cannot run the editor) + the reason

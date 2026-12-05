@@ -146,6 +146,11 @@ def main():
     print("== device:", open(os.path.join(out, "device.txt"), encoding="utf-8").read().strip().replace("\n", " | ")
           if os.path.exists(os.path.join(out, "device.txt")) else "?")
     print("== WebView gate:", gate.get("webview", {}).get("describe", "NOT RUN"))
+    # runs repeated by run-engine-tests.sh because the emulator's own system process crashed (said in the report)
+    if os.path.exists(os.path.join(out, "retries.txt")):
+        for r in open(os.path.join(out, "retries.txt"), encoding="utf-8").read().splitlines():
+            if r.strip():
+                notes.append("REPEATED RUN: " + r.strip())
     line(bool(gate), "WebView gate test ran", "editorStarted=%s" % gate.get("editorStarted"))
     if gate and usable is False:
         line(gate.get("updateScreen") is True and gate.get("editorStarted") is False,
