@@ -121,7 +121,9 @@ class DocumentsProviderTest {
         XreroDocuments.create(context, "Quarterly report", OfficeFormats.DOCX, "x".toByteArray(), "Document")
         XreroDocuments.create(context, "Other", OfficeFormats.PDF, Support.pdf("o"), "Document")
         val names = mutableListOf<String>()
-        cr.query(DocumentsContract.buildSearchDocumentsUri(authority, XreroDocumentsProvider.ROOT_ID, "quarter"), null, null, null, null)!!
+        // as the system Files app asks (API 29+): the words in queryArgs
+        val args = android.os.Bundle().apply { putString(DocumentsContract.QUERY_ARG_DISPLAY_NAME, "quarter") }
+        cr.query(DocumentsContract.buildSearchDocumentsUri(authority, XreroDocumentsProvider.ROOT_ID, "quarter"), null, args, null)!!
             .use { c -> while (c.moveToNext()) names.add(c.getString(c.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME))) }
         assertEquals(listOf("Quarterly report.docx"), names)
     }

@@ -64,7 +64,12 @@ class CopyOnFirstEditTest {
         val saved = session.save(edited)
         assertTrue("expected Saved, got $saved", saved is SaveResult.Saved)
         assertArrayEquals(edited, copy.readBytes())
-        assertArrayEquals("the read-only source changed", original, readUri(ref.uri!!))
+        // the source's grant went with its Recent row: the other app hands it over again to show it is unchanged
+        handOver("VIEW", "ro", "Letter.docx")
+        val again = launcher.next()
+        waitHandOverFinished()
+        assertArrayEquals("the read-only source changed", original, readUri(again.file.uri!!))
+        RecentFiles.get(context).remove(again.file.key)
 
         // Recent: the copy replaced the source's row
         val keys = RecentFiles.get(context).items.value.map { it.key }

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
 import android.net.Uri
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -75,6 +76,12 @@ class XreroDocumentsProvider : DocumentsProvider() {
         for (f in children) docIdFor(ctx, f)?.let { addRow(c, it, f) }
         c.setNotificationUri(ctx.contentResolver, DocumentsContract.buildChildDocumentsUri(authority(ctx), parentDocumentId))
         return c
+    }
+
+    /** API 29+: the system's search passes its words in queryArgs (DocumentsContract.QUERY_ARG_DISPLAY_NAME). */
+    override fun querySearchDocuments(rootId: String, projection: Array<out String>?, queryArgs: Bundle?): Cursor {
+        val words = queryArgs?.getString(DocumentsContract.QUERY_ARG_DISPLAY_NAME).orEmpty()
+        return querySearchDocuments(rootId, words, projection)
     }
 
     override fun querySearchDocuments(rootId: String, query: String, projection: Array<out String>?): Cursor {
