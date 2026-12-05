@@ -1,0 +1,348 @@
+name: release
+# Play upload bundle for Xrero Office (com.xrero.office).
+#
+#   bundle        assemble the editors web assets -> :app:bundleRelease (R8, shrunk, NOT debuggable, UNSIGNED)
+#                 -> release gates -> bundletool validate -> throw-away-key proof (sign + verify + universal APK)
+#                 -> GitHub pre-release "android-aab-<versionName>-b<versionCode>-r<run>" with
+#                    XreroOffice-<versionName>-<versionCode>-unsigned.aab + .sha256 + mapping.txt
+#   owner-script  Windows PowerShell 5.1 runs the OWNER's scripts/android/sign-aab.ps1 against that pre-release
+#                 with a throw-away key made inside the job (download -> hash check -> sign -> verify)
+#   smoke         (optional) installs the throw-away-signed universal APK of the release build on an emulator
+#                 and launches it: R8 must not have broken start-up
+#
+# The throw-away keys exist only in $RUNNER_TEMP of one job, their passwords are random and masked, and they are
+# deleted at the end of the job. Nothing signed with them is published. The ONLY signing that reaches Play is the
+# owner's, on his PC (docs/play/UPLOAD-TODAY-AR.md). No repository secret is used or needed.
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "versionCode override (must be higher than the last Play upload). Empty = version.properties"
+        default: ""
+      prerelease:
+        description: "publish the unsigned .aab as a GitHub pre-release (android-aab-*) for sign-aab.ps1"
+        type: boolean
+        default: true
+      emulator_smoke:
+        description: "install the release build on an emulator and launch it"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUNDLETOOL_VERSION: "1.18.3"
+  # sha256 published by GitHub for google/bundletool release 1.18.3, asset bundletool-all-1.18.3.jar
+  BUNDLETOOL_SHA256: "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
+  BUILD_TOOLS: "36.0.0"
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+      aab_name: ${{ steps.ver.outputs.aab_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;${BUILD_TOOLS}" > /dev/null
+
+      - name: Version (single source - version.properties)
+        id: ver
+        env:
+          OVERRIDE: ${{ inputs.version_code }}
+        run: |
+          set -e
+          VN=$(sed -n 's/^versionName=//p' version.properties | tr -d '\r ')
+          VC=$(sed -n 's/^versionCode=//p' version.properties | tr -d '\r ')
+          if [ -n "$OVERRIDE" ]; then
+            case "$OVERRIDE" in (*[!0-9]*) echo "::error::version_code must be digits"; exit 1;; esac
+            if [ "$OVERRIDE" -lt "$VC" ]; then echo "::error::version_code $OVERRIDE is lower than version.properties ($VC)"; exit 1; fi
+            VC="$OVERRIDE"
+          fi
+          test -n "$VN" && test -n "$VC"
+          echo "version_name=$VN" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "aab_name=XreroOffice-$VN-$VC-unsigned.aab" >> "$GITHUB_OUTPUT"
+          echo "versionName=$VN versionCode=$VC"
+
+      # --- the editors asset pack: the same pinned package and assembly as build.yml (scripts/editors.lock) ---------
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder into the editors asset pack
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - name: Engine contract (every editor internal xr-host.js relies on is in the packaged editors)
+        run: python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
+
+      - name: bundleRelease (R8 + resource shrinking, unsigned)
+        run: |
+          ./gradlew --no-daemon --stacktrace :app:bundleRelease -Pxrero.versionCode=${{ steps.ver.outputs.version_code }}
+          mkdir -p out
+          cp app/build/outputs/bundle/release/app-release.aab "out/${{ steps.ver.outputs.aab_name }}"
+          (cd out && sha256sum "${{ steps.ver.outputs.aab_name }}" > "${{ steps.ver.outputs.aab_name }}.sha256" && cat *.sha256)
+          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
+            cp app/build/outputs/mapping/release/mapping.txt "out/XreroOffice-${{ steps.ver.outputs.version_name }}-${{ steps.ver.outputs.version_code }}-mapping.txt"
+          else
+            echo "::error::no R8 mapping.txt - minify is not on for release"; exit 1
+          fi
+
+      - name: bundletool
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          echo "${BUNDLETOOL_SHA256}  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          echo "BT=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
+
+      - name: bundletool validate
+        run: java -jar "$BT" validate --bundle="out/${{ steps.ver.outputs.aab_name }}" | tail -20
+
+      - name: Release gates (no .so, size, SDK levels, not debuggable, permissions, no test session, unsigned)
+        run: |
+          set -e
+          AAB="out/${{ steps.ver.outputs.aab_name }}"
+          python3 scripts/release/check_aab_minimal.py "$AAB" --bundletool "$BT" \
+            --package com.xrero.office --min-sdk 29 --target-sdk 36 \
+            --version-code "${{ steps.ver.outputs.version_code }}" --version-name "${{ steps.ver.outputs.version_name }}" \
+            --expect-signing unsigned --json out/aab-gates-minimal.json
+          # the QA track's full gate script (tools/release/check_aab.py, feat/qa) once it is merged into this tree
+          if [ -f tools/release/check_aab.py ]; then
+            export BUNDLETOOL_JAR="$BT"
+            python3 tools/release/check_aab.py "$AAB" 2>&1 | tee out/aab-gates-qa.txt
+            exit "${PIPESTATUS[0]}"
+          else
+            echo "tools/release/check_aab.py is not in this tree yet: minimal gates only"
+          fi
+
+      - name: Download size (bundletool get-size, arm64 phone) <= 190 MB
+        run: |
+          set -e
+          AAB="out/${{ steps.ver.outputs.aab_name }}"
+          printf '{"supportedAbis":["arm64-v8a"],"supportedLocales":["en-US","ar"],"screenDensity":420,"sdkVersion":35}' > "$RUNNER_TEMP/phone.json"
+          java -jar "$BT" build-apks --bundle="$AAB" --output="$RUNNER_TEMP/set.apks" --overwrite > /dev/null
+          java -jar "$BT" get-size total --apks="$RUNNER_TEMP/set.apks" --device-spec="$RUNNER_TEMP/phone.json" | tee out/size.csv
+          MAX=$(tail -1 out/size.csv | cut -d, -f2)
+          echo "download size (max) = $MAX bytes"
+          [ "$MAX" -le 190000000 ] || { echo "::error::download size $MAX > 190 MB"; exit 1; }
+
+      - name: Throw-away key proof (sign a copy -> jarsigner -verify -> universal APK -> apksigner + aapt2)
+        run: |
+          set -euo pipefail
+          umask 077
+          K="$RUNNER_TEMP/throwaway"; mkdir -p "$K"
+          trap 'rm -rf "$K"' EXIT
+          XR_TMP_PW="$(openssl rand -hex 24)"; echo "::add-mask::$XR_TMP_PW"; export XR_TMP_PW
+          printf '%s' "$XR_TMP_PW" > "$K/pw"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$K/ks.p12" -storepass:env XR_TMP_PW \
+            -alias throwaway -keyalg RSA -keysize 2048 -validity 2 -dname "CN=THROWAWAY CI KEY - DO NOT UPLOAD" 2>&1 | tail -2
+          AAB="out/${{ steps.ver.outputs.aab_name }}"
+          SIGNED="$RUNNER_TEMP/DO-NOT-UPLOAD-throwaway-signed.aab"
+          jarsigner -keystore "$K/ks.p12" -storepass:env XR_TMP_PW -sigalg SHA256withRSA -digestalg SHA-256 \
+            -signedjar "$SIGNED" "$AAB" throwaway > /dev/null
+          jarsigner -verify -verbose:summary -certs "$SIGNED" > out/throwaway-jarsigner-verify.txt 2>&1 || true
+          tail -5 out/throwaway-jarsigner-verify.txt
+          grep -q "jar verified" out/throwaway-jarsigner-verify.txt || { echo "::error::signed AAB does not verify"; exit 1; }
+          keytool -printcert -jarfile "$SIGNED" | grep -E "Owner:|SHA256:" | sed 's/^/THROW-AWAY cert /'
+          java -jar "$BT" validate --bundle="$SIGNED" > /dev/null
+          python3 scripts/release/check_aab_minimal.py "$SIGNED" --bundletool "$BT" --expect-signing signed \
+            --version-code "${{ steps.ver.outputs.version_code }}" > out/throwaway-signed-gates.txt
+          java -jar "$BT" build-apks --bundle="$SIGNED" --output="$RUNNER_TEMP/universal.apks" --mode=universal --overwrite \
+            --ks="$K/ks.p12" --ks-pass="file:$K/pw" --ks-key-alias=throwaway --key-pass="file:$K/pw" > /dev/null
+          mkdir -p "$RUNNER_TEMP/u" && unzip -o -q "$RUNNER_TEMP/universal.apks" -d "$RUNNER_TEMP/u"
+          APK="$RUNNER_TEMP/u/universal.apk"; ls -la "$APK"
+          BTOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS}"
+          "$BTOOLS/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)" | sed 's/^/THROW-AWAY /'
+          "$BTOOLS/aapt2" dump badging "$APK" > out/universal-badging.txt
+          grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-debuggable|^uses-permission|^native-code" out/universal-badging.txt || true
+          if grep -q "^application-debuggable" out/universal-badging.txt; then echo "::error::release APK is debuggable"; exit 1; fi
+          if grep -q "^native-code" out/universal-badging.txt; then echo "::error::release APK has native code"; exit 1; fi
+          grep -q "^sdkVersion:'29'" out/universal-badging.txt || { echo "::error::minSdk is not 29"; exit 1; }
+          grep -q "^targetSdkVersion:'36'" out/universal-badging.txt || { echo "::error::targetSdk is not 36"; exit 1; }
+          mkdir -p smoke && cp "$APK" "smoke/DO-NOT-UPLOAD-throwaway-universal.apk"
+          echo "THROW-AWAY PROOF: PASS (keystore deleted at step end)"
+
+      - name: Upload artifacts (unsigned .aab, .sha256, mapping, gate reports)
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-${{ steps.ver.outputs.version_code }}
+          path: out/
+          retention-days: 30
+
+      - name: Upload smoke APK (throw-away signed, DO NOT UPLOAD to Play)
+        uses: actions/upload-artifact@v7
+        with:
+          name: DO-NOT-UPLOAD-smoke-apk
+          path: smoke/
+          retention-days: 3
+
+      - name: GitHub pre-release (unsigned .aab + .sha256 + mapping)
+        id: publish
+        if: ${{ inputs.prerelease }}
+        run: |
+          set -e
+          VN="${{ steps.ver.outputs.version_name }}"; VC="${{ steps.ver.outputs.version_code }}"
+          TAG="android-aab-${VN}-b${VC}-r${GITHUB_RUN_NUMBER}"
+          SHA=$(cut -d' ' -f1 "out/${{ steps.ver.outputs.aab_name }}.sha256")
+          {
+            echo "UNSIGNED Play upload bundle - Xrero Office ${VN} (versionCode ${VC})."
+            echo
+            echo "Do NOT upload this file to Play as is. Sign it on the owner PC:"
+            echo '`powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1` (docs/play/UPLOAD-TODAY-AR.md).'
+            echo
+            echo "- ${{ steps.ver.outputs.aab_name }}"
+            echo "- SHA-256: \`${SHA}\`"
+            echo "- source commit: ${GITHUB_SHA}"
+            echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "Gates:"
+            python3 -c "import json;d=json.load(open('out/aab-gates-minimal.json'));[print('- %s %s: %s'%('PASS' if g['ok'] else 'FAIL',g['gate'],g['detail'])) for g in d['gates']]"
+            echo "- download size (arm64 phone, max): $(tail -1 out/size.csv | cut -d, -f2) bytes"
+          } > notes.md
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Android ${VN} (${VC}) - unsigned AAB" \
+            --notes-file notes.md -R "$GITHUB_REPOSITORY" \
+            "out/${{ steps.ver.outputs.aab_name }}" "out/${{ steps.ver.outputs.aab_name }}.sha256" \
+            "out/XreroOffice-${VN}-${VC}-mapping.txt"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "published $TAG"
+
+  owner-script:
+    # The owner's signing script, exactly as he runs it (Windows PowerShell 5.1), against the pre-release above.
+    needs: bundle
+    if: ${{ inputs.prerelease }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      # only used by sign-aab.ps1's fallback (gh) when the anonymous GitHub API limit of a shared runner IP is reached
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scripts parse in Windows PowerShell 5.1
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          foreach ($f in @('scripts\android\sign-aab.ps1', 'scripts\android\make-upload-key.ps1')) {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$t, [ref]$e)
+            if ($e.Count -gt 0) { $e | ForEach-Object { Write-Host "$f : $($_.Message) line $($_.Extent.StartLineNumber)" }; exit 1 }
+            Write-Host "$f parses OK"
+          }
+
+      - name: sign-aab.ps1 with a throw-away key (download -> SHA-256 -> jarsigner -> verify -> fingerprint)
+        env:
+          XR_TAG: ${{ needs.bundle.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:JAVA_HOME_17_X64 'bin'
+          if (-not (Test-Path (Join-Path $bin 'jarsigner.exe'))) { $bin = Join-Path $env:JAVA_HOME 'bin' }
+          $k = Join-Path $env:RUNNER_TEMP 'throwaway-owner'
+          New-Item -ItemType Directory -Force -Path $k | Out-Null
+          $env:XR_TMP_PW = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$($env:XR_TMP_PW)"
+          $ks = Join-Path $k 'throwaway.jks'
+          try {
+            $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            & (Join-Path $bin 'keytool.exe') -genkeypair -noprompt -storetype PKCS12 -keystore $ks -storepass:env XR_TMP_PW `
+              -alias throwaway -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=THROWAWAY CI KEY - DO NOT UPLOAD' 2>&1 | Out-Null
+            & (Join-Path $bin 'keytool.exe') -exportcert -rfc -keystore $ks -storepass:env XR_TMP_PW -alias throwaway -file (Join-Path $k 'c.pem') 2>&1 | Out-Null
+            $ErrorActionPreference = $old
+            # the same check sign-aab.ps1 does for the owner (upload_cert_sha256.txt written by make-upload-key.ps1)
+            $pem = [IO.File]::ReadAllText((Join-Path $k 'c.pem'))
+            $der = [Convert]::FromBase64String((($pem -replace '-----(BEGIN|END) CERTIFICATE-----', '') -replace '\s', ''))
+            $h = [Security.Cryptography.SHA256]::Create().ComputeHash($der)
+            Set-Content -Path (Join-Path $k 'upload_cert_sha256.txt') -Value ((($h | ForEach-Object { $_.ToString('X2') }) -join ':')) -Encoding ASCII
+            & .\scripts\android\sign-aab.ps1 -Repo $env:GITHUB_REPOSITORY -Tag $env:XR_TAG -OutDir (Join-Path $env:RUNNER_TEMP 'owner-out') `
+              -Keystore $ks -Alias throwaway -JdkBin $bin -CiStorePassEnv XR_TMP_PW
+            if ($LASTEXITCODE -ne 0) { throw "sign-aab.ps1 exit $LASTEXITCODE" }
+            $signed = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'owner-out') -Filter '*-signed.aab'
+            if (@($signed).Count -ne 1) { throw 'no *-signed.aab written' }
+            Write-Host "OWNER SCRIPT PROOF: PASS -> $($signed.Name) (throw-away key; file not kept)"
+          } finally {
+            Remove-Item -Recurse -Force $k -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'owner-out') -ErrorAction SilentlyContinue
+            Remove-Item Env:\XR_TMP_PW -ErrorAction SilentlyContinue
+          }
+
+      - name: make-upload-key.ps1 refuses a folder inside a git repository
+        run: |
+          $out = (& .\scripts\android\make-upload-key.ps1 -Dir (Join-Path (Get-Location) 'not-here') 6>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE" }
+          if ($out -notmatch 'inside a git folder') { throw 'the git-folder guard did not trigger' }
+          if (Test-Path 'not-here\xrero-office-upload.jks') { throw 'a keystore was created inside the repo' }
+          Write-Host 'guard OK'
+          exit 0
+
+  smoke:
+    # R8 / resource shrinking must not break start-up: install the release build and launch it.
+    needs: bundle
+    if: ${{ inputs.emulator_smoke }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: DO-NOT-UPLOAD-smoke-apk
+          path: smoke
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install + launch on API 35 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/release/emulator_smoke.sh smoke/DO-NOT-UPLOAD-throwaway-universal.apk smoke
+
+      - name: logcat
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-logcat
+          path: smoke/logcat.txt
+          if-no-files-found: ignore
