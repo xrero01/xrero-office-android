@@ -59,9 +59,9 @@ Before the fix, 5 to 6 of the 6 typing rounds per CI run doubled part of one Eng
 4. the test keyboard, which replays Gboard's calls without reacting, sends the word so far again, so the part
    already committed by step 2 appears twice.
 
-On a desktop the round trip is invisible; on Android it is a real input-connection restart mid-word. A real
-keyboard reacts to the restart in its own way (LatinIME re-reads the word around the cursor), so how often real
-Gboard / Samsung Keyboard would double is not measured here; the restart itself is the defect. Fix, Android only
+On a desktop the round trip is invisible; on Android it is a real input-connection restart mid-word. Each real
+keyboard handles such a restart its own way, so how often real Gboard / Samsung Keyboard would lose or double
+characters is not measured here; the restart itself is the defect. Fix, Android only
 (`web-android/xr-bridge-android.js`; `xr-host.js` unchanged): `#editor_sdk.focus()` is skipped while `#area_id`
 already has the focus, because the round trip would end where it started. Any other focus is untouched (checked in
 `bridge_js_test.js`).
