@@ -66,7 +66,8 @@ def main():
     if not bad:
         print("trace contract v%d consistent: %s; manifest marker %s; editor calls: %s"
               % (c["version"], ", ".join(names), "present" if marker else "absent (editor benchmarks skip)",
-                 ", ".join(sorted(calls)) or "none (no editor on this branch)"))
+                 ", ".join(sorted(calls)) or ("none (the editor does not call PerfTrace yet)"
+                                              if os.path.isdir(EDITOR_DIR) else "none (no editor on this branch)")))
     return 1 if bad else 0
 
 
