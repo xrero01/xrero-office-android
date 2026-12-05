@@ -194,10 +194,22 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Every profile's avd_device is an avdmanager hardware id (the AVD each profile's runs must come from)
+      # Run 47578359355: the runner's preinstalled avdmanager does not know pixel_8 or pixel_fold (it knows pixel_4a
+      # and pixel_tablet); sdklib 31.5 knows all four. android-emulator-runner calls cmdline-tools/latest, so 19.0
+      # (installed and checksum-verified by sdkmanager) replaces it for this job.
+      - name: cmdline-tools 19.0 + every profile's avd_device is a hardware id its avdmanager knows
         run: |
-          set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" list device -c > "$RUNNER_TEMP/devices.txt"
+          set -eu
+          T="$ANDROID_HOME/cmdline-tools"
+          echo "runner cmdline-tools: $("$T/latest/bin/sdkmanager" --version 2>/dev/null | tail -1)"
+          echo "runner avdmanager pixel ids: $("$T/latest/bin/avdmanager" list device -c 2>/dev/null | grep -i -E 'pixel|fold' | tr '\n' ' ')"
+          yes | "$T/latest/bin/sdkmanager" --install "cmdline-tools;19.0" > /dev/null || true
+          test -x "$T/19.0/bin/avdmanager"
+          rm -rf "$T/latest"
+          cp -a "$T/19.0" "$T/latest"
+          echo "now cmdline-tools: $("$T/latest/bin/sdkmanager" --version 2>/dev/null | tail -1)"
+          "$T/latest/bin/avdmanager" list device -c > "$RUNNER_TEMP/devices.txt"
+          echo "avdmanager pixel ids: $(grep -i -E 'pixel|fold' "$RUNNER_TEMP/devices.txt" | tr '\n' ' ')"
           python3 - "$RUNNER_TEMP/devices.txt" <<'EOF'
           import json, sys
           have = {l.strip() for l in open(sys.argv[1]) if l.strip()}
