@@ -269,6 +269,10 @@ class RealUserFlowTest {
         Report.metric("open.engineMs", ed.openMs())
         Report.metric("open.layoutMs", layoutMs)
         Report.metric("pages", pages)
+        // back to the top (B1.5 left the view on page 30): caret to the start, view to page 1
+        ed.js("var a=window.__xrApi;try{a.WordControl.m_oLogicDocument.MoveCursorToStartPos(false);}catch(e){}" +
+            "try{a.goToPage(0);}catch(e){}return 1;")
+        sleep(1200)
         val s0 = Report.shot("page-001")
         Report.step("B2", "opened and paginated (${ed.how})",
             if (laidOut && openMs <= READY_BUDGET_MS && layoutMs <= LAYOUT_BUDGET_MS) "PASS" else "FAIL",
@@ -277,11 +281,7 @@ class RealUserFlowTest {
         Report.step("B2.1", "page count", if (pages == PAGES) "PASS" else "FAIL", "the engine counts $pages pages (want $PAGES)")
         memRow("B2.2", "memory after open")
 
-        // B3: scroll every page with a finger, a screenshot every 20th page, frame stats - from the top (B1.5 left the
-        // view on page 30): caret to the start, view to page 1
-        ed.js("var a=window.__xrApi;try{a.WordControl.m_oLogicDocument.MoveCursorToStartPos(false);}catch(e){}" +
-            "try{a.goToPage(0);}catch(e){}return 1;")
-        sleep(1200)
+        // B3: scroll every page with a finger, a screenshot every 20th page, frame stats (from page 1, see B2)
         Kit.shell("dumpsys gfxinfo $PKG reset")
         val shots = mutableListOf(s0)
         val ts = now()
