@@ -26,12 +26,19 @@ def load_good():
         return json.load(fh)
 
 
-def png(path, w, h, alpha=False):
+def png(path, w, h, alpha=False, size=None):
+    """A header-only PNG; with size, a tEXt chunk pads the file to exactly that many bytes."""
     def chunk(t, data):
         return struct.pack('>I', len(data)) + t + data + struct.pack('>I', zlib.crc32(t + data) & 0xffffffff)
     ihdr = struct.pack('>IIBBBBB', w, h, 8, 6 if alpha else 2, 0, 0, 0)
+    body = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(b''))
+    if size is not None:
+        text = b'Comment\x00'
+        body += chunk(b'tEXt', text + b'x' * (size - len(body) - 12 - len(text) - 12))   # 12 = length, type, CRC
     with open(path, 'wb') as fh:
-        fh.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(b'')) + chunk(b'IEND', b''))
+        fh.write(body + chunk(b'IEND', b''))
+    if size is not None:
+        assert os.path.getsize(path) == size, os.path.getsize(path)
 
 
 def jpeg(path, w, h):
@@ -319,12 +326,19 @@ class CheckListingTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- images
 
-    def image_variant(self, mutate, check_id):
+    def image_variant(self, mutate, check_id, where=None):
+        """The good image set with one change fails on exactly that check (and that image, when given): a planted
+        problem must not pass, and must not be reported as something else."""
         g = self.test_images_pass()
         mutate(g)
         code, out = self.run_listing(g, '--require-images')
         self.assertEqual(code, 1, out)
-        self.assertIn('FAIL [%s]' % check_id, out)
+        fails = [ln for ln in out.splitlines() if ln.startswith('FAIL ')]
+        self.assertTrue(fails, out)
+        self.assertEqual({ln.split(']')[0] + ']' for ln in fails}, {'FAIL [%s]' % check_id}, out)
+        if where:
+            self.assertTrue(all(where in ln for ln in fails), out)
+        return out
 
     def test_icon_without_alpha(self):
         self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'icon.png'), 512, 512, alpha=False), 'L-IMG-ICON')
@@ -339,6 +353,48 @@ class CheckListingTest(unittest.TestCase):
     def test_tablet_16_10_rejected(self):
         self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'tablet10_screenshot-en-US-1.png'), 2560, 1600),
                            'L-IMG-SHOT')
+
+    def test_phone_screenshot_too_long(self):
+        """1080x2500 is 2.31:1, over Play's 2.3:1 for phone screenshots."""
+        self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'phone_screenshot-en-US-0.png'), 1080, 2500),
+                           'L-IMG-SHOT', 'phone_screenshot-en-US-0.png')
+
+    def test_phone_screenshot_too_small(self):
+        """300x600: a side below Play's 320 px minimum."""
+        self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'phone_screenshot-ar-1.png'), 300, 600),
+                           'L-IMG-SHOT', 'phone_screenshot-ar-1.png')
+
+    def test_tablet10_screenshot_below_1080(self):
+        """1000x1778 is 9:16 but its short side is below the 1080 px tablet minimum."""
+        self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'tablet10_screenshot-ar-2.png'), 1000, 1778),
+                           'L-IMG-SHOT', 'tablet10_screenshot-ar-2.png')
+
+    def test_icon_over_1_mib(self):
+        """A 512x512 32-bit PNG with alpha of 1,048,577 bytes: one byte over Play's 1 MB icon limit."""
+        out = self.image_variant(lambda g: png(os.path.join(self.tmp.name, 'icon.png'), 512, 512, alpha=True,
+                                               size=1024 * 1024 + 1), 'L-IMG-ICON', 'icon.png')
+        self.assertIn('icon <= 1 MB (found 1048577 bytes)', out)
+
+    def test_icon_of_exactly_1_mib_passes(self):
+        g = self.test_images_pass()
+        png(os.path.join(self.tmp.name, 'icon.png'), 512, 512, alpha=True, size=1024 * 1024)
+        code, out = self.run_listing(g, '--strict', '--require-images')
+        self.assertEqual(code, 0, out)
+
+    def test_feature_graphic_png_with_alpha(self):
+        """A 1024x500 PNG is allowed only as 24-bit: with an alpha channel it fails."""
+        def m(g):
+            png(os.path.join(self.tmp.name, 'fg-en-US.png'), 1024, 500, alpha=True)
+            next(i for i in g['images'] if i['path'] == 'fg-en-US.jpg')['path'] = 'fg-en-US.png'
+        out = self.image_variant(m, 'L-IMG-FEATURE', 'fg-en-US.png')
+        self.assertIn('alpha=True', out)
+
+    def test_feature_graphic_24bit_png_passes(self):
+        g = self.test_images_pass()
+        png(os.path.join(self.tmp.name, 'fg-en-US.png'), 1024, 500, alpha=False)
+        next(i for i in g['images'] if i['path'] == 'fg-en-US.jpg')['path'] = 'fg-en-US.png'
+        code, out = self.run_listing(g, '--strict', '--require-images')
+        self.assertEqual(code, 0, out)
 
     def test_screenshot_count(self):
         self.image_variant(lambda g: g['images'].pop(), 'L-IMG-COUNT')
