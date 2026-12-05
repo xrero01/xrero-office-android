@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Home (phone) - plan §9.5 B, milestone M2, 10 controls.
+ * Home (phone) - plan §9.5 B, milestone M2, 11 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -138,6 +138,21 @@ class HomeControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Home (phone) (plan §9.5 B, milestone M2)")
     fun home__recent_row() = harness.run("home.recent_row")
+
+    /**
+     * home.file_missing_ok - tag xr-file-missing-ok - button - required
+     * Visible:
+     *   Opening a Recent file that is no longer where it was shows the alert (xr-file-missing) "File not found" /
+     *   «تعذّر العثور على الملف» with “<name>” is no longer where it was, so it was removed from Recent. (the name
+     *   bidi-isolated); OK closes the alert, no editor opens, and the row is gone from Recent.
+     * Save + reopen (app_state):
+     *   am force-stop → relaunch → the removed row is still gone from Recent; the other rows are unchanged.
+     * Regression (REG-SCREEN, REG-FILES, REG-RTL):
+     *   No crash; other Recent rows unchanged; the file name is LTR-isolated in Arabic.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Home (phone) (plan §9.5 B, milestone M2)")
+    fun home__file_missing_ok() = harness.run("home.file_missing_ok")
 
     /**
      * home.empty_open - tag xr-home-empty-open - button - required

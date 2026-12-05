@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * About & Licences - plan §9.5 H, milestone M3, 5 controls.
+ * About & Licences - plan §9.5 H, milestone M3, 9 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -50,6 +50,24 @@ class AboutControlsTest {
     fun about__source() = harness.run("about.source")
 
     /**
+     * about.engine_source - tag xr-about-engine-source - link - required
+     * Visible:
+     *   Under the engine notice (the editors are based on ONLYOFFICE Docs by Ascensio System SIA under the AGPL-3.0,
+     *   modified by Xrero; trademark and non-affiliation sentence) a link row shows github.com/ONLYOFFICE,
+     *   left-to-right also in Arabic; a tap opens a Custom Tab to https://github.com/ONLYOFFICE (iOS AboutView has the
+     *   same link, identifier xr-about-onlyoffice-source).
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-SCREEN, REG-RTL):
+     *   Licence notice only (no marketing wording; allowed in-app, never in store text); the address stays LTR in
+     *   Arabic.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - About & Licences (plan §9.5 H, milestone M3)")
+    fun about__engine_source() = harness.run("about.engine_source")
+
+    /**
      * about.licences - tag xr-about-notices - row - required
      * Visible:
      *   Opens the generated licence list: fonts (OFL), the web editors (AGPL notice + ONLYOFFICE text attribution, no
@@ -63,6 +81,53 @@ class AboutControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - About & Licences (plan §9.5 H, milestone M3)")
     fun about__licences() = harness.run("about.licences")
+
+    /**
+     * about.notice - tag xr-notice - row - required
+     * Visible:
+     *   The notices list (xr-notices) has one row per component in the APK - Xrero Office for Android, the ONLYOFFICE
+     *   web editors and x2t, the OFL / Apache / GPL-with-font-exception / DejaVu fonts, AndroidX, Kotlin - each with
+     *   its holder and licence, left-to-right also in the Arabic UI; a tap opens that licence's full text (xr-licence)
+     *   read from the APK assets (more than the licence name, so the asset was found).
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-SCREEN, REG-RTL):
+     *   Licence texts load from assets with no network; names and licence texts stay in English, LTR.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - About & Licences (plan §9.5 H, milestone M3)")
+    fun about__notice() = harness.run("about.notice")
+
+    /**
+     * about.notices_back - tag xr-notices-back - icon_button - required
+     * Visible:
+     *   From the third-party notices list the auto-mirrored back arrow returns to About & Licences (xr-about shown,
+     *   xr-notices gone); system back does the same.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-SCREEN, REG-RTL):
+     *   The arrow is mirrored in Arabic; About keeps its content.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - About & Licences (plan §9.5 H, milestone M3)")
+    fun about__notices_back() = harness.run("about.notices_back")
+
+    /**
+     * about.licence_back - tag xr-licence-back - icon_button - required
+     * Visible:
+     *   From a licence text the auto-mirrored back arrow returns to the third-party notices list (xr-notices shown,
+     *   xr-licence gone); system back does the same.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-SCREEN, REG-RTL):
+     *   The arrow is mirrored in Arabic; the list keeps its rows.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - About & Licences (plan §9.5 H, milestone M3)")
+    fun about__licence_back() = harness.run("about.licence_back")
 
     /**
      * about.privacy - tag xr-about-privacy - link - required

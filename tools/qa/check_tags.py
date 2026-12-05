@@ -9,7 +9,9 @@ and fails when
                (a promised control that does not exist);
   T-FORBIDDEN  a values*/strings.xml string matches a forbidden control (Print, PDF export, TXT / CSV / ODS,
                Google sign-in, Skip on the wall, theme picker, AI): not offered, so no label for it may ship.
-Warns (T-NOPREFIX) on Modifier.testTag("...") values without the xr-/sys- prefix.
+Warns (T-NOPREFIX) on Modifier.testTag("...") values without the xr-/sys- prefix, and (T-TRANSITIONAL) on a tag listed
+in controls.json "transitional_tags": temporary code that may be merged (for example feat/ui's stub editor until the
+engine replaces it) but must be gone before release - matrix_report.py says NOT READY while one is visible.
 Exit 0 = PASS, 1 = FAIL.
 """
 import argparse
@@ -80,11 +82,15 @@ def check(doc, src_dirs, strict=False, all_literals=False):
     tags = {c['tag'] for c in doc['controls']}
     known = cl.known_tags(doc)
     absent = {t: c['key'] for c in doc['controls'] if c['status'] == 'forbidden' for t in c.get('absent_tags', [])}
+    transitional = {t['tag']: t for t in doc.get('transitional_tags', [])}
     found, nopfx = scan_sources(src_dirs, all_literals)
     for lit, files in sorted(found.items()):
         where = ', '.join(sorted(set(files))[:3])
         if lit in absent:
             fails.append('T-FORBIDDEN tag "%s" (%s) is the forbidden control %s' % (lit, where, absent[lit]))
+        elif lit in transitional:
+            t = transitional[lit]
+            warns.append('T-TRANSITIONAL tag "%s" (%s): %s; remove when %s' % (lit, where, t['why'], t['remove_when']))
         elif not covered(lit, known, tags):
             fails.append('T-UNKNOWN tag "%s" (%s) has no row in docs/qa/controls.json: add the row first'
                          % (lit, where))

@@ -158,6 +158,34 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(any('editor_menu.redo: no emulator profile covers this control' in e for e in errs), errs)
 
 
+class TransitionalTagsValidateTest(unittest.TestCase):
+    def mutated(self, fn):
+        d = copy.deepcopy(DOC)
+        fn(d)
+        return cl.validate(d)
+
+    def test_repo_lists_the_stub_editor_tags(self):
+        self.assertEqual(cl.transitional_tags(DOC), {'xr-editor-stub', 'xr-editor-back'})
+
+    def test_transitional_tag_cannot_be_a_control(self):
+        errs = self.mutated(lambda d: d['transitional_tags'].append(
+            {'tag': 'xr-home-browse', 'why': 'a real control', 'remove_when': 'never, it is a control'}))
+        self.assertTrue(any('xr-home-browse is also a control or surface tag' in e for e in errs), errs)
+
+    def test_transitional_tag_cannot_be_a_surface(self):
+        errs = self.mutated(lambda d: d['transitional_tags'].append(
+            {'tag': 'xr-home', 'why': 'the Home root', 'remove_when': 'never, it is a surface'}))
+        self.assertTrue(any('xr-home is also a control or surface tag' in e for e in errs), errs)
+
+    def test_transitional_tag_needs_reason_and_end(self):
+        errs = self.mutated(lambda d: d['transitional_tags'].append({'tag': 'xr-tmp-thing', 'why': ''}))
+        self.assertTrue(any('needs an xr-/sys- tag, a "why" and a "remove_when"' in e for e in errs), errs)
+
+    def test_transitional_tag_listed_twice(self):
+        errs = self.mutated(lambda d: d['transitional_tags'].append(copy.deepcopy(d['transitional_tags'][0])))
+        self.assertTrue(any('listed twice' in e for e in errs), errs)
+
+
 class RequiredProfilesTest(unittest.TestCase):
     BY = {c['key']: c for c in DOC['controls']}
     ALL = ['pixel-fold-api36', 'pixel-tablet-api36', 'pixel4a-api29', 'pixel8-api36']
@@ -438,6 +466,14 @@ class MatrixReportTest(unittest.TestCase):
         self.assertEqual(data['unknown_tags'], [])
         self.assertEqual(data['verdict'], 'READY', data['reasons'])
 
+    def test_transitional_tag_visible_is_not_ready(self):
+        """The stub editor may be merged (check_tags warns) but a build that still shows it is never READY."""
+        args = self.full_pass_inputs(dump_nodes=CLEAN_DUMP + [
+            ('xr-editor-stub', '', '', False, 'com.xrero.office', 'android.view.View'),
+            ('xr-editor-back', '', 'Back', True, 'com.xrero.office', 'android.view.View')])
+        data, by = self.assert_not_ready(args, 'transitional tag(s) visible', 'xr-editor-back, xr-editor-stub')
+        self.assertEqual(data['unknown_tags'], [])
+
     def test_untagged_clickable_not_ready_but_webview_content_ignored(self):
         args = self.full_pass_inputs(dump_nodes=[
             ('', 'Mystery', '', True, 'com.xrero.office', 'android.view.View')])
@@ -680,6 +716,56 @@ class CheckTagsTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn('WARN T-NOPREFIX', out)
+
+    FEAT_UI_UI = (
+        'object WallTags {\n    const val WALL = "xr-acct-wall"\n    const val MODE = "xr-acct-mode"\n'
+        '    const val TAB_IN = "xr-acct-tab-in"\n    const val NOTICE = "xr-acct-notice"\n}\n'
+        'object HomeTags {\n    const val HOME = "xr-home"\n    const val BUSY = "xr-home-busy"\n'
+        '    const val MISSING = "xr-file-missing"\n    const val MISSING_OK = "xr-file-missing-ok"\n'
+        '    fun newTile(kind: FileKind) = "xr-home-new-${kind.id}"\n}\n'
+        'object GalleryTags {\n    const val EMPTY = "xr-templates-empty"\n}\n'
+        'object SettingsTags {\n    const val SCREEN = "xr-settings"\n}\n'
+        'object AboutTags {\n    const val SCREEN = "xr-about"\n    const val SOURCE = "xr-about-source"\n'
+        '    const val ENGINE_SOURCE = "xr-about-engine-source"\n    const val NOTICES = "xr-about-notices"\n'
+        '    const val NOTICES_SCREEN = "xr-notices"\n    const val NOTICES_BACK = "xr-notices-back"\n'
+        '    const val LICENCE_SCREEN = "xr-licence"\n    const val LICENCE_BACK = "xr-licence-back"\n'
+        '    fun notice(id: String) = "xr-notice-$id"\n}\n'
+        'fun x() { Modifier.testTag(AboutTags.SCREEN) }\n')
+    FEAT_UI_STUB = ('class StubEditor { fun c() { Modifier.testTag("xr-editor-stub"); '
+                    'IconButton(modifier = Modifier.testTag("xr-editor-back")) {} } }\n')
+
+    def test_feat_ui_tags_pass_with_stub_warnings(self):
+        """origin/feat/ui e2ae72a: the 16 tags that were T-UNKNOWN are matrix rows, surfaces or transitional."""
+        self.kt(self.FEAT_UI_UI, name='Tags.kt')
+        self.kt(self.FEAT_UI_STUB, name='StubEditor.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('FAIL', out)
+        self.assertIn('WARN T-TRANSITIONAL tag "xr-editor-stub"', out)
+        self.assertIn('WARN T-TRANSITIONAL tag "xr-editor-back"', out)
+
+    def test_feat_ui_renamed_tag_still_fails(self):
+        """Negative: one tag renamed in the UI code without a matrix row is T-UNKNOWN again."""
+        self.kt(self.FEAT_UI_UI.replace('xr-about-engine-source', 'xr-about-engine-src'), name='Tags.kt')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-UNKNOWN tag "xr-about-engine-src"', out)
+
+    def test_transitional_tag_is_exact(self):
+        """Negative: a transitional tag is not a family - xr-editor-stub-panel is unknown."""
+        self.kt('Modifier.testTag("xr-editor-stub-panel")\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-UNKNOWN tag "xr-editor-stub-panel"', out)
+
+    def test_transitional_tag_removed_from_matrix_fails(self):
+        """Negative: without the transitional list the stub tags are T-UNKNOWN (the state before this fix)."""
+        d = copy.deepcopy(DOC)
+        d.pop('transitional_tags')
+        self.kt(self.FEAT_UI_STUB, name='StubEditor.kt')
+        code, out = self.run_check(d)
+        self.assertEqual(code, 1, out)
+        self.assertIn('T-UNKNOWN tag "xr-editor-stub"', out)
 
     def test_foundation_app_passes(self):
         code, out = quiet(check_tags.main, [])

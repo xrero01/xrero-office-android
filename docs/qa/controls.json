@@ -1356,6 +1356,42 @@
    "milestone": "M2"
   },
   {
+   "key": "home.file_missing_ok",
+   "tag": "xr-file-missing-ok",
+   "layer": "native",
+   "screen": "home",
+   "kind": "button",
+   "label": {
+    "en": "OK (file not found)",
+    "ar": "حسناً (تعذّر العثور على الملف)"
+   },
+   "status": "required",
+   "expected": "Opening a Recent file that is no longer where it was shows the alert (xr-file-missing) \"File not found\" / «تعذّر العثور على الملف» with “<name>” is no longer where it was, so it was removed from Recent. (the name bidi-isolated); OK closes the alert, no editor opens, and the row is gone from Recent.",
+   "verify": {
+    "tool": "compose",
+    "how": "delete the file behind a Recent row (DocumentsContract.deleteDocument / adb shell rm) → tap the row → xr-file-missing displayed with the file name → click → alert gone, Recent has one row less, xr-editor absent."
+   },
+   "persistence": {
+    "type": "app_state",
+    "check": "am force-stop → relaunch → the removed row is still gone from Recent; the other rows are unchanged."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-FILES",
+     "REG-RTL"
+    ],
+    "check": "No crash; other Recent rows unchanged; the file name is LTR-isolated in Arabic."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 B",
+   "milestone": "M2"
+  },
+  {
    "key": "home.empty_open",
    "tag": "xr-home-empty-open",
    "layer": "native",
@@ -3014,6 +3050,42 @@
    "licence_notice": true
   },
   {
+   "key": "about.engine_source",
+   "tag": "xr-about-engine-source",
+   "layer": "native",
+   "screen": "about",
+   "kind": "link",
+   "label": {
+    "en": "ONLYOFFICE source code (licence notice)",
+    "ar": "الشيفرة المصدرية لـ ONLYOFFICE (إشعار الترخيص)"
+   },
+   "status": "required",
+   "expected": "Under the engine notice (the editors are based on ONLYOFFICE Docs by Ascensio System SIA under the AGPL-3.0, modified by Xrero; trademark and non-affiliation sentence) a link row shows github.com/ONLYOFFICE, left-to-right also in Arabic; a tap opens a Custom Tab to https://github.com/ONLYOFFICE (iOS AboutView has the same link, identifier xr-about-onlyoffice-source).",
+   "verify": {
+    "tool": "intents",
+    "how": "click → Intents.intended(hasData(\"https://github.com/ONLYOFFICE\")) (stubbed, no network); the engine notice text is displayed above the row, EN and AR."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-RTL"
+    ],
+    "check": "Licence notice only (no marketing wording; allowed in-app, never in store text); the address stays LTR in Arabic."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 H",
+   "milestone": "M3",
+   "licence_notice": true
+  },
+  {
    "key": "about.licences",
    "tag": "xr-about-notices",
    "layer": "native",
@@ -3038,6 +3110,111 @@
      "REG-SCREEN"
     ],
     "check": "Other controls on the screen keep their state."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 H",
+   "milestone": "M3"
+  },
+  {
+   "key": "about.notice",
+   "tag": "xr-notice",
+   "layer": "native",
+   "screen": "about",
+   "kind": "row",
+   "label": {
+    "en": "Third-party notice row (one per component)",
+    "ar": "سطر إشعار لكل مكوّن"
+   },
+   "status": "required",
+   "expected": "The notices list (xr-notices) has one row per component in the APK - Xrero Office for Android, the ONLYOFFICE web editors and x2t, the OFL / Apache / GPL-with-font-exception / DejaVu fonts, AndroidX, Kotlin - each with its holder and licence, left-to-right also in the Arabic UI; a tap opens that licence's full text (xr-licence) read from the APK assets (more than the licence name, so the asset was found).",
+   "verify": {
+    "tool": "compose",
+    "how": "for every node whose tag starts with xr-notice-: click → xr-licence displayed, its text is longer than 1,000 characters and names the licence → back; the row count equals the components in the APK."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-RTL"
+    ],
+    "check": "Licence texts load from assets with no network; names and licence texts stay in English, LTR."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 H",
+   "milestone": "M3"
+  },
+  {
+   "key": "about.notices_back",
+   "tag": "xr-notices-back",
+   "layer": "native",
+   "screen": "about",
+   "kind": "icon_button",
+   "label": {
+    "en": "Back (third-party notices)",
+    "ar": "رجوع (إشعارات المكوّنات)"
+   },
+   "status": "required",
+   "expected": "From the third-party notices list the auto-mirrored back arrow returns to About & Licences (xr-about shown, xr-notices gone); system back does the same.",
+   "verify": {
+    "tool": "compose",
+    "how": "About › Licences → xr-notices displayed → click → xr-about displayed; repeat with pressBack."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-RTL"
+    ],
+    "check": "The arrow is mirrored in Arabic; About keeps its content."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 H",
+   "milestone": "M3"
+  },
+  {
+   "key": "about.licence_back",
+   "tag": "xr-licence-back",
+   "layer": "native",
+   "screen": "about",
+   "kind": "icon_button",
+   "label": {
+    "en": "Back (licence text)",
+    "ar": "رجوع (نص الترخيص)"
+   },
+   "status": "required",
+   "expected": "From a licence text the auto-mirrored back arrow returns to the third-party notices list (xr-notices shown, xr-licence gone); system back does the same.",
+   "verify": {
+    "tool": "compose",
+    "how": "notices → a row → xr-licence displayed → click → xr-notices displayed; repeat with pressBack."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-RTL"
+    ],
+    "check": "The arrow is mirrored in Arabic; the list keeps its rows."
    },
    "layouts": [
     "phone",
@@ -9773,6 +9950,56 @@
   {
    "tag": "xr-editor-state",
    "what": "debug editor state probe (debug builds)"
+  },
+  {
+   "tag": "xr-home",
+   "what": "Home root (phone and wide layouts)"
+  },
+  {
+   "tag": "xr-home-busy",
+   "what": "Home progress bar while a blank or template file is created"
+  },
+  {
+   "tag": "xr-file-missing",
+   "what": "\"File not found\" alert of a Recent file that is gone (its OK: home.file_missing_ok)"
+  },
+  {
+   "tag": "xr-templates-empty",
+   "what": "template gallery line when no template fits the category and language"
+  },
+  {
+   "tag": "xr-settings",
+   "what": "Settings root"
+  },
+  {
+   "tag": "xr-about",
+   "what": "About & Licences root"
+  },
+  {
+   "tag": "xr-notices",
+   "what": "third-party notices list root (its rows: about.notice)"
+  },
+  {
+   "tag": "xr-licence",
+   "what": "licence text screen root"
+  },
+  {
+   "tag": "xr-acct-mode",
+   "what": "Sign in | Create account segmented row, a container: its segments are account_wall.tab_sign_in and account_wall.tab_create"
+  }
+ ],
+ "transitional_tags": [
+  {
+   "tag": "xr-editor-stub",
+   "why": "feat/ui app/src/main/.../editor/StubEditor.kt stands in for the editor so Home can open files before the engine is merged",
+   "remove_when": "feat/engine's editor replaces StubEditor (the real editor is covered by the editor_* rows)",
+   "source": "origin/feat/ui e2ae72a"
+  },
+  {
+   "tag": "xr-editor-back",
+   "why": "the back button of the same StubEditor",
+   "remove_when": "feat/engine's editor replaces StubEditor (the real back is editor_bar.back / editor_lifecycle.system_back)",
+   "source": "origin/feat/ui e2ae72a"
   }
  ]
 }

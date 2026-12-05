@@ -6,9 +6,9 @@ package com.xrero.office.qa.generated
 /** Every control of docs/qa/controls.json and the generated test that covers it. */
 object GeneratedInventory {
     /** SHA-256 of the controls.json these tests were generated from. */
-    const val CONTROLS_SHA256 = "404e68691c73e7ef985a6e853de36a8fd2e9b406c2fb410bd6cbcef022d606c9"
+    const val CONTROLS_SHA256 = "ee0d332f19bbf0466174991a1221aaeaf45f37da4c85983e143a1fd4c8d1187f"
 
-    const val COUNT = 244
+    const val COUNT = 249
 
     /** control key -> "TestClass#method" */
     val TESTS: Map<String, String> = linkedMapOf(
@@ -41,6 +41,7 @@ object GeneratedInventory {
         "home.open_pdf" to "HomeControlsTest#home__open_pdf",
         "home.search" to "HomeControlsTest#home__search",
         "home.recent_row" to "HomeControlsTest#home__recent_row",
+        "home.file_missing_ok" to "HomeControlsTest#home__file_missing_ok",
         "home.empty_open" to "HomeControlsTest#home__empty_open",
         "home.more" to "HomeControlsTest#home__more",
         "home_menu.lang" to "HomeMenuControlsTest#home_menu__lang",
@@ -88,7 +89,11 @@ object GeneratedInventory {
         "settings.feedback" to "SettingsControlsTest#settings__feedback",
         "about.version" to "AboutControlsTest#about__version",
         "about.source" to "AboutControlsTest#about__source",
+        "about.engine_source" to "AboutControlsTest#about__engine_source",
         "about.licences" to "AboutControlsTest#about__licences",
+        "about.notice" to "AboutControlsTest#about__notice",
+        "about.notices_back" to "AboutControlsTest#about__notices_back",
+        "about.licence_back" to "AboutControlsTest#about__licence_back",
         "about.privacy" to "AboutControlsTest#about__privacy",
         "about.back" to "AboutControlsTest#about__back",
         "language_confirm.confirm" to "LanguageConfirmControlsTest#language_confirm__confirm",

@@ -98,6 +98,12 @@ def group_profiles(doc, group):
                   if v['layout'] in group.get('layouts', LAYOUTS) and profile_runs_editor(v))
 
 
+def transitional_tags(doc):
+    """Tags of temporary code (for example the stub editor until the engine lands): known to check_tags (warning, not
+    failure) but never READY in a UI dump."""
+    return {t['tag'] for t in doc.get('transitional_tags', [])}
+
+
 def st_forbidden(ctl):
     return ctl.get('status') == 'forbidden'
 
@@ -149,6 +155,8 @@ def validate(doc):
             errs.append('profile %s: webview_major %d vs webview_min_major %d means editor %s'
                         % (p, wv, wv_min, 'true' if wv >= wv_min else 'false'))
     seen_keys, seen_tags, seen_methods = set(), set(), set()
+    surface_tags = {s.get('tag') for s in doc.get('surfaces', [])}
+    element_tags = {c.get('tag') for c in doc['controls']}
     for i, c in enumerate(doc['controls']):
         where = 'controls[%d] %s' % (i, c.get('key'))
         for f in ('key', 'tag', 'screen', 'kind', 'label', 'status', 'expected', 'verify', 'persistence',
@@ -248,12 +256,21 @@ def validate(doc):
                                 'the About licence notice)' % where)
         if re.search(r'[اأإآ]كسريرو\s*[اأإآ]وفيس', lab.get('ar', '')) and 'إكسريرو أوفيس' not in lab.get('ar', ''):
             errs.append('%s: Arabic brand is «إكسريرو أوفيس»' % where)
-    ctl_tags = {c.get('tag') for c in doc['controls']}
     for s in doc.get('surfaces', []):
         if not SURFACE_RX.match(s.get('tag', '')) or not s.get('what'):
             errs.append('surface %r: needs an xr-* tag (optionally ending in -*) and a "what"' % s.get('tag'))
-        elif s['tag'] in ctl_tags:
+        elif s['tag'] in element_tags:
             errs.append('surface %s is also a control tag' % s['tag'])
+    seen_tr = set()
+    for t in doc.get('transitional_tags', []):
+        tag = t.get('tag', '')
+        if not TAG_RX.match(tag) or len(t.get('why', '')) < 10 or len(t.get('remove_when', '')) < 10:
+            errs.append('transitional tag %r: needs an xr-/sys- tag, a "why" and a "remove_when"' % tag)
+        if tag in element_tags or tag in surface_tags:
+            errs.append('transitional tag %s is also a control or surface tag' % tag)
+        if tag in seen_tr:
+            errs.append('transitional tag %s listed twice' % tag)
+        seen_tr.add(tag)
     for g in doc.get('dynamic_groups', []):
         for f in ('key', 'name', 'enumerate', 'expected', 'pass_rule', 'doc_types', 'milestone'):
             if f not in g:

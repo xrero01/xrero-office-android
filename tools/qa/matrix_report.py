@@ -16,14 +16,15 @@ Runs after CI. Inputs:
                          forbidden labels. Every profile a control in scope needs must have a dump, or NOT READY.
 
 Rules (owner mandate): a control is PASS only if its generated test passed on every profile it needs
-(controls_lib.required_profiles: the profiles of its layouts, minus profiles whose WebView cannot run the editor when the
-control needs the editor; the test itself checks the visible result, save + reopen and the regression probes, EN and AR) AND, for "document" persistence, a passing host check (check_saved.py) is in
-the evidence AND no evidence line failed. A failed run or failed evidence = FAIL. Anything else (ignored, skipped, not
-run, no host evidence) = UNTESTED. Conditional controls not ported and absent from every UI dump count as N/A. READY
-only when nothing in scope is FAIL or UNTESTED, every dynamic group PASSES on every editor profile, every needed
-profile has a labelled test run AND a labelled UI dump, no run or dump is unlabelled or mislabelled, no unknown /
-untagged control is visible, no forbidden label is visible and no other test failed. The verdict does not depend on
---gate; --gate only sets the exit code.
+(controls_lib.required_profiles: the profiles of its layouts, minus profiles whose WebView cannot run the editor when
+the control needs the editor; the test itself checks the visible result, save + reopen and the regression probes, EN
+and AR) AND, for "document" persistence, a passing host check (check_saved.py) is in the evidence AND no evidence line
+failed. A failed run or failed evidence = FAIL. Anything else (ignored, skipped, not run, no host evidence) = UNTESTED.
+Conditional controls not ported and absent from every UI dump count as N/A. READY only when nothing in scope is FAIL or
+UNTESTED, every dynamic group PASSES on every editor profile, every needed profile has a labelled test run AND a
+labelled UI dump, no run or dump is unlabelled or mislabelled, no unknown / untagged / transitional control is
+visible, no forbidden label is visible and no other test failed. The verdict does not depend on --gate; --gate only
+sets the exit code.
 
 Writes Markdown + JSON (default out/qa/matrix-report.md / .json). --gate exits 1 when NOT READY.
 """
@@ -169,6 +170,7 @@ def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
     for e in evidence:
         ev_by_key.setdefault(e.get('key'), []).append(e)
     known = cl.known_tags(doc)
+    transitional = cl.transitional_tags(doc)
     shown_tags = {n[0] for n in ui_nodes if n[0]}
     have_dumps = bool(ui_nodes)
     results = []
@@ -262,10 +264,12 @@ def evaluate(doc, runs, evidence, dynamic, ui_nodes, scope):
                     'in_scope': within_scope(g['milestone'], scope)})
 
     unknown = sorted({(n[0], os.path.basename(n[6])) for n in ui_nodes
-                      if re.match(r'^(xr|sys)-', n[0] or '') and not cl.tag_known(n[0], known)})
+                      if re.match(r'^(xr|sys)-', n[0] or '') and not cl.tag_known(n[0], known)
+                      and n[0] not in transitional})
     untagged = sorted({('%s|%s' % (n[1], n[2])).strip('|') or '(no text)' for n in ui_nodes
                        if n[3] and not n[0] and n[4] == APP_PACKAGE and not n[5]})
     cov = coverage(doc, runs, ui_nodes, scope)
+    cov['transitional_visible'] = sorted({n[0] for n in ui_nodes if n[0] in transitional})
     return results, dyn, other_tests, unknown, untagged, cov
 
 
@@ -289,6 +293,9 @@ def verdict(results, dyn, other_tests, unknown, untagged, cov):
     if cov['missing_dumps']:
         reasons.append('no UI dump for required profile(s): %s (the unknown-tag, untagged-control and forbidden-label '
                        'checks need one per profile)' % ', '.join(cov['missing_dumps']))
+    if cov.get('transitional_visible'):
+        reasons.append('transitional tag(s) visible (temporary code, must be gone before release): '
+                       + ', '.join(cov['transitional_visible']))
     in_scope = [r for r in results if r['in_scope']]
     for st in ('FAIL', 'UNTESTED'):
         n = sum(1 for r in in_scope if r['status'] == st)

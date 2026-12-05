@@ -116,6 +116,18 @@ def render(doc):
         out.append('')
         out.append(', '.join('`%s` (%s)' % (s['tag'], cell(s['what'])) for s in doc['surfaces']))
         out.append('')
+    if doc.get('transitional_tags'):
+        out.append('### Transitional tags (temporary code: may be merged, must be gone before release)')
+        out.append('')
+        out.append('`check_tags.py` warns (T-TRANSITIONAL) instead of failing on these; `matrix_report.py` says NOT '
+                   'READY while one is visible in a UI dump.')
+        out.append('')
+        out.append('| Tag | Why it exists | Remove when | Source |')
+        out.append('|---|---|---|---|')
+        for t in doc['transitional_tags']:
+            out.append('| `%s` | %s | %s | %s |' % (t['tag'], cell(t['why']), cell(t['remove_when']),
+                                                  cell(t.get('source', ''))))
+        out.append('')
     return '\n'.join(out)
 
 
