@@ -30,7 +30,7 @@ android {
     }
 
     // exactly one ScanBuild: the ML Kit engine, or "no scanner"
-    sourceSets.getByName("main").kotlin.srcDir(if (scanMlKit) "src/scanMlkit/java" else "src/scanOff/java")
+    sourceSets.getByName("main").kotlin.directories.add(if (scanMlKit) "src/scanMlkit/java" else "src/scanOff/java")
 
     lint {
         abortOnError = true

@@ -31,12 +31,17 @@ def artifacts(path):
 
 def components(path):
     root = ET.parse(path).getroot()
+    # androidx.core defines this signature-level permission for the app itself (ContextCompat.registerReceiver
+    # with RECEIVER_NOT_EXPORTED); it grants nothing to anyone else and is not a user-data permission
+    own = (root.get("package") or "") + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     out = {"uses-permission": set(), "activity": set(), "service": set(), "receiver": set(), "provider": set(),
            "meta-data": set()}
     for el in root.iter():
         tag = el.tag
         if tag in ("uses-permission", "uses-permission-sdk-23"):
-            out["uses-permission"].add(el.get(ANDROID + "name"))
+            name = el.get(ANDROID + "name")
+            if name != own:
+                out["uses-permission"].add(name)
         elif tag in out and tag != "uses-permission":
             out[tag].add(el.get(ANDROID + "name"))
     return out
