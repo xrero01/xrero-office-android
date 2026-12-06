@@ -102,12 +102,30 @@ and PDF text, EN + AR, while the editor logs "clipboard written by the editor"; 
 text instead of Xrero's copy, a Cut loses the text (the saved .docx / .pptx no longer hold it), and a Word long press
 opens the desktop right-click menu. The ribbon's Copy by a real tap writes the clipboard on WebView 133 (API 36) and
 does not on WebView 109 (API 33, run 47637586069: the same tap point, clipboard unchanged in all 8 cases). With the
-fix (run 47631453135, API 36; run 47640074819, API 33) all 10 cases pass: the clipboard holds exactly sdkjs' own copy
-(text + HTML), Paste returns `internal`, the saved files hold the text twice plus the other app's text, and long press
--> toolbar -> Copy fills the clipboard; typing safety EN / AR passes (3 rounds each). In run 47640074819 one ribbon
-tap on API 33 (PowerPoint EN) reached no handler at all (no "copy:" line in the editor log; the next step's Copy
-worked): `ribbonCopy` now taps once more when the first tap reached nothing and says so in the results.
-Arabic copied from a PDF's text arrives in visual order (sdkjs' PDF text, the same on iOS; not this fix).
+fix (run 47631453135, API 36; run 47640074819, API 33; run 47642880392 on the rebased head, API 33 + API 36 phone
+and tablet) every Copy / Cut of the 10 cases reaches the clipboard: it holds exactly sdkjs' own copy (text + HTML),
+Paste returns `internal`, the saved files hold the text twice plus the other app's text, and long press -> toolbar ->
+Copy fills the clipboard; typing safety EN / AR passes (3 rounds each). On API 33 (WebView 109) the first ribbon tap
+reached no handler at all twice, both in PowerPoint (run 47640074819: slide_en; run 47642880392: slide_ar; no "copy:"
+line in the editor log): `ribbonCopy` taps once more when the first tap reached nothing, says so in the results, and
+`check_engine.py` counts it ("the ribbon's Copy needed a second tap ... in N of 8 cases"). The taps are injected
+(`Instrumentation.sendPointerSync`); whether a real finger loses that first tap too is not known.
+
+Not fixed here - Arabic PDF text, ledger **F-031** (shared sdkjs, the same file in iOS 21.0): what reaches the
+clipboard is sdkjs' own copy, and for Arabic PDF text that copy is wrong. `tests/ar_letter.pdf` (ONLYOFFICE 9.4, no
+ActualText or marked content) draws its first line as the glyphs ، م ا ر ك ل ا ... from x = 405.8 to the right: visual
+order, as almost every PDF producer writes Arabic. sdkjs' PDF copy (`PDFEditorApi.asc_CheckCopy` -> `viewer.Copy` ->
+`CFile.copy` -> `CFile.copySelection`, `pdf/src/file.js`) appends one code point per glyph in that drawing order:
+(1) no bidi reordering (PDFium, pdf.js and Acrobat reorder); (2) a glyph whose ToUnicode entry is two code points keeps
+only the first, so the lam-alef ligatures «لا» «لأ» «لإ» lose their alef. The first line «السادة أولياء الأمور الكرام،»
+reaches the clipboard as «،ماركلا روملا ءايلوأ ةداسلا» (run 47642880392, API 33 and API 36). main's sdkjs copy was the
+same in run 47637586069, so this is not a regression. Rebuilding the copy from the PDF's content stream and ToUnicode
+with those two rules gives the recorded clipboard lines character for character. `ClipboardTest` checks the reading
+order of PDF text (`menuCopyReading` / `ribbonCopyReading`: the clipboard holds the first line as a reader has it;
+English «Quarterly Performance Report» is the control) and records the Arabic step as a known failure of F-031:
+`check_engine.py` re-reads the recorded clipboard, reports the step as XFAIL (never as a pass) and fails when it is not
+recorded or starts passing (then close F-031 and make it a normal check). The letter check alone (an Arabic letter
+is on the clipboard) cannot tell reversed text from correct text.
 
 Selection toolbar: `editMenu` is `"1"` (`EditorEngine.bridgeScript`), as iOS (`xr.editMenu`, default on): in Word a
 long press on touch selects the word and shows the native toolbar (Cut, Copy, Paste, Select all, Bold, Italic) instead
