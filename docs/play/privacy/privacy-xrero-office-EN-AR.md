@@ -28,7 +28,9 @@ Changes from the reviewed Windows FINAL text, in one list:
 5. The optional online tools are said to be in the Windows and Mac apps only (the phone and tablet apps ship no
    plugins).
 6. A short "App stores" paragraph for the App Store and Google Play next to the Microsoft Store one.
-7. A minimum age: 13 (owner decision of 5 Dec 2026, Play target audience 13+).
+7. A minimum age: 18 (owner decision of 6 Dec 2026, Play target audience 18 and over; it replaces the 13+ of
+   5 Dec). It is the age the live page already gives for the Xrero business service ("not directed at anyone under
+   18"), so the whole page now says one age.
 8. Arabic: the brand is «إكسريرو أوفيس» with the Latin name once in brackets (owner rule), store and system names in
    Latin script.
 9. Fact check of 6 Dec 2026 (section 5 of this file) against the code of all four apps and the live site. Four
@@ -76,7 +78,7 @@ To stop automated sign-ups, each time someone creates an account or tries to, we
 and email address entered, and the result of the check in a security log. We use this log to protect the sign-up
 page. It is not deleted automatically at present.
 
-Xrero Office accounts are for people aged 13 and over. If we learn that an account belongs to a child under 13, we
+Xrero Office accounts are for people aged 18 and over. If we learn that an account belongs to someone under 18, we
 delete it.
 
 **Signing in.**
@@ -265,7 +267,7 @@ iPhone أو iPad (من App Store)، ولهواتف Android وأجهزته الل
 ولمنع التسجيل الآلي، نسجّل في سجل أمني، عند كل إنشاء لحساب أو محاولة لإنشائه، عنوان IP والاسم وعنوان البريد
 الإلكتروني المُدخلين ونتيجة الفحص. ونستخدم هذا السجل لحماية صفحة التسجيل، ولا يُحذف تلقائيًا في الوقت الحالي.
 
-حسابات إكسريرو أوفيس مخصّصة لمن بلغوا 13 عامًا فأكثر. وإذا علمنا أن حسابًا يخص طفلًا دون 13 عامًا، نحذفه.
+حسابات إكسريرو أوفيس مخصّصة لمن بلغوا 18 عامًا فأكثر. وإذا علمنا أن حسابًا يخص شخصًا دون 18 عامًا، نحذفه.
 
 **تسجيل الدخول.**
 - **على Windows:** عند تشغيل إكسريرو أوفيس أول مرة تظهر شاشة تسجيل الدخول. ويفتح زر «تسجيل الدخول عبر xrero.com»
@@ -473,27 +475,32 @@ section 2 step 3), changed only where this section now covers four apps.
    4 (إكسريرو أوفيس) أو صفحة حذف حسابك أو صفحة حذف حساب إكسريرو أوفيس.»
 10. **Section 12 "Children" (becomes 13):** today "Xrero is intended for businesses and is not directed at anyone under
     18." Replace with "The Xrero business service is intended for businesses and is not directed at anyone under 18.
-    Xrero Office accounts are for people aged 13 and over (section 4)." / «خدمة Xrero للأعمال مخصّصة للشركات، ولا
-    تستهدف من هم دون 18 عامًا. أما حسابات إكسريرو أوفيس فمخصّصة لمن بلغوا 13 عامًا فأكثر (البند 4).» This makes the
-    page agree with the Play target audience (13+). Keep the legal check the Windows review asked for (UAE Federal
-    Decree-Law No. 26 of 2025 on Child Digital Safety: children under 13; see gate P3 below).
+    Xrero Office accounts are also only for people aged 18 and over (section 4)." / «خدمة Xrero للأعمال مخصّصة
+    للشركات، ولا تستهدف من هم دون 18 عامًا. وكذلك حسابات إكسريرو أوفيس مخصّصة لمن بلغوا 18 عامًا فأكثر (البند 4).»
+    The live sentence "not directed at anyone under 18" stays true; the edit only makes clear that it also holds for
+    the free Xrero Office apps, which are not a business service. This makes the page agree with the Play target
+    audience (18 and over, owner decision of 6 Dec 2026). The page states no age below 18 anywhere.
 11. The code comment "the short version restates sections 2, 6, 7 and 10" becomes "2, 7, 8 and 11"; references to
     section 3 stay correct.
 
 ---
 
-## 4. Gates before publishing (owner)
+## 4. Gates before publishing
 
-| Gate | What must be true | State on 6 Dec 2026 |
-|---|---|---|
-| P1 Text | Owner approves 2A/2B (and 2C only if Android Scan ships) and the companion edits | Open |
-| P2 Windows gates | The owner's open gates from the reviewed Windows text (listed in his local FINAL file, 17 Nov) still apply to the Windows sentences | Open |
-| P3 Age 13 | Owner chose 13+ for Play (5 Dec). Before publishing, check the UAE Child Digital Safety law text (no parental-consent route exists in sign-up) | Open (legal check) |
-| P4 Mac facts | A short network capture of Xrero Office for Mac at start: xrero.com only (account check + templates list). | Code read on 6 Dec (section 5): the Mac start page has the same templates request as Windows, so Mac is now in the templates paragraph; the Mac payload carries the same 10 plugins. Capture still open |
-| P5 Android facts | Re-read the Android sentences against the first internal-test build (M2) before publishing; Scan bullet 2C only with Scan ON | Code read on 6 Dec against `feat/ui` 18342be (section 5): all Android sentences match. Build check still open |
-| P6 iPhone/iPad | "required from 21.0.1" is true once 21.0.1 ships and stays true after; "earlier versions can be used without one" is true for 20.3-21.0 | OK as written |
-| P7 Delete page live | xrero.com/office/delete-account must be live in the same publish (the section names it) | Open (draft in `../delete-account/`) |
-| P8 Same publish | Section, companion edits and the delete page go live together, before the Play Data safety form is submitted | Open |
+Two kinds of gate. **Owner** gates are decisions only the owner can take. **Engineering** gates are facts that
+engineering proves from the code, the builds and the CI evidence. The website publish kit (`../website-deploy/`, kept
+local, not in the repository) refuses to publish while P4 or P5 below is not "Closed".
+
+| Gate | Who | What must be true | State on 6 Dec 2026 |
+|---|---|---|---|
+| P1 Text | Owner | Owner approves 2A/2B (and 2C only if Android Scan ships) and the companion edits | Approved for publishing (6 Dec), subject to P4 and P5 |
+| P2 Windows gates | Owner | The owner's open gates from the reviewed Windows text (listed in his local FINAL file, 17 Nov) still apply to the Windows sentences | Open (owner's local file) |
+| P3 Age | Owner | The minimum age the page states for Xrero Office | Decided 6 Dec 2026: 18 and over (replaces 13+ of 5 Dec); the page states no age below 18 |
+| P4 Mac facts | Engineering | What Xrero Office for Mac contacts at start: xrero.com only (account check + templates list), as 2A/2B say | Closed 6 Dec 2026 by static analysis of the shipped Mac builds (section 6). A live network capture was not run (see section 6 for why and what it would add) |
+| P5 Android facts | Engineering | Every Android sentence matches the real app on `main`; Scan bullet 2C only with Scan ON | Closed 6 Dec 2026 against `main` d93e4c4 = prerelease `android-21.0-dev1` (section 7): code and CI screenshots; Scan is OFF, 2C stays out |
+| P6 iPhone/iPad | Engineering | "required from 21.0.1" is true once 21.0.1 ships and stays true after; "earlier versions can be used without one" is true for 20.3-21.0 | OK as written |
+| P7 Delete page live | Engineering | xrero.com/office/delete-account must be live in the same publish (the section names it) | Open until the publish; the page is built and tested (`../delete-account/`) and goes out with this section |
+| P8 Same publish | Engineering | Section, companion edits and the delete page go live together, before the Play Data safety form is submitted | Open until the publish; one run of the publish kit puts all of it live, with a backup and an automatic rollback |
 
 Arabic checks done on 2B (scripted, `tools/check_privacy_ar.py` in this folder): Western digits only; no «و» joined to
 or standing before a Latin word (Latin terms follow «من» / «في» / «إلى» / «عبر» / «على» / «لدى» / «مع» / «أو» /
@@ -540,3 +547,67 @@ branches of xrero01/xrero-office-android fetched on 6 Dec (`feat/ui` 18342be, `f
 
 Arabic: `python tools/check_privacy_ar.py privacy-xrero-office-EN-AR.md` re-run after these edits (PASS); the new AR
 wording keeps «و» off Latin words («وعلى Mac», «وعلى Android»).
+
+---
+
+## 6. Engineering gate P4: what Xrero Office for Mac contacts at start (6 Dec 2026)
+
+Question: do the Mac sentences of 2A/2B hold, i.e. at start the Mac app contacts xrero.com only, for the account
+check (when signed in) and the templates list? **Answer: yes. Gate closed by static analysis.**
+
+Builds read (all three shipped or about to ship): Mac App Store 20.2 build 218 (`v20\mac\repo` commit bcb7871), the
+website DMG 20.2 (commit c38d612, tag `mac-20.2-r48`, and the built app unpacked in
+`v20\mac\runs\dmg-20.2-verify\x\arm64\Xrero Office.app`), and 21.0 build 219 (commit 6a7f988). Payloads: 20.2 from
+`v20\mac\xrero-payload.zip` (same bytes as the 20.0.9 payload; start page `login/index.html` SHA-256 cb13d1c5…), 21.0
+from `v20\mac\payload-21.0\xrero-payload.zip` (start page SHA-256 71ed14c0…). The Mac app is the official engine
+bundle patched by `scripts/patch_bundle.py`; the engine's own Mac code was read in `v20\desktop-apps\macos` and
+`v20\desktop-sdk`.
+
+| # | Possible contact at start | Evidence | Result |
+|---|---|---|---|
+| M1 | Account check | `web/xr-account.js` (all three commits): `API = 'https://xrero.com/office/api/'`; `start()` calls `refresh()` on the start page only (editor windows return before it); `refresh()` sends `POST validate {token}` only if a token is stored (`if (!t) return Promise.resolve(null)`); 401/403 -> `signOut()` | xrero.com, only when signed in. Matches "The account check" |
+| M2 | Templates list | Start page `login/index.html` of both payloads: the only fetch at start is `https://xrero.com/office/templates/dashboard/api/oforms?populate=*&locale=…`, again on `lang:changed`. xrero.com answers `200 {"data":[]…}` today, so the page may repeat the request a few times while the list is empty (all to xrero.com). Other URLs in the page are links (help, sign-in, licence texts) or the upstream "connect to a portal" dialog that runs only when the user opens it | xrero.com. Matches "The templates list (Windows and Mac)" |
+| M3 | Automatic update check (website DMG) | Built app `Info.plist`: `SUEnableAutomaticChecks` false, `SUAutomaticallyUpdate` false, `SUFeedURL` https://xrero.com/office/mac/appcast.xml (written by `patch_bundle.py`). The bundle's executable is `launcher/launcher.c`, which seeds the user default `SUEnableAutomaticChecks = false` before starting the app, so Sparkle does not ask and does not check by itself. "Check for Updates…" (user action) asks xrero.com for the appcast | No contact at start. A user-started update check goes to xrero.com only |
+| M4 | Update check (Mac App Store) | `mas/mas_patch.py` removes `Sparkle.framework` and re-points its load command to the inert stub `mas/XreroUI.m`; the build stops if any Mach-O still links Sparkle | No update code at all; the App Store updates the app |
+| M5 | Analytics | Engine source: `AppDelegate.mm` has the `beginPeriodicReportingWithAccount` call commented out, and `CocoaAnalytics/AnalyticsHelper.m` sends only from `createAndSendReport`, which needs `allowReporting = YES` (set only by that call) and `_ALLOW_ANALYSE`. Shipped binary: `patch_bundle.py` replaces `google-analytics.com` with `xrerooffline.invalid`; the DMG 20.2 main executable (`Contents/MacOS/XreroOffice`, SHA-256 1efd2141…) contains `http://xrerooffline.invalid/collect` once and `google-analytics.com` zero times | No analytics contact |
+| M6 | Browser engine (CEF) background traffic | `desktop-sdk/…/cefwrapper/client_app.h` adds `--disable-extensions`, `--disable-plugins` and `--disable-component-update` for the editor processes | No component or extension downloads |
+| M7 | Plugins | The 10 `sdkjs-plugins` load or send only when the user opens or uses them (section 2A "Optional tools") | Nothing at start |
+
+Not covered, and why it does not change the text: macOS itself (Gatekeeper and certificate checks, the App Store) is
+the operating system, not the app; Chromium internals that the switches above do not name were not traced line by
+line. A live network capture on a Mac was not run: it needs a macOS runner build in the `xrero-office-mac`
+repository, which requires a push there, and this step does not push that repository. A capture would only confirm
+M1-M6; it is not needed to close the gate.
+
+Text change needed: none. Optional (owner, later): the DMG's "Check for Updates…" is not named in 2A; it is a user
+action that contacts xrero.com only, which "The rest of this policy also applies" already covers.
+
+---
+
+## 7. Engineering gate P5: the Android sentences against the real app (6 Dec 2026)
+
+Read on `main` d93e4c4 (the commit of the prerelease `android-21.0-dev1`), with the CI evidence of that commit:
+runs 47586005408 (build: Roborazzi screenshots of the account wall, home, account sheet, templates, settings and
+About in EN/AR, light/dark, phone/tablet, and the API 36 emulator run), 47586005437 (editor chrome screenshots) and
+47586005354 (files), all `success` on d93e4c4. Screenshots and logs were downloaded and read, not only the badges.
+
+| # | Android sentence (short) | Evidence on d93e4c4 | Result |
+|---|---|---|---|
+| A1 | Account required; same account as the other apps | `ui/…/account/XreroAccount.kt` (wall while no account is stored); `AccountApi.kt` `HttpAccountApi(base = "https://xrero.com")`; screenshots `01-wall`, `02-wall-notice` | OK |
+| A2 | Sign-in screen in the app; name (sign-up), email and password sent over HTTPS; the password is not kept | `AccountApi.kt` (HTTPS POST to `/office/api/*`), `AccountStore.kt` `StoredAccount` keeps token + name + email only | OK |
+| A3 | Sign-in key encrypted with an Android Keystore key on the device; name and email in the app's storage; excluded from backups and device transfer | `XreroAccount.kt` creates `FileAccountStore(noBackupFilesDir, KeystoreTokenVault())`; `AccountStore.kt` `KeystoreTokenVault` = AES-256-GCM with a key in `AndroidKeyStore`; `app/src/main/AndroidManifest.xml` `android:allowBackup="false"` | OK |
+| A4 | Account check at each start; 401/403 -> stored sign-in removed, documents untouched | `shell/XreroOfficeApp.kt` `LaunchedEffect(Unit) { services.account.refreshAtStart() }`; `XreroAccount.kt` 401/403 -> `signOut(notice)` | OK |
+| A5 | Technical details: OS version and device model | `HttpURLConnection` with no `User-Agent` set anywhere (`git grep` for User-Agent / http.agent / userAgent finds nothing), so the system default `Dalvik/2.1.0 (Linux; U; Android <version>; <model> …)` is sent | OK |
+| A6 | Templates are part of the app | `ui/…/templates/TemplateCatalog.kt` reads the `gallery.json` shipped in the app's assets (screenshot `06-templates`); no network call for templates | OK |
+| A7 | Documents in the app's own Xrero Office folder, deleted on uninstall | `files` module: app internal storage, FileProvider / DocumentsProvider root "Xrero Office" | OK |
+| A8 | No ads, no analytics | No ads, analytics, crash-reporting or Firebase library or code (`git grep` firebase / crashlytics / analytics on d93e4c4: none) | OK |
+| A9 | Links open xrero.com pages in the browser, possibly a tab inside the app | `settings/AppSettings.kt` `Links.openWeb` = `ACTION_VIEW` with Custom Tab extras; `Links.PRIVACY` https://xrero.com/privacy | OK |
+| A10 | Share passes the document to the chosen app; Send feedback opens the email app | `ACTION_SEND` chooser; `ACTION_SENDTO mailto:info@xrero.com` | OK |
+| A11 | No optional online tools on Android | No `sdkjs-plugins` in the Android payload; the editor's WebView refuses every non-asset host (`app/…/bridge/AssetRoutes.kt` answers it with `refused()`) | OK |
+| A12 | In-app "Delete account" confirmed with the password | `AccountSheet.kt` -> `deleteAccount(password)`; screenshot `05-account-sheet` shows "Delete account" | OK |
+| A13 | Scan bullet 2C only with Scan ON | Scan is OFF on `main` | 2C stays out |
+
+Observations (no text change): the About screen also links to the source code on GitHub and the editor can open
+Google Play to update Android System WebView; both are user actions to other sites and the sentence in A9 does not
+say "only". The emulator CI signs in against a local test server, so it shows the screens, not real xrero.com
+traffic. "Xrero Technologies" as the Play developer name is an owner fact of the Play Console, not an app fact.

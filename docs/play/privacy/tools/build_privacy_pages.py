@@ -199,7 +199,7 @@ EDITS = {   # (section id or None for the whole page, old, new, count) -- compan
          'account</a>, or <a href="/office/delete-account">Delete your Xrero Office account</a>.', 1),
         ('children', '<p data-i="p71">Xrero is intended for businesses and is not directed at anyone under 18.</p>',
          '<p data-i="p71">The Xrero business service is intended for businesses and is not directed at anyone under '
-         '18. Xrero Office accounts are for people aged 13 and over (section 4).</p>', 1),
+         '18. Xrero Office accounts are also only for people aged 18 and over (section 4).</p>', 1),
         (None, '<span data-i="p117">14 sections</span>', '<span data-i="p117">15 sections</span>', 1),
     ],
     'ar': [
@@ -229,8 +229,8 @@ EDITS = {   # (section id or None for the whole page, old, new, count) -- compan
          'ولحذف حساب، راجع البند 3 أو البند 4 (إكسريرو أوفيس) أو صفحة <a href="/ar/delete-account">حذف حسابك</a> أو '
          'صفحة <a href="/ar/office/delete-account">حذف حساب إكسريرو أوفيس</a>.', 1),
         ('children', '<p data-i="p71">Xrero خدمة مخصّصة للشركات، وليست موجّهة لمن هم دون 18 عامًا.</p>',
-         '<p data-i="p71">خدمة Xrero للأعمال مخصّصة للشركات، ولا تستهدف من هم دون 18 عامًا. أما حسابات إكسريرو '
-         'أوفيس فمخصّصة لمن بلغوا 13 عامًا فأكثر (البند 4).</p>', 1),
+         '<p data-i="p71">خدمة Xrero للأعمال مخصّصة للشركات، ولا تستهدف من هم دون 18 عامًا. وكذلك حسابات إكسريرو '
+         'أوفيس مخصّصة لمن بلغوا 18 عامًا فأكثر (البند 4).</p>', 1),
         (None, '<span data-i="p117">14 بندًا</span>', '<span data-i="p117">15 بندًا</span>', 1),
     ],
 }

@@ -35,7 +35,7 @@
 +the date the account was created, the time it was last used (your last sign-in or the app's last account check), its status (active or disabled) and its plan, which is Free for everyone.
 +The Xrero Office account is separate from Xrero business workspaces. It is kept in its own records and is not linked to any company workspace.
 +To stop automated sign-ups, each time someone creates an account or tries to, we record the IP address, the name and email address entered, and the result of the check in a security log. We use this log to protect the sign-up page. It is not deleted automatically at present.
-+Xrero Office accounts are for people aged 13 and over. If we learn that an account belongs to a child under 13, we delete it.
++Xrero Office accounts are for people aged 18 and over. If we learn that an account belongs to someone under 18, we delete it.
 +Signing in.
 +Windows: the first time you start Xrero Office, it shows a sign-in screen. "Sign in with xrero.com" opens xrero.com/office/signin in your web browser. There you create the account or sign in with your email address and password. The app never sees your password, and the sign-in page loads no analytics or advertising tags. After you sign in, the website passes a sign-in key to the app through an xrero-office:// link.
 +Mac, iPhone, iPad and Android: you create the account or sign in on the app's own sign-in screen. The app sends what you enter (your name when you create an account, your email address and your password) to xrero.com over an encrypted connection (HTTPS), and receives a sign-in key. The app does not keep your password.
@@ -129,7 +129,7 @@
 +12Your rights
 +You may request access to, correction of, or deletion of your personal data, and may object to or restrict certain processing. You can withdraw your consent at any time: turn off Location, Camera, Microphone or Notifications for Xrero in your phone's Settings (the feature that needs it then stops working), or tell us at info@xrero.com that you no longer want marketing messages. Contact us at info@xrero.com. To delete an account, see section 3, section 4 (Xrero Office), Delete your account, or Delete your Xrero Office account.
 +13Children
-+The Xrero business service is intended for businesses and is not directed at anyone under 18. Xrero Office accounts are for people aged 13 and over (section 4).
++The Xrero business service is intended for businesses and is not directed at anyone under 18. Xrero Office accounts are also only for people aged 18 and over (section 4).
 +14Changes to this policy
  We may update this policy and will post the revised version here with a new date.
 -14Contact us

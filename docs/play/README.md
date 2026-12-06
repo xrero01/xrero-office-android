@@ -3,7 +3,7 @@
 > **ملخص للمالك:** كل اللي هنا مسودات للمراجعة، **مفيش حاجة اتنشرت**: لا على xrero.com ولا في Play Console. فيه
 > (1) قسم «إكسريرو أوفيس» لسياسة الخصوصية بالعربي والإنجليزي لكل التطبيقات الأربعة، (2) صفحة حذف الحساب من غير
 > التطبيق (تسجيل دخول ثم تأكيد) مع قايمة بالظبط باللي هيتغير على السيرفر، (3) نصوص صفحة جوجل بلاي بالعربي والإنجليزي،
-> (4) إجابات نماذج جوجل (Data safety والتصنيف والسن 13+ وحساب المراجعة)، (5) سكربت مفتاح الرفع، و(6) خطواتك إنت
+> (4) إجابات نماذج جوجل (Data safety والتصنيف والسن 18 سنة فأكتر وحساب المراجعة)، (5) سكربت مفتاح الرفع، و(6) خطواتك إنت
 > بالعربي في `OWNER-STEPS-AR.md`.
 
 Nothing here is published or submitted. The owner approves the website texts; Claude deploys them only after his OK
@@ -11,7 +11,7 @@ Nothing here is published or submitted. The owner approves the website texts; Cl
 
 | Folder / file | What it is | Checked by |
 |---|---|---|
-| `privacy/privacy-xrero-office-EN-AR.md` | New section 4 "Xrero Office" for https://xrero.com/privacy (EN + AR), covering Windows, Mac, iPhone/iPad and Android; companion edits; gates P1-P8 | `python privacy/tools/check_privacy_ar.py privacy/privacy-xrero-office-EN-AR.md` (PASS) |
+| `privacy/privacy-xrero-office-EN-AR.md` | New section 4 "Xrero Office" for https://xrero.com/privacy (EN + AR), covering Windows, Mac, iPhone/iPad and Android; companion edits; gates P1-P8 (owner P1-P3, engineering P4-P8; P4 Mac and P5 Android closed on 6 Dec 2026 with the evidence in its sections 6 and 7) | `python privacy/tools/check_privacy_ar.py privacy/privacy-xrero-office-EN-AR.md` (PASS) |
 | `privacy/live/` | The live https://xrero.com/privacy and /ar/privacy of 5 Dec 2026 (fetched read-only, md5 recorded), the input of the build | `build_privacy_pages.py` checks the md5 |
 | `privacy/tools/build_privacy_pages.py` | Patches the live pages: section 4 "Xrero Office" / «إكسريرو أوفيس», sections renumbered to 15, companion edits, date; every edit must match exactly once. Output `privacy/out/pages/{en,ar}/privacy.html` (+ `.gz`) and text diffs for review | `python privacy/tools/build_privacy_pages.py --date 2026-12-06` (self-checks PASS) |
 | `privacy/tools/make_preview.py`, `shoot_preview.js` | The owner preview in `v20/android/store-drafts/website-preview/` (offline copies of the 4 pages) and its layout check in headless Chrome, desktop and 375 px | `layout-check.json`: no horizontal scroll, fonts loaded, 0 external requests |
@@ -21,14 +21,30 @@ Nothing here is published or submitted. The owner approves the website texts; Cl
 | `listing-en.md`, `listing-ar.md` | Paste sheets generated from `listing.json` | generated |
 | `app-content/data-safety.md` | Data safety answers (Name, Email address, User IDs; encrypted; deletion URL; ML Kit add-on if Scan ships) | matches the privacy section |
 | `app-content/content-rating.md` | IARC questionnaire answers (expected Everyone / 3+) | |
-| `app-content/target-audience.md` | 13-15, 16-17, 18+; not for children; no Families | listing gate rule L-AUDIENCE |
+| `app-content/target-audience.md` | 18 and over only (owner, 6 Dec 2026); not for children; no Families | listing gate rule L-AUDIENCE |
 | `app-content/app-access.md` | Reviewer instructions with placeholders only (owner types the credentials) | |
 | `app-content/other-declarations.md` | Ads no, advertising ID no, government / financial / health / news no, privacy URL | |
 | `OWNER-STEPS-AR.md` | The owner-only steps in plain Arabic, numbered, one action per line | |
 | `PHONE-CHECK-AR.md` | The owner's 10-minute phone check of the GitHub prerelease `android-21.0-dev1` (debug APK): allow install from this source, install, sign in, create a document, type Arabic + English, save, reopen, report | |
 | `../clone-store/scripts/android/make-upload-key.ps1` (repo: `scripts/android/make-upload-key.ps1`) | Owner-run upload-key script (keytool prompts for the password) | PowerShell 5.1 parse OK; `-DryRun` OK; refuses a git folder and redirected input; fingerprints equal keytool's on a public CA certificate |
 
-Owner decisions used (chat, 5 Dec 2026): package `com.xrero.office`; public repo; target audience 13+; closed test
+Owner decisions used (chat, 5 Dec 2026, audience changed 6 Dec 2026): package `com.xrero.office`; public repo; target
+audience 18 and over (13+ until 6 Dec); closed test
 with the business app's tester group; Arabic brand «إكسريرو أوفيس»; account required; free, no ads, no purchases;
 no open-source / AGPL / offline / PDF-to-spreadsheet claims; OCR Arabic-only (the Android app has no OCR, so the
 listing does not mention it); privacy and delete pages as drafts only.
+
+## Gates before the website publish
+
+The privacy section and the delete-account page are approved for publishing once the engineering gates are closed
+(table in `privacy/privacy-xrero-office-EN-AR.md`, section 4).
+
+| Gate | Who | State on 6 Dec 2026 |
+|---|---|---|
+| P1 text approval | Owner | Approved (section 4 + `/office/delete-account`, EN/AR), subject to P4 and P5 |
+| P2 Windows gates of the reviewed Windows text | Owner | His local FINAL file (17 Nov) |
+| P3 minimum age | Owner | Decided: 18 and over (6 Dec 2026, replaces 13+) |
+| P4 Mac: what the app contacts at start | Engineering | **Closed** (static analysis of MAS 20.2, website DMG 20.2 and 21.0: xrero.com only, account check + templates list; no analytics, no automatic update check) |
+| P5 Android sentences against the real app | Engineering | **Closed** (`main` d93e4c4 = prerelease `android-21.0-dev1`, code + CI screenshots of runs 47586005408 / 47586005437 / 47586005354) |
+| P6 iPhone/iPad version wording | Engineering | OK as written |
+| P7, P8 delete page live in the same publish | Engineering | Done by the publish itself (one run, backup, automatic rollback) |
