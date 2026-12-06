@@ -132,6 +132,66 @@ arrives, the page must already show the document and answer within 1 s; 50- and 
 commit before `fix(F-017)` (expected FAIL) and on the branch head (must PASS); `ab` measures `fix(F-017)` against the
 branch head alternately on one emulator, normal and 2 GB low-RAM (`run-ab.sh`, `ab_report.py`).
 
+## fix/perf, finding F-014: where the open time goes, what changed
+
+All in `web-android/xr-bridge-android.js` (Android only; `web/xr-host.js`, shared with iOS, is unchanged), each with
+`scripts/engine/bridge_js_test.js` cases that fail on the bridge before it.
+
+Where the time went (A/B base = `fix(F-017)`, the profile line, perfetto traces of the CI emulator; ms from the editor
+page's start): the editor frame starts at ~1 s; web-apps + sdkjs boot until sdkjs asks for the document (`open`) at
+~5-6 s; only then did xr-host.js start the x2t worker (x2t.js + a 39 MB x2t.wasm to compile) - "asks -> converted"
+1.8-3.3 s, of which the conversion itself was 0.1-0.7 s; then sdkjs's open-end task and the first paint ('loaded' ->
+on screen 3.3-5.6 s).
+
+1. **The conversion starts before sdkjs asks** (ee21c76). The document's bytes are fetched at the frame's document
+   start and the request xr-host.js would make (bytes -> Editor.bin) is sent to an x2t worker started then;
+   xr-host.js's `new Worker(x2t-worker.js)` gets that worker and its first request is answered with the early result
+   under its own id; everything else goes to the worker untouched. PDFs (no conversion) are left as they are.
+   It exposed two hangs; root causes and fixes:
+   - **Font loader race** (882025a). sdk-all.js, when it loads, puts the desktop's own font loader back
+     (`AscFonts.CFontFileLoader.prototype.LoadFontAsync` = an XMLHttpRequest to `ascdesktop://fonts/<id>`, no error
+     handler) and asks for the document in the same task; xr-host.js re-patches it on its next 25 ms tick. The normal
+     conversion answered seconds later; the early answer could come first, the engine then asked for its fonts through
+     the desktop loader and waited for ever (run 47629064300: the 200-page document never opened, three loads in a
+     row, `stall:` line `fontLoader: sdkjs`). The early answer now waits until xr-host.js's patches are in place
+     (font loader + picture URLs; 10 ms polls, 3 s cap, logged).
+   - **An early worker that never answers** (b82e889; run 47632164405: the first cold 200-page open had no answer 31 s
+     after the request, the app reloaded at 40 s). A worker error, a failed conversion or no answer in 20 s hands the
+     request to a new worker (the one xr-host.js would have started), through the object xr-host.js holds.
+2. **sdk-all.js is preloaded** from the frame's start (440bfa9; `<link rel=preload>` for the URLs sdkjs builds, used
+   by sdkjs's own `<script>`: `sdkFetches` = 1). It arrives at ~2.1-2.4 s instead of ~4.5-5 s.
+3. **The loading animations stand still until the document is shown** (0957341). Perfetto traces of run 47633707665
+   (CI emulator, 2 vCPU, software GPU): the app redraws its window 7-21 times a second for the whole load although
+   only web-apps' skeleton pulse (`flickerAnimation 2s infinite`) and the "Loading document" spinner
+   (`#loadmask-spinner`, `rotation .8s infinite`) move. They are compositor animations and keep running while the
+   main thread is in sdkjs's open: base, 'loaded' -> on screen (4876 ms, 9752 ms of CPU on 2 cores): RenderThread
+   2691 ms, the composer's binder thread 1797, the WebView's GPU thread 1777, SurfaceFlinger's RenderEngine 1110, the
+   renderer's main thread 806 (and 784 ms runnable but not running). One style (`animation:none` for
+   `#loading-mask .placeholder` and `#loadmask-spinner`) is added at the editor frame's document start and removed
+   when the document is shown; the skeleton and the mask still show, standing still, and later masks (saving,
+   printing) turn as before. A phone's GPU makes each frame cheaper, so the gain there is smaller than on the emulator.
+4. **Diagnostics** (4d3651b, 4a2dde4, 054e53a): the profile line splits the boot and the opening into fetch time and
+   long-task time, times sdkjs's open-end steps (style gallery, document lay-out, toolbar state, theme colours,
+   InitControl, engine events over 20 ms), and a `stall:` line 20 s after the ask says where an open stands.
+
+Measured but not changed here (next levers, see Results):
+- With the early worker and the preload alone (b82e889) the boot got 1.1-1.8 s LONGER (`frame -> asks`, all four A/B
+  rows: x2t.wasm's compile and the 29 MB preload competed with web-apps' ~230 boot fetches and the animations for the
+  2 cores); with the animations still (0957341) it is 0.6-0.8 s shorter than base, or +0.2 s on the 2 GB new
+  document. A later x2t start (once sdk-all.js has arrived, at most 3 s after the frame, or when xr-host.js asks) is
+  the next experiment - not measured, not in this branch.
+- sdkjs's paint loop (`AscCommon.PaintMessageLoop`) runs `requestAnimationFrame` for ever in Chrome: the app still
+  draws 7-11 frames a second on the emulator after the document is shown and nothing moves (also a battery cost on
+  phones). Upstream sdkjs; a timer loop on Android would be an engine change.
+- The style gallery (`GenerateStyles`, 0.9-1.4 s inside the open-end task) is built before the first paint.
+- The web editors are deflate-compressed in the APK (no `noCompress`), so each open inflates sdk-all.js (29 MB),
+  x2t.wasm (39 MB) and ~250 more files on the app's side of the asset route; storing them uncompressed trades install
+  size for that CPU.
+- A pre-warmed editor (WebView + web-apps + sdkjs booted behind the account wall / Home, the document handed over when
+  it is opened) is the only lever that removes the 5-6 s boot from what the user waits for; it is an app lifecycle
+  change (one kind of editor at a time; the WebView renderer, ~380 MB PSS after a 50-page open here, held while
+  on Home - a risk on 2 GB devices) and is not in this branch.
+
 ## How the editor is opened (no app change for tests)
 
 `EditorActivity` is not exported and opens only the app's own files or `content://` documents, and a release-like
@@ -219,6 +279,58 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 (the editor tests also need the two documents in `/data/local/tmp/xr-perf`, see `run-perf.sh`).
 
 ## Results
+
+### fix/perf (F-017 + F-014), before / after on one emulator per row
+
+`perf-fix.yml`, job `ab`: base = `fix(F-017)` e8c5beb (the honest "ready" = on screen, none of the speed changes:
+the product's speed as it is, measured with contract v2), head = the branch, both `benchmarkRelease`, alternately,
+2 rounds x 5 cold opens per document (n = 10), API 36 `google_apis` x86_64 emulator, 2 vCPU, software GPU; "2 GB" =
+2048 MB + `ro.config.low_ram=true`. Medians in ms; compare within a row (each row is its own runner: the 2 GB rows
+happened to run on faster hosts than the normal rows, in both runs). The base maxima of 43-52 s are the first cold
+opens after the emulator booted (base runs first in round 1; slow, then the 40 s watchdog reload), not a hang of base.
+
+| `XR.editor.ready` (onCreate -> on screen), target <= 5000 | base | head b82e889 (early x2t + preload), run [47633707665](https://github.com/xrero01/xrero-office-android/actions/runs/47633707665) | base | head 0957341 (+ still loading animations), run [47639464235](https://github.com/xrero01/xrero-office-android/actions/runs/47639464235) |
+|---|---|---|---|---|
+| New document, normal | 14793 | 11955 (-19 %) | 14133 | **7586** (7213-7751, -46 %) |
+| 50-page Arabic, normal | 17399 | 12266 (-30 %) | 16134 | **7917** (7672-8233, -51 %) |
+| New document, 2 GB low-RAM | 9992 | 9101 (-9 %) | 9404 | **5869** (5628-6166, -38 %) |
+| 50-page Arabic, 2 GB low-RAM | 13692 | 9313 (-32 %) | 11304 | **6057** (5883-6214, -46 %) |
+
+Where it went (head 0957341 vs its base, normal / 2 GB, new document; the 50-page rows move the same way):
+
+| Phase | base | head |
+|---|---|---|
+| frame start -> sdkjs asks for the document (boot) | 4146 / 2602 | 3367 / 2836 |
+| asks -> converted (x2t worker start + conversion) | 2962 / 1752 | 2 / 2 (done before the ask) |
+| `XR.editor.loaded` (loadUrl -> engine has the document) | 9474 / 5813 | 5782 / 4552 |
+| 'loaded' -> on screen (sdkjs's open-end task + first paint) | 4518 / 3298 | 1722 / 1047 |
+| main-thread long tasks before on screen (sum) | 5795 / 4124 | 2616 / 1770 |
+
+The b82e889 column shows what the early x2t worker + preload alone did: the x2t start left the critical path
+(-2.0 to -3.3 s) and the open-end task got shorter, but the boot got 1.1-1.8 s longer (contention, see F-014 above);
+with the loading animations standing still the boot is back at or below base. Perfetto, head 0957341, new document:
+1-2 app frames (DrawFrame) a second during the load (base 7-21), the app's RenderThread 195 ms in the boot (base 785,
+b82e889 1552); what is left on the CPU is
+the WebView's GPU thread (software GL here: 0.9-1.8 s per phase) while the renderer's main thread sleeps 55-75 % of
+each phase.
+
+- **F-017 `ReadySignalTest`** (50- and 200-page Arabic, at the moment `ready` arrives the page must show the document
+  and answer within 1 s): pre-fix **FAIL** in every run (answer 2206-8163 ms after `ready`: runs 47629064300,
+  47632164405, 47633707665, 47639464235); head **PASS** (63-279 ms) since the font-race fix (882025a): runs 47632164405,
+  [47633707665](https://github.com/xrero01/xrero-office-android/actions/runs/47633707665),
+  [47639464235](https://github.com/xrero01/xrero-office-android/actions/runs/47639464235) (47629064300's head, before
+  that fix, never opened the 200-page document - the race above). Head opens the 200-page
+  document without a reload (12.5 s cold); the pre-fix build reloaded it once in 47639464235 (slow first open: boot
+  23 s, watchdog at 40 s).
+- **Memory** (MemoryOpenTest, 50-page document, app + renderer PSS): normal 478 -> 487 MB, 2 GB 489 -> 495 MB; no app,
+  renderer or low-memory kill in any row.
+- **Typing safety** (build.yml `Emulator API 36`, EngineSpikeTest + check_engine.py on 0957341, run
+  [47639487883](https://github.com/xrero01/xrero-office-android/actions/runs/47639487883)): ASCII + Arabic sentence,
+  5x Enter, Bold, Select All, saved .docx checked - EN and AR, 3 rounds each, all PASS; saves of docx/xlsx/pptx/pdf PASS.
+- **Target:** `XR.editor.ready` <= 5 s is **still missed**: 7.6-7.9 s normal, 5.9-6.1 s 2 GB on this emulator. What is
+  left (head medians): onCreate -> top page start ~0.4 s, top page -> editor frame 0.8-1.0 s, the boot 2.6-3.6 s
+  (web-apps + sdk-all.js through the asset route), the opening 0.7-1.0 s, open-end + paint 1.0-1.7 s. See "Measured but not changed here" above
+  for the levers; the boot can only leave the wait with a pre-warmed editor.
 
 ### main d93e4c4 as merged (the product as it stands): run [47588084802](https://github.com/xrero01/xrero-office-android/actions/runs/47588084802)
 
