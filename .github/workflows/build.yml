@@ -11,7 +11,7 @@ name: build
 #              x2t, typing safety EN / AR through the test keyboard with the Android keyboard layer, renderer loss,
 #              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12) and
 #              the UI + wiring suite (the account wall in front of Home, Open with and the Home screen shortcuts;
-#              Home -> the real editor); the keyboard corpus (75 runs: 15 sequences x Gboard / Samsung / Samsung
+#              Home -> the real editor); the keyboard corpus (every sequence x its Gboard / Samsung / Samsung
 #              without prediction / AOSP / SwiftKey models, in a test page running the app's own bridge) on API 36 +
 #              33, REQUIRED with the layer on (the run with the layer off is reported only), and REQUIRED there too:
 #              every sequence that fails at baseline typed into the SHIPPED editor (EngineSpikeTest#l); the ciRelease

@@ -1,7 +1,7 @@
 #!/bin/bash
 # emulator-run.sh <suite> <apks dir> <out dir> - one job of build.yml's emulator matrix on the running emulator:
 #   app        - the engine + UI + wiring suites (scripts/ci/emulator-suite.sh) on the debug build
-#   keyboard   - (1) the keyboard corpus replay (scripts/ime/run-ime-replay.sh: 15 sequences x 5 keyboard models in the
+#   keyboard   - (1) the keyboard corpus replay (scripts/ime/run-ime-replay.sh: every corpus sequence x its keyboard models in the
 #                test page, which runs the app's own bridge + focus guard; the Android input layer off = baseline, on =
 #                fix); its gate is applied by the next workflow step -> <out>
 #                (2) REQUIRED here: every corpus sequence that fails at baseline, typed into the SHIPPED editor
