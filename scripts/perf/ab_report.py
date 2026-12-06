@@ -42,11 +42,21 @@ def cell(m):
     return "%.0f (%.0f-%.0f, n=%d)" % m if m else "-"
 
 
-def delta(a, b):
+def unit_of(label):
+    """the unit a row is in: MB for memory rows, nothing for counts and yes/no rows, else ms"""
+    if "(MB" in label:
+        return "MB"
+    if "(count" in label or "(1 = yes" in label or "(1/0)" in label:
+        return ""
+    return "ms"
+
+
+def delta(a, b, unit="ms"):
     if not a or not b:
         return "-"
     d = b[0] - a[0]
-    return "%+.0f ms (%+.0f%%)" % (d, 100.0 * d / a[0]) if a[0] else "%+.0f ms" % d
+    u = (" " + unit) if unit else ""
+    return ("%+.0f%s (%+.0f%%)" % (d, u, 100.0 * d / a[0])) if a[0] else ("%+.0f%s" % (d, u))
 
 
 def collect(out, label):
@@ -219,7 +229,7 @@ def main():
             x, y = med(ta.get(key, [])), med(tb.get(key, []))
             if not x and not y:
                 continue
-            md.append("| %s | %s | %s | %s |" % (label, cell(x), cell(y), delta(x, y)))
+            md.append("| %s | %s | %s | %s |" % (label, cell(x), cell(y), delta(x, y, unit_of(label))))
             rows[key] = {"a": x, "b": y}
         for lbl, t in ((a.a, ta), (a.b, tb)):
             if t.get("warmNone"):
@@ -253,5 +263,25 @@ def main():
     return 0 if (da and db) else 1
 
 
+def self_test():
+    """the change column speaks the row's unit (a memory row once read '+52 ms' for +52 MB: run 47661788535)"""
+    labels = dict(ROWS)
+    want = {"home.appPssKb": "+52 MB (+179%)", "home.rendererPssKb": "+285 MB (+663%)"}
+    for key, text in want.items():
+        assert key in labels, key
+        got = delta((29.0 if key == "home.appPssKb" else 43.0, 0, 0, 10),
+                    (81.0 if key == "home.appPssKb" else 328.0, 0, 0, 10), unit_of(labels[key]))
+        assert got == text, (key, got, text)
+    assert delta((5465.0, 0, 0, 10), (5438.0, 0, 0, 10), unit_of("XR.editor.ready - x")) == "-27 ms (-0%)"
+    assert delta((0.0, 0, 0, 10), (1.0, 0, 0, 10), unit_of("pre-warmed page taken over (1 = yes, 0 = no)")) == "+1"
+    assert delta((226.0, 0, 0, 10), (225.0, 0, 0, 10), unit_of("page: boot - fetches in it (count)")) == "-1 (-0%)"
+    for key, label in labels.items():
+        if "(MB" in label:
+            assert unit_of(label) == "MB", label
+    print("ab_report self-test: OK")
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import sys
+    raise SystemExit(self_test() if sys.argv[1:] == ["--self-test"] else main())

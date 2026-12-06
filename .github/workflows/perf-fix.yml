@@ -49,6 +49,7 @@ jobs:
           python3 scripts/perf/check_trace_contract.py
           python3 scripts/perf/make_arabic_50p.py --verify
           python3 -m py_compile scripts/perf/*.py
+          python3 scripts/perf/ab_report.py --self-test
           for s in scripts/perf/*.sh; do bash -n "$s"; done
 
       - name: The commits compared (before fix(F-017) / head for the ready signal, round 1's head / head for the A/B)
