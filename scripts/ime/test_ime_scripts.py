@@ -210,6 +210,24 @@ class SummarizeGateTest(unittest.TestCase):
         code, md = self.run_gate(r)
         self.assertEqual(code, 1, md)
 
+    def test_layer_min_path_must_run(self):
+        # a sequence written for one path of the layer (corpus "layerMin", e.g. the REFUSED path) fails the gate when
+        # its row's counters show that path did not run, even if the replay itself called the row a PASS
+        r = self.good()
+        r["results"][3]["layerMin"] = {"refused": 1}
+        r["results"][3]["fix"] = {"deleted": 1, "refused": 0}
+        code, md = self.run_gate(r)
+        self.assertEqual(code, 1, md)
+        self.assertIn("the layer path this sequence covers did not run: refused 0 < 1", md)
+        r["results"][3]["fix"] = {"refused": 1, "recomposeRefused": 2}
+        code, md = self.run_gate(r)
+        self.assertEqual(code, 0, md)
+        self.assertIn("refused 1, recomposeRefused 2", md)              # both counters shown, kept apart
+        r["results"][2]["layerMin"] = {"refused": 1}                    # baseline (layer off): not gated
+        r["results"][2]["fix"] = {}
+        code, md = self.run_gate(r)
+        self.assertEqual(code, 0, md)
+
 
 if __name__ == "__main__":
     unittest.main()

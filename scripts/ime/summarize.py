@@ -29,7 +29,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import docx_check  # noqa: E402
 
-STATS = ("corrected", "deleted", "replaced", "refused", "forcedBackspace", "recomposed", "context", "kept", "errors")
+STATS = ("corrected", "deleted", "replaced", "refused", "forcedBackspace", "recomposed", "recomposeRefused", "context",
+         "kept", "errors")
 MODELLED = ("**Keyboards are MODELS, not real keyboards:** KeyboardPlayer applies AOSP LatinIME's rules (Gboard / AOSP); "
             "Samsung Keyboard and SwiftKey are partly ASSUMED (corpus.json models). A PASS means the editor and a native "
             "field agree for the same MODELLED keyboard calls. The real-keyboard recording on a phone (plan M1) is "
@@ -48,6 +49,14 @@ def chrome_major(ua):
 
 def stat_line(st):
     return ", ".join("%s %d" % (k, st.get(k, 0)) for k in STATS if st.get(k, 0)) or "none"
+
+
+def layer_min_missing(x):
+    """corpus "layerMin" {counter: n}: the layer path the sequence exists for must have run at least n times in this
+    row (checked here from the row's own counters, independently of the replay's verdict); [] = met or no minimum"""
+    need = x.get("layerMin") or {}
+    have = x.get("fix") or {}
+    return ["%s %d < %d" % (k, int(have.get(k) or 0), int(n)) for k, n in need.items() if int(have.get(k) or 0) < int(n)]
 
 
 def summarize(r, path, gate, allow_below, out):
@@ -159,7 +168,11 @@ def summarize(r, path, gate, allow_below, out):
         if gate and gate in m:
             x = m[gate]
             if not x.get("pass"):
-                bad.append(f"{sid} [{kb}] {gate}: " + (x.get("diff") or x.get("oracleError") or x.get("imeError") or "FAIL"))
+                bad.append(f"{sid} [{kb}] {gate}: " + (x.get("diff") or x.get("oracleError") or x.get("imeError")
+                                                       or x.get("layerMinProblem") or "FAIL"))
+            missing = layer_min_missing(x)
+            if missing:
+                bad.append(f"{sid} [{kb}] {gate}: the layer path this sequence covers did not run: " + "; ".join(missing))
             if not (x.get("undo") or {}).get("ok"):
                 bad.append(f"{sid} [{kb}] {gate} Undo: " + ((x.get("undo") or {}).get("problem") or "no Undo check"))
     probs = [(k, x) for k, m in rows.items() for x in m.values() if not (x.get("undo") or {}).get("ok")]

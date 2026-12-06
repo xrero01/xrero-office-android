@@ -16,7 +16,9 @@
  *     -> when the correction is refused, the removed characters are checked against the document right before the
  *        caret and deleted with the engine's own Backspace, then the new text is typed. A single backspace that
  *        cannot be placed (the field still holds text from before an Undo, a Paste or Select All) is still one
- *        engine Backspace, and the field is left as the keyboard has it.
+ *        engine Backspace. Any other removal that cannot be placed is REFUSED: nothing is deleted and the new text
+ *        is typed, as sdkjs itself does. In both cases the field is left as the keyboard has it (it is never
+ *        refilled from inside sdkjs onInput; the next space / punctuation mark refills it from the document).
  *  2. A composition over text already in the field (Gboard / Samsung re-open the word at the caret with
  *     setComposingRegion, e.g. after a backspace into it): sdkjs only handles compositions that ADD to what was in
  *     the field, so a shorter or changed word is ignored (lost backspace inside the word).
@@ -44,8 +46,8 @@
     on: true,
     installed: false,
     opts: { context: 32 },
-    stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0, context: 0,
-             kept: 0, errors: 0, lastError: '' },
+    stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
+             recomposeRefused: 0, context: 0, kept: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -185,8 +187,11 @@
           X.stats[add ? 'replaced' : 'deleted']++;
           return;
         }
+        // REFUSED: the removal does not match the document (the field holds text from before a Paste / Undo...).
+        // Nothing is deleted, and - as in the forced branch - the field is left as the keyboard has it: refilling
+        // it here (inside sdkjs onInput, which then stores the keyboard's value as its own copy) made the keyboard's
+        // next text land after stale text (corpus paste-delete-two, undo-delete-two-commit, paste-replace-two).
         X.stats.refused++;
-        resync(this);
       } catch (e) { fail('edit', e); }
       if (add) api.asc_enterText(add);                                // what sdkjs itself does then
     };
@@ -231,7 +236,7 @@
     api.Replace_CompositeText([]);
     t.compositeEnd();
     if (!isBeforeCaret(api, gone)) {
-      X.stats.refused++;
+      X.stats.recomposeRefused++;                                    // fix 2 could not place it (not fix 1's 'refused')
       t.TextBeforeComposition = before;
       t.compositeStart();
       return;
@@ -254,10 +259,6 @@
     try { t.HtmlArea.setSelectionRange(s.length, s.length); } catch (e) {}
     t.Text = s;
     X.stats[keep ? 'kept' : 'context']++;
-  }
-
-  function resync(t) {
-    if (X.opts.context > 0 && !t.IsComposition) t.clear();
   }
 
   if (!install()) {

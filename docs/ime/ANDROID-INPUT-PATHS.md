@@ -23,12 +23,13 @@ with `web/xr-host.js` as shipped on iOS. The findings were then checked on emula
 | Attribute | EditorInfo effect |
 |---|---|
 | textarea | `TYPE_CLASS_TEXT \| TYPE_TEXT_VARIATION_WEB_EDIT_TEXT \| TYPE_TEXT_FLAG_MULTI_LINE` |
-| `autocorrect=off` | **no** `TYPE_TEXT_FLAG_AUTO_CORRECT` (keyboards do not autocorrect on their own initiative) |
+| `autocorrect=off` | **no** `TYPE_TEXT_FLAG_AUTO_CORRECT`. A LatinIME keyboard (Gboard, AOSP) then does not autocorrect in this field at all, and so cannot undo an autocorrection with Backspace either (`InputAttributes`: a `WEB_EDIT_TEXT` field without `AUTO_CORRECT`). Closed-source keyboards (Samsung, SwiftKey) may still autocorrect; the replay models them as doing so (assumed) until the M1 recording shows what they do. |
 | `autocomplete="extremely_off"` | not the keyword `off`, so **no** `TYPE_TEXT_FLAG_NO_SUGGESTIONS`. Keyboards keep composing words and showing suggestions. |
 | `autocapitalize=none` | no `CAP_*` flags |
 
 The replay prints the EditorInfo of the editor field it actually got on each emulator (report `webEditorInfo`,
-job summary).
+job summary): inputType 0x200a1, imeOptions 0x12000001 (`IME_ACTION_NONE`: Enter types a new line). Its keyboard
+models apply these rules, and its control field gets the same inputType, so the comparison is fair.
 
 ## 2. Events sdkjs listens to
 
@@ -109,7 +110,13 @@ layout.
 | Keyboard moves the caret inside the field (`setSelection`) and types | prefix diff re-types the tail (correct if the history gate accepts) | lost or doubled when the gate refuses |
 
 `web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps three
-`CTextInput2` methods, Word documents only.
+`CTextInput2` methods, Word documents only. Fix 1 also turns a single backspace the field cannot place (after Undo,
+Paste or Select All the field still holds older text than the document) into one engine Backspace. Any other removal
+it cannot place (two or more characters, or a replacement) is REFUSED: nothing is deleted and the keyboard's new text
+is typed, as sdkjs itself does - that deletion is lost (`KEYBOARD-CORPUS.md` section 5). In both cases it leaves the
+field as the keyboard has it: the fix runs inside sdkjs `onInput`, which afterwards stores the keyboard's value as its
+own copy, so changing the field there makes the keyboard's next text land after stale text. The REFUSED branch did
+refill the field there until commit 01bc8a3 (corpus `paste-delete-two`, `undo-delete-two-commit`, `paste-replace-two`).
 
 It reads the document only through what the engine exports: `AscWord.ParaRun`, `AscWord.ParaMath`,
 `AscWord.Paragraph` and the run elements' own `IsText` / `IsSpace` / `IsTab` / `IsBreak` / `GetCodePoint`. The
@@ -119,6 +126,11 @@ logs through `XreroHost.log` when it gives up.
 
 ## 6. Measured on emulators
 
-API 36 (WebView 133) and API 33 (WebView 109): without the layer 56 of 75 runs pass and 19 lose an edit; with it 75
-of 75 pass. API 29's stock WebView 74 cannot open documents at all. Details, per sequence: section 6 of
+Against MODELLED keyboards (`KEYBOARD-CORPUS.md` section 3; the recording of real keyboards on a phone, M1, is
+still pending and still blocks the keyboard sign-off). API 36 (WebView 133) and API 33 (WebView 109), run 47598850972:
+without the layer 76 of 100 runs pass and 24 lose an edit; with it 100 of 100 pass (including the 7 rows that reach
+the REFUSED branch, which failed with the layer on before commit 01bc8a3, run 47596142775), Undo and Redo work in
+100 of 100, the typing-safety `.docx` keeps its text, right-to-left paragraphs, Bold and empty lines, and spreadsheet
+cells and slide text are unchanged by the layer. API 29's stock WebView 74 is below the app's minimum (105; the app shows "Update
+Android System WebView"), so the editor is NOT RUN there. Details, per sequence: section 6 of
 `docs/ime/KEYBOARD-CORPUS.md`. The event traces in the reports confirm the table in section 3.

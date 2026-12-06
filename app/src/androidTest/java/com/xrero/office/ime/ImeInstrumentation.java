@@ -503,6 +503,25 @@ public final class ImeInstrumentation extends Instrumentation {
         boolean exact = editor.equals(control);
         boolean capOnly = !exact && sentenceFold(editor).equals(sentenceFold(control));
         boolean pass = (exact || capOnly) && ime.optBoolean("ok") && oracleError == null;
+        // corpus "layerMin" {counter: n}: the layer path the sequence exists for must have run, at least n times, in
+        // every mode with the layer on (a sequence that stops reaching its path must not keep passing unnoticed)
+        JSONObject layerMin = seq.optJSONObject("layerMin");
+        if (layerMin != null && !"baseline".equals(mode)) {
+            JSONObject st = doc.optJSONObject("fix");
+            StringBuilder miss = new StringBuilder();
+            JSONArray names = layerMin.names();
+            for (int i = 0; names != null && i < names.length(); i++) {
+                String c = names.getString(i);
+                int have = st == null ? 0 : st.optInt(c, 0), need = layerMin.optInt(c, 1);
+                if (have < need) miss.append(miss.length() > 0 ? "; " : "").append(c).append(' ').append(have).append(" < ").append(need);
+            }
+            r.put("layerMin", layerMin);
+            r.put("layerMinOk", miss.length() == 0);
+            if (miss.length() > 0) {
+                r.put("layerMinProblem", "the layer path this sequence covers did not run: " + miss);
+                pass = false;
+            }
+        }
         r.put("exact", exact);
         if (capOnly) r.put("note", "engine AutoCorrect capitalised a sentence start");
         r.put("control", control);
@@ -533,6 +552,7 @@ public final class ImeInstrumentation extends Instrumentation {
         r.put("pass", pass);
         status((pass ? "PASS " : "FAIL ") + mode + " " + seq.getString("id") + " [" + model.getString("name") + "]"
                 + (pass ? "" : "  reference=" + quote(control) + " editor=" + quote(editor))
+                + (r.has("layerMinProblem") ? "  " + r.optString("layerMinProblem") : "")
                 + (undo.optBoolean("ok") ? "" : "  UNDO " + undo.optString("problem")));
         return r;
     }
@@ -880,10 +900,10 @@ public final class ImeInstrumentation extends Instrumentation {
         r.put("matchesControl", text.equals(reference) || sentenceFold(text).equals(sentenceFold(reference)));
         JSONObject stats = doc.optJSONObject("fix");
         boolean idle = true;
-        if (stats != null) {
-            for (String c : new String[]{"corrected", "deleted", "replaced", "refused", "forcedBackspace", "recomposed", "context", "kept", "errors"}) {
-                if (stats.optInt(c, 0) != 0) idle = false;
-            }
+        JSONArray counters = stats == null ? null : stats.names();      // every counter of the layer, not a fixed list
+        for (int i = 0; counters != null && i < counters.length(); i++) {
+            Object v = stats.opt(counters.getString(i));
+            if (v instanceof Number && ((Number) v).intValue() != 0) idle = false;
         }
         r.put("fix", stats);
         r.put("layerIdle", idle);
