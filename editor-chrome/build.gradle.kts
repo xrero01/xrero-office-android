@@ -16,6 +16,17 @@ android {
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
+        // the device suite (src/androidTest): Google's Accessibility Test Framework on the CI emulator
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // The fake bridge, the chrome harness, the accessibility checks and the state walk serve both the JVM tests
+    // (src/test, Robolectric) and the device suite (src/androidTest); none of it is in the library or its AAR.
+    // kotlin, not java: AGP 9's built-in Kotlin compiles a source set's kotlin directories (an extra java directory
+    // alone left them out: CI run 47579731625)
+    sourceSets {
+        getByName("test").kotlin.srcDir("src/sharedTest/java")
+        getByName("androidTest").kotlin.srcDir("src/sharedTest/java")
     }
 
     compileOptions {
@@ -39,8 +50,8 @@ android {
     }
 }
 
-// Robolectric + Roborazzi (JVM): Compose UI tests with the fake bridge and the EN / AR × light / dark × phone /
-// tablet screenshots. Screenshots are RECORDED to build/outputs/roborazzi (CI uploads them); baselines + verify
+// Robolectric + Roborazzi (JVM): Compose UI tests with the fake bridge, the accessibility gate (AccessibilityGate.kt)
+// and the EN / AR × light / dark × phone / tablet (+ font 130 / 200 %, 360 dp, landscape, foldable) screenshots. Screenshots are RECORDED to build/outputs/roborazzi (CI uploads them); baselines + verify
 // come with the QA gate (feat/qa).
 tasks.withType<Test>().configureEach {
     systemProperty("robolectric.graphicsMode", "NATIVE")
@@ -65,4 +76,12 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+
+    // device suite: Compose UI test + Compose's enableAccessibilityChecks (Google's Accessibility Test Framework)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }

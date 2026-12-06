@@ -11,9 +11,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -26,12 +30,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /**
- * A two-state control in the iOS keyboard-bar look: the accent at 15 % behind it when on, 48 dp tall, its label for
- * TalkBack. Semantics: a checkbox-like toggle (TalkBack reads "on" / "off").
+ * A two-state control in the iOS keyboard-bar look: the accent at 15 % behind it when on (its glyph in
+ * [ChromeColors.onTint], which reads on that tint), 48 dp tall, its label for TalkBack. Semantics: a checkbox-like toggle (TalkBack reads "on" / "off").
  */
 @Composable
 internal fun ChromeToggle(
@@ -54,13 +60,13 @@ internal fun ChromeToggle(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (on) accent else MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides if (on) ChromeColors.onTint(accent) else MaterialTheme.colorScheme.onSurface) {
             content()
         }
     }
 }
 
-/** One of a group (direction, alignment, spacing, style): selected = the accent at 15 % and an outline. */
+/** One of a group (direction, alignment, spacing, style): selected = the accent at 15 %, an outline, and its label in [ChromeColors.onTint]. */
 @Composable
 internal fun ChromePill(
     selected: Boolean,
@@ -83,10 +89,22 @@ internal fun ChromePill(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (selected) accent else MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) ChromeColors.onTint(accent) else MaterialTheme.colorScheme.onSurface) {
             content()
         }
     }
+}
+
+/**
+ * The drag handle of every bottom sheet: Material's own 32 x 4 dp pill, in a whole 48 x 48 dp box. Material makes the
+ * handle a button (a tap expands or dismisses the sheet) but lays it out 32 dp wide: Google's Accessibility Test
+ * Framework reported "This item's width is 32dp" on the format and Sum sheets (CI run 47580756814, emulator). Tagged
+ * xr-sheet-handle: its top is the sheet's top edge (the device suite measures the dimmed area above an open sheet).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChromeDragHandle() {
+    BottomSheetDefaults.DragHandle(Modifier.minimumInteractiveComponentSize().testTag("xr-sheet-handle"))
 }
 
 /** A colour circle (null = Automatic / none: a slashed circle), 48 dp target. */
@@ -114,11 +132,23 @@ internal fun Swatch(hex: String?, selected: Boolean, label: String, tag: String,
     }
 }
 
-/** Draws [content] left to right whatever the app's direction: B I U S, alignment edges, direction glyphs, digits. */
+/**
+ * Draws [content] left to right whatever the app's direction: B I U S, alignment edges, direction glyphs, digits.
+ * The layout direction alone does not do it for text: a Text with no text direction takes its paragraph direction
+ * from the LOCALE, so in Arabic "-15" read "15-", "3 / 12" read "12 / 3" and a formula key's "(" was drawn as ")".
+ * The texts inside get a left-to-right paragraph too (a Text given its own style sets [ltrText] on it).
+ */
 @Composable
 internal fun ForceLtr(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalTextStyle provides LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+        content = content,
+    )
 }
+
+/** [style] with a left-to-right paragraph, for a Text inside [ForceLtr] that passes its own style. */
+internal fun ltrText(style: TextStyle): TextStyle = style.copy(textDirection = TextDirection.Ltr)
 
 /** A glyph for a toggle / pill. */
 @Composable

@@ -1,5 +1,7 @@
 package com.xrero.office.editor.chrome.ui
 
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -33,9 +35,43 @@ object ChromeColors {
     @ReadOnlyComposable
     fun accent(kind: DocKind): Color = (if (isDark) accentDark else accentLight).getValue(kind)
 
+    /**
+     * Text and glyphs ON an accent's 15 % tint (a selected pill, a toggle that is on, the sheet's ✓ key, the active
+     * PDF tool). In light mode the web accents read only 2.3 - 4.4 : 1 on their own tint, so the label takes the
+     * same hue darkened to 4.6 - 5.9 : 1 on the tint over any light surface (WCAG AA for text, plan §9.9); the tint and
+     * the outline stay the accent. The dark accents reach 4.9 - 5.9 : 1 on their tint over the sheets.
+     */
+    private val onTintLight = mapOf(
+        DocKind.WORD to Color(0xFF2555AB), DocKind.CELL to Color(0xFF14683B),
+        DocKind.SLIDE to Color(0xFF94401F), DocKind.PDF to Color(0xFFA42121),
+    )
+
+    @Composable
+    @ReadOnlyComposable
+    fun onTint(accent: Color): Color {
+        if (isDark) return accent
+        val kind = accentLight.entries.firstOrNull { it.value == accent }?.key ?: return accent
+        return onTintLight.getValue(kind)
+    }
+
     /** Small teal text on container surfaces (plan §9.2: primary is only 4.29:1 on surfaceContainer in light). */
     val tealOnContainerLight = Color(0xFF046879)
+
+    /**
+     * The colour of a text button's label: the plan's #046879 in light (the #1F7A8C primary is 4.07 : 1 on a dialog,
+     * 4.49 : 1 on a sheet, under WCAG AA's 4.5), the dark primary in dark (>= 6 : 1).
+     */
+    val textAccent: Color
+        @Composable @ReadOnlyComposable get() = if (isDark) MaterialTheme.colorScheme.primary else tealOnContainerLight
 }
+
+/** TextButton colours for the chrome's dialogs, sheets and toolbars (teal text that reaches 4.5 : 1, [ChromeColors.textAccent]). */
+@Composable
+internal fun chromeTextButtonColors(): ButtonColors = ButtonDefaults.textButtonColors(contentColor = ChromeColors.textAccent)
+
+/** OutlinedButton colours for the same surfaces. */
+@Composable
+internal fun chromeOutlinedButtonColors(): ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = ChromeColors.textAccent)
 
 /** The plan §9.2 Material 3 tokens. Dynamic colour is OFF (the brand looks the same on every phone). */
 object XreroChromeSchemes {

@@ -19,7 +19,7 @@
     <string name="xrc_rename_title">إعادة تسمية المستند</string>
     <string name="xrc_name">الاسم</string>
     <string name="xrc_cancel">إلغاء</string>
-    <string name="xrc_ok">حسناً</string>
+    <string name="xrc_ok">حسنًا</string>
     <string name="xrc_rename_exists">تعذّر تغيير الاسم — يوجد ملف بالاسم نفسه</string>
     <string name="xrc_rename_failed">تعذّر تغيير اسم الملف</string>
     <string name="xrc_copy_saved">حُفظت نسخة: %1$s</string>
@@ -131,7 +131,15 @@
     <string name="xrc_sum_hint">يعرض المتوسط والأصغر والأكبر والعدد</string>
     <string name="xrc_insert_below">إدراج أسفل</string>
     <string name="xrc_insert_below_label">إدراج %1$s أسفل التحديد</string>
-    <string name="xrc_cells_selected">%1$s خلايا محددة</string>
+    <!-- Arabic number agreement: none / one / two in words (the dual), 3-10 the plural noun, 11+ the singular -->
+    <plurals name="xrc_cells_selected">
+        <item quantity="zero">لا توجد خلايا محددة</item>
+        <item quantity="one">خلية واحدة محددة</item>
+        <item quantity="two">خليتان محددتان</item>
+        <item quantity="few">%1$s خلايا محددة</item>
+        <item quantity="many">%1$s خلية محددة</item>
+        <item quantity="other">%1$s خلية محددة</item>
+    </plurals>
     <string name="xrc_selection">التحديد</string>
     <string name="xrc_key_equals">يساوي</string>
     <string name="xrc_key_autosum">جمع تلقائي</string>
@@ -177,7 +185,7 @@
     <string name="xrc_pdf_sig_delete">حذف توقيعي من الجهاز</string>
     <string name="xrc_pdf_colour">اللون</string>
     <string name="xrc_pdf_opacity">الشفافية</string>
-    <string name="xrc_sig_label">توقيع مرئي (ليس توقيعاً إلكترونياً معتمداً)</string>
+    <string name="xrc_sig_label">توقيع مرئي (ليس توقيعًا إلكترونيًا معتمدًا)</string>
     <string name="xrc_sig_draw">رسم</string>
     <string name="xrc_sig_type">كتابة</string>
     <string name="xrc_sig_image">صورة</string>

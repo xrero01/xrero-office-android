@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +50,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +108,7 @@ internal fun FormatSheetHost(session: EditorChromeSession, state: EditorState, w
         ModalBottomSheet(
             onDismissRequest = { close(true) },
             sheetState = sheet,
+            dragHandle = { ChromeDragHandle() },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.testTag("xr-fmt-sheet"),
         ) {
@@ -158,26 +162,44 @@ internal fun FormatSheetContent(session: EditorChromeSession, state: EditorState
     var tab by rememberSaveable { mutableStateOf(FmtTab.TEXT) }
     val accent = ChromeColors.accent(DocKind.WORD)
     val apply: (String, String) -> Unit = { name, js -> session.controller.format("format sheet", name, js) }
+    // A large font size (over 130 %): Done takes a line of its own and the three tabs the sheet's whole width, their
+    // names capped at 130 % - at 200 % three names and Done in one row would cut "Paragraph" to "Parag".
+    val density = LocalDensity.current
+    val large = density.fontScale > MAX_TAB_FONT_SCALE
+    val done = @Composable {
+        TextButton(onClick = { close(true) }, colors = chromeTextButtonColors(), modifier = Modifier.heightIn(min = 48.dp).testTag("xr-fmt-done")) {
+            Text(stringResource(R.string.xrc_done), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
     Column(Modifier.fillMaxWidth().testTag("xr-fmt")) {
+        if (large) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.End) { done() }
+        }
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = if (large) 16.dp else 8.dp, top = if (large) 0.dp else 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f).testTag("xr-fmt-tabs")) {
                 val tabs = listOf(FmtTab.TEXT to R.string.xrc_fmt_tab_text, FmtTab.PARAGRAPH to R.string.xrc_fmt_tab_paragraph, FmtTab.INSERT to R.string.xrc_fmt_tab_insert)
+                val tabDensity = if (large) Density(density.density, MAX_TAB_FONT_SCALE) else density
                 tabs.forEachIndexed { i, (t, label) ->
                     SegmentedButton(
                         selected = tab == t,
                         onClick = { tab = t },
                         shape = SegmentedButtonDefaults.itemShape(index = i, count = tabs.size),
                         modifier = Modifier.testTag("xr-fmt-tab-" + t.name.lowercase(Locale.ROOT)),
-                        label = { Text(stringResource(label), maxLines = 1) },
+                        // the fill shows the open tab (as iOS's segmented control): no check mark taking a third of
+                        // a phone tab's room, so "Paragraph" stays whole
+                        icon = {},
+                        label = {
+                            CompositionLocalProvider(LocalDensity provides tabDensity) {
+                                Text(stringResource(label), maxLines = 1, softWrap = false)
+                            }
+                        },
                     )
                 }
             }
-            TextButton(onClick = { close(true) }, modifier = Modifier.heightIn(min = 48.dp).testTag("xr-fmt-done")) {
-                Text(stringResource(R.string.xrc_done), fontWeight = FontWeight.SemiBold)
-            }
+            if (!large) done()
         }
         Column(
             Modifier
@@ -321,7 +343,7 @@ private fun SizeRow(state: EditorState, apply: (String, String) -> Unit) {
         ForceLtr {
             Text(
                 if (size > 0) pt(size) else "—",
-                style = MaterialTheme.typography.bodyLarge,
+                style = ltrText(MaterialTheme.typography.bodyLarge),
                 modifier = Modifier.widthIn(min = 44.dp).testTag("xr-fmt-size"),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
@@ -407,15 +429,16 @@ private fun ParagraphTab(state: EditorState, accent: androidx.compose.ui.graphic
 @Composable
 private fun InsertTab(session: EditorChromeSession, apply: (String, String) -> Unit, close: (Boolean) -> Unit) {
     SectionLabel(R.string.xrc_fmt_table)
-    // a 6 x 6 grid: the tapped cell gives columns x rows (columns run with the reading direction)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // a 6 x 6 grid: the tapped cell gives columns x rows (columns run with the reading direction); each cell a whole
+    // 48 dp target, 8 dp apart (328 dp: the width of a 360 dp phone's sheet)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (r in 1..6) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (c in 1..6) {
                     val label = stringResource(R.string.xrc_fmt_table_size, c.toString(), r.toString())
                     Box(
                         Modifier
-                            .size(width = 48.dp, height = 36.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
@@ -466,10 +489,17 @@ private fun Card(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** A section's name: a heading for TalkBack, so the sheet can be walked section by section. */
 @Composable
 private fun SectionLabel(label: Int) {
-    Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        stringResource(label), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { heading() },
+    )
 }
+
+/** The format sheet's tab names stop growing at 130 %. */
+private const val MAX_TAB_FONT_SCALE = 1.3f
 
 /** 11, 10.5: the size as the engine takes it (Western digits). */
 private fun pt(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.ROOT, "%s", v)

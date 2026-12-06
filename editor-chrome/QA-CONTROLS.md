@@ -23,7 +23,7 @@ editor, survives save → reopen, typing-safety) belong to the emulator / real-d
 | ⋮ › Share… `xr-nav-share` | all | save → host.shareDocument | TopBarAndMenuTest.share_saves_first |
 | ⋮ › Export ▸ `xr-menu-export` / `xr-export-<ext>` | Word: docx odt rtf · Sheets: xlsx · Slides: pptx odp · PDF: none | `__xrExport('<ext>')`, Exporting… capsule | TopBarAndMenuTest.export_lists_exactly_what_x2t_writes, pdf_has_no_export_entry, export_failure_says_so |
 | ⋮ › Document info `xr-menu-info` | all | `__xrDocInfo()` → sheet with counts | TopBarAndMenuTest.document_info_sheet |
-| ⋮ › Language ▸ `xr-nav-lang-en/ar` | all | confirm → save → host.switchLanguage | TopBarAndMenuTest.language_switch_*, same_language_is_not_asked |
+| ⋮ › Language ▸ `xr-nav-lang-en/ar` | all | confirm → save → host.switchLanguage; the current one is "selected" for TalkBack; the dialog is laid out in the target language's direction | TopBarAndMenuTest.language_switch_*, same_language_is_not_asked; TalkBackDetailsTest.current_language_is_selected*; ArabicTextDirectionTest.*_switch_dialog_* |
 | ⋮ › Account `xr-nav-account` | all | host.openAccount | TopBarAndMenuTest.menu_find_save_all_tools_about_account |
 | ⋮ › About & Licences `xr-menu-about` | all | host.openAbout | same |
 | ⋮ › All tools `xr-menu-alltools` | all | `__xrAllTools()` | same |
@@ -60,6 +60,7 @@ editor, survives save → reopen, typing-safety) belong to the emulator / real-d
 | PDF Signature `xr-pdf-signature` (+ sheet `xr-sig-*`) | PDF | draw / type / photo → `stagePick` + `__xrPdfPlace('signature', 45, h)`; "My signature" on this device only | KindChromeTest.pdf_fill_and_sign |
 | Page capsule `xr-read-page` › Go to page | Word, PDF reading | `__xrReadGoTo(i)` (any digits) | KindChromeTest.page_capsule_* |
 | Selection toolbar `xr-sel-cut/copy/paste/selectall/bold/italic` | all (reading: copy + select all) | `__xrEditMenu(action)`; Paste reads the clipboard → `__xrPaste(text)` | EditorEventsTest.selection_toolbar_* |
+| Selection toolbar overflow `xr-sel-more` (360 dp, large font) | all | the actions that do not fit one row open as a list under it, same tags; Back closes the toolbar first | SelectionToolbarFitTest |
 | Clipboard bridge (no control) | all | 'copied' ok=false → Android clipboard; ribbon 'paste' → `__xrPaste` | EditorEventsTest.clipboard_bridge_copied_and_paste |
 | Recovery snackbar `xr-recovered` / too-large `xr-recovery` › Share `xr-recovery-share` / Back `xr-recovery-back` | all | from engine events | EditorEventsTest |
 | Keyboard switch (no control) | Word | `__xrKbDirection(rtl)` for an empty paragraph | EditorEventsTest.keyboard_switch_* |

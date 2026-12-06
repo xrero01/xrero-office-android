@@ -1,6 +1,7 @@
 package com.xrero.office.editor.chrome.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,19 +27,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.xrero.office.editor.chrome.DocKind
 import com.xrero.office.editor.chrome.EditorBarStatus
@@ -161,44 +167,55 @@ private fun BarTitle(
         null -> null
     }
     val menuLabel = stringResource(R.string.xrc_title_menu, name)
+    // The name and its status line share the 56 dp bar. Like iOS, which caps the same title at accessibility1, the bar
+    // caps its own text at 115 % (Android's "Large"): an Arabic line is 1.7 em tall (the Naskh font's own line
+    // spacing, taller than the 24 / 16 sp lines), so two Arabic lines take 46 dp at 100 %, 53 dp at 115 % - and spill
+    // out of the bar at 130 % (60 dp) or 200 % (92 dp). The document and every sheet still follow the full font size.
+    val density = LocalDensity.current
+    val barDensity = if (density.fontScale > MAX_BAR_FONT_SCALE) Density(density.density, MAX_BAR_FONT_SCALE) else density
     Box {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .then(
-                    if (menu) Modifier
-                        .clickable(role = Role.Button) { open = true }
-                        .semantics { contentDescription = menuLabel }
-                        .testTag("xr-bar-title-menu")
-                    else Modifier,
-                )
-                .padding(vertical = 4.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
-                    modifier = Modifier.weight(1f, fill = false).testTag("xr-bar-title"),
-                )
-                if (menu) {
-                    Spacer(Modifier.width(2.dp))
-                    Icon(
-                        ChromeIcons.Expand, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp),
+        CompositionLocalProvider(LocalDensity provides barDensity) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .heightIn(min = 48.dp)
+                    .then(
+                        if (menu) Modifier
+                            .clickable(role = Role.Button) { open = true }
+                            .semantics { contentDescription = menuLabel }
+                            .testTag("xr-bar-title-menu")
+                        else Modifier,
+                    ),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = name,
+                        // the name's own direction (first strong letter): "Report (1)" stays left to right with its ")"
+                        // at the end in the Arabic UI, an Arabic name stays right to left in the English UI
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.weight(1f, fill = false).testTag("xr-bar-title"),
+                    )
+                    if (menu) {
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            ChromeIcons.Expand, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (lineText != null) {
+                    Text(
+                        text = lineText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("xr-bar-status"),
                     )
                 }
-            }
-            if (lineText != null) {
-                Text(
-                    text = lineText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("xr-bar-status"),
-                )
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -223,3 +240,6 @@ private fun BarTitle(
         }
     }
 }
+
+/** The bar's text stops growing at 115 % (iOS: the title is capped at accessibility1). */
+private const val MAX_BAR_FONT_SCALE = 1.15f
