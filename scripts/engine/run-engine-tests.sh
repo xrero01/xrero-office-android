@@ -5,6 +5,9 @@
 #   2. ColdOpenTest#word|cell|slide|pdf - each in its OWN `am instrument` call: a cold app process + renderer each
 #   3. EngineSpikeTest            - fixtures + blanks open/save, typing-safety EN/AR through the test keyboard,
 #                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save
+#   4. LifecycleTest              - the save starts at top-resumed lost / ON_PAUSE, survives the activity being
+#                                   re-created or finished under it, composing word, typing through rotate / fold
+#   5. LifecycleKillTest          - the process ended 1 s after Home (two runs): the file and the reopened editor
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
 # system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
@@ -97,6 +100,17 @@ for k in word cell slide pdf; do
 done
 adb shell am force-stop $PKG
 run spike -e class com.xrero.office.engine.EngineSpikeTest
+# lifecycle (F-002 / F-011): Home / Overview / re-created / finishing while a save runs, a composing word, typing
+# while the screen rotates and folds
+adb shell am force-stop $PKG
+run lifecycle -e class com.xrero.office.engine.LifecycleTest
+# F-002 "kill 1 s after Home", end to end: phase 1 returns 1 s after Home and the end of the instrumentation ends the
+# app process (force-stopped once more here, in case); phase 2 is a new process that reads the file and reopens it
+adb shell am force-stop $PKG
+run kill-1s -e class com.xrero.office.engine.LifecycleKillTest#a_typeThenHomeThenTheProcessEnds
+adb shell am force-stop $PKG
+adb shell pidof $PKG || echo "   app process ended after phase 1"
+run kill-1s-after -e class com.xrero.office.engine.LifecycleKillTest#b_afterTheProcessEndedTheTextIsBack
 
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out
 adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || \
