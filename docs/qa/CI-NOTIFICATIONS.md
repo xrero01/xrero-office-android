@@ -88,7 +88,9 @@ Not solved here, stated as limits:
 - the e-mails of section 0 that do not come from main / integrate pushes or from 429s;
 - branches that are not merged yet keep their own workflow copies (fix/* and proof/* have no `modules` / `expect`
   inputs - `-f expect` there answers HTTP 422; the push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml
-  (fix/rtl-tables, integrate/**) fire on their own branches until they are merged and converted);
+  (fix/rtl-tables, integrate/**) fire on their own branches until they are merged and converted. On integrate/rc3
+  (0e83f0d, 6 Dec) rtl-tables.yml already has push [main, "integrate/**"] + paths, so an rc3 push that touches those
+  paths starts 2 runs there (build + rtl-tables) until Land converts it);
 - every heavy-suite dispatch is its own run by design;
 - **a run superseded by a newer push to the same ref ends "cancelled"** (`cancel-in-progress: true` kept for push).
   GitHub's notification settings cover cancelled runs too, so with "Email" for all runs every superseded push is one
@@ -181,10 +183,12 @@ Every push to main and to integrate/** then runs all modules (63 jobs, one of th
    about 10 module workflows per round: during the RC, Land would double the runner demand per round and e-mail one
    module failure twice (once in build, once in the dispatch).
 2. In the **same Land commit**, convert every workflow that reached main with a push trigger on main / integrate/**
-   (recipe, section 3.7): crash.yml (integrate/rc3: push [main] + paths) and rtl-tables.yml (fix/rtl-tables: push
-   [fix/rtl-tables, integrate/**]) become modules; perf-fix.yml is already classed dispatch-only (push on fix/perf
-   only). Then `python3 scripts/ci/check_triggers.py` = 0 errors and `python3 -m unittest discover -s scripts/ci/tests`
-   = all pass, on the merged tree.
+   (recipe, section 3.7): crash.yml (integrate/rc3: push [main] + paths) and rtl-tables.yml (integrate/rc3 0e83f0d:
+   push [main, "integrate/**"] + paths; fix/rtl-tables: push [fix/rtl-tables, integrate/**]) become modules;
+   perf-fix.yml is already classed dispatch-only (push on fix/perf only). Then `python3 scripts/ci/check_triggers.py`
+   = 0 errors and `python3 -m unittest discover -s scripts/ci/tests` = all pass, on the merged tree. Checked on a local
+   merge of this branch with integrate/rc3 0e83f0d: right after the merge 2 errors (crash.yml, rtl-tables.yml) and 1
+   failed self-test; after converting both by the recipe 0 errors and 57/57 tests, no test edited.
 3. Merge with `git merge --squash` (one commit), so `git revert <land sha>` undoes it in one commit; keep that command
    ready.
 4. After the first real push of main: `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=<sha>&event=push"`
