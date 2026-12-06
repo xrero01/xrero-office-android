@@ -72,6 +72,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * One open document (plan 2.2 / 9.5 E: iOS EditorScreen + EditorWebView): the engine's WebView inside the native
@@ -84,8 +85,10 @@ import java.util.concurrent.Executors
  * ([EXTRA_FILE], files/Documents/...) or a content:// document (intent data) - the engine tests' way in, and the way
  * back after the process was ended. The manifest declares configChanges for everything that would recreate the
  * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
- * reload loses undo and the selection; plan 2.3). The document is saved when the screen goes to the background
- * (ON_STOP), on Back and before the page reopens in the other language.
+ * reload loses undo and the selection; plan 2.3). The document is saved as soon as the screen stops being the one in
+ * front (top-resumed lost: Overview / Recents, another window), at ON_PAUSE and ON_STOP - the process may be ended
+ * right after any of them (F-002) - on Back, and before the page reopens in the other language. A save that still runs
+ * when Android destroys the activity keeps the page until it wrote the file (EditorEngine.destroy).
  */
 class EditorActivity : ComponentActivity() {
 
@@ -101,6 +104,9 @@ class EditorActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private var scope: CoroutineScope? = null
+
+    /** Back / Close is leaving (the chrome saved first): the pause / stop of that finish saves nothing more */
+    private var leaving = false
 
     /** the files layer's session of this document (null on the direct ways in) and its token */
     private var docSession: DocumentSession? = null
@@ -148,7 +154,7 @@ class EditorActivity : ComponentActivity() {
         val doc = documentOf(intent)
         if (doc == null) {
             Toast.makeText(this, R.string.xr_editor_cannot_open, Toast.LENGTH_LONG).show()
-            token?.let { EditorSessions.remove(it) }?.let { s -> io.execute { s.close() } }
+            token?.let { EditorSessions.remove(it) }?.let { s -> background("close the session") { s.close() } }
             finish()
             return
         }
@@ -168,6 +174,8 @@ class EditorActivity : ComponentActivity() {
             pickDone = done
             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
+        // a re-created editor of the same files-layer session waits for this one's save (EditorEngine.start)
+        token?.let { e.saveKey = "session:$it" }
         engine = e
         val bridge = EngineEditorBridge(e)          // before start(): it sees the first page load
         editorStarted = e.start()
@@ -232,10 +240,32 @@ class EditorActivity : ComponentActivity() {
         closeForWaitingRequest()
     }
 
+    /**
+     * Overview (Recents) opened, or another window took the focus: from here the task can be swiped away and the
+     * process ended within milliseconds of the next callback (F-002: the onPause of a Recents swipe comes only with
+     * the swipe, ~0.7 s before the kill) - the save starts now.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) saveInBackground("top resumed lost")
+    }
+
+    /** ON_PAUSE: Home, another app, the lock screen. ~0.7 s earlier than ON_STOP (F-002: "kill 1 s after Home"). */
+    override fun onPause() {
+        if (!isChangingConfigurations) saveInBackground("pause")
+        super.onPause()
+    }
+
     override fun onStop() {
-        engine?.saveOnStop()                 // plan 2.2: Lifecycle ON_STOP -> save
+        saveInBackground("stop")             // plan 2.2: Lifecycle ON_STOP -> save (nothing when pause's save covers it)
         engine?.visible = false
         super.onStop()
+    }
+
+    /** The document is saved now if it changed (a word still being composed included); never after Back's own save. */
+    private fun saveInBackground(why: String) {
+        if (leaving) return
+        engine?.saveInBackground(why)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -253,14 +283,36 @@ class EditorActivity : ComponentActivity() {
 
     override fun onDestroy() {
         scope?.cancel()
-        engine?.destroy()
-        if (isFinishing) {
+        val s = if (isFinishing) {
             discardUntouchedNewFile()
-            val s = token?.let { EditorSessions.remove(it) }
-            if (s != null) io.execute { s.close() }
+            token?.let { EditorSessions.remove(it) }
+        } else {
+            null
         }
-        io.shutdown()
+        // a save that still runs keeps the page (and the session it writes through) until it wrote the file; only
+        // then is the session closed and this screen's IO thread ended (a close under the save lost it, F-002)
+        val closed = {
+            if (s != null) background("close the session") { s.close() }
+            io.shutdown()
+        }
+        val e = engine
+        if (e != null) e.destroy(closed) else closed()
         super.onDestroy()
+    }
+
+    /** Runs [block] on this screen's IO thread; skipped (never a crash) once the screen is gone. */
+    private fun background(what: String, block: () -> Unit): Boolean = try {
+        if (io.isShutdown) throw RejectedExecutionException("shut down")
+        io.execute(block)
+        true
+    } catch (e: RejectedExecutionException) {
+        Log.i(TAG, "$what: skipped, the editor has closed")
+        false
+    }
+
+    /** Runs [block] on the main thread while the screen is still there (a save may end after it was destroyed). */
+    private fun onScreen(block: () -> Unit) {
+        main.post { if (!isDestroyed) block() }
     }
 
     /**
@@ -278,6 +330,7 @@ class EditorActivity : ComponentActivity() {
     /** Back to the documents (the chrome saved first): an untouched new file goes away with the editor. */
     private fun leave() {
         if (isFinishing) return
+        leaving = true
         discardUntouchedNewFile()
         finish()
     }
@@ -296,7 +349,7 @@ class EditorActivity : ComponentActivity() {
             val key = docSession?.ref?.key
             if (key != null) {
                 val app = applicationContext
-                io.execute { RecentFiles.get(app).remove(key) }
+                background("forget the removed file") { RecentFiles.get(app).remove(key) }
             }
         }
     }
@@ -324,8 +377,9 @@ class EditorActivity : ComponentActivity() {
 
         override fun write(bytes: ByteArray) {
             when (val r = session.save(bytes)) {
-                is SaveResult.Saved -> main.post { refreshFacts() }
-                is SaveResult.SavedAsCopy -> main.post { copyMade(r.ref, r.notice) }
+                is SaveResult.Saved -> onScreen { refreshFacts() }
+                // Home's Recent lists the copy even when the screen went away while the save ran
+                is SaveResult.SavedAsCopy -> main.post { if (isDestroyed) touchHome(r.ref) else copyMade(r.ref, r.notice) }
                 is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
             }
         }
@@ -337,15 +391,19 @@ class EditorActivity : ComponentActivity() {
         val c = chrome
         if (c != null && c.fileName != ref.name) c.fileRenamed(ref.name)
         if (notice != null) c?.notify(notice.title(this))
-        AppEditorLauncher.homeFile(ref)?.let { services.files.touch(it) }
+        touchHome(ref)
         refreshFacts()
+    }
+
+    private fun touchHome(ref: FileRef) {
+        AppEditorLauncher.homeFile(ref)?.let { services.files.touch(it) }
     }
 
     private fun refreshFacts() {
         val app = applicationContext
         val doc = engine?.document ?: return
         val session = docSession
-        io.execute {
+        background("file facts") {
             facts = try {
                 val ref = session?.ref
                 val file = ref?.file ?: doc.file
@@ -388,7 +446,7 @@ class EditorActivity : ComponentActivity() {
             val app = applicationContext
             val session = docSession
             val title = chrome?.fileName ?: doc.name
-            io.execute {
+            background("share") {
                 val intent = try {
                     if (session != null) {
                         ShareOut.chooserForSession(app, session, title)
@@ -406,7 +464,7 @@ class EditorActivity : ComponentActivity() {
                     Log.w(TAG, "share: $e")
                     null
                 }
-                main.post {
+                onScreen {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
                 }
@@ -448,9 +506,9 @@ class EditorActivity : ComponentActivity() {
         override fun onFirstEdit() {
             edited = true
             val session = docSession ?: return
-            io.execute {
-                val notice = session.noteEdited() ?: return@execute
-                main.post { copyMade(notice.copy, notice) }
+            background("note the edit") {
+                val notice = session.noteEdited() ?: return@background
+                main.post { if (isDestroyed) touchHome(notice.copy) else copyMade(notice.copy, notice) }
             }
         }
 
@@ -458,9 +516,9 @@ class EditorActivity : ComponentActivity() {
         override fun shareExport(file: File) {
             val app = applicationContext
             val title = file.name
-            io.execute {
+            background("share the export") {
                 val intent = ShareOut.chooserForExport(app, file.path, title)
-                main.post {
+                onScreen {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.editor.chrome.R.string.xrc_export_failed))
                 }

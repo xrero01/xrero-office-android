@@ -43,6 +43,15 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
     /** The account as the app shows it. */
     val state: StateFlow<AccountState> = _state
 
+    private val _attempt = MutableStateFlow(SignInAttempt())
+
+    /**
+     * The wall's Sign in / Create account request while it runs, then its answer (F-020). Kept here, not in the
+     * screen: a rotation, a fold or a dark-mode switch that re-creates the wall in the middle of the request neither
+     * cancels it nor loses its answer - the new wall shows the spinner, then the message (or Home after a sign-in).
+     */
+    val attempt: StateFlow<SignInAttempt> = _attempt
+
     /** true while a session is stored: the files layer's AccountGate (feat/files) reads exactly this. */
     val signedIn: StateFlow<Boolean> = _signedIn
 
@@ -71,6 +80,41 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
         val mail = email.trim()
         val answer = post(AccountApi.SIGNUP, mapOf("name" to name.trim(), "email" to mail, "password" to password))
         finishSignIn(answer, mail)
+    }
+
+    /**
+     * The wall's Continue: [signUp] ([create]) or [signIn], in the account's own scope - it outlives the screen
+     * (F-020: a request the wall's own scope ran was cancelled with the wall on a rotation, and its answer was lost).
+     * The answer arrives in [attempt]. False when a request is already running (one at a time).
+     */
+    fun submit(create: Boolean, name: String, email: String, password: String): Boolean {
+        synchronized(_attempt) {
+            if (_attempt.value.busy) return false
+            _attempt.value = SignInAttempt(busy = true)
+        }
+        background.launch {
+            val answer = try {
+                if (create) signUp(name, email, password) else signIn(email, password)
+                SignInAttempt()
+            } catch (e: AccountException) {
+                SignInAttempt(problem = e.problem)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "sign-in: ${e.javaClass.simpleName}")
+                SignInAttempt(problem = AccountProblem.GENERIC)
+            }
+            synchronized(_attempt) { _attempt.value = answer }
+        }
+        return true
+    }
+
+    /** The user changed the form (Sign in / Create account): the last refusal is no longer shown. */
+    fun clearAttemptProblem() {
+        synchronized(_attempt) {
+            val a = _attempt.value
+            if (!a.busy && a.problem != null) _attempt.value = SignInAttempt()
+        }
     }
 
     /**

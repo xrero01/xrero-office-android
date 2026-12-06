@@ -54,6 +54,26 @@
     }
   } catch (e) {}
 
+  // Android: every save of the page ends in DesktopOfflineAppDocumentEndSave(code) inside the editor frame (xr-host.js
+  // LocalFileSave: 0 = this file written, 1 = a Save As / Export copy or a cancelled Save As - not this file -, 2 = the
+  // converter or the app's write failed). sdkjs assigns it as window["DesktopOfflineAppDocumentEndSave"] = function
+  // ... once its bundle loads; the setter below wraps that function so the app hears how EVERY save ended, at once:
+  // command('save-end', code). A conversion that fails inside the page (x2t) otherwise reached the app only as a log
+  // line, and a Back waiting for that save could only time out. Nothing here runs per keystroke.
+  try {
+    if (!Object.getOwnPropertyDescriptor(window, 'DesktopOfflineAppDocumentEndSave')) {
+      var endSave;
+      Object.defineProperty(window, 'DesktopOfflineAppDocumentEndSave', { configurable: true, enumerable: true,
+        get: function () { return endSave; },
+        set: function (fn) {
+          endSave = typeof fn !== 'function' ? fn : function (code) {
+            try { post({ cmd: 'ui', c: 'save-end', p: String(code) }); } catch (e) {}
+            return fn.apply(this, arguments);
+          };
+        } });
+    }
+  } catch (e) {}
+
   var ORIGIN = cfg.origin || location.origin;
   var BIN = cfg.binary === true;
   var CHUNK = 4 * 1024 * 1024;                  // base64 fallback: 4 MB of bytes per message

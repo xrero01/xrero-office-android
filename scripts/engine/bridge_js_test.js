@@ -138,6 +138,19 @@ function load(cfg) {
   t.reply({ id: last.id, ok: true, value: true });
   ok((await p3) === true, 'base64 save resolves');
 
+  // ---- every save's end reaches the app: sdkjs assigns DesktopOfflineAppDocumentEndSave later, the bridge wraps it
+  {
+    t = load(cfg);
+    const calls = [];
+    t.window.DesktopOfflineAppDocumentEndSave = function (code, hash) { calls.push([code, hash]); return 'engine'; };
+    const r0 = t.window.DesktopOfflineAppDocumentEndSave(2, '');
+    const end = JSON.parse(t.sent[t.sent.length - 1]);
+    ok(end.cmd === 'ui' && end.c === 'save-end' && end.p === '2', 'EndSave(2) posts save-end 2 to the app');
+    ok(r0 === 'engine' && calls.length === 1 && calls[0][0] === 2, 'EndSave: the engine function still runs');
+    t.window.DesktopOfflineAppDocumentEndSave(0, '');
+    ok(JSON.parse(t.sent[t.sent.length - 1]).p === '0' && calls.length === 2, 'EndSave(0) posts save-end 0');
+  }
+
   // ---- not an app frame: no port, no host
   const w2 = { __xrHostConfig: {}, location: { origin: 'https://example.com' } };
   const c2 = { window: w2, location: w2.location, JSON, Promise };

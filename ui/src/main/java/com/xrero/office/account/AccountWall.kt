@@ -42,10 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,7 +75,6 @@ import com.xrero.office.design.XrLogo
 import com.xrero.office.design.XrShape
 import com.xrero.office.design.XrSpace
 import com.xrero.office.ui.R
-import kotlinx.coroutines.launch
 
 /** Test tags of the wall (the iOS accessibility identifiers, and the QA matrix's tags). */
 object WallTags {
@@ -121,18 +120,19 @@ fun AccountWall(
     // the password is never put into saved state (it would reach the disk on process death)
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<AccountProblem?>(null) }
+    // the request and its answer live in the account (F-020): a re-created wall shows them, never loses them
+    val attempt by account.attempt.collectAsState()
+    val busy = attempt.busy
+    val problem = attempt.problem
     var nameError by remember { mutableStateOf<Int?>(null) }
     var emailError by remember { mutableStateOf<Int?>(null) }
     var passwordError by remember { mutableStateOf<Int?>(null) }
-    val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val emailFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
 
     fun clearErrors() {
-        problem = null; nameError = null; emailError = null; passwordError = null
+        account.clearAttemptProblem(); nameError = null; emailError = null; passwordError = null
     }
 
     fun submit() {
@@ -150,18 +150,7 @@ fun AccountWall(
         }
         if (nameError != null || emailError != null || passwordError != null) return
         focus.clearFocus()
-        busy = true
-        problem = null
-        scope.launch {
-            try {
-                if (creating) account.signUp(name, email, password) else account.signIn(email, password)
-                password = ""
-            } catch (e: AccountException) {
-                problem = e.problem
-            } finally {
-                busy = false
-            }
-        }
+        account.submit(creating, name, email, password)
     }
 
     Box(
