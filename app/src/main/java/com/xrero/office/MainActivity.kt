@@ -8,12 +8,20 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import com.xrero.office.design.XreroTheme
 import com.xrero.office.editor.AppEditorLauncher
 import com.xrero.office.files.DocumentLauncher
 import com.xrero.office.files.XreroFiles
 import com.xrero.office.home.EditorRequest
 import com.xrero.office.home.FileKind
 import com.xrero.office.home.OpenOrigin
+import com.xrero.office.scan.ScanAlerts
+import com.xrero.office.scan.ScanController
+import com.xrero.office.scan.ScanFeature
+import com.xrero.office.scan.ScanHomeEntry
+import com.xrero.office.scan.rememberScanController
+import com.xrero.office.scan.rememberScanWall
 import com.xrero.office.settings.AppInfo
 import com.xrero.office.settings.AppLanguage
 import com.xrero.office.settings.LanguageChoice
@@ -58,7 +66,13 @@ class MainActivity : ComponentActivity() {
         shownLanguage = resources.configuration.locales[0].language
         val language = AppLanguage.controller(this)
         setContent {
-            XreroOfficeApp(services, language)
+            // Scan to PDF (docs/scan/DATA-SAFETY-SCAN.md section 4): only in a build made with -Pxr.scan.mlkit=true
+            // (owner decision and the Data safety update first). The default build has no scanner, no controller and no
+            // Home row. The controller sits above the wall / Home switch, so a scan asked for behind the wall still has
+            // its scanner launcher after sign-in.
+            val scan = if (ScanFeature.mlKitShipped) rememberAppScan(services) else null
+            XreroOfficeApp(services, language, homeOpenExtra = scan?.let { c -> @Composable { ScanHomeEntry(c) } })
+            if (scan != null) XreroTheme { ScanAlerts(scan) }
         }
     }
 
@@ -111,6 +125,13 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
+
+    /** Scan's wall follows the account; the saved PDF opens through the files layer (behind the wall, listed in Recent). */
+    @Composable
+    private fun rememberAppScan(services: AppServices): ScanController = rememberScanController(
+        gate = rememberScanWall(services.account.signedIn),
+        editor = { pdf -> XreroFiles.openOwn(this, pdf) },
+    )
 
     private fun startTestSession(services: AppServices, intent: Intent?) {
         val test = TestSession.fromIntent(intent) ?: return

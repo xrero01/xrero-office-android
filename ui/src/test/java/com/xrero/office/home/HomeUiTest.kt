@@ -1,6 +1,11 @@
 package com.xrero.office.home
 
 import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -47,12 +52,18 @@ class HomeUiTest {
     private val outside = RecordingOutside()
     private val language = FakeLanguage()
 
-    private fun home(qualifiers: String = PHONE_EN) {
+    private fun home(qualifiers: String = PHONE_EN, openExtra: (@Composable () -> Unit)? = null) {
         val account = signedOutAccount()
         account.startLocalSession("Xrero Test", "test@example.invalid")
         val services = testServices(account, files, launcher, outside)
-        compose.showIn(qualifiers) { XreroOfficeApp(services, language) }
+        compose.showIn(qualifiers) { XreroOfficeApp(services, language, homeOpenExtra = openExtra) }
         compose.onNodeWithTag(HomeTags.HOME).assertExists()
+    }
+
+    /** the app's extra Open row (Scan to PDF in a build that ships a scanner; feat/scan, off by default) */
+    private var extraTaps = 0
+    private val extraRow: @Composable () -> Unit = {
+        Text("Extra", Modifier.testTag(EXTRA).clickable { extraTaps++ })
     }
 
     @Test
@@ -227,7 +238,33 @@ class HomeUiTest {
         assertEquals(OpenOrigin.RECENT, launcher.requests.single().origin)
     }
 
+    @Test
+    fun withoutAnExtraRowOpenEndsWithOpenAPdf() {
+        home()
+        compose.onNodeWithTag(HomeTags.PDF).assertExists()
+        compose.onNodeWithTag(EXTRA).assertDoesNotExist()
+    }
+
+    @Test
+    fun theAppsExtraRowComesRightAfterOpenAPdfAndWorks() {
+        home(openExtra = extraRow)
+        val pdf = compose.onNodeWithTag(HomeTags.PDF).fetchSemanticsNode().boundsInRoot
+        val extra = compose.onNodeWithTag(EXTRA).fetchSemanticsNode().boundsInRoot
+        assertTrue("the extra row is below Open a PDF ($pdf, $extra)", extra.top >= pdf.bottom)
+        compose.onNodeWithTag(EXTRA).performClick()
+        compose.waitForIdle()
+        assertEquals(1, extraTaps)
+    }
+
+    @Test
+    fun onTabletsTheExtraRowIsInTheOpenPane() {
+        home(TABLET_EN, openExtra = extraRow)
+        compose.onNodeWithTag(HomeTags.PANES).assertExists()
+        compose.onNodeWithTag(EXTRA).assertExists()
+    }
+
     companion object {
+        const val EXTRA = "xr-test-home-open-extra"
         const val PHONE_EN = "en-rUS-ldltr-w411dp-h891dp-port-notnight-xhdpi"
         const val PHONE_AR = "ar-ldrtl-w411dp-h891dp-port-notnight-xhdpi"
         const val TABLET_EN = "en-rUS-ldltr-w1280dp-h800dp-land-notnight-hdpi"

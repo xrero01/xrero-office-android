@@ -191,6 +191,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     modifier: Modifier = Modifier,
+    openExtra: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val arabic = isArabicUi()
@@ -305,6 +306,7 @@ fun HomeScreen(
         canShowInFiles = files.canShowInFiles,
         busy = busy,
         now = services.clock(),
+        openExtra = openExtra,
     )
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -424,6 +426,8 @@ private class HomeActions(
     val canShowInFiles: Boolean,
     val busy: Boolean,
     val now: Long,
+    /** one more row at the end of Open (the app's Scan to PDF when the build ships a scanner); null = none */
+    val openExtra: (@Composable () -> Unit)?,
 )
 
 /** An optional slot's content (Kotlin reads `else @Composable { }` as a block, not as a lambda). */
@@ -461,6 +465,7 @@ private fun LazyListScope.createAndOpen(a: HomeActions) {
             stringResource(R.string.xr_home_pdf_detail), HomeTags.PDF, !a.busy, a.pdf,
         )
     }
+    a.openExtra?.let { extra -> item(key = "open-extra") { extra() } }
 }
 
 private fun LazyListScope.recentSection(

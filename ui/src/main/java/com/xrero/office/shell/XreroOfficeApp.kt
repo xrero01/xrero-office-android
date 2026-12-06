@@ -54,10 +54,17 @@ private class Stack(val text: String) {
  * The app's native screens in one composable (MainActivity's whole content): the account wall while no account is
  * stored (REQUIRED, plan 8: no way past it), else Home, with Settings, About & Licences and the notices above it,
  * and the account sheet. The account is checked against xrero.com once at start ([com.xrero.office.account.XreroAccount.refreshAtStart]).
+ * [homeOpenExtra] is one more row at the end of Home's Open section, from the app (Scan to PDF, only in a build that
+ * ships a scanner); null = none.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun XreroOfficeApp(services: AppServices, language: LanguageController, modifier: Modifier = Modifier) {
+fun XreroOfficeApp(
+    services: AppServices,
+    language: LanguageController,
+    modifier: Modifier = Modifier,
+    homeOpenExtra: (@Composable () -> Unit)? = null,
+) {
     XreroTheme {
         val state by services.account.state.collectAsState()
         val context = LocalContext.current
@@ -118,6 +125,7 @@ fun XreroOfficeApp(services: AppServices, language: LanguageController, modifier
                     onAccount = { sheet = true },
                     onSettings = { push(Routes.SETTINGS) },
                     onAbout = { push(Routes.ABOUT) },
+                    openExtra = homeOpenExtra,
                 )
             }
         }
