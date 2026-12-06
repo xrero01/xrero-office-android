@@ -47,8 +47,8 @@ const sizes = { desktop: { width: 1366, height: 900 }, phone: { width: 375, heig
           y += vp.height - 120;
         }
         info.officeShots = n;
-        // the TOC and the children/rights paragraphs
-        for (const id of ['rights', 'children']) {
+        // section 2 (the Xrero Office bullet) and the rights/children paragraphs
+        for (const id of ['collect', 'rights', 'children']) {
           await p.evaluate(id => document.getElementById(id).scrollIntoView(), id); await p.evaluate(() => scrollBy(0, -90));
           await p.waitForTimeout(120); await p.screenshot({ path: path.join(out, tag + '-' + id + '.png') });
         }
