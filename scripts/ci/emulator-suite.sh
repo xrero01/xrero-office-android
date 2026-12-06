@@ -7,7 +7,11 @@
 #   2. the native screens + wiring (scripts/ui/run-device-tests.sh): the account wall with no way past, the test
 #      session -> Home -> a real blank in the REAL editor, Open with and a Home screen shortcut held behind the wall
 #      until the sign-in, the untouched new file removed, sign out, Delete account dialog          -> <out>/ui
-# Both always run; the exit code is 1 when either failed.
+#   3. the crash / ANR guard (scripts/ci/crash_guard.py, F-029) over everything the emulator logged - logcat and its
+#      crash buffer (collected after each suite, before the next one clears them), the system dropbox, every
+#      instrumentation's output: ANY crash, native abort / tombstone or ANR of com.xrero.office fails the run, whatever
+#      the tests reported (the device matrix stayed green while the app process died after Back)  -> <out>/crash-guard.md
+# All always run; the exit code is 1 when any failed.
 set -uo pipefail
 APP="$1"; TEST="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,7 +19,13 @@ mkdir -p "$OUT"
 RC=0
 echo "=== engine suite"
 bash "$ROOT/scripts/engine/run-engine-tests.sh" "$APP" "$TEST" "$OUT/engine" || { echo "engine suite: FAIL"; RC=1; }
+bash "$ROOT/scripts/ci/collect-crash-logs.sh" "$OUT/crash" -engine
 echo "=== UI + wiring suite"
 adb shell am force-stop com.xrero.office || true
 bash "$ROOT/scripts/ui/run-device-tests.sh" "$APP" "$TEST" "$OUT/ui" || { echo "UI suite: FAIL"; RC=1; }
+bash "$ROOT/scripts/ci/collect-crash-logs.sh" "$OUT/crash" -ui
+echo "=== crash / ANR guard"
+python3 "$ROOT/scripts/ci/crash_guard.py" "$OUT" --title "App crash / ANR guard (emulator $(basename "$OUT"))" \
+  --md "$OUT/crash-guard.md" --json "$OUT/crash-guard.json" || { echo "crash guard: FAIL"; RC=1; }
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$OUT/crash-guard.md" ]; then cat "$OUT/crash-guard.md" >> "$GITHUB_STEP_SUMMARY"; fi
 exit $RC
