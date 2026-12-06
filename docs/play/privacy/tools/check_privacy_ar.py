@@ -9,7 +9,8 @@ Arabic (section 2B and the Arabic bullet of 2C), the rules the reviewed Windows 
   - trademarks and store / system names in Latin script (no transliteration).
 Both languages:
   - every bold paragraph heading of 2A has a counterpart in 2B (same count);
-  - the facts that must match between languages: 10 years, 90 days, 30 days, 13, 21.0.1, version 19, the deletion URL.
+  - the facts that must match between languages: 10 years, 90 days, 30 days, 18, 21.0.1, version 19, the deletion URL;
+  - no age below 18 anywhere in 2A/2B (owner decision of 6 Dec 2026: Play target audience 18 and over).
 
 Exit 0 = PASS, 1 = FAIL. Standard library only.
 """
@@ -68,7 +69,7 @@ if len(heads_en) != len(heads_ar):
     fail('paragraph headings: EN %d, AR %d' % (len(heads_en), len(heads_ar)))
 
 facts = [
-    ('10 years', '10 سنوات'), ('90 days', '90 يومًا'), ('30 days', '30 يومًا'), ('13 and over', '13 عامًا فأكثر'),
+    ('10 years', '10 سنوات'), ('90 days', '90 يومًا'), ('30 days', '30 يومًا'), ('aged 18 and over', '18 عامًا فأكثر'),
     ('21.0.1', '21.0.1'), ('version 19', 'الإصدار 19'), ('xrero.com/office/delete-account', 'xrero.com/office/delete-account'),
     ('info@xrero.com', 'info@xrero.com'), ('Xrero Technologies', 'Xrero Technologies'), ('17 October 2026', '17 أكتوبر 2026'),
 ]
@@ -78,6 +79,11 @@ for e, a in facts:
         fail('EN misses "%s"' % e)
     if a not in ar1:
         fail('AR misses «%s»' % a)
+
+for m in re.finditer(r'\b(1[0-7]|[1-9])\s*(and over|\+|years? old)|under (1[0-7]|[1-9])\b|aged (1[0-7]|[1-9])\b', en1):
+    fail('EN states an age below 18: ...%s...' % en1[max(0, m.start() - 40):m.end() + 20])
+for m in re.finditer(r'(دون|بلغوا) (1[0-7]|[1-9]) عامًا', ar1):
+    fail('AR states an age below 18: …%s…' % ar1[max(0, m.start() - 40):m.end() + 20])
 
 bullets_en = len(re.findall(r'^\s*- ', en, re.M))
 bullets_ar = len(re.findall(r'^\s*- ', ar, re.M))

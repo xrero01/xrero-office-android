@@ -9,11 +9,11 @@
 ## أ. الموقع: سياسة الخصوصية وصفحة حذف الحساب (قبل أي حاجة في Play Console)
 
 1. افتح `privacy/privacy-xrero-office-EN-AR.md` واقرأ القسم 2A (إنجليزي) والقسم 2B (عربي). ← ده النص اللي هيتضاف كقسم 4 في https://xrero.com/privacy.
-2. اقرأ القسم 3 في نفس الملف. ← التعديلات الصغيرة اللي هتتعمل في باقي صفحة الخصوصية (منها «الأطفال»: 13 سنة فأكتر).
+2. اقرأ القسم 3 في نفس الملف. ← التعديلات الصغيرة اللي هتتعمل في باقي صفحة الخصوصية (منها «الأطفال»: 18 سنة فأكتر).
 3. افتح `delete-account/out/pages/en/office/delete-account.html` بدبل كليك. ← صفحة حذف الحساب بالإنجليزي (الخطوط والشعار بيظهروا على الموقع بس).
 4. افتح `delete-account/out/pages/ar/office/delete-account.html` بدبل كليك. ← نفس الصفحة بالعربي.
 5. اقرأ `delete-account/DELETE-ACCOUNT-PAGE.md` القسم 3. ← قايمة كل اللي هيتغير على السيرفر (ملفات جديدة + 4 سطور nginx، ومفيش تغيير في الحسابات).
-6. لو عايز تأكيد قانوني لسن 13: راجع المرسوم بقانون اتحادي رقم 26 لسنة 2025 (سلامة الطفل الرقمية). ← قرارك.
+6. اقرأ القسم 4 (Gates before publishing) في نفس الملف. ← P3: السن 18 سنة فأكتر (قرارك 6 ديسمبر، بدل 13). P4 (Mac)، P5 (Android): فحوص هندسية مقفولة بالأدلة (القسمين 6 و7)، مفيش حاجة مطلوبة منك فيهم.
 7. ابعت لـClaude في الشات: «موافق، انشر قسم الخصوصية وصفحة حذف الحساب». ← Claude يعمل نسخة احتياطية + rollback، ينشر، ويتأكد إن الصفحتين بيردّوا 200.
 8. افتح https://xrero.com/office/delete-account. ← الصفحة ظاهرة.
 9. افتح https://xrero.com/privacy#office. ← قسم «Xrero Office» ظاهر.
@@ -59,8 +59,8 @@
 37. اكتب بنفسك إيميل وكلمة سر حساب المراجعة في الخانات (Claude مايكتبهمش). ← مكتوبين.
 38. انسخ النص الإنجليزي من `app-content/app-access.md` في خانة Any other information. ← Save.
 39. **Content ratings**: املأ الاستبيان من `app-content/content-rating.md` (التصنيف أدوات/إنتاجية، وكل الأسئلة No). ← Everyone / 3+.
-40. **Target audience**: علّم 13-15 و16-17 و18 and over بس. ← Next.
-41. على سؤال «ممكن صفحة المتجر تجذب الأطفال؟» اختار No ← Save. ← Completed.
+40. **Target audience**: علّم 18 and over بس (سيب 13-15 و16-17 وكل الأعمار الأصغر من غير علامة). ← Next.
+41. لو ظهر سؤال «ممكن صفحة المتجر تجذب الأطفال؟» اختار No، وبعدين Save. ← Completed.
 42. **News apps**: No ← Save.
 43. **Data safety**: املأ من `app-content/data-safety.md` القسم A (الاسم + الإيميل + User IDs، مشفّر في النقل، رابط الحذف `https://xrero.com/office/delete-account`). ← Submit.
 44. **Government apps**: No ← Save.

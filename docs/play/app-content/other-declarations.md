@@ -12,7 +12,7 @@ submits it. Answer by meaning if Google rewords a question; stop and ask if a ne
 | **Ads** - Does your app contain ads? | **No, my app does not contain ads** | No ad SDK; owner rule: free, no ads |
 | **App access** | All or some functionality is restricted | `app-access.md` |
 | **Content ratings** | Questionnaire | `content-rating.md` |
-| **Target audience and content** | 13-15, 16-17, 18+ | `target-audience.md` |
+| **Target audience and content** | 18 and over only (owner, 6 Dec 2026) | `target-audience.md` |
 | **News apps** - Is your app a news app? | **No** | |
 | **COVID-19 contact tracing and status apps** (if shown) | **My app is not a publicly available COVID-19 contact tracing or status app** | |
 | **Data safety** | Form | `data-safety.md` |
