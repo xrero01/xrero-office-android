@@ -230,25 +230,25 @@ internal fun SaveProblemDialog(
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 if (failed) {
-                    TextButton(onClick = onRetry, modifier = Modifier.testTag("xr-save-retry")) {
+                    TextButton(colors = chromeTextButtonColors(), onClick = onRetry, modifier = Modifier.testTag("xr-save-retry")) {
                         Text(stringResource(R.string.xrc_save_retry))
                     }
                 } else {
-                    TextButton(onClick = onKeepWaiting, modifier = Modifier.testTag("xr-save-wait")) {
+                    TextButton(colors = chromeTextButtonColors(), onClick = onKeepWaiting, modifier = Modifier.testTag("xr-save-wait")) {
                         Text(stringResource(R.string.xrc_save_keep_waiting))
                     }
                 }
                 if (canShareCopy) {
-                    TextButton(onClick = onShareCopy, modifier = Modifier.testTag("xr-save-share-copy")) {
+                    TextButton(colors = chromeTextButtonColors(), onClick = onShareCopy, modifier = Modifier.testTag("xr-save-share-copy")) {
                         Text(stringResource(R.string.xrc_save_share_copy))
                     }
                 }
                 if (failed) {
-                    TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave")) {
+                    TextButton(colors = chromeTextButtonColors(), onClick = onLeave, modifier = Modifier.testTag("xr-save-leave")) {
                         Text(stringResource(R.string.xrc_save_leave), color = MaterialTheme.colorScheme.error)
                     }
                 } else {
-                    TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave-now")) {
+                    TextButton(colors = chromeTextButtonColors(), onClick = onLeave, modifier = Modifier.testTag("xr-save-leave-now")) {
                         Text(stringResource(R.string.xrc_save_leave_now))
                     }
                 }
@@ -280,10 +280,10 @@ internal fun CopyNoticeDialog(notice: CopyNoticeText, onShowInFiles: () -> Unit,
             }
         },
         confirmButton = {
-            TextButton(onClick = onOk, modifier = Modifier.testTag("xr-copy-notice-ok")) { Text(stringResource(R.string.xrc_ok)) }
+            TextButton(colors = chromeTextButtonColors(), onClick = onOk, modifier = Modifier.testTag("xr-copy-notice-ok")) { Text(stringResource(R.string.xrc_ok)) }
         },
         dismissButton = {
-            TextButton(onClick = onShowInFiles, modifier = Modifier.testTag("xr-copy-notice-files")) {
+            TextButton(colors = chromeTextButtonColors(), onClick = onShowInFiles, modifier = Modifier.testTag("xr-copy-notice-files")) {
                 Text(stringResource(R.string.xrc_show_in_files))
             }
         },
