@@ -294,9 +294,13 @@ class EditorActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BuildConfig.DEBUG) {
             if (keyTrail.size >= KEY_TRAIL) keyTrail.removeFirst()
-            keyTrail.addLast("${event.eventTime}:${if (event.action == KeyEvent.ACTION_DOWN) "d" else "u"}" +
+            // eventTime +ms it waited until dispatched here, the key, and the view that had the focus then (run
+            // 47643565157: the close came from a key dispatched here, not from Back - which key, to which view)
+            keyTrail.addLast("${event.eventTime}+${SystemClock.uptimeMillis() - event.eventTime}:" +
+                "${if (event.action == KeyEvent.ACTION_DOWN) "d" else "u"}" +
                 "${KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")}" +
-                (if (event.deviceId < 0) "(virtual)" else "") + (if (event.isCanceled) "(canceled)" else ""))
+                (if (event.deviceId < 0) "(virtual)" else "") + (if (event.isCanceled) "(canceled)" else "") +
+                "@" + (currentFocus?.javaClass?.simpleName ?: "none"))
         }
         return super.dispatchKeyEvent(event)
     }
@@ -307,6 +311,7 @@ class EditorActivity : ComponentActivity() {
         val e = engine ?: return
         e.log("$what (t=${SystemClock.elapsedRealtime()}): " + callers())
         e.log("keys (last ${keyTrail.size}, uptime ms): " + keyTrail.joinToString(" "))
+        e.log("focus now: ${currentFocus?.javaClass?.simpleName ?: "none"}, in touch mode: ${window.decorView.isInTouchMode}")
     }
 
     /** the app's own frames of the current call (and the activity library's: Back), innermost first */

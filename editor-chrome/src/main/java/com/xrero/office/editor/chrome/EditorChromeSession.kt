@@ -223,9 +223,13 @@ class EditorChromeSession(
     /** Back: save when something changed, then leave - after 10 s at the latest (a stuck save never traps the user). */
     fun close(leave: () -> Unit) {
         // F-011 diagnostics: who asked to close (Back, the page's own close, a waiting document) - in the editor log
+        // (Compose's own key / click frames too: run 47643565157 showed a close from a key event that was not Back)
         controller.log("close requested (t=${SystemClock.elapsedRealtime()}): " + Throwable().stackTrace.drop(1)
-            .filter { it.className.startsWith("com.xrero") || it.className.startsWith("androidx.activity") }
-            .take(10).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" })
+            .filter {
+                it.className.startsWith("com.xrero") || it.className.startsWith("androidx.activity") ||
+                    it.className.startsWith("androidx.compose.foundation") || it.className.startsWith("androidx.compose.ui.input.key")
+            }
+            .take(14).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" })
         reading.remember(readingMemory, fileId)
         var finished = false
         val finish = { if (!finished) { finished = true; leave() } }
