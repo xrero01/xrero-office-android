@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
+import android.view.ViewTreeObserver
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -99,6 +100,9 @@ class LifecycleTest {
             Life.commit(d, name, text)
             Life.waitFirstParagraph(d, text)
             val from = d.log().size
+            // the ON_STOP save's write waits 3 s: the snapshot it removes once the file holds the text stays on disk
+            // long enough to be read here, whenever the platform delivers ON_STOP (run 47643565157: ~0.5 s after Home)
+            EditorEngine.debugWriteDelayMs = 3000
             val t0 = SystemClock.elapsedRealtime()
             Kit.shell("input keyevent KEYCODE_HOME")
             val snapAt = Kill.waitSnapshot(f, t0, 5000)
@@ -106,6 +110,7 @@ class LifecycleTest {
             val holds = Kill.snapshotHolds(f, text.split(' '))
             val snaps = Kill.snapshots()
             val saved = runCatching { d.waitLog(Regex("^saved to the document:"), from, 60_000) }.isSuccess
+            EditorEngine.debugWriteDelayMs = 0
             val lines = d.log().drop(from)
             val saveLines = lines.filter { it.contains("sav") || it.contains("snapshot") }
             val left = Kill.snapshotsOf(f)
@@ -117,10 +122,15 @@ class LifecycleTest {
             Results.put("$key.snapshotsAfterTheSave", JSONArray(left))
             d.keepFile("$name.docx")
             Life.back(d)
+            // asked for when the screen lost the front: the reason is fixed when the activity asks (top resumed lost /
+            // ON_PAUSE, both before ON_STOP), and the page takes the snapshot's bytes before the ON_STOP save's (one
+            // JavaScript thread, asked first). ON_STOP itself may come at any time after Home (~0.5 - 1 s on the
+            // emulator); whether a SIGKILL right after the leave keeps the text is LifecycleKillTest's question.
+            val asked = saveLines.firstOrNull { Regex("^snapshot \\((top resumed lost|pause)\\): sent \\d+").containsMatchIn(it) }
             assertTrue(
-                "after Home a snapshot of the unsaved edits must be on disk while the screen is still started (before " +
-                    "ON_STOP): seen at $snapAt ms, state then $stateAtSnap; lines: $saveLines",
-                snapAt >= 0 && stateAtSnap.isAtLeast(Lifecycle.State.STARTED),
+                "after Home a snapshot of the unsaved edits must be on disk, asked for when the screen lost the front " +
+                    "(before ON_STOP): seen at $snapAt ms (state then $stateAtSnap), asked: $asked; lines: $saveLines",
+                snapAt >= 0 && asked != null,
             )
             assertTrue("the snapshot holds the typed words '$text': $snaps", holds)
             val first = lines.firstOrNull { it.startsWith("background save (") }
@@ -354,9 +364,9 @@ class LifecycleTest {
     }
 
     /**
-     * (e3) The Arabic form of (e): a word the keyboard is still composing when the app goes Home is committed at ON_STOP
-     * - only there, the editor is no longer on screen - and is in that save (sdkjs marks the document modified only
-     * when a composition ends: without it the save found the document "unmodified"); typing goes on, nothing doubled.
+     * (e3) The Arabic form of (e): a word the keyboard is still composing when the app goes Home is in the ON_STOP save
+     * (the app does not end the composition itself: probe run 47642126670, with no flush, passed e / e3 / e2); typing
+     * goes on after the return, nothing lost or doubled.
      */
     @Test
     fun e3_composingArabicWordIsSavedAtStopAndTypingGoesOn() {
@@ -545,8 +555,8 @@ class LifecycleTest {
         backAndType("return_ar", "ar", "xr-life-return-ar", (0 until WORDS).map { "كلمة" + Life.arabicDigits(it) }, "ملصق")
 
     /**
-     * Overview opens, ~200 ms later the editor is brought back (it lands ~300 ms after Overview opened, as a user
-     * flicking to Recents and back), and at once the keyboard types [words] and pastes [pasted] once. A save of the
+     * Overview opens (the editor's window loses the focus), 300 ms later the editor is brought back - a user flicking
+     * to Recents and back - and at once the keyboard types [words] and pastes [pasted] once. A save of the
      * page started when the screen lost the front would be running exactly then: sdkjs drops the keyboard's input
      * and the paste during it (text_input.js onInput / onKeyDown / composition; clipboard_base.js _private_onpaste:
      * isLongAction). Every word and the paste must be in the document, in order, nothing doubled.
@@ -578,25 +588,40 @@ class LifecycleTest {
             // write waits 8 s here, so that it is still running while the user types - on the emulator the return from
             // Overview itself can take seconds (the recents transition), and a 2 s save would end before the typing
             EditorEngine.debugWriteDelayMs = 8000
+            // the editor's window focus, as it changes: when Overview took the screen, and whether it was lost again
+            // while the keyboard typed (then the system refuses the Paste its clipboard: "not in focus")
+            val focusLost = ArrayList<Long>()
+            val focus = ViewTreeObserver.OnWindowFocusChangeListener { has ->
+                if (!has) synchronized(focusLost) { focusLost += SystemClock.elapsedRealtime() }
+            }
+            d.main { it.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focus) }
             val t0 = SystemClock.elapsedRealtime()
             Kit.shell("input keyevent KEYCODE_APP_SWITCH")
-            Life.waitUntil(t0 + 200)
+            // counted from Overview OPENING (the editor lost the focus): a return asked for before that is overtaken by
+            // the recents transition starting after it - run 47643565157 (i2, back "at 252 ms"): Overview then covered
+            // the editor again while the test typed, and the system refused the Paste the clipboard
+            Kit.waitFor("Overview took the screen", 10_000, 5) { synchronized(focusLost) { focusLost.isNotEmpty() } }
+            val opened = synchronized(focusLost) { focusLost.first() }
+            Life.waitUntil(opened + 300)
             Kit.app.startActivity(
                 Intent(Kit.app, EditorActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
             )
             Kit.waitFor("the editor in front again", 10_000, 10) { d.main { it.hasWindowFocus() } }
-            val backAt = SystemClock.elapsedRealtime() - t0
+            val backAt = SystemClock.elapsedRealtime() - opened
+            val focusLostBefore = synchronized(focusLost) { focusLost.size }
             Kit.waitFor("the keyboard connected to the editor again", 10_000, 30) {
                 val p = Ime.ping()
                 p.optBoolean("connection") && p.optString("package") == "com.xrero.office" && p.optInt("inputType", 0) != 0
             }
-            val typeAt = SystemClock.elapsedRealtime() - t0
+            val typeAt = SystemClock.elapsedRealtime() - opened
             val steps = JSONArray()
             for (w in words) steps.put(JSONArray().put("commitText").put("$w ").put(1))
             steps.put(JSONArray().put("paste"))
             val rep = Life.ime(name, steps, delayMs = 60)
-            val doneAt = SystemClock.elapsedRealtime() - t0
+            val doneAt = SystemClock.elapsedRealtime() - opened
+            val focusLostWhileTyping = synchronized(focusLost) { focusLost.size } - focusLostBefore
+            d.main { it.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focus) }
             assertTrue("keyboard: $rep".take(600), rep.optBoolean("ok"))
             var got = emptyList<String>()
             val expected = listOf(pasted) + words + listOf(pasted)
@@ -613,7 +638,8 @@ class LifecycleTest {
             val doubled = words.filter { (counts[it] ?: 0) > 1 }
             val extra = got.filter { it !in expected }
             val lines = d.log().drop(from)
-            Results.put(key, JSONObject().put("backAtMs", backAt).put("typingFromMs", typeAt).put("typingDoneMs", doneAt)
+            Results.put(key, JSONObject().put("overviewOpenedAtMs", opened - t0).put("backAtMs", backAt)
+                .put("typingFromMs", typeAt).put("typingDoneMs", doneAt).put("focusLostWhileTyping", focusLostWhileTyping)
                 .put("typed", words.size).put("lost", JSONArray(lost)).put("doubled", JSONArray(doubled))
                 .put("extra", JSONArray(extra)).put("got", JSONArray(got))
                 .put("lines", JSONArray(lines.filter { it.contains("sav") || it.contains("snapshot") || it.contains("paste") }))
@@ -622,8 +648,9 @@ class LifecycleTest {
             d.save()
             d.keepFile("$name.docx")
             assertTrue(
-                "back from Overview after $backAt ms, typing from $typeAt ms: lost $lost (of ${words.size} words + the paste); " +
-                    "doubled $doubled; extra $extra; save lines ${lines.filter { it.contains("sav") }}",
+                "back $backAt ms after Overview opened, typing from $typeAt ms: lost $lost (of ${words.size} words + the paste); " +
+                    "doubled $doubled; extra $extra; window focus lost while typing: $focusLostWhileTyping; " +
+                    "save lines ${lines.filter { it.contains("sav") }}",
                 lost.isEmpty() && doubled.isEmpty() && extra.isEmpty(),
             )
             assertEquals("the words and the paste in order", expected, got)

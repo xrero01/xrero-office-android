@@ -134,6 +134,10 @@ kill_run() {
   res="$(adb shell cat "/sdcard/Android/data/$PKG/files/engine-out/engine-results-lifecycle-$name.json" 2>/dev/null | tr -d '\r')"
   if echo "$res" | grep -q '"killedAtMs"' && ! grep -q "FAILURES!!!" "$OUT/instrument-$name.txt"; then
     echo "   killed as planned: $(echo "$res" | grep -oE '"killedAtMs": *[0-9]+')"
+  elif grep -q "^INSTRUMENTATION_STATUS_CODE: -4" "$OUT/instrument-$name.txt" &&        grep -q "editor needs" "$OUT/instrument-$name.txt" && ! grep -qE "FAILURES!!!|Process crashed" "$OUT/instrument-$name.txt"; then
+    # skipped like every engine test where the device's WebView cannot run the editor (API 29: WebView 74 < 105) -
+    # not a failure, as in the other runs; phase 2 skips the same way
+    echo "   '$name' SKIPPED: the WebView cannot run the editor"
   else
     echo "   '$name' did not reach its planned kill"
     awk '/^INSTRUMENTATION_STATUS: stack=/{print "  " substr($0, 31)}' "$OUT/instrument-$name.txt" | cut -c1-400 | head -5
