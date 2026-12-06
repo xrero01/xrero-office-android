@@ -121,8 +121,9 @@ On 6 Dec 2026 every branch of the running release-candidate (RC) workflow answer
 integrate/rc3 fc4222a, fix/crash, fix/perf and the other fix/* and proof/* branches. There build.yml has a bare
 `workflow_dispatch:` (`-f modules=...` and `-f expect=...` answer HTTP 422), and the module workflows (engine, ui,
 files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash on integrate/rc3) start on a push to main
-only, never on a push to integrate/**. Today only ci/quiet-notifications answers **new**; another branch does only
-after Land (section 6) has reached it, or when it was cut from main after Land.
+only, never on a push to integrate/**. Today only ci/quiet-notifications and its proof branch
+ci/quiet-notifications-proof answer **new** (checked over every origin branch); another branch does only after Land
+(section 6) has reached it, or when it was cut from main after Land.
 
 **Integrators, old layout (every RC branch until Land):** keep dispatching every module workflow by its file name on
 the integration branch, **once per module per integration round**, after the round's last push:
@@ -148,9 +149,10 @@ only.)
    dispatch each module workflow by name, once per round.
 3. **No rerun loops.** New layout: never rerun a run for a 429 (Maven Central / plugin portal); every Gradle step
    retries inside the job (scripts/ui/gradle-retry.sh, 4 attempts). If all four failed, dispatch once more later.
-   Old layout: only some Gradle steps retry in the job (gradle-retry.sh on main: 3 tries, in build, ui, files, crash
-   and part of editor-chrome; engine, ime, scan, webview-gate and qa-gates-selftest call `./gradlew` directly), so a
-   429 failure may be re-run once, as the RC rules allow - never a second time. Never loop `gh run rerun`.
+   Old layout: only some Gradle steps retry in the job (gradle-retry.sh on main and integrate/rc3: 3 tries, in build,
+   ui, files, part of editor-chrome, and crash on rc3; engine, ime, scan, webview-gate and qa-gates-selftest call
+   `./gradlew` directly), so a 429 failure may be re-run once, as the RC rules allow - never a second time. Never loop
+   `gh run rerun`.
 4. **New layout only - planned failures are proofs, not red runs** (an old-layout workflow has no `expect` input:
    HTTP 422):
    `gh workflow run engine.yml --ref <b> -f expect=fail -f expect_failing='EngineSpikeTest#g' -f expect_reason='rotation'`
@@ -247,11 +249,11 @@ ci/quiet-notifications (step 2), never first on main.
           sys.exit(1 if bad else 0)
           EOF
 
-      Rehearsed locally on 6 Dec about 22:40Z (local branch sim/preflight-r2 in clone-quiet, nothing pushed): this
-      branch merged with integrate/rc3 fc4222a gives 2 errors (crash.yml, rtl-tables.yml) and 1 failed self-test; with the conversion
-      kit a2fa7d7 cherry-picked unchanged (build.yml: ALL + 2 call jobs; crash.yml and rtl-tables.yml: push ->
-      workflow_call + the module concurrency group) 0 errors, 0 warnings, 57/57 tests, no test edited, and only
-      build.yml (main, integrate/**) and store-graphics.yml (main) have a push trigger.
+      Rehearsed locally on 6 Dec 22:33-22:36Z (local branch sim/preflight-r2 3d8f4c6 in clone-quiet, nothing
+      pushed): this branch merged with integrate/rc3 fc4222a gives 2 errors (crash.yml, rtl-tables.yml) and 1 failed
+      self-test; with the conversion kit a2fa7d7 cherry-picked unchanged (build.yml: ALL + 2 call jobs; crash.yml and
+      rtl-tables.yml: push -> workflow_call + the module concurrency group) 0 errors, 0 warnings, 57/57 tests, no test
+      edited, and only build.yml (main, integrate/**) and store-graphics.yml (main) have a push trigger.
    3. Push the branch: `git push origin ci/quiet-notifications`. It must start **0** runs:
       `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=$(git rev-parse HEAD)" --jq .total_count` = 0.
    4. One run of everything: `T=$(git rev-parse HEAD)`, then
