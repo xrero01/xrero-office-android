@@ -12,6 +12,10 @@
 -keep class com.xrero.office.editor.EditorSessions { *; }
 -keep class com.xrero.office.bridge.WebViewSupport { *; }
 -keep class com.xrero.office.bridge.WebViewSupport$Companion { *; }
+# the one WebView gate (engine WebViewGateTest runs in the ciRelease suite): R8 made the object static and dropped
+# WebViewGate.INSTANCE - build run 47650319965 died with NoSuchFieldError (scripts/gates/dexlink.py did not see it)
+-keep class com.xrero.office.webview.WebViewGate { *; }
+-keep class com.xrero.office.webview.WebViewGate$* { *; }
 -keep class com.xrero.office.files.** { public *; }
 -keep class com.xrero.office.editor.chrome.** { public *; }
 -keep class kotlin.** { *; }
