@@ -39,8 +39,10 @@ import java.util.zip.ZipFile
  * Each copy first puts a sentinel on the clipboard; the step passes when the clipboard then holds exactly the text the
  * engine itself copied (sdkjs' LastCopyBinary, the data it handed to navigator.clipboard.write) - non-empty and
  * holding the words that were selected. A Cut must remove the text AND leave it on the clipboard. The documents are
- * saved and kept (xr-clip-*.docx/xlsx/pptx) for scripts/engine/check_engine.py.
- * Every step is recorded in engine-out/engine-results-clipboard.json; a test fails at its end with every failed step.
+ * saved and kept (xr-clip-*.docx/xlsx/pptx) for scripts/engine/check_engine.py. PDF text must also read in reading
+ * order (the fixture's first line); in Arabic that step is a known failure of the shared sdkjs, ledger F-031 (see pdf()).
+ * Every step is recorded in engine-out/engine-results-clipboard.json; a test fails at its end with every failed step
+ * (a known failure that passes counts as failed).
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -162,20 +164,38 @@ class ClipboardTest {
         s.finish()
     }
 
-    /** PDF text: Select All, toolbar Copy, ribbon Copy (where the PDF editor shows it on a phone). */
+    /**
+     * PDF text: Select All, toolbar Copy, ribbon Copy (where the PDF editor shows it on a phone). Besides "the clipboard
+     * holds the engine's own copy" (the transport, [Steps.copy]) and "it has letters of the language", the clipboard
+     * must read in reading order: [PDF_READING] = the fixture's first line as a reader sees it. English is the control
+     * that this check passes on correct text. Arabic fails it today: sdkjs' PDF copy gives the glyphs in drawing
+     * (visual) order and drops the alef of lam-alef ligatures (ledger F-031, shared sdkjs, the same on iOS), so that
+     * step is a known failure ([Steps.known]) - recorded, not hidden, and the test fails once it passes.
+     */
     private fun pdf(fixture: String, lang: String) {
         val case = "pdf_$lang"
         val s = Steps(case)
         val letters = if (lang == "ar") Regex("[\\u0621-\\u064A]") else Regex("[A-Za-z]")
+        val reading = PDF_READING.getValue(lang)
+        val readingCheck = { step: String, got: String? ->
+            val ok = got != null && squash(got).contains(squash(reading))
+            val detail = "expected ${q(reading)} in the clipboard ${q(got)}"
+            val finding = PDF_KNOWN[lang]
+            if (finding != null) s.known(step, finding, ok, detail) else s.check(step, ok, detail)
+        }
         Kit.open(Kit.fixture(fixture), lang).use { d ->
             d.waitReady()
             Thread.sleep(2_000)
             selectAll(d)
             val c = s.copy(d, "menuCopy", null) { d.js("return __xrEditMenu('copy');").toString() }
             s.check("menuCopyLetters", c != null && letters.containsMatchIn(c), "clipboard ${q(c)}")
+            readingCheck("menuCopyReading", c)
             selectAll(d)
             val r = s.copy(d, "ribbonCopy", null, optional = true) { ribbonCopy(d, s, required = false) }
-            if (r != null) s.check("ribbonCopyLetters", letters.containsMatchIn(r), "clipboard ${q(r)}")
+            if (r != null) {
+                s.check("ribbonCopyLetters", letters.containsMatchIn(r), "clipboard ${q(r)}")
+                readingCheck("ribbonCopyReading", r)
+            }
             Kit.screenshot("clip-$case")
             leave(d, s)
         }
@@ -261,6 +281,20 @@ class ClipboardTest {
             Results.put("$case.$step.detail", detail.take(700))
             Log.i(Kit.TAG, "clipboard $case $step: ${if (ok) "PASS" else "FAIL"} $detail")
             if (!ok) failures += "$case/$step: ${detail.take(500)}"
+        }
+
+        /**
+         * A check that fails today because of an open ledger finding ([finding], e.g. "F-031"), recorded with
+         * "<case>.<step>.known" = [finding]. Failing is the expected result (XFAIL): it is recorded and does not fail
+         * the test. Passing (XPASS) fails the test: the finding no longer reproduces, so the change that fixed it
+         * closes the ledger row and makes this a normal [check]. scripts/engine/check_engine.py reports both.
+         */
+        fun known(step: String, finding: String, ok: Boolean, detail: String) {
+            Results.put("$case.$step.ok", ok)
+            Results.put("$case.$step.known", finding)
+            Results.put("$case.$step.detail", detail.take(700))
+            Log.i(Kit.TAG, "clipboard $case $step: ${if (ok) "XPASS" else "XFAIL"} (known: $finding) $detail")
+            if (ok) failures += "$case/$step: passes now, so $finding no longer reproduces - close it in the ledger and make this a normal check"
         }
 
         /**
@@ -431,6 +465,16 @@ class ClipboardTest {
     companion object {
         val MARKER = mapOf("en" to "Copy and paste 42", "ar" to "نسخ ولصق 42")
         const val OUTSIDE = "Outside 42 خارج"
+
+        /**
+         * The first line of tests/report_en.pdf and tests/ar_letter.pdf as a reader sees it (logical order). The
+         * Arabic one holds a lam-alef ligature (الأمور), so it catches both halves of F-031: the reversed glyph order
+         * and the lost alef. Today the clipboard holds «،ماركلا روملا ءايلوأ ةداسلا» (run 47642880392).
+         */
+        val PDF_READING = mapOf("en" to "Quarterly Performance Report", "ar" to "السادة أولياء الأمور الكرام")
+
+        /** reading-order checks that fail today because of a ledger finding (Steps.known; check_engine.py KNOWN) */
+        val PDF_KNOWN = mapOf("ar" to "F-031")
 
         fun cps(s: String): String = JSONArray(s.codePoints().toArray().toList()).toString()
         fun squash(s: String?): String = (s ?: "").replace(Regex("[\\s\\u00a0\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]+"), "")

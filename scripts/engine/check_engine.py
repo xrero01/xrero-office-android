@@ -16,7 +16,9 @@ Checks (each line PASS / FAIL):
   - ArrayBuffer and base64 saves give the same document text; ON_STOP saved the typed text; after the renderer was
     killed the file still holds the last save;
   - clipboard (ClipboardTest): every recorded step passed, and the documents it saved (xr-clip-*.docx/xlsx/pptx)
-    hold the text that was copied, cut and pasted back, and the other app's text that was pasted.
+    hold the text that was copied, cut and pasted back, and the other app's text that was pasted. A step the test
+    records as a known failure ("known": a ledger finding, KNOWN below) is reported as XFAIL, not as a pass; it fails
+    this check when it is missing or when it passes (the finding no longer reproduces: close it, make it a normal step).
 --subset typing,clipboard (comma separated): only those sections (build.yml's API 33 clipboard job runs only the gate,
 typing safety and the clipboard test: --subset typing,clipboard); the engine-contract check of the editor logs always
 runs.
@@ -45,15 +47,30 @@ MAIN_PART = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "pp
 # ClipboardTest's texts (MARKER / OUTSIDE there)
 CLIP_MARKER = {"en": "Copy and paste 42", "ar": "نسخ ولصق 42"}
 CLIP_OUTSIDE = "Outside 42 خارج"
+# ClipboardTest steps that must be recorded, and the ones that are known failures today (Steps.known there): the
+# reading order of PDF text. English is the control that the check passes on correct text; Arabic fails it because
+# sdkjs' PDF copy gives the glyphs in drawing (visual) order and drops the alef of lam-alef ligatures - ledger F-031
+# (docs/qa/FINDINGS-LEDGER.md), shared sdkjs, the same on iOS.
+CLIP_REQUIRED = {"pdf_en": ["menuCopyReading"], "pdf_ar": ["menuCopyReading"]}
+KNOWN = {"pdf_ar.menuCopyReading": "F-031", "pdf_ar.ribbonCopyReading": "F-031"}
+# the first line of tests/report_en.pdf / tests/ar_letter.pdf in reading order (ClipboardTest.PDF_READING)
+CLIP_PDF_READING = {"en": "Quarterly Performance Report", "ar": "السادة أولياء الأمور الكرام"}
 
-results, failures, notes = [], [], []
+results, failures, notes, known_failures = [], [], [], []
 
 
 def line(ok, what, detail=""):
-    results.append((ok, what, detail))
+    results.append((bool(ok), what, detail))
     print("%-5s %s%s" % ("PASS" if ok else "FAIL", what, ("  " + detail) if detail else ""))
     if not ok:
         failures.append(what)
+
+
+def xfail(finding, what, detail=""):
+    """a known failure (an open ledger finding): reported, never counted as a pass, not a failure of this run"""
+    results.append(("XFAIL", what + " (known: %s)" % finding, detail))
+    print("XFAIL %s (known: %s)%s" % (what, finding, ("  " + detail) if detail else ""))
+    known_failures.append("%s (%s)" % (what, finding))
 
 
 def ime_trace(eo):
@@ -149,6 +166,45 @@ def office_text(path):
     return re.sub(r"<[^>]*>", " ", "\n".join(z.read(n).decode("utf-8") for n in parts))
 
 
+def recorded_clip(detail):
+    """the clipboard text a ClipboardTest reading step recorded after 'in the clipboard ' (its q(): a JSON string with
+    its quotes, cut at 400 characters, so the end may be missing); None when the detail has none"""
+    i = (detail or "").find("in the clipboard \"")
+    if i < 0:
+        return None
+    raw = detail[i + len("in the clipboard \""):]
+    if raw.endswith("\"") and not raw.endswith("\\\""):
+        raw = raw[:-1]
+    while raw:
+        try:
+            return json.loads("\"" + raw + "\"")
+        except ValueError:
+            raw = raw[:-1]  # cut inside an escape: drop the partial one
+    return ""
+
+
+def reading_order(case, step, rec, finding=None):
+    """The device's reading-order verdict checked again from the clipboard text it recorded (CLIP_PDF_READING).
+    [finding]: the step is a known failure (KNOWN) that did fail on the device - reported as XFAIL with what was
+    copied. A verdict that disagrees with the recorded text fails."""
+    lang = case.split("_", 1)[1]
+    want = CLIP_PDF_READING.get(lang)
+    clip = recorded_clip(rec.get("detail", ""))
+    what = "clipboard %s %s" % (case, step)
+    if want is None or clip is None:
+        line(False, what + ": the clipboard text is recorded", rec.get("detail", "")[:160])
+        return
+    mine = squash(want) in squash(clip)
+    first = "first line copied: %s" % clip.split("\n", 1)[0][:80]
+    if mine != bool(rec.get("ok")):
+        line(False, what + ": the test's verdict (%s) matches the clipboard it recorded (%s)" % (
+            bool(rec.get("ok")), mine), first)
+    elif finding:
+        xfail(finding, what + ": the copied text does NOT read in reading order (expected %s)" % want, first)
+    else:
+        line(mine, what + ": the copied text reads in reading order (%s)" % want, first)
+
+
 def clipboard(eo, res):
     cb = res.get("clipboard")
     if not cb:
@@ -160,9 +216,40 @@ def clipboard(eo, res):
     line(not missing, "clipboard: all %d cases reported" % len(cases), ("missing: " + ", ".join(missing)) if missing else "")
     for case in sorted(k for k, v in cb.items() if isinstance(v, dict) and "failures" in v):
         steps = {k: v for k, v in cb[case].items() if isinstance(v, dict) and "ok" in v}
-        bad = sorted(k for k, v in steps.items() if not v.get("ok"))
-        line(bool(steps) and not bad, "clipboard %s: %d steps passed" % (case, len(steps) - len(bad)),
-             ("FAILED: " + ", ".join("%s (%s)" % (k, steps[k].get("detail", "")[:160]) for k in bad)) if bad else "")
+        known = {k: v for k, v in steps.items() if v.get("known")}
+        plain = {k: v for k, v in steps.items() if k not in known}
+        bad = sorted(k for k, v in plain.items() if not v.get("ok"))
+        line(bool(plain) and not bad, "clipboard %s: %d steps passed" % (case, len(plain) - len(bad)),
+             ("FAILED: " + ", ".join("%s (%s)" % (k, plain[k].get("detail", "")[:160]) for k in bad)) if bad else "")
+        for k in sorted(known):
+            finding, want = known[k]["known"], KNOWN.get("%s.%s" % (case, k))
+            what = "clipboard %s %s" % (case, k)
+            if want != finding:
+                line(False, what + ": recorded as a known failure (%s), which this check does not list" % finding,
+                     "KNOWN expects %s" % want)
+            elif known[k].get("ok"):
+                line(False, what + ": passes now, so %s no longer reproduces - close it in the ledger and make the "
+                     "step a normal check (ClipboardTest PDF_KNOWN, check_engine KNOWN)" % finding,
+                     known[k].get("detail", "")[:200])
+            elif k.endswith("Reading"):
+                reading_order(case, k, known[k], finding)
+            else:
+                xfail(finding, what, known[k].get("detail", "")[:200])
+        for k in sorted(plain):
+            if k.endswith("Reading"):
+                reading_order(case, k, plain[k])
+        for k in CLIP_REQUIRED.get(case, []):
+            if k not in steps:
+                line(False, "clipboard %s: step %s recorded" % (case, k))
+            elif "%s.%s" % (case, k) in KNOWN and k not in known:
+                line(False, "clipboard %s: step %s recorded as the known failure %s" % (case, k, KNOWN["%s.%s" % (case, k)]))
+    # the ribbon's Copy is tapped once more when the first tap reached no handler (ClipboardTest.ribbonCopy): say how often
+    taps = [(c, v["ribbonCopy"].get("detail", "")) for c, v in sorted(cb.items())
+            if isinstance(v, dict) and isinstance(v.get("ribbonCopy"), dict)]
+    again = [c for c, d in taps if "twice (the first tap reached no handler" in d]
+    if taps:
+        notes.append("clipboard: the ribbon's Copy needed a second tap (the first reached no handler) in %d of %d cases%s"
+                     % (len(again), len(taps), (": " + ", ".join(again)) if again else ""))
     expect = {"word": 2, "slide": 2, "cell": 1}
     for kind, n in sorted(expect.items()):
         for lang, marker in sorted(CLIP_MARKER.items()):
@@ -336,18 +423,22 @@ def finish(md, res):
     for n in notes:
         print("NOTE:", n)
     ok = not failures
-    print("RESULT", "PASS" if ok else "FAIL (%d)" % len(failures))
+    # a known failure is never reported as a pass: the result line says how many there are and which findings
+    kf = (" - %d known failure%s, not passes: %s" % (len(known_failures), "" if len(known_failures) == 1 else "s",
+                                                     "; ".join(known_failures))) if known_failures else ""
+    print("RESULT", ("PASS" if ok else "FAIL (%d)" % len(failures)) + kf)
     if md:
         with open(md, "w", encoding="utf-8") as f:
             f.write("### Engine spike checks\n\n| | Check | Detail |\n|---|---|---|\n")
             for good, what, detail in results:
-                f.write("| %s | %s | %s |\n" % ("PASS" if good else "**FAIL**", what, detail.replace("|", "/")[:300]))
+                mark = "XFAIL (known)" if good == "XFAIL" else ("PASS" if good else "**FAIL**")
+                f.write("| %s | %s | %s |\n" % (mark, what, detail.replace("|", "/")[:300]))
             if rows:
                 f.write("\n| Measure | Value | |\n|---|---|---|\n" + "\n".join(rows) + "\n")
                 f.write("\nPeak PSS seen (app + renderer): %d MB\n" % round(peak / 1024))
             for n in notes:
                 f.write("\n**Note:** %s\n" % n)
-            f.write("\n**RESULT: %s**\n" % ("PASS" if ok else "FAIL"))
+            f.write("\n**RESULT: %s**%s\n" % ("PASS" if ok else "FAIL", kf))
     sys.exit(0 if ok else 1)
 
 

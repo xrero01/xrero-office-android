@@ -98,6 +98,9 @@ jobs:
       - name: Keyboard corpus checkers (scripts/ime docx_check.py, summarize.py gate)
         run: python3 -m unittest discover -s scripts/ime -p "test_*.py" -v
 
+      - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
+        run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

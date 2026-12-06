@@ -1,0 +1,133 @@
+"""Self-test of check_engine.py's clipboard section: known failures (ledger findings) are reported as XFAIL, never as
+a pass; a known failure that passes, or a reading-order step that was not recorded, fails the check; the reading-order
+verdict is checked again from the recorded clipboard text.
+
+The clipboard texts are the ones ClipboardTest recorded in run 47642880392 (fix/clipboard 19dc7fe, API 33 / WebView 109
+and API 36): tests/ar_letter.pdf copied as «،ماركلا روملا ءايلوأ ةداسلا» (glyph order, lam-alef without its alef: F-031).
+
+    python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
+"""
+import importlib.util
+import json
+import os
+import re
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("check_engine", os.path.join(HERE, "check_engine.py"))
+ce = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ce)
+
+# what the device recorded (run 47642880392, engine-results-clipboard.json, pdf_* menuCopyLetters)
+AR_COPIED = ("،ماركلا روملا ءايلوأ ةداسلا\nموي دقعيس يذلا روملا ءايلوأ عامتجا روضحل مكتوعد ةسردملا ةرادإ رسي ،دعبو ةبيط ةيحت\n"
+             ".يسردملا ماودلا ةياهن دعب ةيسيئرلا تاعامتجلا ةعاق يف مداقلا سيمخلا")
+EN_COPIED = ("Quarterly Performance Report\nQ3 2026 · UAE branches\nThe company grew strongly this quarter, driven by "
+             "higher sales in Dubai and Abu Dhabi and leaner\noperations.")
+# the same letter as a reader has it (logical order, every letter of the ToUnicode map)
+AR_READING = "السادة أولياء الأمور الكرام،\nتحية طيبة وبعد، يسر إدارة المدرسة دعوتكم لحضور اجتماع أولياء الأمور"
+# a fix of the order alone (the lam-alef ligature still loses its alef: «الأمور» -> «المور»)
+AR_ORDER_ONLY = "السادة أولياء المور الكرام،\nتحية طيبة وبعد"
+
+
+def q(s):
+    """ClipboardTest.q: the JSON string with its quotes, cut at 400 characters"""
+    return json.dumps(s if s is not None else "(null)", ensure_ascii=False)[:400]
+
+
+def reading(lang, copied, ok, known=None):
+    rec = {"ok": ok, "detail": ("expected %s in the clipboard %s" % (q(ce.CLIP_PDF_READING[lang]), q(copied)))[:700]}
+    if known:
+        rec["known"] = known
+    return rec
+
+
+def case(**steps):
+    c = {"menuCopy": {"ok": True, "detail": "action=ok written=true"}, "menuCopyLetters": {"ok": True, "detail": ""},
+         "failures": []}
+    c.update(steps)
+    return c
+
+
+class ClipboardSection(unittest.TestCase):
+    def setUp(self):
+        for lst in (ce.results, ce.failures, ce.notes, ce.known_failures):
+            del lst[:]
+        self.tmp = tempfile.mkdtemp()  # no saved documents: those lines fail and are not looked at here
+
+    def run_section(self, pdf_en, pdf_ar, extra=None):
+        cb = {"pdf_en": pdf_en, "pdf_ar": pdf_ar}
+        cb.update(extra or {})
+        ce.clipboard(self.tmp, {"clipboard": cb})
+
+    def lines(self, needle):
+        return [(st, what) for st, what, _ in ce.results if needle in what]
+
+    def failed(self, needle):
+        return [f for f in ce.failures if needle in f]
+
+    def test_the_oracle_on_the_recorded_clipboard(self):
+        want = ce.squash(ce.CLIP_PDF_READING["ar"])
+        # round 1's check (an Arabic letter is there) passed the reversed text
+        self.assertTrue(re.search("[ء-ي]", AR_COPIED))
+        # the reading-order check does not
+        self.assertNotIn(want, ce.squash(AR_COPIED))
+        self.assertIn(want, ce.squash(AR_READING))
+        # reordering alone is not enough: the lost alef of «الأمور» still fails it
+        self.assertNotIn(want, ce.squash(AR_ORDER_ONLY))
+        self.assertIn(ce.squash(ce.CLIP_PDF_READING["en"]), ce.squash(EN_COPIED))
+        self.assertEqual(ce.recorded_clip(reading("ar", AR_COPIED, False)["detail"]).split("\n")[0], AR_COPIED.split("\n")[0])
+
+    def test_reversed_arabic_is_a_known_failure_never_a_pass(self):
+        self.run_section(case(menuCopyReading=reading("en", EN_COPIED, True)),
+                         case(menuCopyReading=reading("ar", AR_COPIED, False, "F-031")))
+        x = self.lines("pdf_ar menuCopyReading")
+        self.assertEqual([st for st, _ in x], ["XFAIL"], x)
+        self.assertIn("F-031", x[0][1])
+        self.assertEqual(self.failed("pdf_"), [])
+        self.assertEqual(len(ce.known_failures), 1)
+        # the English control passes the same check
+        self.assertEqual([st for st, _ in self.lines("pdf_en menuCopyReading")], [True])
+
+    def test_a_known_failure_that_passes_fails_the_check(self):
+        self.run_section(case(menuCopyReading=reading("en", EN_COPIED, True)),
+                         case(menuCopyReading=reading("ar", AR_READING, True, "F-031")))
+        self.assertTrue(any("no longer reproduces" in f for f in self.failed("pdf_ar menuCopyReading")), ce.failures)
+        self.assertEqual(ce.known_failures, [])
+
+    def test_round_1_results_without_the_reading_steps_fail(self):
+        self.run_section(case(), case())
+        self.assertEqual(sorted(self.failed("step menuCopyReading recorded")),
+                         ["clipboard pdf_ar: step menuCopyReading recorded", "clipboard pdf_en: step menuCopyReading recorded"])
+
+    def test_the_arabic_step_must_be_recorded_as_the_known_failure(self):
+        # recorded as a plain step that failed: a failure, not hidden
+        self.run_section(case(menuCopyReading=reading("en", EN_COPIED, True)),
+                         case(menuCopyReading=reading("ar", AR_COPIED, False)))
+        self.assertTrue(self.failed("pdf_ar: step menuCopyReading recorded as the known failure F-031"), ce.failures)
+        self.assertTrue(self.failed("clipboard pdf_ar: "), ce.failures)
+
+    def test_an_unlisted_known_failure_fails(self):
+        self.run_section(case(menuCopyReading=reading("en", EN_COPIED, False, "F-999")),
+                         case(menuCopyReading=reading("ar", AR_COPIED, False, "F-031")))
+        self.assertTrue(self.failed("pdf_en menuCopyReading: recorded as a known failure (F-999)"), ce.failures)
+
+    def test_a_verdict_that_contradicts_the_recorded_text_fails(self):
+        self.run_section(case(menuCopyReading=reading("en", AR_COPIED, True)),
+                         case(menuCopyReading=reading("ar", AR_READING, False, "F-031")))
+        self.assertTrue(self.failed("pdf_en menuCopyReading: the test's verdict (True) matches the clipboard it recorded (False)"),
+                        ce.failures)
+        self.assertTrue(self.failed("pdf_ar menuCopyReading: the test's verdict (False) matches the clipboard it recorded (True)"),
+                        ce.failures)
+
+    def test_the_ribbon_retry_is_counted(self):
+        tapped = {"ok": True, "detail": "action=tapped ribbon Copy at 1,2 written=true"}
+        twice = {"ok": True, "detail": "action=tapped ribbon Copy at 1,2 twice (the first tap reached no handler; second: copied)"}
+        self.run_section(case(menuCopyReading=reading("en", EN_COPIED, True), ribbonCopy=tapped),
+                         case(menuCopyReading=reading("ar", AR_COPIED, False, "F-031"), ribbonCopy=tapped),
+                         {"slide_ar": case(ribbonCopy=twice)})
+        self.assertIn("in 1 of 3 cases: slide_ar", " ".join(ce.notes))
+
+
+if __name__ == "__main__":
+    unittest.main()
