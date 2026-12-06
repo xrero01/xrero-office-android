@@ -142,10 +142,18 @@ GFX_AR = [
      "contradicts the Data safety answers (plan 11.3: name, email and user ID are collected)"),
 ]
 NBSP_RULE = (r"\s\u00a0|\u00a0\s", "U+00A0 (no-break space) only between two words")
+# A file extension in Arabic text: its leading "." is a neutral character, so in a right-to-left line it takes the
+# Arabic direction and is drawn on the far side of the Latin letters ("docx." instead of ".docx"). Each extension token
+# needs U+200E (LEFT-TO-RIGHT MARK) right before it, or must sit inside an isolate (U+2066 / U+2067 / U+2068 ...
+# U+2069). A dot after a Latin letter or digit (xrero.com, v1.2) is not an extension token.
+AR_EXTENSION_RULE = (r"(?<![A-Za-z0-9\u200e])\.[a-z]{3,4}\b(?![^\u2066-\u2069]*\u2069)",
+                     "a file extension in Arabic text needs U+200E (LRM) right before it, or an isolate "
+                     "U+2066..U+2069 around it (else its dot is drawn on the wrong side)")
 TYPO_AR = [
     (r"(?i)xrero", "the brand is «إكسريرو أوفيس» in Arabic text (no Latin Xrero)"),
     (r"  |^\s|\s$", "double or edge spaces"),
     NBSP_RULE,
+    AR_EXTENSION_RULE,
 ]
 TYPO_EN = [
     (r"\b(?!Xrero\b)[Xx][Rr][Ee][Rr][Oo]", 'brand casing is "Xrero"'),
@@ -167,7 +175,8 @@ PROBES_HIT = {
            "Xrero أوفيس", "اوبن سورس", "مزامنة سحابية", "اكسريرو أوفيس", "إكسريرو اوفيس", "دون الحاجة إلى الإنترنت",
            "بدون حاجة للإنترنت", "بلا حاجة إلى اتصال", "يعمل من غير حاجة للاتصال", "لا يحتاج إلى واي فاي",
            "من\u00a0 اليمين", "لا يتطلب حسابا", "حسابك في إكسريرو هو اسمك وبريدك الإلكتروني فقط",
-           "الحساب هو اسمك وبريدك الإلكتروني فقط", "لا نجمع أي بيانات"],
+           "الحساب هو اسمك وبريدك الإلكتروني فقط", "لا نجمع أي بيانات",
+           "افتح مستندات .docx وعدّلها واحفظها", "في ملفات .xlsx", "افتح ملفات\u00a0.pptx واعرضها"],
 }
 PROBES_OK = {
     "en": ["Edit cells, formulas and sheets in .xlsx files", "Edit slides, then present", "word count",
@@ -180,6 +189,7 @@ PROBES_OK = {
            "مقابل", "أماكن", "لإنشاء حسابك نطلب اسمك وبريدك\u00a0الإلكتروني وكلمة\u00a0مرور فقط",
            "مستنداتك تبقى على جهازك", "ابحث في\u00a0ملفاتك\u00a0الأخيرة بالاسم وافتحها",
            "مستندات وجداول وعروض\u00a0تقديمية وملفات PDF", "إكسريرو أوفيس",
+           "افتح مستندات \u200e.docx وعدّلها واحفظها", "في ملفات \u2066.xlsx\u2069", "ملف report.docx",
            "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"],
 }
 

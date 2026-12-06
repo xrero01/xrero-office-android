@@ -45,7 +45,7 @@
       "verified_by": "",
       "in_app_text": {"strings": [], "other": "the sample Arabic letter being typed, its file name in the editor's top bar, the on-screen keyboard; the editor bar is icons. Editor chrome strings live on feat/editor-chrome (not merged yet): name them here when they are visible in the capture"},
       "en": {"eyebrow": "Documents", "headline": "Write in Arabic, right to left", "subline": "Open, edit and save .docx documents"},
-      "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من\u00a0اليمين إلى اليسار", "subline": "افتح مستندات .docx وعدّلها واحفظها"}
+      "ar": {"eyebrow": "المستندات", "headline": "اكتب بالعربية من\u00a0اليمين إلى اليسار", "subline": "افتح مستندات \u200e.docx وعدّلها واحفظها"}
     },
     {
       "id": "02-spreadsheet",
@@ -57,7 +57,7 @@
       "verified_by": "",
       "in_app_text": {"strings": [], "other": "the sample sales sheet (cells, numbers, the SUM formula in the formula bar, the Sum capsule value) and its file name. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"eyebrow": "Spreadsheets", "headline": "Spreadsheets with formulas", "subline": "Edit cells, formulas and sheets in .xlsx files"},
-      "ar": {"eyebrow": "الجداول", "headline": "جداول ومعادلات", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx"}
+      "ar": {"eyebrow": "الجداول", "headline": "جداول ومعادلات", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات \u200e.xlsx"}
     },
     {
       "id": "03-presentation",
@@ -69,7 +69,7 @@
       "verified_by": "",
       "in_app_text": {"strings": [], "other": "the sample slide and the thumbnail strip, the file name; the Present button is an icon. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"eyebrow": "Presentations", "headline": "Edit slides, then present", "subline": "Open .pptx files and present them full screen"},
-      "ar": {"eyebrow": "العروض التقديمية", "headline": "عدّل الشرائح ثم اعرضها", "subline": "افتح ملفات .pptx واعرضها بملء الشاشة"}
+      "ar": {"eyebrow": "العروض التقديمية", "headline": "عدّل الشرائح ثم اعرضها", "subline": "افتح ملفات \u200e.pptx واعرضها بملء الشاشة"}
     },
     {
       "id": "04-pdf-forms",
