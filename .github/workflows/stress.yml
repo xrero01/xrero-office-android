@@ -1,0 +1,246 @@
+name: stress
+# Stress + lifecycle track (tools/stress/README.md): the DEBUG APK of a chosen ref (default integration/dryrun-1) on
+# google_apis emulators API 36 and 29 - monkey with the editor open, rotate/fold/dark while typing and saving,
+# background kill / Don't keep activities, WebView renderer kill/crash, a 2 GB device with large .docx files,
+# 200 open/close cycles (memory trend), airplane mode / unreachable server on the account wall.
+# Test harness only: it builds the subject ref as it is and changes nothing in it. No secrets, debug builds only,
+# the XR_TEST_SESSION test session (debug-only) and one made-up sign-in against xrero.com per API as the network
+# control (the server's own refusal; no account is created).
+# Runs on demand (Run workflow; on main later with subject_ref=main) and on pushes to test/stress (a
+# workflow_dispatch-only file cannot be started from a non-default branch): a push runs the suites, APIs and subject
+# that tools/stress/push.env names (all of them when the file is missing).
+on:
+  workflow_dispatch:
+    inputs:
+      subject_ref:
+        description: Branch, tag or commit whose debug APK is tested
+        default: integration/dryrun-1
+      suites:
+        description: Comma list of monkey,lifecycle,lowram,leaks,network
+        default: monkey,lifecycle,lowram,leaks,network
+      apis:
+        description: Comma list of emulator API levels
+        default: "36,29"
+      events:
+        description: Monkey events in total (split over the seeds)
+        default: "20000"
+      seeds:
+        description: Monkey seeds
+        default: "11,23,37,41,53,67,79,83,97,101"
+      cycles:
+        description: Open/close cycles of the leak suite
+        default: "200"
+      only:
+        description: Optional comma list of scenario keys inside the suites (config,am-kill,kill-1s,dka,dka-switch,recents-swipe,sigkill,sigsegv,page-crash,background,during-save,double)
+        default: ""
+  push:
+    branches: [test/stress]
+
+permissions:
+  contents: read
+
+# no concurrency group: a new push must not cancel a stress run that is still collecting evidence
+
+env:
+  SUBJECT_REF: ${{ inputs.subject_ref || 'integration/dryrun-1' }}
+  SUITES: ${{ inputs.suites || 'monkey,lifecycle,lowram,leaks,network' }}
+  APIS: ${{ inputs.apis || '36,29' }}
+  EVENTS: ${{ inputs.events || '20000' }}
+  SEEDS: ${{ inputs.seeds || '11,23,37,41,53,67,79,83,97,101' }}
+  CYCLES: ${{ inputs.cycles || '200' }}
+  ONLY: ${{ inputs.only }}
+  # Maven Central answers 429 when many builds start at once: longer download back-off (as integration-dryrun.yml)
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+jobs:
+  build:
+    name: Subject debug APK + stress fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      events: ${{ steps.matrix.outputs.events }}
+      seeds: ${{ steps.matrix.outputs.seeds }}
+      cycles: ${{ steps.matrix.outputs.cycles }}
+      only: ${{ steps.matrix.outputs.only }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run parameters (a push runs what tools/stress/push.env selects; Run workflow uses its inputs)
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          [ -f tools/stress/push.env ] || exit 0
+          grep -E '^(SUBJECT_REF|SUITES|APIS|EVENTS|SEEDS|CYCLES|ONLY)=' tools/stress/push.env | tee -a "$GITHUB_ENV"
+
+      - name: Subject checkout (${{ env.SUBJECT_REF }})
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SUBJECT_REF }}
+          path: subject
+
+      - name: Subject commit
+        run: |
+          set -euo pipefail
+          mkdir -p stress-in
+          { echo "ref: $SUBJECT_REF"; echo "commit: $(git -C subject rev-parse HEAD)"; echo "subject: $(git -C subject log -1 --format='%h %s')"; } | tee stress-in/subject.txt
+          cat stress-in/subject.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Editors package pin (subject scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' subject/scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the subject's web folder (its own scripts/assemble_web.sh)
+        working-directory: subject
+        run: bash scripts/assemble_web.sh "../dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            subject/**/*.gradle*
+            subject/**/gradle-wrapper.properties
+            subject/gradle/libs.versions.toml
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK of the subject (3 tries for Maven Central 429)
+        working-directory: subject
+        run: |
+          for i in 1 2 3; do
+            ./gradlew --no-daemon --stacktrace $RETRY :app:assembleDebug && break
+            [ "$i" = 3 ] && exit 1
+            echo "gradle failed (try $i) - waiting before the next try"; sleep 60
+          done
+          cp app/build/outputs/apk/debug/app-debug.apk ../stress-in/
+          ls -la ../stress-in
+
+      - name: Stress fixtures (blanks, reading fixtures, generated 200- and 800-page .docx)
+        run: python3 tools/stress/make_fixtures.py --subject subject --out stress-in/fixtures
+
+      - name: Emulator matrix
+        id: matrix
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, os
+          inc = []
+          for api in [a.strip() for a in os.environ["APIS"].split(",") if a.strip()]:
+              for s in [s.strip() for s in os.environ["SUITES"].split(",") if s.strip()]:
+                  low = s == "lowram"
+                  inc.append({"api": int(api), "suite": s, "ram": "2048M" if low else "4096M", "heap": "256M" if low else "512M"})
+          print("matrix=" + json.dumps({"include": inc}))
+          for k in ("EVENTS", "SEEDS", "CYCLES", "ONLY"):
+              print(f"{k.lower()}={os.environ.get(k, '')}")
+          EOF
+          cat "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stress-in
+          path: stress-in
+          retention-days: 7
+
+  emulator:
+    name: API ${{ matrix.api }} ${{ matrix.suite }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: stress-in
+          path: stress-in
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: ${{ matrix.suite }} on API ${{ matrix.api }} (${{ matrix.ram }} RAM)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: ${{ matrix.ram }}
+          heap-size: ${{ matrix.heap }}
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: python3 tools/stress/run_suite.py --suite ${{ matrix.suite }} --api ${{ matrix.api }} --apk stress-in/app-debug.apk --fixtures stress-in/fixtures --out out/api${{ matrix.api }}-${{ matrix.suite }} --events ${{ needs.build.outputs.events }} --seeds ${{ needs.build.outputs.seeds }} --cycles ${{ needs.build.outputs.cycles }} --only "${{ needs.build.outputs.only }}"
+
+      - name: Results in the job summary
+        if: ${{ always() }}
+        run: |
+          python3 tools/stress/summarize.py out --md summary.md --json failures.json --subject "$(tr '\n' ' ' < stress-in/subject.txt)" > /dev/null || true
+          [ -f summary.md ] && head -c 60000 summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: stress-out-api${{ matrix.api }}-${{ matrix.suite }}
+          path: out
+          retention-days: 14
+
+  report:
+    name: Stress report
+    needs: [build, emulator]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: stress-out-*
+          path: all
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: stress-in
+          path: stress-in
+
+      - name: Summary of every suite
+        run: |
+          python3 tools/stress/summarize.py all --md stress-summary.md --json stress-failures.json --subject "$(tr '\n' ' ' < stress-in/subject.txt)"
+          head -c 900000 stress-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stress-report
+          path: |
+            stress-summary.md
+            stress-failures.json
+            stress-in/subject.txt
+          retention-days: 30
