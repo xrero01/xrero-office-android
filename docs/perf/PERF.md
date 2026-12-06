@@ -129,8 +129,12 @@ applies only the runner's test session and the log diagnostic (exit 1).
 
 `.github/workflows/perf-fix.yml` (pushes to fix/perf): `ready-signal` runs `ReadySignalTest` (the moment `ready`
 arrives, the page must already show the document and answer within 1 s; 50- and 200-page Arabic documents) on the
-commit before `fix(F-017)` (expected FAIL) and on the branch head (must PASS); `ab` measures `fix(F-017)` against the
-branch head alternately on one emulator, normal and 2 GB low-RAM (`run-ab.sh`, `ab_report.py`).
+commit before `fix(F-017)` (expected FAIL) and on the branch head (must PASS); `ab` measures a base against the
+branch head alternately on one emulator, normal and 2 GB low-RAM (`run-ab.sh`, `ab_report.py`): round 1 used
+`fix(F-017)` as the base, round 2 uses round 1's head (`fix(ready): the bridge's screen check never throws`), found by
+its subject so it survives a rebase. Round 2 adds the opens from Home (`editorReadyFromHome*`, Home on screen
+`xr.homeMs` = 8 s first, app + renderer PSS on Home before the tap) and `codecache.sh` (what Chromium's code cache
+holds after each build's opens).
 
 ## fix/perf, finding F-014: where the open time goes, what changed
 
@@ -174,6 +178,47 @@ on screen 3.3-5.6 s).
    long-task time, times sdkjs's open-end steps (style gallery, document lay-out, toolbar state, theme colours,
    InitControl, engine events over 20 ms), and a `stall:` line 20 s after the ask says where an open stands.
 
+Round 2 (review of round 1: the 5 s target still missed; levers: pre-warm behind Home, code cache / uncompressed
+assets, the style gallery after the first paint). Commits as rebased onto main 8c1ffaa; the CI runs cited were made
+before that rebase, at the SHAs in brackets:
+
+5. **The style gallery is built after the document is on screen** (76e16ab [0951aea], `web-android/xr-bridge-android.js`,
+   Writer only). sdkjs builds the style-list previews (`asc_docs_api.GenerateStyles`, a canvas drawing per style)
+   inside its open-end task, before the page is laid out and drawn: 0.35-1.4 s of that task (run 47643695452). While
+   the document is not shown a call is remembered (the last one; sdkjs ignores its argument and builds from the
+   styles as they are when it runs) and run once when the page is idle after `ready` (`requestIdleCallback`, at most
+   1 s, a timer without it); later calls run at once. The `perf-after` line reports its time.
+6. **A pre-warmed Word editor behind Home / the account wall** (a9fac54 [548d199], c2c9308 [3d975b0], 84897a0;
+   `EditorWarmup`, `EditorEngine`
+   `take`/`adopt`, the bridge's warm mode). While `MainActivity` is on screen (1.2 s after it resumes) the editor page
+   is loaded in a WebView that is not on screen (`MutableContextWrapper` over Home), Word only, with the language,
+   theme, layout and transport an editor opened from Home would use, up to the point where sdkjs asks for its
+   document: the editor frame asks the app once (`warm`, over the bridge's reply channel), starts the x2t worker and
+   holds sdkjs's request; when sdkjs is waiting it says so (`warm: sdkjs waits for its document`). The next Word editor
+   with the same settings takes the page over (the WebView joins the screen with the engine's clients; held log lines
+   and events are replayed; the page gets the document's name and a new `/xr-io/open/<token>`); from there it is the
+   normal open. Anything else releases the page first (never two editor pages). **Memory policy**: never on
+   `ActivityManager.isLowRamDevice` (so the 2 GB CI profile, `ro.config.low_ram=true`, never pre-warms), nor when the
+   system is low on memory, has < 600 MB free above its low-memory threshold, or is in battery saver; and only when
+   the WebView passes the editor's own gate (main's `WebViewGate.checker`, 84897a0: a too-old, turned-off or
+   just-changed WebView is never loaded behind Home - loading one right as it changed gets the process killed on
+   API 36 - and the engine's `WebViewSupport` check, which loads it, is asked only after the gate passed); released on `onTrimMemory` >= `RUNNING_LOW` (includes the app
+   leaving the screen), `onLowMemory`, renderer loss and Home's `onDestroy`. Cost on Home: app PSS 29 -> 93 MB and a
+   WebView renderer of ~316 MB PSS (run 47656330490). `XR.editor.load` / `XR.editor.loaded` of a taken-over page start
+   at the take-over (`XR.editor.ready` is unchanged: the editor screen's onCreate -> on screen).
+7. **Code cache / uncompressed editors: measured, not changed** (`scripts/perf/codecache.sh`, run after each build's
+   opens). After 10+ cold opens of each build, Chromium's code cache for the app holds 175 `js` entries of 259-264 bytes
+   (1400 KB in all, mostly the index) and 2 `wasm` entries (16 KB): only the first-seen markers, no compiled code for
+   sdk-all.js, app.js or any other script, nothing for x2t.wasm - in base and head, on both profiles. V8 compiles the
+   29 MB sdk-all.js and the 39 MB x2t.wasm from scratch on every open. Reason (Chromium): a marker is turned into a code
+   cache entry on a later load only when the resource's response time matches, and responses made by
+   `shouldInterceptRequest` (WebViewAssetLoader / the asset route) get a new one every time - no response header
+   changes that. Getting a code cache needs another way of serving (a service worker with Cache Storage, which keeps
+   the response and its time; ~70 MB more on disk) - an architecture change, not in this branch. Storing the editors
+   uncompressed (`noCompress`) only removes the inflate of the assets (the boot's 226 fetches have a fetch in flight
+   for 2.5-2.8 s, of which sdk-all.js 1.3-1.6 s; the inflate is the smaller part) and costs install size: the editors
+   pack is 130.8 MB in the .aab and 379.8 MB unpacked, against the 190 MB size gate on the release .aab. Not done.
+
 Measured but not changed here (next levers, see Results):
 - With the early worker and the preload alone (b82e889) the boot got 1.1-1.8 s LONGER (`frame -> asks`, all four A/B
   rows: x2t.wasm's compile and the 29 MB preload competed with web-apps' ~230 boot fetches and the animations for the
@@ -183,14 +228,20 @@ Measured but not changed here (next levers, see Results):
 - sdkjs's paint loop (`AscCommon.PaintMessageLoop`) runs `requestAnimationFrame` for ever in Chrome: the app still
   draws 7-11 frames a second on the emulator after the document is shown and nothing moves (also a battery cost on
   phones). Upstream sdkjs; a timer loop on Android would be an engine change.
-- The style gallery (`GenerateStyles`, 0.9-1.4 s inside the open-end task) is built before the first paint.
-- The web editors are deflate-compressed in the APK (no `noCompress`), so each open inflates sdk-all.js (29 MB),
-  x2t.wasm (39 MB) and ~250 more files on the app's side of the asset route; storing them uncompressed trades install
-  size for that CPU.
-- A pre-warmed editor (WebView + web-apps + sdkjs booted behind the account wall / Home, the document handed over when
-  it is opened) is the only lever that removes the 5-6 s boot from what the user waits for; it is an app lifecycle
-  change (one kind of editor at a time; the WebView renderer, ~380 MB PSS after a 50-page open here, held while
-  on Home - a risk on 2 GB devices) and is not in this branch.
+- (round 1) The style gallery was built before the first paint: done in round 2 (5 above).
+- (round 1) Uncompressed editors / code cache: measured in round 2 (7 above), not changed.
+- (round 1) A pre-warmed editor: done in round 2 for Word opened from Home (6 above); not for documents opened from
+  another app (the editor screen starts without Home), not for spreadsheets / presentations / PDFs, not on low-RAM
+  devices.
+- (round 2) **The emulator's software GL is most of what is left.** Perfetto traces of run 47656330490 (one cold
+  iteration per row and round, 32 traces): on the app's RenderThread `WebViewFunctor::drawGl` (the WebView's frame,
+  composited with SwiftShader on this runner: `-gpu swiftshader_indirect`) adds up to 3.5-5.9 s inside the
+  `XR.editor.ready` window, single draws of 1.2-2.4 s (the first draw of the WebView in the process, the frame with the
+  document); the UI thread waits for them in `postAndWait` 2.2-5.0 s, and the bridge's `ready` reaches the app only
+  after the draw in progress (app `loaded -> ready` minus page `loaded -> shown`: +1.6 s median in the from-Home head
+  rows). In a from-Home head open of 4.8 s, 3.5 s are such draws. A phone's GPU draws these frames in milliseconds,
+  so the emulator numbers overstate the open; a pre-drawn WebView (one frame of the warm page on Home, to start the
+  WebView's GL state before the tap) is the next experiment - not measured, not in this branch.
 
 ## How the editor is opened (no app change for tests)
 
@@ -355,6 +406,94 @@ each phase.
   left (head medians): onCreate -> top page start ~0.4 s, top page -> editor frame 0.8-1.0 s, the boot 2.6-3.6 s
   (web-apps + sdk-all.js through the asset route), the opening 0.7-1.0 s, open-end + paint 1.0-1.7 s. See "Measured but not changed here" above
   for the levers; the boot can only leave the wait with a pre-warmed editor.
+
+### fix/perf round 2 (F-014): pre-warmed Word editor, style gallery after the first paint
+
+`perf-fix.yml` run [47656330490](https://github.com/xrero01/xrero-office-android/actions/runs/47656330490): base =
+round 1's head 25bb3c2 (`fix(ready): ...`, the code measured in run 47643695452), head = 8493918 (0951aea + 548d199 +
+the benchmark), both `benchmarkRelease`, alternately, 2 rounds x 5 cold iterations per row (n = 10), same emulator per
+profile. New rows: the user's way in - cold start on Home (`MainActivity`, CI test session), Home on screen 8 s, then
+the document (English UI). Medians (min-max) in ms; this run's hosts were slower than run 47643695452's (base here =
+round 1's head there: 8149 / 8287 normal vs 5590 / 5985 then) - compare within a row.
+
+| `XR.editor.ready`, target <= 5000 | normal base | normal head | 2 GB base | 2 GB head |
+|---|---|---|---|---|
+| New document, editor started directly (cold) | 8149 | 7256 (-11 %) | 8076 | 7545 (-7 %) |
+| 50-page Arabic, editor started directly (cold) | 8287 | 8362 (+1 %) | 9087 | 8089 (-11 %) |
+| New document, from Home after 8 s | 7963 | **4841** (2514-5412, -39 %) | 8062 | 7599 (-6 %, no pre-warm: low-RAM) |
+| 50-page Arabic, from Home after 8 s | 8386 | **5590** (3451-6026, -33 %) | 8463 | 7897 (-7 %, no pre-warm: low-RAM) |
+
+- Pre-warmed page taken over in 10 / 10 from-Home head opens on the normal profile, sdkjs already waiting for its
+  document in 10 / 10; the editor frame boot (`frame start -> asks`) 4.1-4.2 s -> 1.6-1.7 s (it happened behind Home);
+  hand-over -> on screen 3.2-3.5 s. 2 GB: `not started: low-RAM device` in every open, by design.
+- Style gallery: `GenerateStyles` (0.4-1.2 s median in base) is out of the open-end task (`_openDocumentEndCallback`
+  1943 -> 594 ms, 3169 -> 1118 ms normal); `'loaded' -> on screen` 1743 -> 908 / 2200 -> 1002 ms normal, 2092 -> 1136 /
+  1719 -> 1006 ms 2 GB; the gallery is built 1.1-2.1 s after the document is shown (0.4-1.1 s of main thread).
+- Memory: on Home the pre-warmed page costs app PSS 29 -> 93 MB plus a ~316 MB renderer (normal profile; none on
+  2 GB). After the 50-page open (MemoryOpenTest) 476 -> 476 MB normal, 487 -> 489 MB 2 GB; no app, renderer or
+  low-memory kill in any row.
+- `XR.editor.webview` read 29-36 -> 147-172 ms in head's cold rows: 548d199 had moved the call that starts
+  Chromium's WebView provider after the constructor (moved, not added; fixed in 3f5b850).
+- Code cache (`codecache-*.txt`): marker entries only, no compiled code for any script or x2t.wasm (7 above).
+- F-017 `ReadySignalTest` in the same run: pre-fix FAIL (answer 4808 / 8787 ms after `ready`, 50 / 200 pages), head
+  PASS (149 / 394 ms; 200 pages cold 12.9 s, no reload).
+- **Typing safety** (build.yml run [47656342515](https://github.com/xrero01/xrero-office-android/actions/runs/47656342515),
+  8493918): EngineSpikeTest#n (ASCII + Arabic sentence, 5x Enter, Bold, Select All, saved .docx checked by
+  check_engine.py) in an editor that took over a pre-warmed page, EN and AR: PASS on the API 36 phone and tablet, plus
+  the existing 3 rounds each; ciRelease (R8) typing PASS; keyboard corpus API 33/36 PASS. The phone's one failure is
+  EngineSpikeTest#j, the same as on main e5d3de4 (run 47641842638); the tablet passed it. That run's warm rounds took
+  the page over 0.3 s after it started (sdkjs not booted yet); 3d975b0 makes the test wait until sdkjs waits for its
+  document (run 47661790241 below: "booted: sdkjs waits for its document" in every warm round).
+- **Target:** from Home on the normal profile the new document is within 5 s (4.8 s), the 50-page document is not
+  (5.6 s); every cold open (no Home: a document opened from another app) and every 2 GB open is over it (7.3-8.4 s on
+  this run's hosts). F-014 stays open. What is left of a from-Home open is mostly the emulator's software GL (see
+  "Measured but not changed here").
+
+### fix/perf round 2, head 3f5b850 [5a99431]: runs 47661788535 (A/B) and 47661790241 (build)
+
+`perf-fix.yml` run [47661788535](https://github.com/xrero01/xrero-office-android/actions/runs/47661788535): base =
+round 1's head 25bb3c2, head = 3f5b850 (round 2 + the `XR.editor.webview` fix), same method as above (n = 10 per row and
+build; the 2 GB job's first attempt lost head round 2's pull - `adb pull` failed 3 times, the tests themselves passed
+- and was re-run, where the same pull stopped again but after head round 2's benchmark results had arrived: the
+`XR.editor.ready` rows below are that attempt's, n = 10 for both builds; the A/B now pulls file by file, 7151859). Medians (min-max) in ms:
+
+| `XR.editor.ready`, target <= 5000 | normal base | normal head | 2 GB base | 2 GB head |
+|---|---|---|---|---|
+| New document, editor started directly (cold) | 5465 | 5438 (4188-5707, -0 %) | 5520 | 5002 (4338-5524, -9 %) |
+| 50-page Arabic, editor started directly (cold) | 5940 | 5619 (4567-6071, -5 %) | 5929 | 5541 (4750-5984, -7 %) |
+| New document, from Home after 8 s | 5342 | **3277** (2238-3450, -39 %) | 5360 | 5183 (4922-5730, -3 %, no pre-warm: low-RAM) |
+| 50-page Arabic, from Home after 8 s | 5661 | **3762** (2376-4123, -34 %) | 5740 | 5699 (4296-5964, -1 %, no pre-warm: low-RAM) |
+
+- This run's hosts were fast (base new document 5465 here, 8149 in run 47656330490): compare within a row.
+- Pre-warmed page taken over in 10 / 10 from-Home head opens (normal), sdkjs already waiting in 10 / 10, the page
+  7.5 s old at the tap; hand-over -> on screen 2303 / 2522 ms (new / 50 pages). 2 GB: `not started: low-RAM device`.
+- `XR.editor.webview` 24 / 25 ms in head (base 24 / 29): 3f5b850 fixed the 147-172 ms of run 47656330490.
+- Style gallery out of the open-end task: `_openDocumentEndCallback` 1890 -> 382 ms (new document), 1758 -> 695 ms
+  (50 pages); page `'loaded' -> on screen` 1438 -> 476 / 1476 -> 670 ms; page-side `on screen` 5219 -> 4724 /
+  5656 -> 4556 ms; the gallery is built 0.85 s after the document is shown (0.3 s of main thread). On the cold rows the
+  app's `XR.editor.ready` gains less than the page does (-27 / -321 ms): the screen gets `ready` after the WebView's
+  draw in progress (software GL, "Measured but not changed here").
+- Memory: Home before the tap, app 29 -> 81 MB PSS and a WebView renderer of 43 -> 328 MB (the warm page; normal
+  profile only; 2 GB: 36 -> 35 MB and no renderer, by policy). After the 50-page open (MemoryOpenTest) 446 -> 451 MB
+  total PSS normal, 480 -> 480 MB 2 GB (`ro.config.low_ram=true`, 2.5 GB); no app, renderer or low-memory kill.
+- Code cache: marker entries only again (174-175 `js` entries of <= 264 bytes, x2t.wasm none).
+- F-017 `ReadySignalTest` in the same run: pre-fix FAIL (answer 4043 / 8769 ms after `ready`, 50 / 200 pages), head
+  PASS (68 / 354 ms).
+- **Typing safety** (build.yml run [47661790241](https://github.com/xrero01/xrero-office-android/actions/runs/47661790241),
+  3f5b850; ASCII + Arabic sentence, 5x Enter, Bold, Select All, the saved .docx checked by check_engine.py):
+  API 36 phone - EN x 3, AR x 3 and both pre-warmed rounds (EngineSpikeTest#n, the page booted before the tap) PASS;
+  ciRelease (R8) PASS; keyboard corpus API 33 / 36 PASS; API 29 PASS (editor rows skipped: WebView 74). The phone's one
+  failure is EngineSpikeTest#j, as on main. API 36 tablet - AR x 3 and AR pre-warmed PASS; EN round 2 and EN
+  pre-warmed FAIL on ORDER only ("Bold" lands 1 or 2 Enters early; 61 of 61 characters, nothing lost or doubled, Bold
+  on, Select All complete). The same failure is on main e5d3de4 itself (run 47641842638, tablet, EN round 1: "Bold"
+  after 3 of the 5 Enters): the keyboard replay runs ~1 s ahead of the tablet's engine; Enters that sdkjs drops while
+  the first Arabic letter loads its font (long action) are held by `xr-android-input.js` (fix 4) and replayed 30 ms+
+  later, while sdkjs itself replays the field's text ("Bold") at the end of that long action - the limitation that
+  file's own comment states ("only text typed after a held key in the same busy window comes before that key").
+  Not this branch's; reported for the keyboard / input layer.
+- **Target:** opened from Home on the normal profile both documents are within 5 s (3.3 / 3.8 s). Not within it:
+  every cold open (a document opened from another app: 5.4 / 5.6 s here, 7.3-8.4 s on slower hosts) and every 2 GB
+  open (5.0-5.7 s here; no pre-warm by policy, so only the style gallery's -1 to -9 %). F-014 stays open.
 
 ### main d93e4c4 as merged (the product as it stands): run [47588084802](https://github.com/xrero01/xrero-office-android/actions/runs/47588084802)
 
