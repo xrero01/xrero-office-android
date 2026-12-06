@@ -142,6 +142,7 @@ dependencies {
     // the native editor chrome around the engine's page (M4): top bar, ⋮ menu, Aa sheet, the kind's bars
     implementation(project(":editor-chrome"))
     implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
+    implementation(project(":scan")) // Scan to PDF (no scanner unless built with -Pxr.scan.mlkit=true)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses

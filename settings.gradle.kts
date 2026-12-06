@@ -43,3 +43,6 @@ if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":file
 
 // qa-tests: the control-matrix instrumented tests (docs/qa/CONTROL-MATRIX.md), a com.android.test module targeting :app
 include(":qa-tests")
+
+// scan: Scan to PDF (plan M7) - its own module so the scanner stays one build flag (-Pxr.scan.mlkit=true)
+include(":scan")
