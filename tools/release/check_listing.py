@@ -14,8 +14,9 @@ Checks the English and Arabic store listing before anything is saved in Play Con
   L-ACCOUNT      Each full description says the free Xrero account is required (owner rule: account REQUIRED).
   L-BRAND-AR     Arabic text uses «إكسريرو أوفيس» (exact spelling) and the Arabic title carries it.
   L-DIGITS-AR    Western digits only in Arabic text.
-  L-AUDIENCE     Target audience 13+ everywhere: listing metadata, privacy-policy minimum age, no Families
-                 programme, no text aimed at children, no "18+ / adults only" text.
+  L-AUDIENCE     Target audience 18 and over everywhere (owner decision of 6 Dec 2026; it was 13+): listing
+                 metadata, privacy-policy minimum age, no Families programme, no text aimed at children, and no
+                 "18+ / adults only" line in the listing text (the audience is a Play Console setting).
   L-FREE         Free, no ads, no in-app purchases.
   L-IMG-*        Image specs (icon, feature graphic, phone / 7" / 10" screenshots), alpha, aspect, counts,
                  captured from the release build within 7 days; the text drawn in each image (its "caption")
@@ -42,7 +43,7 @@ from textfold import D_ANY, D_AR, fold, fold_rx  # noqa: E402
 
 LIMITS = {'title': 30, 'short_description': 80, 'full_description': 4000}
 FIELDS = ('title', 'short_description', 'full_description')
-EXPECTED_MIN_AGE = 13
+EXPECTED_MIN_AGE = 18
 AR_BRAND = 'إكسريرو أوفيس'
 LISTING_URLS = {'privacy_policy_url': 'https://xrero.com/privacy', 'website': 'https://xrero.com/office',
                 'email': 'info@xrero.com'}
@@ -69,9 +70,9 @@ RULES_ANY = [
     ('L-BAN-PAID', r'(?i)subscription|premium|in-?app purchase|\bupgrade\b|\bpro version\b|\bpaid\b|\btrial\b',
      'owner rule: free, no purchases (the listing must not mention paid tiers, trials or upgrades)'),
     ('L-BAN-CHILDREN', r'(?i)\b(kids?|children|child|toddlers?|preschool(ers)?)\b|\bfor ages? \d',
-     'target audience is 13+: no text aimed at children'),
+     'target audience is 18 and over: no text aimed at children'),
     ('L-BAN-ADULT', r'(?i)\b18 ?\+|\+ ?18\b|adults? only|\bmature\b',
-     'target audience is 13+: no "18+ / adults only" text'),
+     'no "18+ / adults only" text in the listing: the audience is set in Play Console'),
 ]
 RULES_AR = [
     ('L-BAN-OPENSOURCE', D_AR, 'owner decision D: no open-source wording'),
@@ -90,8 +91,8 @@ RULES_AR = [
      'no cloud sync / co-authoring in the app'),
     ('L-BAN-PAID', r'اشتراك|مدفوع|نسخة مميزة|بريميوم|شراء داخل|مشتريات داخل|فترة تجريبية|ترقية',
      'owner rule: free, no purchases'),
-    ('L-BAN-CHILDREN', r'للأطفال|الأطفال|أطفال|طفل|للصغار', 'target audience is 13+: no text aimed at children'),
-    ('L-BAN-ADULT', r'للبالغين|للكبار فقط', 'target audience is 13+: no adults-only text'),
+    ('L-BAN-CHILDREN', r'للأطفال|الأطفال|أطفال|طفل|للصغار', 'target audience is 18 and over: no text aimed at children'),
+    ('L-BAN-ADULT', r'للبالغين|للكبار فقط', 'no adults-only text in the listing: the audience is set in Play Console'),
 ]
 SCAN_EN = r'(?i)\bscan(s|ning|ner|ned)?\b'
 SCAN_AR = r'مسح ضوئي|المسح الضوئي|ماسح|امسح|مسح (المستندات|الأوراق|الورق|إلى PDF)'
@@ -494,7 +495,7 @@ def main(argv=None):
     ap.add_argument('listing', nargs='?', help='listing JSON (app block, locales, images, claims)')
     ap.add_argument('--md', action='append', metavar='LOCALE=PATH', help='Markdown listing for one locale')
     ap.add_argument('--locales', default='en-US,ar', help='locales that must be present (default en-US,ar)')
-    ap.add_argument('--min-age', type=int, default=EXPECTED_MIN_AGE, help='Play target audience minimum age (13)')
+    ap.add_argument('--min-age', type=int, default=EXPECTED_MIN_AGE, help='Play target audience minimum age (18)')
     ap.add_argument('--scan-ships', action='store_true', help='Scan to PDF ships in this build (M7)')
     ap.add_argument('--ocr-ships', action='store_true', help='an Arabic OCR feature ships in this build')
     ap.add_argument('--require-images', action='store_true', help='fail without an image manifest')

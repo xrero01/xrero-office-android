@@ -304,10 +304,20 @@ class CheckListingTest(unittest.TestCase):
     def test_tanween_warns(self):
         self.expect_warn(lambda g: self.add_ar(g, 'مجاناً'), 'L-TANWEEN')
 
-    # ---------------------------------------------------------------- app block: audience 13+, free
+    # ---------------------------------------------------------------- app block: audience 18 and over, free
 
-    def test_audience_18(self):
-        self.expect_fail(lambda g: g['app'].update(target_audience_min_age=18), 'L-AUDIENCE')
+    def test_audience_13_fails(self):
+        # owner decision of 6 Dec 2026: 18 and over (the 13+ of 5 Dec is no longer accepted)
+        self.expect_fail(lambda g: g['app'].update(target_audience_min_age=13), 'L-AUDIENCE')
+
+    def test_privacy_policy_age_13_fails(self):
+        self.expect_fail(lambda g: g['app'].update(privacy_policy_min_age=13), 'L-AUDIENCE')
+
+    def test_default_min_age_is_18(self):
+        import check_listing
+        self.assertEqual(check_listing.EXPECTED_MIN_AGE, 18)
+        self.assertEqual(load_good()['app']['target_audience_min_age'], 18)
+        self.assertEqual(load_good()['app']['privacy_policy_min_age'], 18)
 
     def test_privacy_policy_age_mismatch(self):
         self.expect_fail(lambda g: g['app'].update(privacy_policy_min_age=16), 'L-AUDIENCE')
