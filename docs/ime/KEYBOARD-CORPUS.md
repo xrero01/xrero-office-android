@@ -284,6 +284,14 @@ hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Gro
     - `paste-replace-two`: Paste, `setSelection` over the two characters before the keyboard's caret +
       `commitText("X")` (one input event that removes and adds), then a letter. Reference: the text after the Paste
       + `Xy`.
+
+    None of them is `deleteSurroundingText(1,0)` + `commitText` (a smart-punctuation swap): WebView turns each call of
+    a keyboard batch into its own input event (run 47601547305, both emulators, layer on: `undo-delete-two-commit`
+    gives `deleteContentBackward` then `insertText "ok"`; `en-punct-after-pick` gives `deleteContentBackward`,
+    `insertText ","`, `insertText " "`).
+    A one-character `deleteSurroundingText` therefore reaches the layer alone, as a single backspace, and takes the
+    forced-backspace path, not REFUSED (section 5). One input event that removes and adds needs a selection replaced
+    by `commitText`, as in `paste-replace-two`.
 - **Hardware keyboard:** letters with Shift, Backspace, Enter; Ctrl+Backspace; Shift+Left ×5 then typing over the
   selection.
 
@@ -306,16 +314,19 @@ hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Gro
   (it keeps the text from before them). Whether tapping the app's toolbar restarts the keyboard's input (which would
   reset it like the model) is not measured. So a real keyboard may send, as its first action after a host step, an
   autocorrection undo (`deleteSurroundingText(n,0)` + `commitText`), a word delete or a smart-punctuation swap
-  against text the document no longer has. The models never do; the three REFUSED sequences (section 4) send such
-  calls at a fixed point instead. The M1 recording shows what real keyboards do there.
+  against text the document no longer has. The models never do; the three REFUSED sequences (section 4) send a word
+  delete and an autocorrection undo at a fixed point instead. No sequence sends a smart-punctuation swap there (it
+  takes the forced-backspace path, next point). The M1 recording shows what real keyboards do there.
 - **A removal the field cannot place is lost, never forced (except one Backspace).** After a Paste / Undo / Select All
   the field is stale until the next space or punctuation mark refills it from the document. Until then a single
   `deleteSurroundingText(1,0)` still deletes the character before the caret (forced backspace: that is what a
   Backspace means, but a keyboard that sends it for its own feature, e.g. a smart-punctuation swap, would delete a
-  pasted character), and any other removal is REFUSED: nothing is deleted and the keyboard's new text is typed. An
-  autocorrection undo right after a Paste therefore adds the typed word after the pasted text instead of replacing the
-  corrected word: no character is doubled or garbled, but that deletion does not happen. Making the field follow the
-  document after host steps, so that such removals can be placed, is not done.
+  pasted character: read from the code and the event traces in section 4, NOT measured, because no sequence sends a
+  swap right after a host step and no reference fits both a Backspace and a swap there), and any other removal is
+  REFUSED: nothing is deleted and the keyboard's new text is typed. An autocorrection undo right after a Paste
+  therefore adds the typed word after the pasted text instead of replacing the corrected word: no character is
+  doubled or garbled, but that deletion does not happen. Making the field follow the document after host steps, so
+  that such removals can be placed, is not done.
 - **Cells and slides** are covered for "no regression with the layer on" only: the layer stays off there by design.
 - **Emulators** run x86_64 `google_apis` images with the WebView they ship. Below WebView 105 the app shows Update
   Android System WebView (feat/engine WebViewGateTest); typing is tested on WebView 109 and 133 only. On the API 29
