@@ -84,6 +84,28 @@ Not fixed here: the editor still **draws** a right-to-left table left-to-right, 
 sdkjs 9.4 has no right-to-left table layout. After the fix the file keeps `<w:bidiVisual/>`, so Word and other apps
 show the table right-to-left again. Mirroring the table on screen is a layout feature in sdkjs, not this defect.
 
-## Evidence (Android CI)
+## Evidence (Android CI, branch `fix/rtl-tables`)
 
-Run URLs are added in the commit that completes this branch (`fix/rtl-tables`).
+**Before the fix** (tests only, `ef609ab`): https://github.com/xrero01/xrero-office-android/actions/runs/47629710278
+
+* On the API 36 emulator, `RtlTablesTest` FAILED. For `minutes.docx` and `cv.docx`, in both rounds:
+  * `window.__xrRtlTables = null`;
+  * 0 of 2 tables were right-to-left in the engine;
+  * each save had 0 tables with `w:bidiVisual`, against 2 in the template.
+* `check_engine.py` reported "w:bidiVisual tables 2 -> 0" for all 4 saves.
+* Every other engine and UI test passed, including the ASCII and Arabic typing-safety checks.
+
+**After the fix** (`8a82d01`):
+
+* https://github.com/xrero01/xrero-office-android/actions/runs/47631526569 (build): every job passed.
+  * On API 36, `RtlTablesTest` passed: marker `"1"`, 2 of 2 right-to-left in the engine, and 2 `w:bidiVisual`
+    tables after each of the 2 saves, for both templates.
+  * `check_engine.py` reported 53 PASS and 0 FAIL, typing safety included.
+  * The apk job: `--verify` passed, `rtl_tables_sdk_test.js` passed 14 of 14 on the packaged file, and the zip's own
+    file failed 12 of 14 (`--expect-defect`).
+  * On API 29 (WebView 74) the editor tests are skipped, as expected.
+* https://github.com/xrero01/xrero-office-android/actions/runs/47629740065 (rtl-tables): the web round-trip suite
+  * on the folder as shipped: 19 of 19 PASS (`rtl_table.docx` 1 → 1 and `rw_template_minutes_ar.docx` 2 → 2);
+  * on the same folder with the unpatched `sdk-all.js` (the control): both files FAIL, on `tables-kept` only
+    (1 → 0 and 2 → 0).
+* The defect was first found in web round-trip run 47568435208 (17 of 19).
