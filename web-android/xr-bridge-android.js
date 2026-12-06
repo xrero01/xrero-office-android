@@ -224,7 +224,69 @@
         return fetchBytes(r.url).then(function (b) { return { name: String(r.name || 'image.jpg'), data: b }; });
       });
     },
-    command: function (c, p) { post({ cmd: 'ui', c: String(c), p: String(p || '') }); },
+    command: function (c, p) {
+      if (c === 'copied') p = withEngineCopy(p);
+      post({ cmd: 'ui', c: String(c), p: String(p || '') });
+    },
     log: function (m) { post({ cmd: 'log', m: String(m) }); }
   };
+
+  // ---- Copy / Cut: the app writes the system clipboard (F-004, F-012)
+  // xr-host.js (shared with iOS) runs every Copy / Cut - the ribbon's, the context menu's, the native selection
+  // toolbar's (__xrEditMenu) - through sdkjs' browser copy with the desktop shell hidden. With navigator.clipboard
+  // present that is sdkjs' Copy_New: it fills its own copy (LastCopyBinary: text, HTML, its internal format), hands
+  // text/plain + text/html to navigator.clipboard.write as a ClipboardItem and ignores the promise - and for Cut then
+  // deletes the selection. Android System WebView rejects that write without a user activation (the native toolbar's
+  // actions arrive through evaluateJavascript: never one), and WebView 105-109 rejects it even inside a tap ("Write
+  // permission denied", probe run 47569266457): nothing reached the clipboard, a Cut lost the text. In the app's own
+  // frames the write therefore goes to the app (cmd 'clip' -> ClipboardManager, no activation needed): the same text
+  // and HTML. A picture (image/png) is not passed: the text and HTML carry the copy, and a clip travels through a
+  // binder transaction of about 1 MB. Empty writes (sdkjs clearing its buffer) leave the clipboard as it is.
+  function toApp(text, html) {
+    text = text == null ? '' : String(text);
+    html = html == null ? '' : String(html);
+    if (!text && !html) return Promise.resolve();
+    return call({ cmd: 'clip', text: text, html: html }).then(function () {});
+  }
+  function itemText(item, type) {
+    var types = (item && item.types) || [];
+    if (Array.prototype.indexOf.call(types, type) < 0 || typeof item.getType !== 'function') return Promise.resolve('');
+    return Promise.resolve(item.getType(type)).then(function (b) {
+      return typeof b === 'string' ? b : (b && typeof b.text === 'function' ? b.text() : '');
+    });
+  }
+  try {
+    var clip = window.navigator && window.navigator.clipboard;
+    if (clip) {
+      var own = function (name, fn) {
+        try { Object.defineProperty(clip, name, { value: fn, configurable: true, writable: true }); }
+        catch (e) { clip[name] = fn; }
+      };
+      own('writeText', function (text) { return toApp(text, ''); });
+      own('write', function (items) {
+        var item = items && items[0];
+        if (!item) return Promise.reject(new TypeError('no ClipboardItem'));
+        return Promise.all([itemText(item, 'text/plain'), itemText(item, 'text/html')])
+          .then(function (v) { return toApp(v[0], v[1]); });
+      });
+    }
+  } catch (e) {}
+
+  // 'copied' (xr-host.js, after every Copy / Cut): ok = the engine copied and its own write ran (now the 'clip'
+  // above). When it did not (ok false: sdkjs took its execCommand path and the WebView refused it), the app writes the
+  // fallback: xr-host.js sends only asc_GetSelectedText, which is empty for a range of cells - so the engine's own
+  // copy of this Copy (LastCopyBinary, emptied by xr-host.js right before it) goes along: plain text and HTML.
+  function withEngineCopy(p) {
+    try {
+      var o = JSON.parse(p);
+      if (!o || o.ok) return p;
+      var A = window.AscCommon, C = A && A.g_clipboardBase, F = (A && A.c_oAscClipboardDataFormat) || { Text: 1, Html: 2 };
+      ((C && C.LastCopyBinary) || []).forEach(function (b) {
+        if (!b || b.data == null) return;
+        if (b.type === F.Text) o.plain = String(b.data);
+        else if (b.type === F.Html) o.html = String(b.data);
+      });
+      return JSON.stringify(o);
+    } catch (e) { return p; }
+  }
 })();

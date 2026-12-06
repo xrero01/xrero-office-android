@@ -29,6 +29,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.xrero.office.BuildConfig
 import com.xrero.office.bridge.AssetRoutes
+import com.xrero.office.bridge.ClipboardPlan
 import com.xrero.office.bridge.HostBridge
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.chrome.bridge.SaveOutcome
@@ -627,15 +628,64 @@ class EditorEngine(
 
     // ------------------------------------------------------------------------------------------- clipboard
 
-    /** After Copy / Cut: when the page could not write the clipboard itself, the plain text goes there from here. */
+    /**
+     * The editors' Copy / Cut (HostBridge "clip": navigator.clipboard.write / writeText in the app's frames,
+     * xr-bridge-android.js). The WebView itself refuses those writes without a user activation (the selection
+     * toolbar) and on WebView 105-109 even with one (the ribbon); ClipboardManager needs neither.
+     */
+    override fun clip(text: String, html: String, done: (String?) -> Unit) {
+        if (!ClipboardPlan.anything(text.length, html.length)) {
+            done(null)
+            return
+        }
+        val err = writeClipboard(text, html)
+        done(err)
+    }
+
+    /**
+     * Puts one copy on the system clipboard: text + the editors' HTML when it fits ([ClipboardPlan]), else the text
+     * alone. Returns null when written, else why not. The log gets sizes only, never the content.
+     */
+    private fun writeClipboard(text: String, html: String): String? {
+        val cm = activity.getSystemService(ClipboardManager::class.java) ?: return "no clipboard service".also { log("clipboard: $it") }
+        if (ClipboardPlan.withHtml(text.length, html.length)) {
+            try {
+                cm.setPrimaryClip(ClipData.newHtmlText(CLIP_LABEL, text, html))
+                log("clipboard: ${text.length} characters + ${html.length} of HTML written")
+                return null
+            } catch (e: RuntimeException) {          // a transaction too large for the binder, a dead service
+                log("clipboard: text + HTML refused (${e.javaClass.simpleName}), the text alone")
+            }
+        }
+        if (text.isEmpty()) return "nothing to write but ${html.length} characters of HTML".also { log("clipboard: $it") }
+        return try {
+            cm.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL, text))
+            log("clipboard: ${text.length} characters written" + if (html.isNotEmpty()) " (${html.length} of HTML left out)" else "")
+            null
+        } catch (e: RuntimeException) {
+            "not written: ${text.length} characters (${e.javaClass.simpleName})".also { log("clipboard: $it") }
+        }
+    }
+
+    /**
+     * After Copy / Cut (xr-host.js 'copied'). ok: the engine copied and its clipboard write went through [clip]. Not
+     * ok (sdkjs' execCommand path, refused by the WebView): the app writes the engine's own copy of this Copy
+     * (plain + html, added by xr-bridge-android.js) or else xr-host.js's selected text.
+     */
     private fun copied(json: String) {
         val o = try { JSONObject(json) } catch (e: JSONException) { return }
-        val ok = o.optBoolean("ok")
-        val text = o.optString("text")
-        if (!ok && text.isNotEmpty()) {
-            activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Xrero Office", text))
+        if (o.optBoolean("ok")) {
+            log("copy: the editor's copy (to the clipboard through the bridge)")
+            return
         }
-        log("copy: " + if (ok) "clipboard written by the editor" else if (text.isEmpty()) "nothing selected" else "plain text written by the app")
+        val text = o.optString("plain").ifEmpty { o.optString("text") }
+        val html = o.optString("html")
+        if (!ClipboardPlan.anything(text.length, html.length)) {
+            log("copy: nothing selected")
+            return
+        }
+        log("copy: the editor did not write the clipboard - the app writes it")
+        writeClipboard(text, html)
     }
 
     /** Paste: the clipboard is read only on the user's own Paste (never on start), then handed to __xrPaste. */
@@ -769,6 +819,8 @@ class EditorEngine(
 
     companion object {
         const val TAG = "XrEditor"
+        /** the label of the app's clips (ClipDescription; other apps and the system clipboard UI may show it) */
+        private const val CLIP_LABEL = "Xrero Office"
         const val WATCHDOG_MS = 40_000L
         /** how long a closing editor keeps the page for a save that is still running */
         const val DESTROY_GRACE_MS = 30_000L

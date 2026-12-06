@@ -21,6 +21,8 @@ import org.json.JSONObject
  *   pick {filter}           a picture for the document    -> answer {name, url} | null (the page fetches url)
  *   ui {c, p}               editor events (ready, modified, state, title, close, copied, paste, saveas, ...)
  *   log {m}                 a line for the editor log
+ *   clip {text, html}       Android only: the editors' Copy / Cut for the system clipboard (navigator.clipboard
+ *                           .write / writeText in the app's frames, xr-bridge-android.js)  -> answer true | error
  *
  * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
  * messages followed by the command itself.
@@ -35,6 +37,8 @@ class HostBridge(private val host: Host) {
         fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
         fun ui(c: String, p: String)
         fun log(m: String)
+        /** writes [text] (+ [html], may be empty) to the system clipboard; error = why not */
+        fun clip(text: String, html: String, done: (error: String?) -> Unit)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
@@ -74,6 +78,9 @@ class HostBridge(private val host: Host) {
             "ui" -> host.ui(o.optString("c"), o.optString("p"))
             "log" -> host.log(o.optString("m"))
             "pick" -> host.pick(o.optString("filter")) { answer(reply, id, it ?: JSONObject.NULL) }
+            "clip" -> host.clip(o.optString("text"), o.optString("html")) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
+            }
             "chunk" -> {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)
