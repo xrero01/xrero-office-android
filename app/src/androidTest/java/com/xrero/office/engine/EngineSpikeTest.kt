@@ -204,6 +204,10 @@ class EngineSpikeTest {
 
     /** taps the page and waits until the editor's own input has the focus and the test keyboard is connected */
     private fun focusEditor(d: Doc) {
+        // the tap below and every test's typing assume the device's natural orientation; a rotation an earlier test
+        // left behind comes back when the editor opens (Kit.rotate) and the tap then lands on the editor's toolbar
+        assertEquals("the editor opened in rotation ${Kit.displayRotation()}, not the natural orientation - a rotation " +
+            "an earlier test left behind (Kit.rotate)", Surface.ROTATION_0, Kit.displayRotation())
         var ok = false
         for (attempt in 1..3) {
             d.tap(0.5f, 0.35f)
@@ -389,43 +393,52 @@ class EngineSpikeTest {
         Ime.select()
         try {
             Kit.open(f, "en").use { d ->
-                d.waitReady()
-                typeSavedText(d, "config")
-                val loads = d.main { it.engine!!.loads }
-                val web = d.main { System.identityHashCode(it.engine!!.web) }
-                val from = d.log().size
-                val width = d.main { it.resources.configuration.screenWidthDp }
-                val orientation = d.main { it.resources.configuration.orientation }
-                // a quarter turn: landscape on a phone, portrait on a tablet (its natural orientation is landscape)
-                Kit.rotate(Surface.ROTATION_90)
-                Kit.waitFor("the other orientation", 20_000, 200) {
-                    d.main { it.resources.configuration.orientation } != orientation
+                try {
+                    d.waitReady()
+                    typeSavedText(d, "config")
+                    val loads = d.main { it.engine!!.loads }
+                    val web = d.main { System.identityHashCode(it.engine!!.web) }
+                    val from = d.log().size
+                    val width = d.main { it.resources.configuration.screenWidthDp }
+                    val orientation = d.main { it.resources.configuration.orientation }
+                    // a quarter turn: landscape on a phone, portrait on a tablet (its natural orientation is landscape)
+                    Kit.rotate(Surface.ROTATION_90)
+                    Kit.waitFor("the other orientation", 20_000, 200) {
+                        d.main { it.resources.configuration.orientation } != orientation
+                    }
+                    Results.put("config.orientation", "$orientation -> ${d.main { it.resources.configuration.orientation }}")
+                    Kit.shell("cmd uimode night yes")
+                    val dark = d.waitLog(Regex("^appearance dark: ok"), from, 30_000)
+                    Kit.shell("wm size 1800x2400")
+                    Kit.waitFor("the new window size reached the editor", 20_000, 200) {
+                        d.main { it.resources.configuration.screenWidthDp } != width
+                    }
+                    Thread.sleep(1500)
+                    Kit.screenshot("config-changed")
+                    Results.put("config.appearance", dark)
+                    Results.put("config.loads", d.main { it.engine!!.loads })
+                    assertEquals("no reload after rotation / dark mode / resize", loads, d.main { it.engine!!.loads })
+                    assertEquals("the same WebView", web, d.main { System.identityHashCode(it.engine!!.web) })
+                    assertEquals("the typing is still there", "Saved text", paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull())
+                    // the undo history survived: Undo takes the typing back
+                    assertEquals("ok", d.js("return window.__xrUndo ? __xrUndo(false) : 'no undo';"))
+                    var after: String? = null
+                    Kit.waitFor("Undo removed typed text", 10_000, 300) {
+                        after = paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull().orEmpty()
+                        after != "Saved text"
+                    }
+                    Results.put("config.afterUndo", after)
+                    assertTrue("Undo took back typed text: '$after'", "Saved text".startsWith(after!!))
+                } finally {
+                    // back to the natural orientation BEFORE the editor closes: turned back with the home screen on top,
+                    // the rotation returns at the next test's launch (Kit.rotate) - every later test ran in landscape
+                    Kit.shell("wm size reset")
+                    Kit.shell("cmd uimode night no")
+                    Kit.rotate(Surface.ROTATION_0)
                 }
-                Results.put("config.orientation", "$orientation -> ${d.main { it.resources.configuration.orientation }}")
-                Kit.shell("cmd uimode night yes")
-                val dark = d.waitLog(Regex("^appearance dark: ok"), from, 30_000)
-                Kit.shell("wm size 1800x2400")
-                Kit.waitFor("the new window size reached the editor", 20_000, 200) {
-                    d.main { it.resources.configuration.screenWidthDp } != width
-                }
-                Thread.sleep(1500)
-                Kit.screenshot("config-changed")
-                Results.put("config.appearance", dark)
-                Results.put("config.loads", d.main { it.engine!!.loads })
-                assertEquals("no reload after rotation / dark mode / resize", loads, d.main { it.engine!!.loads })
-                assertEquals("the same WebView", web, d.main { System.identityHashCode(it.engine!!.web) })
-                assertEquals("the typing is still there", "Saved text", paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull())
-                // the undo history survived: Undo takes the typing back
-                assertEquals("ok", d.js("return window.__xrUndo ? __xrUndo(false) : 'no undo';"))
-                var after: String? = null
-                Kit.waitFor("Undo removed typed text", 10_000, 300) {
-                    after = paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull().orEmpty()
-                    after != "Saved text"
-                }
-                Results.put("config.afterUndo", after)
-                assertTrue("Undo took back typed text: '$after'", "Saved text".startsWith(after!!))
             }
         } finally {
+            // again, for when the editor never opened
             Kit.shell("wm size reset")
             Kit.shell("cmd uimode night no")
             Kit.rotate(Surface.ROTATION_0)

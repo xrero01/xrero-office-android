@@ -81,12 +81,15 @@ object Kit {
      * value (settings put system user_rotation) did not bring the API 36 images back: after EngineSpikeTest#g the
      * window manager kept user rotation 1 and the next tests on the phone ran in landscape (run 47626111711).
      *
-     * The rotation must also HOLD for [ROTATION_SETTLE_MS]: on the API 36 phone, after #g's large window size
-     * (wm size 1800x2400 -> reset), the display reached rotation 0, this returned, and 0.8 s later the system turned it
-     * back to user rotation 1 by itself ("Display id=0 rotation changed to 1 from 0 ... userRotation=1" at the start of
-     * #h, build runs 47641842638 on main and 47650319965). Every later test then ran in landscape and #j's tap landed on
-     * the editor's toolbar instead of the page, so its typing went to the start of the document. When the rotation
-     * changes again before it has held, it is asked for again.
+     * TURN BACK WHILE THE EDITOR IS STILL ON TOP. On the API 36 phone the home screen asks for "nosensor": when it comes
+     * to the top the window manager keeps the user rotation of that moment aside, shows rotation 0, and puts the kept
+     * value back as soon as an activity with no orientation request (the editor) is on top again. A rotation turned
+     * back only after the editor closed (home on top) is therefore undone at the next test's launch: #g did that, and
+     * every later test on the phone opened in landscape ("Display id=0 rotation changed to 1 from 0, lastOrientation=-1
+     * ... userRotation=1" right after each START of EditorActivity, build runs 47641842638 on main, 47650319965,
+     * 47654093883; at each test's end "rotation changed to 0 ... lastOrientation=5 ... userRotation=1"). #j's tap then
+     * hit the editor's toolbar and its typing went to the start of the document. A rotation asked for here with the
+     * home screen on top does not reach the next activity either: EngineSpikeTest's focusEditor checks the orientation.
      */
     fun rotate(rotation: Int) {
         val freeze = when (rotation) {
@@ -96,29 +99,8 @@ object Kit {
             else -> UiAutomation.ROTATION_FREEZE_270
         }
         inst.uiAutomation.setRotation(freeze)
-        val end = SystemClock.elapsedRealtime() + 30_000
-        var heldSince = -1L
-        var asks = 1
-        while (SystemClock.elapsedRealtime() < end) {
-            val now = SystemClock.elapsedRealtime()
-            if (displayRotation() == rotation) {
-                if (heldSince < 0) heldSince = now
-                if (now - heldSince >= ROTATION_SETTLE_MS) return
-            } else {
-                if (heldSince >= 0) {           // it was there and the system turned it away again: ask again
-                    Log.i("XrEngineKit", "display rotation left $rotation (now ${displayRotation()}); asking again")
-                    inst.uiAutomation.setRotation(freeze)
-                    asks++
-                }
-                heldSince = -1L
-            }
-            Thread.sleep(200)
-        }
-        throw AssertionError("display rotation $rotation did not hold for $ROTATION_SETTLE_MS ms within 30 s " +
-            "(now ${displayRotation()}, asked $asks times)")
+        waitFor("display rotation $rotation", 20_000, 200) { displayRotation() == rotation }
     }
-
-    private const val ROTATION_SETTLE_MS = 2_500L
 
     /** the default display's rotation now (Surface.ROTATION_*) */
     fun displayRotation(): Int =
