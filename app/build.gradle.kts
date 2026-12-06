@@ -147,7 +147,7 @@ dependencies {
     testImplementation(libs.junit)
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses
     // framework APIs only), the account wall / Home on real emulators (M2/M3, Compose test) and the WebView gate
-    // device tests (app/src/androidTest/.../webview)
+    // device tests (app/src/androidTestDebug/.../webview: debug only, they drive the debug probe activity)
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")

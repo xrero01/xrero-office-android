@@ -19,7 +19,7 @@ itself once the WebView passes. No editor opens below the minimum.
 | `app/src/main/res/values{,-ar}/strings_webview.xml` | English and Arabic copy (`xr_webview_*`) |
 | `app/src/test/.../webview/WebViewGateTest.kt` | JVM tests: the decision, the store links, the re-check controller, EN/AR copy, `MIN_MAJOR` == the measured minimum |
 | `app/src/debug/.../webview/WebViewGateProbeActivity.kt` + `app/src/debug/AndroidManifest.xml` | debug only: an activity shaped like the editor activity, with the wiring line, for the instrumented tests |
-| `app/src/androidTest/.../webview/*` | instrumented tests (below) |
+| `app/src/androidTestDebug/.../webview/*` | instrumented tests (below); debug test variant only, because they drive the debug probe activity (the ciRelease test APK of build.yml compiles `androidTest` against the R8 build, which has no probe) |
 | `.github/workflows/webview-gate.yml`, `scripts/webview/*` | the measurement and the gate in CI |
 
 Nothing outside `webview/` in `app/src/main` was changed. `app/build.gradle.kts` only gained the test runner and the

@@ -23,7 +23,9 @@ class SignatureFontTest {
         assertEquals("004", name)
         val ttf = repo("fonts-gen/fonts/$name").readBytes()
         assertTrue("a TrueType font", ttf.size > 1000 && ttf[0] == 0.toByte() && ttf[1] == 1.toByte())
-        assertTrue("the Amiri regular face", String(ttf, Charsets.ISO_8859_1).contains("Amiri"))
+        // the name table keeps its strings in UTF-16BE (Windows platform): look for "Amiri" in that encoding
+        val amiri = String("Amiri".toByteArray(Charsets.UTF_16BE), Charsets.ISO_8859_1)
+        assertTrue("the Amiri face (name table)", String(ttf, Charsets.ISO_8859_1).contains(amiri))
         assertTrue(repo("scripts/assemble_web.sh").readText().contains("fonts-gen"))
     }
 
