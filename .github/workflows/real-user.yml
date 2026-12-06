@@ -1,25 +1,23 @@
 name: real-user
-# Tier 3 on Android - the 200-page real-user flow (branch test/real-user; docs/qa/REAL-USER-200P.md).
+# Tier 3 on Android - the 200-page real-user flow (docs/qa/REAL-USER-200P.md).
 #   fixtures  a realistic 200-page bilingual .docx (TOC, tables, pictures, footnotes, header, page-number footer),
 #             a 30-sheet .xlsx and a 60-slide .pptx, generated here (scripts/realuser/make_fixtures.py); the .docx
 #             pages are counted independently with LibreOffice
-#   build     the debug APK of the app commit under test (input app_ref: integration/dryrun-1 until main is
-#             integrated; the exact commit is recorded) with the real editors, + its androidTest APK with
+#   build     the debug APK of the app commit under test (input app_ref; empty = the commit this run was started on,
+#             e.g. main's head; the exact commit is recorded) with the real editors, + its androidTest APK with
 #             RealUserFlowTest copied in (and UiAutomator for the system Files app, chooser and Home)
 #   emulator  API 36 phone + tablet: the files pushed to Downloads, opened from the system Files app with Open with,
 #             every page scrolled, find, edits on pages 50 / 75 / 100, save, Back, reopen from Recent, the 60-second
 #             flow, the workbook and the deck; then the saved files are checked in python (scripts/realuser/verify_saved.py)
-# A workflow_dispatch-only file cannot be started from a branch that is not the default one: it also runs on pushes
-# to test/real-user (documentation-only pushes excepted). No secrets, debug builds only, no xrero.com account.
+# Heavy (two emulators, about 20 minutes each): on demand only, never on a push -
+#   gh workflow run real-user.yml --ref main            (tests main's head)
+# No secrets, debug builds only, no xrero.com account.
 on:
   workflow_dispatch:
     inputs:
       app_ref:
-        description: App branch / commit under test
-        default: integration/dryrun-1
-  push:
-    branches: [test/real-user]
-    paths-ignore: ["docs/**"]
+        description: App branch / tag / commit under test (empty = the commit this run was started on)
+        default: ""
 
 permissions:
   contents: read
@@ -29,8 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_REF: ${{ inputs.app_ref || 'integration/dryrun-1' }}
-  # Maven Central answers 429 when many builds start at once: longer download back-off (same as integration-dryrun)
+  APP_REF: ${{ inputs.app_ref || github.sha }}
+  # Maven Central answers 429 when many builds start at once: longer download back-off (same as build.yml)
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 jobs:
@@ -66,7 +64,7 @@ jobs:
           retention-days: 14
 
   build:
-    name: Debug APK + androidTest APK of ${{ inputs.app_ref || 'integration/dryrun-1' }}
+    name: Debug APK + androidTest APK of ${{ inputs.app_ref || github.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     outputs:
@@ -95,7 +93,7 @@ jobs:
           mkdir -p "$D"
           cp rt/realuser/androidTest/java/com/xrero/office/realuser/*.kt "$D/"
           test -f src/app/src/androidTest/java/com/xrero/office/engine/EngineKit.kt || { echo "the app commit has no engine test kit (EngineKit.kt / ScriptIme): RealUserFlowTest needs it"; exit 1; }
-          printf '\n// test/real-user (CI only): UiAutomator drives the system Files app, the chooser and Home\ndependencies {\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n}\n' >> src/app/build.gradle.kts
+          printf '\n// real-user (CI only): UiAutomator drives the system Files app, the chooser and Home\ndependencies {\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n}\n' >> src/app/build.gradle.kts
           tail -5 src/app/build.gradle.kts
 
       - name: Editors package pin (the app's scripts/editors.lock)

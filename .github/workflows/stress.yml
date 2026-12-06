@@ -1,20 +1,21 @@
 name: stress
-# Stress + lifecycle track (tools/stress/README.md): the DEBUG APK of a chosen ref (default integration/dryrun-1) on
+# Stress + lifecycle track (tools/stress/README.md): the DEBUG APK of the commit under test (default: the commit this
+# run was started on, e.g. main's head; input subject_ref picks another branch, tag or SHA) on
 # google_apis emulators API 36 and 29 - monkey with the editor open, rotate/fold/dark while typing and saving,
 # background kill / Don't keep activities, WebView renderer kill/crash, a 2 GB device with large .docx files,
 # 200 open/close cycles (memory trend), airplane mode / unreachable server on the account wall.
 # Test harness only: it builds the subject ref as it is and changes nothing in it. No secrets, debug builds only,
 # the XR_TEST_SESSION test session (debug-only) and one made-up sign-in against xrero.com per API as the network
 # control (the server's own refusal; no account is created).
-# Runs on demand (Run workflow; on main later with subject_ref=main) and on pushes to test/stress (a
-# workflow_dispatch-only file cannot be started from a non-default branch): a push runs the suites, APIs and subject
-# that tools/stress/push.env names (all of them when the file is missing).
+# Heavy (several emulators, up to hours): on demand only, never on a push -
+#   gh workflow run stress.yml --ref main            (tests main's head)
+#   gh workflow run stress.yml --ref <branch> -f suites=lifecycle -f apis=36
 on:
   workflow_dispatch:
     inputs:
       subject_ref:
-        description: Branch, tag or commit whose debug APK is tested
-        default: integration/dryrun-1
+        description: Branch, tag or commit whose debug APK is tested (empty = the commit this run was started on)
+        default: ""
       suites:
         description: Comma list of monkey,lifecycle,lowram,leaks,network
         default: monkey,lifecycle,lowram,leaks,network
@@ -33,23 +34,21 @@ on:
       only:
         description: Optional comma list of scenario keys inside the suites (config,am-kill,kill-1s,dka,dka-switch,recents-swipe,sigkill,sigsegv,page-crash,background,during-save,double)
         default: ""
-  push:
-    branches: [test/stress]
 
 permissions:
   contents: read
 
-# no concurrency group: a new push must not cancel a stress run that is still collecting evidence
+# no concurrency group: a second run must not cancel a stress run that is still collecting evidence
 
 env:
-  SUBJECT_REF: ${{ inputs.subject_ref || 'integration/dryrun-1' }}
+  SUBJECT_REF: ${{ inputs.subject_ref || github.sha }}
   SUITES: ${{ inputs.suites || 'monkey,lifecycle,lowram,leaks,network' }}
   APIS: ${{ inputs.apis || '36,29' }}
   EVENTS: ${{ inputs.events || '20000' }}
   SEEDS: ${{ inputs.seeds || '11,23,37,41,53,67,79,83,97,101' }}
   CYCLES: ${{ inputs.cycles || '200' }}
   ONLY: ${{ inputs.only }}
-  # Maven Central answers 429 when many builds start at once: longer download back-off (as integration-dryrun.yml)
+  # Maven Central answers 429 when many builds start at once: longer download back-off (as build.yml)
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 jobs:
@@ -65,13 +64,6 @@ jobs:
       only: ${{ steps.matrix.outputs.only }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Run parameters (a push runs what tools/stress/push.env selects; Run workflow uses its inputs)
-        if: ${{ github.event_name == 'push' }}
-        run: |
-          set -euo pipefail
-          [ -f tools/stress/push.env ] || exit 0
-          grep -E '^(SUBJECT_REF|SUITES|APIS|EVENTS|SEEDS|CYCLES|ONLY)=' tools/stress/push.env | tee -a "$GITHUB_ENV"
 
       - name: Subject checkout (${{ env.SUBJECT_REF }})
         uses: actions/checkout@v7

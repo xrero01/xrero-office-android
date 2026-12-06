@@ -10,11 +10,28 @@ name: ime
 # InputConnection call + every DOM input event), the .docx files and the screenshots in the artifacts.
 # API 29's stock WebView (74) is below the app's minimum (105): the app shows "Update Android System WebView" there,
 # so that job runs the control replay only and reports the editor as NOT RUN (never as a pass).
-# Runs on pushes to feat/ime (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand
-# once merged. No secrets.
+# Runs on pushes to main that touch the keyboard layer, the editor host, the corpus or the build (main's build.yml
+# runs the corpus gate on every push; this is the full replay with the baseline / fix comparison), and on demand for
+# any branch: gh workflow run ime.yml --ref <branch>. No secrets.
 on:
   push:
-    branches: [feat/ime]
+    branches: [main]
+    paths:
+      - "web/**"
+      - "web-android/**"
+      - "vendor/**"
+      - "scripts/editors.lock"
+      - "scripts/assemble_web.sh"
+      - "app/src/main/java/com/xrero/office/editor/**"
+      - "app/src/main/java/com/xrero/office/bridge/**"
+      - "app/src/androidTest/**"
+      - "scripts/ime/**"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - ".github/workflows/ime.yml"
   workflow_dispatch:
     inputs:
       modes:

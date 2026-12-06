@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""engine_trace_preview.py [root] - CI only: put the perf trace contract into a feat/engine tree (docs/perf/PERF.md).
+"""engine_trace_preview.py [root] - CI only: put the perf trace contract into the app tree under test (docs/perf/PERF.md).
 
-The "engine-contract" rows of .github/workflows/perf.yml measure feat/engine AS IT STANDS plus exactly the five
-lines the contract asks the engine to add (docs/perf/PERF.md, "Integration"), so the editor numbers are real numbers
-of the real editor - nothing else in the engine changes, and nothing is committed or pushed (the runner's checkout
-only). The "engine" rows measure feat/engine without them: the editor benchmarks skip there, by design.
+The "engine-contract" rows of .github/workflows/perf.yml measure the commit under test AS IT STANDS plus exactly the
+five lines the contract asks the engine to add (docs/perf/PERF.md, "Integration"), so the editor numbers are real
+numbers of the real editor - nothing else in the engine changes, and nothing is committed or pushed (the runner's
+checkout only). The "branch" rows measure the commit without them: the editor benchmarks skip there, by design.
 
 Each insertion is anchored on one exact line of the engine's code; when an anchor is missing or not unique (the
 engine moved on), the script stops with exit 2 and says which one, and the CI row reports the editor as not measured.

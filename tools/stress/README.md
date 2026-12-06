@@ -1,8 +1,9 @@
 # Stress + lifecycle track (`tools/stress`)
 
-Real-app stress tests of the **debug APK** of any ref (default `integration/dryrun-1`; later `main`) on
-`google_apis` emulators **API 36 and API 29**, run by `.github/workflows/stress.yml` (*Run workflow* with
-`subject_ref`, `suites`, `apis`, ...; or a push to `test/stress`, which runs what `tools/stress/push.env` names).
+Real-app stress tests of the **debug APK** of the commit under test (default: the commit the run was started on, so
+`gh workflow run stress.yml --ref main` tests main's head; `subject_ref` picks another branch, tag or SHA) on
+`google_apis` emulators **API 36 and API 29**, run by `.github/workflows/stress.yml` on demand only (*Run workflow*
+with `subject_ref`, `suites`, `apis`, ...; it is heavy, so no push starts it).
 Test harness only: the subject is built exactly as it is.
 
 | Suite | Scenario | What must hold |

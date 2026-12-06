@@ -15,12 +15,27 @@ name: webview-gate
 #                 the real WebView turned off / on under the screen; scripted update-while-away; Arabic.
 #                 API 30 and 33 images only record what their stock WebView decides (expect: measure) - evidence for
 #                 the minSdk question in docs/webview/WEBVIEW-MINIMUM.md
-# Runs on pushes to fix/webview-gate and on demand. No secrets, debug builds only. A push whose commit message
-# contains [gate-only] runs only jobs 4-5 (Android changes that cannot move the measured minimum).
+# Runs on pushes to main that can move the measured minimum or touch the gate (the web layer and its package pin, the
+# gate code, its scripts and docs), and on demand for any branch: gh workflow run webview-gate.yml --ref <branch>.
+# No secrets, debug builds only. A push whose commit message contains [gate-only] runs only jobs 4-5 (Android changes
+# that cannot move the measured minimum).
 on:
-  push:
-    branches: [fix/webview-gate]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "web-android/**"
+      - "vendor/**"
+      - "scripts/editors.lock"
+      - "scripts/assemble_web.sh"
+      - "app/src/main/java/com/xrero/office/webview/**"
+      - "app/src/debug/java/com/xrero/office/webview/**"
+      - "app/src/androidTestDebug/java/com/xrero/office/webview/**"
+      - "app/src/test/java/com/xrero/office/webview/**"
+      - "scripts/webview/**"
+      - "docs/webview/**"
+      - ".github/workflows/webview-gate.yml"
 
 permissions:
   contents: read

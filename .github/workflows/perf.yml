@@ -4,24 +4,18 @@ name: perf
 # the trace contract, PSS after opening the 50-page document, on a normal (4 GB) and a 2 GB emulator - plus the
 # Baseline Profile generator. Targets: cold start <= 2 s (normal), editor ready <= 5 s, no OOM / renderer kill (2 GB).
 #
+# The app under test is the commit the run was started on (gh workflow run perf.yml --ref main = main's head).
 # Rows ("source"):
-#   branch          this branch as it is = main (d93e4c4 and later: engine, account wall, Home, editor chrome, files) +
-#                   the perf module. The editor does not call PerfTrace -> the editor rows are SKIPPED, with why; cold
-#                   start shows the account wall (the release TestSession is a no-op) = a signed-out user's first screen
-#   engine          + ENGINE_REF (default feat/engine) merged in the runner AS IT STANDS (a no-op while it is in main)
-#   engine-contract + ENGINE_REF + the five contract lines and the CI test session of scripts/perf/engine_trace_preview.py
-#                   (runner only, never pushed): signed-in Home and the real editor's real numbers, i.e. what the
-#                   product gets once the engine adds those lines
-# Runs on pushes to feat/perf (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand.
+#   branch          the commit under test as it is. Until the editor calls PerfTrace itself the editor rows are
+#                   SKIPPED, with why; cold start shows the account wall (the release TestSession is a no-op) = a
+#                   signed-out user's first screen
+#   engine-contract the same commit + the five contract lines and the CI test session of
+#                   scripts/perf/engine_trace_preview.py (runner only, never pushed): signed-in Home and the real
+#                   editor's real numbers, i.e. what the product gets once the engine adds those lines
+# Heavy (six emulator jobs, about an hour): on demand only, never on a push.
 # No secrets; the builds are signed with the debug key by the Baseline Profile plugin.
 on:
-  push:
-    branches: [feat/perf]
   workflow_dispatch:
-    inputs:
-      engine_ref:
-        description: "branch merged into the engine rows"
-        default: "feat/engine"
 
 permissions:
   contents: read
@@ -29,9 +23,6 @@ permissions:
 concurrency:
   group: perf-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  ENGINE_REF: ${{ inputs.engine_ref || 'feat/engine' }}
 
 jobs:
   checks:
@@ -180,33 +171,20 @@ jobs:
         include:
           - { source: branch, profile: normal, ram: 4096M, gate_startup: true }
           - { source: branch, profile: 2gb, ram: 2048M, gate_startup: false }
-          - { source: engine, profile: normal, ram: 4096M, gate_startup: true }
           - { source: engine-contract, profile: normal, ram: 4096M, gate_startup: true }
           - { source: engine-contract, profile: 2gb, ram: 2048M, gate_startup: false }
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Source under test
         id: src
         run: |
           set -uo pipefail
-          echo "perf branch: $(git rev-parse --short HEAD)" | tee source.txt
-          if [ "${{ matrix.source }}" != branch ]; then
-            git fetch -q origin "$ENGINE_REF"
-            ENGINE_SHA=$(git rev-parse --short FETCH_HEAD)
-            echo "$ENGINE_REF: $ENGINE_SHA (merged in this runner only)" | tee -a source.txt
-            if ! git -c user.name=ci -c user.email=ci@invalid merge --no-edit -q FETCH_HEAD; then
-              echo "MERGE CONFLICT with $ENGINE_REF@$ENGINE_SHA:" | tee -a source.txt
-              git diff --name-only --diff-filter=U | tee -a source.txt
-              echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
-            fi
-            if [ "${{ matrix.source }}" = engine-contract ]; then
-              python3 scripts/perf/engine_trace_preview.py . | tee -a source.txt
-              RC=${PIPESTATUS[0]}
-              [ "$RC" = 2 ] && { echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; }
-            fi
+          echo "commit under test: $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-80))" | tee source.txt
+          if [ "${{ matrix.source }}" = engine-contract ]; then
+            python3 scripts/perf/engine_trace_preview.py . | tee -a source.txt
+            RC=${PIPESTATUS[0]}
+            [ "$RC" = 2 ] && { echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; }
           fi
           python3 scripts/perf/check_trace_contract.py | tee -a source.txt
           echo "ok=true" >> "$GITHUB_OUTPUT"

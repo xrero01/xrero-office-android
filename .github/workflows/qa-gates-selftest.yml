@@ -14,7 +14,7 @@ name: qa-gates-selftest
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/qa]
+    branches: [main]
     paths:
       - "tools/qa/**"
       - "tools/release/**"

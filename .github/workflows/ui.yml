@@ -5,10 +5,24 @@ name: ui
 # lint, debug + release builds (the release dex must not contain the test session), and the instrumented tests on
 # emulators (API 36 + 29): the wall with no way past, the debug test session -> Home -> a real blank -> editor ->
 # sign out -> wall. No secrets, no signing; one made-up sign-in reaches xrero.com (login only, no account is made).
+# Runs on pushes to main that touch the screens, the app module or the build, and on demand for any branch:
+#   gh workflow run ui.yml --ref <branch>
 on:
-  push:
-    branches: [feat/ui]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - "app/src/**"
+      - "web/templates/**"
+      - "scripts/ui/**"
+      - "tools/release/check_strings.py"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - ".github/workflows/ui.yml"
 
 permissions:
   contents: read

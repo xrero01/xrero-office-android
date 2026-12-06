@@ -2,14 +2,15 @@
 
 The Windows "Tier 3" rule applied to the Android app: a real 200-page document, delivered and edited the way a user
 does it, on API 36 emulators (phone + tablet), with screenshots and numbers for every step and an independent python
-check of what was saved. Branch `test/real-user`, workflow `.github/workflows/real-user.yml`.
+check of what was saved. Workflow `.github/workflows/real-user.yml` (on demand only: `gh workflow run real-user.yml --ref main`
+tests main's head). Runs 1-3 below were made on the branch `test/real-user` against integration/dryrun-1.
 
 ## What runs
 
 | Part | Where | What |
 |---|---|---|
 | Documents | `scripts/realuser/make_fixtures.py` | `real-200p.docx` (~2 MB): title page, a real TOC field (linked), 20 chapters (odd English, even Arabic right-to-left), a heading on every page, 40 tables, 23 pictures (charts + photo-like JPEGs) with captions, 66 footnotes, a header and a "Page X of Y" footer. `real-30sheets.xlsx` (12 months + summary with cross-sheet formulas and a chart + 2 English + 15 Arabic right-to-left sheets). `real-60slides.pptx` (title, sections, English and Arabic bullets, pictures, tables, charts, notes). Same seed every run (the picture bytes depend on the Pillow / zlib version of the runner). Its pages are counted independently with LibreOffice in CI (24.2.7.2: 200 pages). |
-| Build | `real-user.yml` job `build` | The debug APK of the app commit under test (input `app_ref`, default `integration/dryrun-1`, the exact commit is recorded in the run summary) with the real editors package (`scripts/editors.lock` of that commit). `RealUserFlowTest` is copied into its `androidTest` (it reuses that commit's engine test kit: `Kit`, `Ime`, the `ScriptIme` test keyboard) with UiAutomator added for the system UI. Nothing is committed to the app branch. |
+| Build | `real-user.yml` job `build` | The debug APK of the app commit under test (input `app_ref`, default = the commit the run was started on, the exact commit is recorded in the run summary) with the real editors package (`scripts/editors.lock` of that commit). `RealUserFlowTest` is copied into its `androidTest` (it reuses that commit's engine test kit: `Kit`, `Ime`, the `ScriptIme` test keyboard) with UiAutomator added for the system UI. Nothing is committed to the app branch. |
 | Device | `scripts/realuser/run-real-user.sh` | `adb push` to `/sdcard/Download` (+ `report-60s.docx`, the same report for the 60-second flow), then one `am instrument` per test (cold process each). |
 | Saved files | `scripts/realuser/verify_saved.py` | Reads the saved `.docx` / `.xlsx` / `.pptx` pulled from the emulator, compares with the originals. |
 | Report | `scripts/realuser/report.py` | PASS / FAIL table per profile in the run summary + `REPORT.md` in the `realuser-<profile>` artifact with all screenshots. |

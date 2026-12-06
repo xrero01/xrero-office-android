@@ -3,12 +3,31 @@ name: engine
 # addWebMessageListener bridge, xr-bridge-android.js + the shared xr-host.js at document start), open + save through
 # x2t WebAssembly, renderer-loss recovery, ON_STOP save - tested on CI emulators (API 36 and 29) with the typing-safety
 # sequence typed through the real keyboard path (test keyboard ScriptIme replaying recorded InputConnection calls).
-# Runs on pushes to feat/engine (a workflow_dispatch-only file cannot be started from a branch that is not the
-# default one) and on demand. No secrets, debug builds only (+ an unsigned release bundle for its size).
+# Runs on pushes to main that touch the engine, the web layer it hosts or the build (main's build.yml runs the same
+# engine suite on every push; this is the module's own deeper run), and on demand for any branch:
+#   gh workflow run engine.yml --ref <branch>
+# No secrets, debug builds only (+ an unsigned release bundle for its size).
 on:
-  push:
-    branches: [feat/engine]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/**"
+      - "editors/**"
+      - "web/**"
+      - "web-android/**"
+      - "vendor/**"
+      - "scripts/editors.lock"
+      - "scripts/assemble_web.sh"
+      - "scripts/check_contract.py"
+      - "scripts/engine/**"
+      - "scripts/gates/**"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - ".github/workflows/engine.yml"
 
 permissions:
   contents: read

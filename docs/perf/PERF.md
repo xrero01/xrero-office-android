@@ -33,20 +33,21 @@ All on `google_apis` API 36 x86_64, Pixel 6 profile, software GPU (`swiftshader_
 
 | Row | App under test | Emulator RAM | Startup gated |
 |---|---|---|---|
-| `branch / normal` | this branch (main + perf module) | 4096 MB | yes |
-| `branch / 2gb` | this branch | 2048 MB, low-RAM | reported |
-| `engine / normal` | + `ENGINE_REF` (default `feat/engine`) merged in the runner, as it stands | 4096 MB | yes |
-| `engine-contract / normal` | + `ENGINE_REF` + the five contract lines + the CI test session (`scripts/perf/engine_trace_preview.py`) | 4096 MB | yes |
+| `branch / normal` | the commit under test (the commit the run was started on: main's head for a run on main) | 4096 MB | yes |
+| `branch / 2gb` | the same commit | 2048 MB, low-RAM | reported |
+| `engine-contract / normal` | the same commit + the five contract lines + the CI test session (`scripts/perf/engine_trace_preview.py`) | 4096 MB | yes |
 | `engine-contract / 2gb` | same | 2048 MB, low-RAM | reported |
 
-The engine rows are merged and patched **inside the runner only**; nothing is pushed to `feat/engine`. The
-`engine-contract` rows exist so the editor numbers are measured on the real editor before the engine adopts the
-contract; once it does, `engine_trace_preview.py` reports "already implements" and changes nothing.
+Until rc2 (6 Dec 2026) a third row, `engine`, merged `ENGINE_REF` (default `feat/engine`) into the runner; feat/engine
+is in main since d93e4c4, so that row measured the same build as `branch` and is gone. The `engine-contract` rows are
+patched **inside the runner only**; nothing is pushed. They exist so the editor numbers are measured on the real editor
+before the engine adopts the contract; once it does, `engine_trace_preview.py` reports "already implements" and
+changes nothing.
 
 Since main d93e4c4 (merged into this branch) main holds the engine, the account wall, Home, the editor chrome and the
 files layer, so what a row starts depends on the account:
 
-- `branch` and `engine` rows: the release `TestSession` is the no-op, so cold start measures the **account wall** (the
+- `branch` rows: the release `TestSession` is the no-op, so cold start measures the **account wall** (the
   first screen of a signed-out user) and the editor is skipped (no trace contract).
 - `engine-contract` rows: `engine_trace_preview.py` also makes the runner's `src/release` `TestSession` the debug one,
   switched on. Every launch of the tests carries `--ez XR_TEST_SESSION true` (`Target.EXTRA_TEST_SESSION`), so these
@@ -54,7 +55,7 @@ files layer, so what a row starts depends on the account:
   account is never sent to xrero.com (`XreroAccount.refresh` / `deleteAccount` skip a local session) and nothing of it
   is committed.
 
-The baseline profile used by every row is generated in the `profile` job from this branch (Home journey; the editor
+The baseline profile used by every row is generated in the `profile` job from the commit under test (Home journey; the editor
 journey joins automatically when the editor implements the contract) and uploaded as the `baseline-profile` artifact.
 
 ## Trace contract v1 (for the engine: feat/engine -> main)
@@ -180,7 +181,8 @@ itself (2026-12-06, no push): `feat/perf` adds no conflicting file to any of the
 
 ## Running it yourself
 
-CI: push to `feat/perf` or dispatch `perf` (input `engine_ref`). Results: the run summary tables, artifacts
+CI: on demand only (heavy), `gh workflow run perf.yml --ref main` (or `--ref <branch>`); it measures the commit it was
+started on. Results: the run summary tables, artifacts
 `perf-<source>-<profile>` (JSON, Perfetto traces openable in ui.perfetto.dev, logcat), `baseline-profile`.
 
 With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselineProfile` (writes

@@ -4,6 +4,8 @@ name: web-roundtrip
 # (https://appassets.androidplatform.net/...), the host bridge mocked like the app (xr-bridge-android.js + a port of
 # HostBridge.kt), Gboard-style IME composition through CDP, and every saved file checked in Python against a golden
 # corpus generated in this job (scripts/roundtrip/*). No secrets, no signing, nothing published.
+# Tests the commit the run was started on (its own web layer and bridge: gh workflow run web-roundtrip.yml --ref main
+# = main's head). Heavy (the whole golden corpus, up to 90 minutes): on demand only, never on a push.
 on:
   workflow_dispatch:
     inputs:
@@ -11,12 +13,6 @@ on:
         description: "Comma-separated corpus file names to run (empty = all)"
         required: false
         default: ""
-      bridge_ref:
-        description: "Branch that provides web-android/xr-bridge-android.js when this checkout has none"
-        required: false
-        default: "feat/engine"
-  push:
-    branches: [feat/web-roundtrip]
 
 permissions:
   contents: read
@@ -32,7 +28,6 @@ jobs:
     timeout-minutes: 90
     env:
       ONLY: ${{ github.event.inputs.only }}
-      BRIDGE_REF: ${{ github.event.inputs.bridge_ref || 'feat/engine' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -57,14 +52,9 @@ jobs:
       - name: The JavaScript half of the host bridge (web-android/xr-bridge-android.js)
         run: |
           set -euo pipefail
-          if [ -f web-android/xr-bridge-android.js ]; then
-            echo "BRIDGE_SRC=this checkout ($(git rev-parse --short HEAD))" >> "$GITHUB_ENV"
-          else
-            git fetch -q --depth=1 origin "$BRIDGE_REF"
-            mkdir -p web-android
-            git show FETCH_HEAD:web-android/xr-bridge-android.js > web-android/xr-bridge-android.js
-            echo "BRIDGE_SRC=$BRIDGE_REF @ $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
-          fi
+          # the bridge of the commit under test, never another branch's (main has it since d93e4c4)
+          test -f web-android/xr-bridge-android.js || { echo "::error::this commit has no web-android/xr-bridge-android.js"; exit 1; }
+          echo "BRIDGE_SRC=this checkout ($(git rev-parse --short HEAD))" >> "$GITHUB_ENV"
           sha256sum web-android/xr-bridge-android.js
 
       - name: Assemble the web folder (scripts/assemble_web.sh, as for the asset pack)
