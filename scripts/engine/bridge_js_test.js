@@ -397,11 +397,12 @@ async function editorFrameTests() {
      pb.opening === null, 'ready: the profile line has the boot stretch ' + JSON.stringify(pb && { nres: pb.nres, boot: pb.boot }));
 
   // the open-end steps of Writer's engine are timed for the profile line; behaviour (this, arguments, result) unchanged
+  // (the style gallery excepted: built after the document is shown, below)
   t = loadEditor(cfg);
   const calls = [];
   function FakeApi() {}
   FakeApi.prototype.GenerateStyles = function (a) { calls.push(['styles', this, a]); t.clock.t += 400; return 'r'; };
-  FakeApi.prototype._openDocumentEndCallback = function () { t.clock.t += 100; return this.GenerateStyles(7); };
+  FakeApi.prototype._openDocumentEndCallback = function () { t.clock.t += 100; this.GenerateStyles(7); return 'e'; };
   t.window.Asc = { asc_docs_api: FakeApi };
   // the document (AscWord.CDocument), the API object's own sendEvent (xr-host.js's wrapper) and its editor control
   function FakeDoc() {}
@@ -413,25 +414,80 @@ async function editorFrameTests() {
   xa.WordControl = { InitControl() { calls.push(['init', this]); t.clock.t += 300; } };
   await t.H.openFile();
   const api = new FakeApi(), doc = new FakeDoc();
-  ok(api._openDocumentEndCallback() === 'r' && calls.length === 1 && calls[0][1] === api && calls[0][2] === 7,
-     'steps: the wrapped methods behave as before');
-  ok(doc.RecalculateFromStart(true) === 'd' && calls[1][1] === doc && calls[1][2] === true && (doc.End_SilentMode(), true) &&
-     xa.sendEvent('asc_onUpdateChartStyles', 3) === 3 && calls[2][1] === xa && calls[2][3] === 3 && xa.sendEvent('asc_onFocusObject') === undefined &&
-     (xa.WordControl.InitControl(), calls[4][0] === 'init' && calls[4][1] === xa.WordControl),
+  ok(api._openDocumentEndCallback() === 'e' && calls.length === 0,
+     'steps: the wrapped methods behave as before (the open-end task; its style gallery waits)');
+  ok(doc.RecalculateFromStart(true) === 'd' && calls[0][1] === doc && calls[0][2] === true && (doc.End_SilentMode(), true) &&
+     xa.sendEvent('asc_onUpdateChartStyles', 3) === 3 && calls[1][1] === xa && calls[1][3] === 3 && xa.sendEvent('asc_onFocusObject') === undefined &&
+     (xa.WordControl.InitControl(), calls[3][0] === 'init' && calls[3][1] === xa.WordControl),
      'steps: the document methods, the API object sendEvent and InitControl behave as before');
+  t.window.requestIdleCallback = (fn) => setTimeout(fn, 5);
   t.H.command('ready', '');
   t.dom.skeleton = false; t.dom.pages = 1;
   await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
   const ps = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
-  ok(ps && ps.steps && ps.steps._openDocumentEndCallback === 500 && ps.steps.GenerateStyles === 400,
-     'steps: the profile line has the open-end steps ' + JSON.stringify(ps && ps.steps));
+  ok(ps && ps.steps && ps.steps._openDocumentEndCallback === 100 && !('GenerateStyles' in ps.steps),
+     'steps: the profile line has the open-end steps, without the style gallery ' + JSON.stringify(ps && ps.steps));
   ok(ps && ps.steps && ps.steps['doc.RecalculateFromStart'] === 700 && ps.steps['doc.End_SilentMode'] === 50 &&
      ps.steps['ev.asc_onUpdateChartStyles'] === 250 && !('ev.asc_onFocusObject' in ps.steps) && ps.steps.InitControl === 300,
      'steps: ... the document steps, the engine events over 20 ms and InitControl too');
+  await until(() => calls.some((c) => c[0] === 'styles'));
+  const st1 = calls.filter((c) => c[0] === 'styles');
+  ok(st1.length === 1 && st1[0][1] === api && st1[0][2] === 7, 'styles: the gallery is built once after ready, as sdkjs asked (this, arguments)');
+  const n0 = calls.length;
   api._openDocumentEndCallback(); doc.RecalculateFromStart(); xa.sendEvent('asc_onUpdateChartStyles'); xa.WordControl.InitControl();
-  ok(calls.length === 9, 'steps: after ready the methods run untimed');
+  ok(calls.length === n0 + 4 && calls[n0][0] === 'styles', 'steps: after ready the methods run untimed, the gallery at once');
   const after = t.logs().filter((m) => m.indexOf('perf ') === 0).length;
   ok(after === 1, 'steps: one profile line');
+  await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
+  const pas = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown, 'styles: the perf-after line has its time ' + JSON.stringify(pas && pas.styles));
+  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms\)$/.test(m)), 'styles: logged');
+
+  // F-014 round 2: the style gallery waits for the document to be on screen. Several calls during the open: one build,
+  // the last call's, once the page is idle after 'ready'; none before 'ready'; without an idle callback, a timer
+  t = loadEditor(cfg);
+  const sc = [];
+  function SApi() {}
+  SApi.prototype.GenerateStyles = function (a) { sc.push([this, a, t.ui().join()]); };
+  t.window.Asc = { asc_docs_api: SApi };
+  await t.H.openFile();
+  const sa = new SApi();
+  sa.GenerateStyles(1); sa.GenerateStyles(2);
+  ok(sc.length === 0, 'styles: not built while the document is opening (sdkjs asked twice)');
+  t.H.command('ready', '');
+  await tick(30);
+  ok(sc.length === 0, "styles: not at 'loaded' either (the document is not on screen yet)");
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().join() === 'loaded,ready');
+  ok(sc.length === 0, 'styles: not in the same task as ready');
+  await until(() => sc.length > 0, 3000);
+  ok(sc.length === 1 && sc[0][0] === sa && sc[0][1] === 2 && sc[0][2] === 'loaded,ready',
+     'styles: built once after ready, the last call (no idle callback: the timer) ' + JSON.stringify(sc.map((c) => [c[1], c[2]])));
+  await tick(1200);
+  ok(sc.length === 1, 'styles: not twice');
+  sa.GenerateStyles(3);
+  ok(sc.length === 2 && sc[1][1] === 3, 'styles: a later call runs at once');
+  // never asked during the open: nothing to build after ready
+  t = loadEditor(cfg);
+  const sn = [];
+  function NApi() {}
+  NApi.prototype.GenerateStyles = function () { sn.push(1); };
+  t.window.Asc = { asc_docs_api: NApi };
+  await t.H.openFile();
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().join() === 'loaded,ready');
+  await tick(1300);
+  ok(sn.length === 0 && !t.logs().some((m) => m.indexOf('styles:') === 0), 'styles: nothing asked, nothing built');
+  // spreadsheets and presentations: untouched (Writer only)
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  const sx = [];
+  function XApi() {}
+  XApi.prototype.GenerateStyles = function () { sx.push(1); };
+  t.window.Asc = { asc_docs_api: XApi };
+  await t.H.openFile();
+  new XApi().GenerateStyles();
+  ok(sx.length === 1, 'styles: other editors build theirs as before');
 
   // the mask never goes: 'ready' anyway after 20 s, and says so
   t = loadEditor(cfg);

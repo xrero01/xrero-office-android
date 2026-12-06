@@ -530,13 +530,15 @@
                  s.mask + ', pages ' + s.pages + '): ready reported anyway');
         try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
         post({ cmd: 'ui', c: 'ready', p: p });
+        stylesAfterShown();
         // and what the page still does in the 3 s after it (typing waits behind main-thread tasks)
         timer(function () {
           var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
           after.forEach(function (t) { sum += t[1]; });
           var o = profile(s);
           log('perf-after ' + JSON.stringify({ shown: marks.shown, lt: { n: after.length, ms: sum,
-            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms }));
+            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms,
+            styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles } : null }));
         }, AFTER_MS);
       });
     })();
@@ -591,6 +593,46 @@
     var api = window.__xrApi || window.editor;
     timed(api, 'sendEvent', function (a) { return 'ev.' + a[0]; });
     timed(api && api.WordControl, 'InitControl', 'InitControl');
+    laterStyles(P);
+  }
+
+  // F-014 (round 2): Writer's style gallery is built after the document is on screen. sdkjs builds the previews of the
+  // style list (GenerateStyles: a canvas drawing of every built-in and document style) inside its open-end task, before
+  // the page is laid out and drawn: 0.3-0.5 s of that task on the CI emulator, 1.3 s on the 2 GB profile (run
+  // 47643695452, profile line 'steps'). Nothing on screen shows the gallery then (the Home tab's style list; the Aa
+  // sheet's style row opens on a tap). So while the document is not shown yet, a call is remembered instead of run -
+  // the last one (each builds from the document's styles as they are when it runs; sdkjs ignores its argument) - and
+  // runs once, when the page is idle after 'ready' (requestIdleCallback, at most STYLES_IDLE_MS later); every call
+  // after that runs at once. The open-end task, the rest of sdkjs's open and xr-host.js are unchanged.
+  var STYLES_IDLE_MS = 1000;
+  var stylesWait = null, stylesMs = -1;
+  function laterStyles(P) {
+    var f = P && P.GenerateStyles;
+    if (typeof f !== 'function' || f.__xrLater) return;
+    var g = function () {
+      if (readyStage === 2) { stylesWait = null; return f.apply(this, arguments); }
+      if (!stylesWait) mark('stylesLater');
+      stylesWait = { self: this, args: Array.prototype.slice.call(arguments) };
+    };
+    g.__xrLater = true;
+    P.GenerateStyles = g;
+  }
+  function stylesAfterShown() {
+    if (!stylesWait) return;
+    var go = function () {
+      var w = stylesWait;
+      if (!w) return;
+      stylesWait = null;
+      var t = clock();
+      try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
+      stylesMs = Math.round(clock() - t);
+      mark('styles');
+      log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
+          stylesMs + ' ms)');
+    };
+    var ric = window.requestIdleCallback;
+    if (typeof ric === 'function') { try { ric(go, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
+    timer(go, STYLES_IDLE_MS + 100);                     // no idle callback here, or it never came
   }
   function stepsOut() {
     if (!openSteps) return null;
