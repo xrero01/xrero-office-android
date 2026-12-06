@@ -45,6 +45,7 @@ class HostBridgeCrashTest {
         override fun media(name: String, bytes: ByteArray) = boom()
         override fun pick(filter: String, done: (JSONObject?) -> Unit) = boom()
         override fun ui(c: String, p: String) = boom()
+        override fun clip(text: String, html: String, done: (String?) -> Unit) = boom()
         override fun log(m: String) {
             logs += m
         }

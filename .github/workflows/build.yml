@@ -9,13 +9,15 @@ name: build
 #              release's R8, debug-signed, with the test session) as a bundletool --local-testing APK set
 #   emulator - API 36 (target) + API 29 (minSdk) phones and an API 36 tablet: the engine suite (open + save through
 #              x2t, typing safety EN / AR through the test keyboard with the Android keyboard layer, renderer loss,
-#              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12) and
-#              the UI + wiring suite (the account wall in front of Home, Open with and the Home screen shortcuts;
-#              Home -> the real editor); the keyboard corpus (every sequence x its Gboard / Samsung / Samsung
-#              without prediction / AOSP / SwiftKey models, in a test page running the app's own bridge) on API 36 +
-#              33, REQUIRED with the layer on (the run with the layer off is reported only), and REQUIRED there too:
-#              every sequence that fails at baseline typed into the SHIPPED editor (EngineSpikeTest#l); the ciRelease
-#              APK set on API 36 (WebView gate, cold Word + PDF open, one typing-safety round)
+#              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12, Copy /
+#              Cut / Paste through the system clipboard) and the UI + wiring suite (the account wall in front of Home,
+#              Open with and the Home screen shortcuts; Home -> the real editor); the keyboard corpus (every sequence x
+#              its Gboard / Samsung / Samsung without prediction / AOSP / SwiftKey models, in a test page running the
+#              app's own bridge) on API 36 + 33, REQUIRED with the layer on (the run with the layer off is reported
+#              only), and REQUIRED there too: every sequence that fails at baseline typed into the SHIPPED editor
+#              (EngineSpikeTest#l); API 33 = the oldest WebView the editor runs on (109, within the 105-109 range that
+#              refuses the web clipboard): typing safety + the clipboard test; the ciRelease APK set on API 36
+#              (WebView gate, cold Word + PDF open, one typing-safety round)
 #              A SKIPPED test fails every job whose WebView runs the editor (STRICT_SKIP, API 33 and up; Android 13+
 #              skips only the Android 10-12 RTL test). API 29's image has WebView 74 < 105: the editor cannot run there,
 #              every editor test is skipped and the job summary says that Android 10-12 editor behaviour is UNVERIFIED.
@@ -98,6 +100,9 @@ jobs:
 
       - name: Matrix verdict step - a crashed / failed cell fails its emulator job (matrix/test_summarize.py, F-029)
         run: python3 -m unittest discover -s matrix -p "test_*.py" -v
+
+      - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
+        run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
 
       - uses: actions/setup-java@v6
         with:
@@ -349,6 +354,9 @@ jobs:
           - { api: 36, profile: pixel_tablet, suite: app, strict: "1", name: "API 36 tablet (engine + UI + wiring)" }
           - { api: 36, profile: pixel_6, suite: keyboard, strict: "1", name: "API 36 keyboard corpus (layer on = gate)" }
           - { api: 33, profile: pixel_6, suite: keyboard, strict: "1", name: "API 33 keyboard corpus (layer on = gate)" }
+          # google_apis API 33 image = Android System WebView 109.0.5414.123, inside the 105-109 range that refuses
+          # the web clipboard: Copy / Cut / Paste (F-004, F-012) + typing safety EN / AR (scripts/ci/emulator-run.sh)
+          - { api: 33, profile: pixel_6, suite: clipboard, strict: "1", name: "API 33 clipboard + typing (WebView 109)" }
           - { api: 36, profile: pixel_6, suite: ci-release, strict: "1", name: "API 36 ciRelease (R8 build)" }
     env:
       OUT: out/${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
@@ -418,11 +426,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Independent check of the saved files (scripts/engine/check_engine.py)
-        if: ${{ always() && matrix.suite == 'app' }}
+        if: ${{ always() && (matrix.suite == 'app' || matrix.suite == 'clipboard') }}
         run: |
           set +e
           pip install --quiet pypdf
-          python3 scripts/engine/check_engine.py "$OUT/engine" --md "$OUT/check.md"; RC=$?
+          python3 scripts/engine/check_engine.py "$OUT/engine" --md "$OUT/check.md" \
+            ${{ matrix.suite == 'clipboard' && '--subset typing,clipboard' || '' }}; RC=$?
           [ -f "$OUT/check.md" ] && cat "$OUT/check.md" >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 

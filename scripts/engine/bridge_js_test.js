@@ -3,13 +3,15 @@
    (the object WebViewCompat.addWebMessageListener injects) and checks the JS half of window.XreroHost:
    the API xr-host.js uses (same members as the iOS bridgeScript), the ArrayBuffer envelope ("XRB1" + u32 + header +
    bytes), the base64 fallback (4 MB chunks, then the header), replies by id, fetch-based open / pick, fire-and-forget
-   ui / log. CI: node scripts/engine/bridge_js_test.js (exit 1 on any failure). */
+   ui / log, the clipboard (navigator.clipboard.write / writeText -> the app's 'clip', the 'copied' fallback carrying
+   the engine's own copy). CI: node scripts/engine/bridge_js_test.js (exit 1 on any failure). */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const SRC = fs.readFileSync(path.join(__dirname, '..', '..', 'web-android', 'xr-bridge-android.js'), 'utf8');
+// BRIDGE_JS=<file>: the same checks on another copy of the bridge (e.g. main's, to see which fail there)
+const SRC = fs.readFileSync(process.env.BRIDGE_JS || path.join(__dirname, '..', '..', 'web-android', 'xr-bridge-android.js'), 'utf8');
 let failed = 0;
 function ok(cond, what) { if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
 
@@ -21,11 +23,18 @@ function load(cfg) {
     addEventListener: (type, fn) => { if (type === 'message') listener = fn; }
   };
   const fetched = [];
+  // the WebView's own async clipboard: refuses every write here, as Android System WebView does without a user
+  // activation (and WebView 105-109 even with one)
+  const webWrites = [];
+  const clipboard = {
+    write: (items) => { webWrites.push(['write', items]); return Promise.reject(new Error('NotAllowedError: Write permission denied.')); },
+    writeText: (t) => { webWrites.push(['writeText', t]); return Promise.reject(new Error('NotAllowedError: Write permission denied.')); },
+  };
   const window = {
     __xrHostConfig: cfg,
     xrNative: port,
     location: { origin: 'https://appassets.androidplatform.net' },
-    navigator: { serviceWorker: { register: () => Promise.resolve('registered') } },
+    navigator: { serviceWorker: { register: () => Promise.resolve('registered') }, clipboard },
   };
   // a minimal DOM for the Android focus guard: elements with an id, a focus() that moves document.activeElement
   const focused = [];
@@ -44,7 +53,8 @@ function load(cfg) {
   vm.createContext(ctx);
   // the script reads `window.*` and the globals the browser has
   vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', ctx);
-  return { H: window.XreroHost, window, sent, fetched, focused, El, document, reply: (o) => listener({ data: JSON.stringify(o) }) };
+  return { H: window.XreroHost, window, sent, fetched, focused, El, document, webWrites,
+           reply: (o) => listener({ data: JSON.stringify(o) }) };
 }
 
 (async () => {
@@ -234,6 +244,70 @@ function load(cfg) {
       ok((w.__xrCmds || []).some((x) => x[0] === 'ready'), 'harness port: ui commands reach top.__xrCmds');
       ok((await HH.pickFile('image')) === null, 'harness port: pick answers null');
     }
+  }
+
+  // ---- clipboard: sdkjs' Copy_New hands a ClipboardItem to navigator.clipboard.write; in the app's frames it goes
+  // to the app ('clip' -> ClipboardManager), never to the WebView (which refuses it: F-004 / F-012)
+  {
+    t = load(cfg);
+    const nav = t.window.navigator.clipboard;
+    // the last / n-th message the page sent, parsed ({} when there is none: the check below reports it)
+    const msg = (i) => { const v = t.sent[i === undefined ? t.sent.length - 1 : i]; try { return typeof v === 'string' ? JSON.parse(v) : {}; } catch (e) { return {}; } };
+    const settle = (p) => Promise.race([p.then(() => 'resolved', (e) => 'rejected ' + e.message), new Promise((r) => setTimeout(() => r('pending'), 50))]);
+    const blob = (s) => ({ text: () => Promise.resolve(s) });
+    const data = { 'text/plain': 'نسخ ولصق 42', 'text/html': '<p dir="rtl">نسخ ولصق 42</p>', 'image/png': 'PNG' };
+    const item = { types: ['text/plain', 'text/html', 'image/png'], getType: (type) => Promise.resolve(blob(data[type])) };
+    let settled = null;
+    const w = nav.write([item]).then(() => { settled = 'resolved'; }, (e) => { settled = 'rejected ' + e.message; });
+    await new Promise((r) => setTimeout(r, 10));
+    const m = msg();
+    ok(m.cmd === 'clip' && m.id > 0 && m.text === data['text/plain'] && m.html === data['text/html'] && !('png' in m),
+       'clipboard.write(ClipboardItem) -> {cmd:clip, text, html} to the app (no picture) ' + JSON.stringify(m).slice(0, 120));
+    ok(t.webWrites.length === 0, "the WebView's own clipboard.write is never called (it refuses without a user activation)");
+    ok(settled === null, 'the write waits for the app');
+    if (m.id) t.reply({ id: m.id, ok: true, value: true });
+    await settle(w);
+    ok(settled === 'resolved', 'the write resolves once the app wrote the clipboard');
+    const w2 = settle(nav.write([item]));
+    await new Promise((r) => setTimeout(r, 10));
+    if (msg().id) t.reply({ id: msg().id, ok: false, error: 'not written: 900000 characters' });
+    ok((await w2) === 'rejected not written: 900000 characters', 'the write rejects with the app error');
+    // text only (Promise<Blob> values and a plain-text item, as the Clipboard API allows)
+    const n0 = t.sent.length;
+    nav.write([{ types: ['text/plain'], getType: () => blob('A1\tB1') }]).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    const m3 = msg(n0);
+    ok(m3.cmd === 'clip' && m3.text === 'A1\tB1' && m3.html === '', 'a text-only item -> text, empty html');
+    const p4 = nav.writeText('Outside 42 خارج');
+    const m4 = msg();
+    ok(m4.cmd === 'clip' && m4.text === 'Outside 42 خارج' && m4.html === '', 'writeText -> {cmd:clip, text}');
+    if (m4.id) t.reply({ id: m4.id, ok: true, value: true });
+    ok((await settle(p4)) === 'resolved', 'writeText resolves');
+    // sdkjs' ClearBuffer (writeText('')) and an item with neither text nor HTML leave the clipboard alone
+    const n1 = t.sent.length;
+    const e1 = await settle(nav.writeText(''));
+    const e2 = await settle(nav.write([{ types: ['image/png'], getType: () => Promise.resolve(blob('PNG')) }]));
+    ok(e1 === 'resolved' && e2 === 'resolved' && t.sent.length === n1 && t.webWrites.length === 0, 'empty writes: nothing sent, the clipboard is left as it is');
+    let e5 = null; try { await nav.write([]); } catch (e) { e5 = e.name; }
+    ok(e5 === 'TypeError', 'write([]) rejects (TypeError) ' + e5);
+
+    // 'copied' with ok=false (sdkjs' execCommand path, refused by the WebView): the engine's own copy goes along
+    t.window.AscCommon = {
+      c_oAscClipboardDataFormat: { Text: 1, Html: 2, Internal: 4 },
+      g_clipboardBase: { LastCopyBinary: [{ type: 1, data: 'Copy and paste 42\t7' }, { type: 2, data: '<table><tr><td>x</td></tr></table>' }, { type: 4, data: 'XLSY;bin' }] },
+    };
+    t.H.command('copied', JSON.stringify({ ok: false, text: '' }));
+    const c1 = msg(); let p1 = {}; try { p1 = JSON.parse(c1.p); } catch (e) {}
+    ok(c1.cmd === 'ui' && c1.c === 'copied' && p1.ok === false && p1.text === '' && p1.plain === 'Copy and paste 42\t7' &&
+       p1.html === '<table><tr><td>x</td></tr></table>' && !('data' in p1), "'copied' ok=false carries the engine's plain text + HTML");
+    t.H.command('copied', JSON.stringify({ ok: true, text: 'sel' }));
+    const c2 = msg();
+    ok(c2.p === JSON.stringify({ ok: true, text: 'sel' }), "'copied' ok=true is sent as it is");
+    t.window.AscCommon.g_clipboardBase.LastCopyBinary = null;
+    t.H.command('copied', JSON.stringify({ ok: false, text: '' }));
+    ok(msg().p === JSON.stringify({ ok: false, text: '' }), "'copied' with nothing copied: unchanged (nothing selected)");
+    t.H.command('copied', 'not json');
+    ok(msg().p === 'not json', "'copied' unreadable: sent as it is");
   }
 
   // ---- not an app frame: no port, no host

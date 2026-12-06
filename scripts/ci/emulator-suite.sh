@@ -14,7 +14,8 @@
 #      crash buffer (collected after each suite, before the next one clears them), the system dropbox, every
 #      instrumentation's output: ANY crash, native abort / tombstone or ANR of com.xrero.office fails the run, whatever
 #      the tests reported (the device matrix stayed green while the app process died after Back)  -> <out>/crash-guard.md
-# All always run; the exit code is 1 when any failed.
+# All always run (XR_UI_SUITE=0: the engine suite only, with XR_ENGINE_SUITES picking its runs, then the guard - build.yml's
+# API 33 clipboard job, scripts/ci/emulator-run.sh clipboard); the exit code is 1 when any failed.
 set -uo pipefail
 APP="$1"; TEST="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -23,13 +24,17 @@ RC=0
 echo "=== engine suite"
 bash "$ROOT/scripts/engine/run-engine-tests.sh" "$APP" "$TEST" "$OUT/engine" || { echo "engine suite: FAIL"; RC=1; }
 bash "$ROOT/scripts/ci/collect-crash-logs.sh" "$OUT/crash" -engine
-echo "=== F-029 close / late-save suite"
-adb shell am force-stop com.xrero.office || true
-SETTLE_S=0 bash "$ROOT/scripts/ci/run-crash-tests.sh" "$APP" "$TEST" "$OUT/close" || { echo "close suite: FAIL"; RC=1; }
-echo "=== UI + wiring suite"
-adb shell am force-stop com.xrero.office || true
-bash "$ROOT/scripts/ui/run-device-tests.sh" "$APP" "$TEST" "$OUT/ui" || { echo "UI suite: FAIL"; RC=1; }
-bash "$ROOT/scripts/ci/collect-crash-logs.sh" "$OUT/crash" -ui
+if [ "${XR_UI_SUITE:-1}" = "0" ]; then
+  echo "=== F-029 close suite + UI + wiring suite: not on this job (XR_UI_SUITE=0)"
+else
+  echo "=== F-029 close / late-save suite"
+  adb shell am force-stop com.xrero.office || true
+  SETTLE_S=0 bash "$ROOT/scripts/ci/run-crash-tests.sh" "$APP" "$TEST" "$OUT/close" || { echo "close suite: FAIL"; RC=1; }
+  echo "=== UI + wiring suite"
+  adb shell am force-stop com.xrero.office || true
+  bash "$ROOT/scripts/ui/run-device-tests.sh" "$APP" "$TEST" "$OUT/ui" || { echo "UI suite: FAIL"; RC=1; }
+  bash "$ROOT/scripts/ci/collect-crash-logs.sh" "$OUT/crash" -ui
+fi
 echo "=== crash / ANR guard"
 python3 "$ROOT/scripts/ci/crash_guard.py" "$OUT" --title "App crash / ANR guard (emulator $(basename "$OUT"))" \
   --md "$OUT/crash-guard.md" --json "$OUT/crash-guard.json" || { echo "crash guard: FAIL"; RC=1; }
