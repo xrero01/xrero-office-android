@@ -232,6 +232,34 @@ object Kit {
         }
     }
 
+    /** "isn't responding" dialogs of OTHER apps pressed away (Wait), for the record */
+    val foreignAnrs = ArrayList<String>()
+
+    /**
+     * A system "<app> isn't responding" dialog for ANOTHER app (seen: "Pixel Launcher isn't responding" on a fresh
+     * API 35 image) sits over the app and hides its screen from the test: press Wait and say so. The app's own
+     * ANR / crash dialog is left on screen (crashes() records it).
+     */
+    fun dismissForeignAnr(): String? {
+        val t = systemDialog() ?: return null
+        if (!(t.contains("responding") || t.contains("لا يستجيب"))) return null
+        if (t.contains("Xrero", ignoreCase = true) || t.contains("إكسريرو")) return null
+        return try {
+            val wait = Tree.roots("android").flatMap { Tree.nodes(it) }.firstOrNull { n ->
+                val l = (n.text ?: "").toString().trim()
+                n.isVisibleToUser && (l.equals("Wait", ignoreCase = true) || l == "انتظار")
+            } ?: return null
+            val r = Tree.bounds(wait)
+            device.click(r.centerX(), r.centerY())
+            sleep(1000)
+            foreignAnrs += t
+            Log.i(TAG, "pressed Wait on a system dialog of another app: $t")
+            t
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun findWebView(v: View?): WebView? {
         if (v == null) return null
         if (v is WebView) return v

@@ -60,6 +60,18 @@ envkills() {  # how many times the system killed the app because a Play services
   adb logcat -d 2>/dev/null | grep -cE "Killing [0-9]+:$PKG/.*(depends on provider|in dying proc)" || true
 }
 
+system_up() {  # the activity and package managers answer again after a system_server restart
+  local i
+  for i in $(seq 1 120); do
+    if adb shell service check activity 2>/dev/null | grep -q ": found" &&        adb shell pm path $PKG >/dev/null 2>&1 &&        [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      sleep 30   # launcher, Gboard and Play services come back too
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
 instrument() {  # <cell id> <dest> <name> <class> <timeout s> [extra -e args...]
   local id="$1" dest="$2" name="$3" cls="$4" limit="$5"; shift 5
   local try rc before
@@ -81,6 +93,15 @@ instrument() {  # <cell id> <dest> <name> <class> <timeout s> [extra -e args...]
       log "$id: $name - the system killed the app (a Play services process it uses died): run again"
       adb shell am force-stop $PKG || true
       sleep 20
+      continue
+    fi
+    if grep -qE "System has crashed|IActivityManager.*null object|Can't find service: activity" "$dest/instrument-$name.txt"; then
+      # the emulator's system_server restarted (seen: its watchdog killing a hung GNSS HAL): not the app. Kept as
+      # evidence; wait until the system answers again, then the suite runs once more.
+      mv "$dest/instrument-$name.txt" "$dest/instrument-$name-syscrash-$try.txt"
+      adb logcat -d 2>/dev/null | grep -E "Watchdog: \*\*\*|GOODBYE|system_server" | tail -5 >> "$dest/instrument-$name-syscrash-$try.txt"
+      log "$id: $name - the emulator's system restarted: waiting for it, then run again"
+      system_up || log "$id: the system did not come back"
       continue
     fi
     break
@@ -125,6 +146,10 @@ for sc in "${CELLS[@]}"; do
   if [ "$CLANG" = "ar" ]; then LOCALES="ar-AE,en-US"; else LOCALES="en-US,ar-AE"; fi
   if [ "$THEME" = "dark" ]; then NIGHT=yes; else NIGHT=no; fi
   log "=== $ID: phone languages $LOCALES, night=$NIGHT, font_scale=$FONT"
+  if [ "$FOLD" = "true" ]; then  # every sub-cell starts unfolded at the panel's own size
+    adb emu unfold >/dev/null 2>&1 || true
+    adb shell wm size reset >/dev/null 2>&1 || true
+  fi
   adb shell pm clear $PKG >/dev/null 2>&1
   adb shell appops set $PKG WRITE_SETTINGS allow || true
   adb logcat -c || true

@@ -92,6 +92,8 @@ t.value='';var r=t.getBoundingClientRect();return JSON.stringify({x:r.left,y:r.t
 """
     const val TA_READ = "var t=document.getElementById('xrmx-ta');return JSON.stringify({v:t?t.value:null,focus:document.activeElement?(document.activeElement.id||document.activeElement.tagName):null});"
     const val TA_REMOVE = "var t=document.getElementById('xrmx-ta');if(t)t.remove();return 'ok';"
+    const val TA_FOCUS = "var t=document.getElementById('xrmx-ta');if(!t)return 'none';t.focus();return document.activeElement===t?'ok':'not focused';"
+    const val TA_FOCUSED = "var t=document.getElementById('xrmx-ta');return t&&document.activeElement===t?'yes':'no';"
 
     /** every keyboard / input event this document sees (window, capture phase: before any page handler), for the Enter probes */
     const val EVENTS_ON = """

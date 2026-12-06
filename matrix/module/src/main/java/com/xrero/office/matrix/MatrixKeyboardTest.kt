@@ -22,6 +22,7 @@ class MatrixKeyboardTest {
         val lang = Kit.arg("lang", "en")
         rec = Recorder(cell, "kb")
         Recorder.env(rec)
+        Kit.dismissForeignAnr()
         val file = Editors.blankFromAssets("word", lang, "kb-$cell")
         val e = Editors.open(file)
         if (e == null) {
@@ -45,6 +46,7 @@ class MatrixKeyboardTest {
             }
         }
         Kit.sleep(1500)
+        Kit.dismissForeignAnr()?.let { rec.info("other-app-anr", "pressed Wait on: $it") }
         val r = ed.webRect()!!
         tap = (r.left + r.width() / 2) to (r.top + (r.height() * 0.30).toInt())
         val (x, y) = tap!!
@@ -241,15 +243,32 @@ class MatrixKeyboardTest {
             val dpr = o.optDouble("dpr", 1.0)
             val x = web.left + ((o.optDouble("x") + o.optDouble("w") / 2) * dpr).toInt()
             val y = web.top + ((o.optDouble("y") + o.optDouble("h") / 2) * dpr).toInt()
+            // the tap must give the textarea the focus: Gboard may already be up for the editor, and on a tablet the
+            // editor (its desktop toolbar layout) can take the focus back, so the page's focus is what is checked
+            fun focused() = ed.jsText(Js.TA_FOCUSED, top = true) == "yes"
+            var how = "tap"
             Kit.device.click(x, y)
             Kit.sleep(800)
-            if (!Gboard.waitShown(4000)) {
+            if (!focused()) {
+                how = "second tap"
                 Kit.device.click(x, y)
-                if (!Gboard.waitShown(4000)) {
-                    ed.showKeyboard()
-                    Gboard.waitShown(4000)
-                }
+                Kit.sleep(800)
             }
+            if (!focused()) {
+                how = "focus() from the page (the taps went to the editor)"
+                ed.jsText(Js.TA_FOCUS, top = true)
+                Kit.sleep(300)
+            }
+            if (!Gboard.waitShown(4000)) {
+                ed.showKeyboard()
+                Gboard.waitShown(4000)
+            }
+            if (!focused()) {
+                rec.step("kb", id, BLOCKED, "control: the plain <textarea> could not be given the focus (tap, second tap, focus()); " +
+                    "the page's focus stayed on ${ed.jsObj(Js.TA_READ, top = true).optString("focus")}")
+                return
+            }
+            note.append("focused by $how; ")
             if (Gboard.language() != "en") Gboard.switchTo("en")
             val info = Kit.editorInfo()
             ed.jsText(Js.EVENTS_ON, top = true)
@@ -290,7 +309,9 @@ class MatrixKeyboardTest {
     /** taps the suggestion that completes [prefix] (else the middle one); sets [picked] */
     private fun pick(prefix: String) {
         Kit.sleep(700)
-        val sug = Gboard.suggestions()
+        var sug = Gboard.suggestions()
+        // the strip can lag behind the last key: give it a moment more before calling it empty
+        if (sug.isEmpty()) Kit.waitUntil(2500, 250) { Gboard.suggestions().also { sug = it }.isNotEmpty() }
         val p = sug.firstOrNull { it.label.trim().lowercase().startsWith(prefix) && it.label.trim().length > prefix.length }
             ?: sug.getOrNull(sug.size / 2)
         picked = p?.label?.trim()

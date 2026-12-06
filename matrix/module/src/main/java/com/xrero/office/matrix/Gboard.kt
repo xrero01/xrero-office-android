@@ -227,11 +227,14 @@ object Gboard {
         val ck = charKeys(keys)
         if (ck.isEmpty()) return emptyList()
         val keyTop = ck.minOf { it.r.top }
+        // the words are inside the candidate holder (softkey_holder_fixed_candidates, Gboard 12 to 15); with no word
+        // being typed the header shows its toolbar instead (Settings, Clipboard, GIF ...), which are not words
+        val holder = keys.firstOrNull { it.res.endsWith("softkey_holder_fixed_candidates") } ?: return emptyList()
         // Gboard 12 puts the word in the candidate's content description (text is empty); the header's own buttons
         // (key_pos_header_*: More features, Voice input) and the system's nodes are not words
         return keys.filter {
             it.label.isNotBlank() && it.r.bottom <= keyTop + 4 && cps(it.label.trim()) in 1..40 &&
-                !it.res.contains("header") && !it.res.startsWith("android:")
+                !it.res.contains("header") && !it.res.startsWith("android:") && holder.r.contains(it.r.centerX(), it.r.centerY())
         }
             .distinctBy { it.r.centerX() / 8 }
             .sortedBy { it.r.left }

@@ -61,7 +61,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         val launch = Kit.app.packageManager.getLaunchIntentForPackage(APP)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         Kit.app.startActivity(launch)
-        val wall = Kit.waitRes("xr-acct-wall", 30_000)
+        val wall = Kit.waitUntil(30_000, 500) { Kit.dismissForeignAnr(); d.hasObject(By.res("xr-acct-wall")) }
         val home = d.hasObject(By.res("xr-home"))
         Kit.sleep(800)
         rec.step("app", "wall", if (wall && !home) PASS else FAIL,
@@ -73,7 +73,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         val i = Intent().setClassName(APP, Names.MAIN).putExtra(Names.TEST_SESSION, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         Kit.app.startActivity(i)
-        val home = Kit.waitRes("xr-home", 30_000)
+        val home = Kit.waitUntil(30_000, 500) { Kit.dismissForeignAnr(); d.hasObject(By.res("xr-home")) }
         Kit.sleep(800)
         rec.step("app", "home", if (home) PASS else FAIL,
             "test session (no xrero.com account): Home shown=$home, wall shown=${d.hasObject(By.res("xr-acct-wall"))}")
@@ -96,6 +96,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
 
     fun editor(kind: String) {
         val ext = Names.EXT.getValue(kind)
+        Kit.dismissForeignAnr()
         if (Kit.resumedName() != Names.MAIN || !d.hasObject(By.res("xr-home"))) home()
         val since = System.currentTimeMillis()
         val tile = d.wait(Until.findObject(By.res("xr-home-new-$kind")), 10_000)
@@ -148,11 +149,16 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
     /**
      * Foldable only: with the typed (unsaved) document open, fold the device to its outer screen, then open it again.
      * EditorActivity handles the size change itself (configChanges), so the same activity must stay up through both,
-     * still hold the typed text, and lay the page out for each screen (screenshots). The fold itself comes from the
-     * emulator console (adb emu fold / unfold), served by run-device.sh, asked for through a file in the app's files.
+     * still hold the typed text, and lay the page out for each screen (screenshots). The fold comes from the emulator
+     * console (adb emu fold / unfold, served by run-device.sh, asked for through a file in the app's files). A headless
+     * emulator answers the console but does not resize its display (run 47590027980): then the app-visible part of a
+     * fold, its window becoming the outer screen ([outer], the AVD's folded display region), is made with wm size, and
+     * the step says so.
      */
     private fun foldAndOpen(kind: String, ed: EditorSession, expected: String) {
+        val outer = Kit.arg("outer", "884x2208")
         val req = File(Kit.app.filesDir, "xr-fold-request.txt")
+        var simulated = false
         fun size() = Kit.onMain {
             val c = ed.activity.resources.configuration
             "${c.screenWidthDp}x${c.screenHeightDp}dp"
@@ -161,35 +167,52 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             val r = ed.jsObj(Js.WORD_READ)
             return if (r.has("err")) "(read failed: ${r.optString("err")})" else r.optString("text")
         }
-        fun ask(what: String): Pair<String, Boolean> {
+        fun ask(what: String): Triple<String, Boolean, String> {
             val before = size()
             req.writeText("${System.currentTimeMillis()} $what")
-            val changed = Kit.waitUntil(25_000, 500) { size() != before }
+            var how = "adb emu $what"
+            var changed = Kit.waitUntil(12_000, 500) { size() != before }
+            if (!changed && (what == "fold" || simulated)) {
+                Kit.shell(if (what == "fold") "wm size $outer" else "wm size reset")
+                simulated = what == "fold"
+                how = if (what == "fold") "wm size $outer: the outer screen's size (adb emu fold did not resize this headless emulator)"
+                else "wm size reset"
+                changed = Kit.waitUntil(15_000, 500) { size() != before }
+            }
             Kit.sleep(2500)
-            return "$before -> ${size()}" to changed
+            return Triple("$before -> ${size()}", changed, how)
         }
         val open0 = size()
-        val (folded, c1) = ask("fold")
-        val alive1 = Kit.resumed() === ed.activity
-        val t1 = if (alive1) text() else ""
-        val (v1, x1) = Txt.verdict(t1, expected)
-        rec.step(kind, "fold", when {
-            !c1 -> BLOCKED
-            alive1 && v1 == PASS -> PASS
-            else -> FAIL
-        }, if (!c1) "the emulator did not fold (screen $folded; see run-device.sh's fold log): not tested"
-        else "folded to the outer screen ($folded): " + (if (alive1) "the same editor is up and holds '${Txt.show(t1)}'$x1"
-        else "the editor is gone (screen ${Kit.resumedName()})"))
-        if (!c1) return
-        val (unfolded, c2) = ask("unfold")
-        val alive2 = Kit.resumed() === ed.activity
-        val t2 = if (alive2) text() else ""
-        val (v2, x2) = Txt.verdict(t2, expected)
-        rec.step(kind, "unfold", when {
-            alive2 && c2 && v2 == PASS -> PASS
-            else -> FAIL
-        }, "opened again ($unfolded, at the start $open0): " + (if (!c2) "the screen did not change back; " else "") +
-            (if (alive2) "the same editor is up and holds '${Txt.show(t2)}'$x2" else "the editor is gone (screen ${Kit.resumedName()})"))
+        try {
+            val (folded, c1, how1) = ask("fold")
+            val alive1 = Kit.resumed() === ed.activity
+            val t1 = if (alive1) text() else ""
+            val (v1, x1) = Txt.verdict(t1, expected)
+            rec.step(kind, "fold", when {
+                !c1 -> BLOCKED
+                alive1 && v1 == PASS -> PASS
+                else -> FAIL
+            }, if (!c1) "the screen did not change ($folded) by $how1: not tested"
+            else "folded ($how1; $folded): " + (if (alive1) "the same editor is up and holds '${Txt.show(t1)}'$x1"
+            else "the editor is gone (screen ${Kit.resumedName()})"))
+            if (!c1) return
+            val (unfolded, c2, how2) = ask("unfold")
+            val alive2 = Kit.resumed() === ed.activity
+            val t2 = if (alive2) text() else ""
+            val (v2, x2) = Txt.verdict(t2, expected)
+            rec.step(kind, "unfold", when {
+                alive2 && c2 && v2 == PASS -> PASS
+                else -> FAIL
+            }, "opened again ($how2; $unfolded, at the start $open0): " + (if (!c2) "the screen did not change back; " else "") +
+                (if (alive2) "the same editor is up and holds '${Txt.show(t2)}'$x2" else "the editor is gone (screen ${Kit.resumedName()})"))
+        } finally {
+            // never leave the device folded for the next steps and cells
+            if (simulated) Kit.shell("wm size reset")
+            if (size() != open0) {
+                req.writeText("${System.currentTimeMillis()} unfold")
+                Kit.waitUntil(12_000, 500) { size() == open0 }
+            }
+        }
     }
 
     /** waits for the editor and records how it opened; false when the rest cannot run */
@@ -375,6 +398,14 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             if (sheet) {
                 rec.shot("$kind-format-sheet")
                 nodeByRes("xr-fmt-done")?.let { d.click(it.centerX(), it.centerY()) }
+                Kit.sleep(700)
+                // the large-screen popover is a popup window: its test tags are not resource ids, and the bar's "Done"
+                // next to it is the reading-mode switch. Back closes the sheet / popover, only when the same Bold
+                // button is still there (the selection toolbar's Bold may show up once the sheet is gone).
+                if (boldButton()?.second == b.second) {
+                    d.pressBack()
+                    Kit.sleep(700)
+                }
             }
             "the app's own Bold button (${if (sheet) "Aa > " else ""}'${b.first}' at ${b.second})"
         } else {
@@ -491,5 +522,9 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                 (if (!ok) ": " + (fatal.map { lines.getOrElse(it + 2) { "" } } + anr + renderer).take(5).joinToString(" | ") else "") +
                 (if (teardown.isNotEmpty()) "; renderer exits after an editor closed (Chromium log only): ${teardown.size}" else ""),
             screenshot = false)
+        if (Kit.foreignAnrs.isNotEmpty()) {
+            rec.info("other-app-anr", "the harness pressed Wait on ${Kit.foreignAnrs.size} system dialog(s) of other apps: " +
+                Kit.foreignAnrs.distinct().joinToString(" | "))
+        }
     }
 }

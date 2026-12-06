@@ -174,6 +174,9 @@ def main():
         for f in sorted(c["dir"].glob("instrument-*-envkill-*.txt")):
             details.append(f"- {label} / {f.name}: the system killed the app because a Play services process it was "
                            f"bound to died (emulator start-up), the suite ran again (INFO, not counted)")
+        for f in sorted(c["dir"].glob("instrument-*-syscrash-*.txt")):
+            details.append(f"- {label} / {f.name}: the emulator's system_server restarted (e.g. its watchdog on a hung "
+                           f"GNSS HAL), the suite ran again once the system answered (INFO, not counted)")
         for what, cr in (("keyboard cases", kb_crash), ("setup", setup_crash)):
             if cr:
                 app_statuses.append(crash_status(cr))
