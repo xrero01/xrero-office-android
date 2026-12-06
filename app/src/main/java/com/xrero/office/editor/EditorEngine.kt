@@ -351,7 +351,9 @@ class EditorEngine(
 
     override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
+        val delay = if (BuildConfig.DEBUG) debugWriteDelayMs else 0L
         val queued = background("save") {
+            if (delay > 0) Thread.sleep(delay)          // debug builds only (CI): a slow storage
             val err = try {
                 document.write(activity.contentResolver, bytes)
                 null
@@ -880,6 +882,9 @@ class EditorEngine(
         const val SAVE_STUCK_MS = 60_000L
         /** after the app's write, how long the page's 'save-end' may take before the save counts as ended */
         const val SAVE_END_WAIT_MS = 5_000L
+        /** Debug builds only (CI): every write of the document waits this long first, as on a slow storage. */
+        @Volatile
+        var debugWriteDelayMs = 0L
         private const val CLOSED = "the editor has closed"
         private const val MAX_LOG = 20_000
     }

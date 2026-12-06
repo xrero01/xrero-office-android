@@ -220,6 +220,8 @@ public final class ScriptIme extends InputMethodService {
                             res = a && b;
                             break;
                         }
+                        // the keyboard's own Paste key / clipboard chip (Chromium: ImeAdapter -> WebContents.paste)
+                        case "paste": res = ic.performContextMenuAction(android.R.id.paste); break;
                         case "wait": res = true; wait = s.optLong(1, 100); break;
                         default: res = "unknown op";
                     }

@@ -1,5 +1,6 @@
 package com.xrero.office.engine
 
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -7,6 +8,7 @@ import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.Blanks
 import com.xrero.office.editor.OfficeKind
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -16,13 +18,21 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * F-002 "kill 1 s after Home" (stress run 47579804359: 39 of 39 words lost), end to end, in TWO instrumentation runs
+ * F-002, end to end, with the process ended at a CONTROLLED moment (the first version let the instrumentation's own
+ * teardown end it 1.2 - 4 s after Home: a false PASS). Two kinds of instrumentation runs
  * (scripts/engine/run-engine-tests.sh):
- *  1. [a_typeThenHomeThenTheProcessEnds]: types a sentence, presses Home and returns 1 s later - the end of the
- *     instrumentation force-stops the app process ("finished inst"; the script force-stops it again in case), so the
- *     process ends ~1 s after Home with no further chance to save, as the low-memory killer would;
- *  2. [b_afterTheProcessEndedTheTextIsBack]: a new process - the file holds the sentence, and the editor opened on
- *     it again shows it (the way back after the process ended: the activity's intent names the file).
+ *
+ *  1. one run per case, each ending with a SIGKILL of the app process from the test itself, exactly when planned
+ *     (Process.killProcess, as the low-memory killer or `kill -9` would - no callback runs after it):
+ *       [a1_kill1sAfterHome]        types, Home, SIGKILL 1.0 s after Home (the stress run's "kill 1 s after Home");
+ *       [a2_swipe300msInOverview], [a3_swipe1sInOverview], [a4_swipe3sInOverview]: types, Overview, and 0.3 / 1 / 3 s
+ *       later the card is swiped away - the task is removed (onPause, onStop, onDestroy) and the process ends ~16 ms
+ *       after onDestroy, as the system does after a Recents swipe (during an instrumentation the system itself only
+ *       marks the process to be killed later, so the test ends it the same way).
+ *     Each one writes what the disk held at the kill into engine-results-lifecycle-<case>.json first ("killedAtMs");
+ *     the script checks that line, since the run itself necessarily ends with "Process crashed".
+ *  2. one run of a new process: [b1_kill1sTextIsBack] ... [b4_swipe3sTextIsBack] - the editor opened on each document
+ *     again shows the typed sentence, and after a save the file holds it.
  */
 @RunWith(AndroidJUnit4::class)
 class LifecycleKillTest {
@@ -34,62 +44,218 @@ class LifecycleKillTest {
         assumeTrue("editor needs ${WebViewSupport.MIN_MAJOR}+: ${support.describe()}", support.usable)
     }
 
+    // ------------------------------------------------------------------------------ phase 1: each ends in SIGKILL
+
     @Test
-    fun a_typeThenHomeThenTheProcessEnds() {
-        Results.name = "lifecycle-kill"
-        val f = Kit.blank(OfficeKind.WORD, "en", NAME)
+    fun a1_kill1sAfterHome() = typeLeaveKill(KILL_1S) { d, t0 ->
+        waitUntil(t0 + 1000)
+        Kill.at(t0, d)
+    }
+
+    @Test
+    fun a2_swipe300msInOverview() = typeLeaveKill(SWIPE_300) { d, t0 -> swipeAt(d, t0, 300) }
+
+    @Test
+    fun a3_swipe1sInOverview() = typeLeaveKill(SWIPE_1000) { d, t0 -> swipeAt(d, t0, 1000) }
+
+    @Test
+    fun a4_swipe3sInOverview() = typeLeaveKill(SWIPE_3000) { d, t0 -> swipeAt(d, t0, 3000) }
+
+    /**
+     * A blank, the sentence typed through the test keyboard, then the leave of [case] (Home or Overview) at t0 - taken
+     * BEFORE the key is injected, so every planned delay is at most what it says - then [end], which kills.
+     */
+    private fun typeLeaveKill(case: Case, end: (Doc, Long) -> Unit) {
+        Results.name = "lifecycle-${case.tag}"
+        val f = Kit.blank(OfficeKind.WORD, "en", case.file)
         Ime.select()
         val d = Kit.open(f, "en")                 // never closed: the process ends under it
         d.waitReady()
         Life.focusEditor(d)
-        Life.commit(d, "kill-1s", TEXT)
+        Life.commit(d, case.tag, TEXT)
         Life.waitFirstParagraph(d, TEXT)
-        val from = d.log().size
-        val stamp0 = f.lastModified() to f.length()
-        Kit.shell("input keyevent KEYCODE_HOME")
+        Kill.prepare(case, f, d)
         val t0 = SystemClock.elapsedRealtime()
-        // measured, not asserted: when the document file changed after Home, and what a kill at exactly 1.0 s would
-        // leave (the write is a rename over the old file - atomic, so a copy taken now is what the disk holds)
-        var changedAfterMs = -1L
-        while (SystemClock.elapsedRealtime() - t0 < KILL_AFTER_MS) {
-            if (changedAfterMs < 0 && (f.lastModified() to f.length()) != stamp0) changedAfterMs = SystemClock.elapsedRealtime() - t0
-            Thread.sleep(20)
-        }
-        val at1s = File(Kit.out, "$NAME-at-1s.docx")
-        f.copyTo(at1s, overwrite = true)
-        Results.put("kill1s.fileChangedAfterHomeMs", changedAfterMs)
-        Results.put("kill1s.fileAt1s", try { Life.docxText(at1s) } catch (e: Exception) { "unreadable: $e" })
-        val lines = d.log().drop(from)
-        Results.put("kill1s.linesBeforeTheKill", JSONArray(lines.filter { it.contains("save") }))
-        Results.put("kill1s.writtenBeforeTheKill", lines.any { it.startsWith("saved to the document:") })
-        Log.i(Kit.TAG, "kill-1s: ${SystemClock.elapsedRealtime() - t0} ms after Home, the process ends now; editor: $lines")
-        val left = KILL_AFTER_MS - (SystemClock.elapsedRealtime() - t0)
-        if (left > 0) Thread.sleep(left)
+        Kit.shell("input keyevent ${case.key}")
+        end(d, t0)
     }
 
+    /** the Recents swipe [ms] after Overview opened: the task goes, the process ~16 ms after onDestroy */
+    private fun swipeAt(d: Doc, t0: Long, ms: Long) {
+        waitUntil(t0 + ms)
+        val swipe = SystemClock.elapsedRealtime()
+        d.main { it.finishAndRemoveTask() }
+        val end = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < end && !d.main { it.isDestroyed }) Thread.sleep(4)
+        Results.put("swipe.destroyedAfterSwipeMs", SystemClock.elapsedRealtime() - swipe)
+        Thread.sleep(16)
+        Kill.at(t0, d)
+    }
+
+    private fun waitUntil(at: Long) {
+        while (true) {
+            val left = at - SystemClock.elapsedRealtime()
+            if (left <= 0) return
+            Thread.sleep(minOf(left, 10))
+        }
+    }
+
+    // -------------------------------------------------------------------------- phase 2: a new process, reopened
+
     @Test
-    fun b_afterTheProcessEndedTheTextIsBack() {
-        val f = File(Blanks.documents(Kit.app), "$NAME.docx")
+    fun b1_kill1sTextIsBack() = textIsBack(KILL_1S)
+
+    @Test
+    fun b2_swipe300msTextIsBack() = textIsBack(SWIPE_300)
+
+    @Test
+    fun b3_swipe1sTextIsBack() = textIsBack(SWIPE_1000)
+
+    @Test
+    fun b4_swipe3sTextIsBack() = textIsBack(SWIPE_3000)
+
+    private fun textIsBack(case: Case) {
+        val f = File(Blanks.documents(Kit.app), "${case.file}.docx")
         assertTrue("phase 1 made $f", f.isFile)
-        Results.name = "lifecycle-kill-after"       // a new process: its own results file (phase 1 keeps its own)
+        Results.name = "lifecycle-${case.tag}-after"   // a new process: its own results file (phase 1 keeps its own)
         val inFile = Life.docxText(f)
-        f.copyTo(File(Kit.out, "$NAME-after-kill.docx"), overwrite = true)
-        Results.put("kill1s.fileAfterTheKill", inFile)
+        f.copyTo(File(Kit.out, "${case.file}-after-kill.docx"), overwrite = true)
+        Results.put("fileAfterTheKill", inFile)
+        Results.put("snapshotsBeforeOpen", Kill.snapshots())
         var onScreen = emptyList<String>()
+        var saved = ""
+        var lines = emptyList<String>()
+        var leftAfterSave = emptyList<String>()
         Kit.open(f, "en").use { d ->
             d.waitReady()
             onScreen = Life.paras(d.jsJson(Doc.WORD_PROBE))
-            Kit.screenshot("kill-1s-reopened")
+            Kit.screenshot("${case.tag}-reopened")
+            lines = d.log()
+            Results.put("editorAfterTheKill", JSONArray(onScreen))
+            Results.put("openLines", JSONArray(lines.filter { it.contains("snapshot") || it.contains("unsaved") || it.contains("open") || it.contains("restor") }))
+            if (onScreen.firstOrNull() == TEXT) {
+                // the text is back on screen: a save puts it into the file, and the snapshot is no longer needed
+                d.save()
+                saved = Life.docxText(f)
+                leftAfterSave = Kill.snapshotsOf(f)        // before the close: leaving makes a new one again
+                Results.put("snapshotsAfterSave", Kill.snapshots())
+                d.keepFile("${case.file}-after-save.docx")
+            }
         }
-        Results.put("kill1s.editorAfterTheKill", JSONArray(onScreen))
-        assertEquals("the file after the process ended 1 s after Home", TEXT, inFile)
-        assertEquals("the editor reopened after the process ended", TEXT, onScreen.firstOrNull())
+        Results.put("fileAfterSave", saved)
+        assertEquals(
+            "${case.what}: the editor opened on the document again shows the typed text (file after the kill: '$inFile'; " +
+                "editor: ${lines.filter { it.contains("snapshot") || it.contains("unsaved") || it.contains("restor") }.takeLast(6)})",
+            TEXT, onScreen.firstOrNull(),
+        )
+        assertEquals("${case.what}: the file after the reopened editor saved", TEXT, saved)
+        assertTrue("${case.what}: no snapshot of the document is left once a save put the text into the file: $leftAfterSave",
+            leftAfterSave.isEmpty())
     }
 
+    /** one process-death case: its document, the key that leaves the editor, what the assertion calls it */
+    class Case(val tag: String, val file: String, val key: String, val what: String)
+
     companion object {
-        const val NAME = "xr-kill-1s"
-        const val TEXT = "Typed before Home and kept after the process ended"
-        /** the stress run's "kill 1 s after Home" */
-        const val KILL_AFTER_MS = 1000L
+        const val TEXT = "Typed before leaving and kept after the process ended"
+        val KILL_1S = Case("kill-1s", "xr-kill-1s", "KEYCODE_HOME", "SIGKILL 1.0 s after Home")
+        val SWIPE_300 = Case("swipe-300", "xr-swipe-300", "KEYCODE_APP_SWITCH", "Recents swipe 0.3 s after Overview opened")
+        val SWIPE_1000 = Case("swipe-1000", "xr-swipe-1000", "KEYCODE_APP_SWITCH", "Recents swipe 1 s after Overview opened")
+        val SWIPE_3000 = Case("swipe-3000", "xr-swipe-3000", "KEYCODE_APP_SWITCH", "Recents swipe 3 s after Overview opened")
+    }
+}
+
+/** The measurements of a phase-1 run, written before the SIGKILL ends it. */
+object Kill {
+    private var file: File? = null
+    private var stamp: Pair<Long, Long>? = null
+    private var from = 0
+    private var name = ""
+
+    fun prepare(case: LifecycleKillTest.Case, f: File, d: Doc) {
+        file = f
+        name = case.file
+        stamp = f.lastModified() to f.length()
+        from = d.log().size
+        Results.put("case", case.what)
+    }
+
+    /** records what a SIGKILL right now leaves (the file is replaced by a rename: what it holds now is on disk) */
+    fun at(t0: Long, d: Doc) {
+        val f = file!!
+        val now = SystemClock.elapsedRealtime() - t0
+        val atKill = File(Kit.out, "$name-at-kill.docx")
+        f.copyTo(atKill, overwrite = true)
+        val lines = runCatching { d.log().drop(from) }.getOrDefault(emptyList())
+        Results.put("fileChanged", (f.lastModified() to f.length()) != stamp)
+        Results.put("fileAtKill", try { Life.docxText(atKill) } catch (e: Exception) { "unreadable: $e" })
+        Results.put("snapshotsAtKill", snapshots())
+        Results.put("snapshotHoldsTheText", snapshotHolds(f, LifecycleKillTest.TEXT.split(' ')))
+        Results.put("linesBeforeTheKill", JSONArray(lines.filter { it.contains("sav") || it.contains("snapshot") || it.contains("closing") }))
+        Results.put("killedAtMs", now)
+        Log.i(Kit.TAG, "$name: SIGKILL ${now} ms after leaving; editor: $lines")
+        Process.killProcess(Process.myPid())
+        Thread.sleep(5000)                         // never reached
+    }
+
+    /** the unsaved-edits snapshots on disk (EditorEngine: files/xr-recovery/<id>/meta.json), for the record */
+    fun snapshots(): JSONArray {
+        val out = JSONArray()
+        val root = File(Kit.app.filesDir, "xr-recovery")
+        root.listFiles()?.forEach { dir ->
+            val meta = File(dir, "meta.json")
+            out.put(
+                JSONObject().put("dir", dir.name)
+                    .put("meta", if (meta.isFile) runCatching { JSONObject(meta.readText()) }.getOrNull() ?: meta.readText() else JSONObject.NULL)
+                    .put("files", JSONArray(dir.walkTopDown().filter { it.isFile }.map { "${it.relativeTo(dir)} ${it.length()}" }.toList())),
+            )
+        }
+        return out
+    }
+
+    /** the snapshot folders whose meta names [f] (complete ones: the meta is written last) */
+    fun snapshotsOf(f: File): List<String> {
+        val root = File(Kit.app.filesDir, "xr-recovery")
+        return root.listFiles()?.filter { dir ->
+            val meta = File(dir, "meta.json")
+            val text = if (meta.isFile) runCatching { meta.readText() }.getOrDefault("") else ""
+            text.contains(f.absolutePath.replace("/", "\\/")) || text.contains(f.absolutePath)
+        }?.map { it.name } ?: emptyList()
+    }
+
+    /**
+     * The snapshot of [f] on disk holds every one of [words]: the editor's own document bytes (Editor.bin) keep their
+     * text as UTF-16LE strings (sdkjs CMemory.WriteString2), so each word is searched for in that form.
+     */
+    fun snapshotHolds(f: File, words: List<String>): Boolean {
+        val root = File(Kit.app.filesDir, "xr-recovery")
+        for (name in snapshotsOf(f)) {
+            val dir = File(root, name)
+            val meta = runCatching { JSONObject(File(dir, "meta.json").readText()) }.getOrNull() ?: continue
+            val bin = File(dir, meta.optString("bin"))
+            if (!bin.isFile) continue
+            val bytes = bin.readBytes()
+            if (words.all { indexOf(bytes, it.toByteArray(Charsets.UTF_16LE)) >= 0 }) return true
+        }
+        return false
+    }
+
+    private fun indexOf(hay: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty()) return 0
+        outer@ for (i in 0..hay.size - needle.size) {
+            for (j in needle.indices) if (hay[i + j] != needle[j]) continue@outer
+            return i
+        }
+        return -1
+    }
+
+    /** waits up to [ms] for a snapshot of [f]; the ms after [t0] when it was first seen, -1 when none came */
+    fun waitSnapshot(f: File, t0: Long, ms: Long): Long {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            if (snapshotsOf(f).isNotEmpty()) return SystemClock.elapsedRealtime() - t0
+            Thread.sleep(10)
+        }
+        return -1
     }
 }
