@@ -81,7 +81,6 @@
 29. اكتب: `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1 -Tag <التاج>` وحط التاج مكان `<التاج>` بالظبط زي ما Claude بعته. ← سطر `release : <التاج>`، وبعده `OK: built from main.`، وبعده تحميل حوالي 130 ميجا، وبعده `OK: the file is exactly the one CI built.`، وبعده `Enter Passphrase for keystore:`.
 30. اكتب كلمة سر مفتاح الرفع واضغط Enter. ← `jar verified.` وبعده `matches upload_cert_sha256.txt`، وبعدهم مربع أخضر **READY FOR PLAY CONSOLE** فيه مسار الملف: `Desktop\XreroOffice-Android-upload\XreroOffice-21.0-<رقم>-signed.aab`.
 31. لو ظهر **STOPPED** بالأحمر في أي لحظة: ما تكمّلش. ابعت السطر الأحمر لـClaude (من غير كلمة السر). لو سطر `OK: built from main.` ما ظهرش خالص، اعتبره STOPPED برضه. ← Claude يقولك تعمل إيه.
-    (لو آخر سطر في المربع الأخضر بيقول `Closed testing`: ده نص قديم في السكربت، ما تمشيش عليه. كل نسخة بتترفع على Internal testing الأول، من الخطوة 32.)
 32. في Play Console افتح التطبيق ← من القايمة اللي على الجنب **Test and release** ← **Testing** ← **Internal testing**. ← صفحة Internal testing.
 33. أول مرة بس: تبويب **Testers** ← **Create email list** ← اسم القايمة `Xrero Office internal` ← اكتب إيميل جوجل اللي على موبايلك الأندرويد ← **Save changes** ← **Create**. ← القايمة ظاهرة.
 34. أول مرة بس: علّم على القايمة دي، وفي خانة **Feedback URL or email address** اكتب `info@xrero.com` ← **Save changes**. ← محفوظ.

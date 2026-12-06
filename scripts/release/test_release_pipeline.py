@@ -8,8 +8,8 @@ Each test pins one rule that an independent check found missing (5 Dec 2026), so
     from main (early guard + publish guard + "source branch: main" in the notes), only after controls + smoke;
     a missing QA gate script is an error; no checkout keeps a token
   - debug / smoke APK artifacts expire after 3 days (build.yml, release.yml)
-  - docs/play/UPLOAD-TODAY-AR.md: the top line says to start only with the tag Claude gives from main; every
-    sign-aab.ps1 call passes -Tag
+  - docs/play/OWNER-STEPS-AR.md (the one owner guide): waits for the tag Claude gives from main before it signs;
+    every sign-aab.ps1 call passes -Tag; docs/play/UPLOAD-TODAY-AR.md is only a pointer to it
   - sign-aab.ps1: refuses placeholders and commits that are not on main (compare API), prints the source commit
   - the ciRelease build type and its TestSession copy (same code as the debug one)
   - check_aab_minimal.py's dex scan: FAIL with the marker, PASS without it (synthetic bundles)
@@ -213,20 +213,35 @@ class BuildWorkflow(unittest.TestCase):
 
 
 class OwnerDoc(unittest.TestCase):
-    doc = read('docs/play/UPLOAD-TODAY-AR.md')
+    """One owner guide (F-001, integrate/rc2): docs/play/OWNER-STEPS-AR.md holds every step in the safe order and
+    waits for the tag Claude gives from main; docs/play/UPLOAD-TODAY-AR.md only points to it."""
+    pointer = read('docs/play/UPLOAD-TODAY-AR.md')
+    guide = read('docs/play/OWNER-STEPS-AR.md')
 
-    def test_top_line_waits_for_the_tag_from_main(self):
-        lines = [l for l in self.doc.splitlines() if l.strip() and not l.startswith('<div')]
-        top = lines[0]
-        self.assertIn('main', top)
-        self.assertIn('tag', top)
-        self.assertIn('Claude', top)
+    def test_upload_today_is_only_a_pointer(self):
+        lines = [l for l in self.pointer.splitlines() if l.strip() and not l.lstrip().startswith(('<div', '</div'))]
+        self.assertLessEqual(len(lines), 5, lines)
+        self.assertTrue(lines[0].startswith('# '), lines[0])
+        self.assertIn('(OWNER-STEPS-AR.md)', self.pointer)
+        # the old closed-testing-first steps (F-001) must not come back here
+        for step in ('Closed testing', 'اختبار مغلق', 'Send changes for review', 'Data safety', 'App access',
+                     'Create new release', 'Enter Passphrase'):
+            self.assertNotIn(step, self.pointer)
+
+    def test_guide_waits_for_the_tag_from_main(self):
+        waits = [l for l in self.guide.splitlines() if 'Claude' in l and '**التاج**' in l and '**main**' in l]
+        self.assertTrue(waits, 'no step waits for the tag Claude gives from main')
+        first_sign = self.guide.index('sign-aab.ps1')
+        self.assertLess(self.guide.index(waits[0]), first_sign, 'the guide signs before it waits for the tag')
+        self.assertIn('PLACEHOLDER', self.guide)
 
     def test_every_sign_call_passes_the_tag(self):
-        calls = [l for l in self.doc.splitlines() if 'sign-aab.ps1' in l]
-        self.assertTrue(calls)
-        for l in calls:
-            self.assertIn('-Tag', l, l)
+        for name, doc in (('OWNER-STEPS-AR.md', self.guide), ('UPLOAD-TODAY-AR.md', self.pointer)):
+            calls = [l for l in doc.splitlines() if 'sign-aab.ps1' in l]
+            if name == 'OWNER-STEPS-AR.md':
+                self.assertTrue(calls, name)
+            for l in calls:
+                self.assertIn('-Tag', l, l)
 
 
 class SignScript(unittest.TestCase):
