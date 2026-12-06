@@ -229,8 +229,8 @@
     <string name="xrc_paste">Paste</string>
     <string name="xrc_select_all">Select all</string>
     <!-- leaving the editor could not save (EditorChromeSession.close, SaveProblemDialog) -->
-    <string name="xrc_save_failed_title">Couldn't save</string>
-    <string name="xrc_save_failed_body">Your changes are still here, but they couldn't be saved to this file.</string>
+    <string name="xrc_save_failed_title">Couldn\'t save</string>
+    <string name="xrc_save_failed_body">Your changes are still here, but they couldn\'t be saved to this file.</string>
     <string name="xrc_save_slow_body">Saving is taking longer than usual. Your changes are still here.</string>
     <string name="xrc_save_retry">Try again</string>
     <string name="xrc_save_share_copy">Share a copy</string>
