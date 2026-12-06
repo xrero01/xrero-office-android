@@ -1,7 +1,9 @@
 package com.xrero.office.bridge
 
+import androidx.webkit.JavaScriptExecutionException
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewOutcomeReceiver
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,6 +32,8 @@ class HostBridgeCrashTest {
         override fun postMessage(arrayBuffer: ByteArray) {
             sent += "bytes:${arrayBuffer.size}"
         }
+
+        override fun executeJavaScript(script: String, receiver: WebViewOutcomeReceiver<String, JavaScriptExecutionException>?) {}
     }
 
     /** a host whose every command fails the way EditorEngine's did once the editor was destroyed */
@@ -86,6 +90,7 @@ class HostBridgeCrashTest {
         val gone = object : JavaScriptReplyProxy() {
             override fun postMessage(message: String): Unit = throw IllegalStateException("the WebView was destroyed")
             override fun postMessage(arrayBuffer: ByteArray): Unit = throw IllegalStateException("the WebView was destroyed")
+            override fun executeJavaScript(script: String, receiver: WebViewOutcomeReceiver<String, JavaScriptExecutionException>?) {}
         }
         val m = HostBridge::class.java.getDeclaredMethod("onMessage", WebMessageCompat::class.java, JavaScriptReplyProxy::class.java)
         m.isAccessible = true
