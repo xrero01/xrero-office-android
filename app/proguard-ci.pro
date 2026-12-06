@@ -21,8 +21,12 @@
 # The libraries the test APK shares with the app are NOT in the test APK (AGP leaves them out: the app has them), so
 # every class of theirs the tests use must survive R8 in the app - R8 removed these (run 47626111711: all four
 # ciRelease runs died in AndroidJUnitRunner.onCreate, NoClassDefFoundError androidx.tracing.Trace). The list is what
-# scripts/gates/dexlink.py found missing in that build; build.yml runs the same check on every ciRelease APK set, so a
-# test that starts using another shared class fails there, before any emulator, naming the class to add here.
+# scripts/gates/dexlink.py found missing in that build (82), plus the 3 the next build dropped once those were kept
+# (run 47630459596: ComposablesKt, ComposableLambdaKt, SemanticsOwnerKt - R8 inlined them away). Together they are
+# every library class the test APK refers to (outside kotlin.** and androidx.core.content.**, kept above), so R8 can
+# no longer remove one of them. build.yml runs the same check on every ciRelease APK set: a test that starts using
+# another shared class fails there, before any emulator, naming the class to add here.
+-keep class androidx.compose.runtime.ComposablesKt { *; }
 -keep class androidx.compose.runtime.CompositionLocal { *; }
 -keep class androidx.compose.runtime.CompositionLocalKt { *; }
 -keep class androidx.compose.runtime.MonotonicFrameClock$DefaultImpls { *; }
@@ -32,6 +36,7 @@
 -keep class androidx.compose.runtime.SnapshotStateKt { *; }
 -keep class androidx.compose.runtime.Updater { *; }
 -keep class androidx.compose.runtime.internal.ComposableLambda { *; }
+-keep class androidx.compose.runtime.internal.ComposableLambdaKt { *; }
 -keep class androidx.compose.runtime.snapshots.Snapshot$Companion { *; }
 -keep class androidx.compose.ui.ComposedModifierKt { *; }
 -keep class androidx.compose.ui.geometry.Offset$Companion { *; }
@@ -55,6 +60,7 @@
 -keep class androidx.compose.ui.platform.ViewRootForTest$Companion { *; }
 -keep class androidx.compose.ui.platform.WindowRecomposerFactory { *; }
 -keep class androidx.compose.ui.semantics.SemanticsConfigurationKt { *; }
+-keep class androidx.compose.ui.semantics.SemanticsOwnerKt { *; }
 -keep class androidx.compose.ui.text.font.FontFamilyResolver_androidKt { *; }
 -keep class androidx.compose.ui.text.input.ImeAction$Companion { *; }
 -keep class androidx.compose.ui.unit.AndroidDensity_androidKt { *; }
