@@ -518,7 +518,9 @@ class EditorEngine(
                 null
             }
             main.post {
-                if (!torn) done(err)                 // never an answer to a page that was closed meanwhile
+                // always answered, also after the editor closed (F-029, CloseCrashTest a): HostBridge's answer to a
+                // page that is gone is safe, and the page's last save must hear that it reached the document
+                done(err)
                 val ms = SystemClock.elapsedRealtime() - t0
                 if (err == null) {
                     saves++
@@ -554,7 +556,7 @@ class EditorEngine(
                 e.message ?: e.toString()
             }
             main.post {
-                if (!torn) done(err)
+                done(err)
                 if (err == null) emit("export", out.path) else emit("export-failed", err)
             }
         }
@@ -587,7 +589,7 @@ class EditorEngine(
                 e.message ?: e.toString()
             }
             main.post {
-                if (!torn) done(err)
+                done(err)
                 log(if (err == null) "snapshot kept: ${bytes.size} bytes, ${media.size} pictures, in ${SystemClock.elapsedRealtime() - t0} ms"
                     else "snapshot not kept: $err")
             }
@@ -617,7 +619,7 @@ class EditorEngine(
             } else {
                 val queued = background("picture") {
                     val got = try { readPicture(uri) } catch (e: Exception) { null }
-                    main.post { if (!torn) done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
+                    main.post { done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
                 }
                 if (!queued) done(null)
             }
