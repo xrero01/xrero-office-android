@@ -19,8 +19,10 @@ import org.junit.runner.RunWith
  *  - BaselineProfile = what a Play install runs (Play applies the bundle's baseline profile at install time);
  *  - NoProfile       = the worst case (nothing compiled ahead of time; JIT only).
  *
- * "Home" is whatever MainActivity shows first. On main that is the M0 Home; with the account wall (feat/ui) a fresh
- * install shows the wall - the signed-in Home needs a benchmark build with a test session (docs/perf/PERF.md).
+ * "Home" is whatever MainActivity shows first. The launch carries the CI test session extra: where the build's
+ * TestSession is switched on (the perf CI's engine-contract rows) that is the signed-in Home; where it is the release
+ * no-op (a plain benchmarkRelease of main since d93e4c4) it is the account wall, i.e. the first screen of a signed-out
+ * user (docs/perf/PERF.md, "CI rows").
  */
 @RunWith(AndroidJUnit4::class)
 class StartupBenchmark {
@@ -42,6 +44,6 @@ class StartupBenchmark {
         iterations = 10,
         setupBlock = { pressHome() },
     ) {
-        startActivityAndWait()
+        startActivityAndWait { it.putExtra(Target.EXTRA_TEST_SESSION, true) }
     }
 }

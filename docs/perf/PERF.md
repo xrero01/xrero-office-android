@@ -35,13 +35,24 @@ All on `google_apis` API 36 x86_64, Pixel 6 profile, software GPU (`swiftshader_
 |---|---|---|---|
 | `branch / normal` | this branch (main + perf module) | 4096 MB | yes |
 | `branch / 2gb` | this branch | 2048 MB, low-RAM | reported |
-| `engine / normal` | + `feat/engine` merged in the runner, as it stands | 4096 MB | yes |
-| `engine-contract / normal` | + `feat/engine` + the five contract lines (`scripts/perf/engine_trace_preview.py`) | 4096 MB | yes |
+| `engine / normal` | + `ENGINE_REF` (default `feat/engine`) merged in the runner, as it stands | 4096 MB | yes |
+| `engine-contract / normal` | + `ENGINE_REF` + the five contract lines + the CI test session (`scripts/perf/engine_trace_preview.py`) | 4096 MB | yes |
 | `engine-contract / 2gb` | same | 2048 MB, low-RAM | reported |
 
 The engine rows are merged and patched **inside the runner only**; nothing is pushed to `feat/engine`. The
 `engine-contract` rows exist so the editor numbers are measured on the real editor before the engine adopts the
 contract; once it does, `engine_trace_preview.py` reports "already implements" and changes nothing.
+
+Since main d93e4c4 (merged into this branch) main holds the engine, the account wall, Home, the editor chrome and the
+files layer, so what a row starts depends on the account:
+
+- `branch` and `engine` rows: the release `TestSession` is the no-op, so cold start measures the **account wall** (the
+  first screen of a signed-out user) and the editor is skipped (no trace contract).
+- `engine-contract` rows: `engine_trace_preview.py` also makes the runner's `src/release` `TestSession` the debug one,
+  switched on. Every launch of the tests carries `--ez XR_TEST_SESSION true` (`Target.EXTRA_TEST_SESSION`), so these
+  rows measure the **signed-in Home** and the editor with its chrome, as a signed-in user gets them. The local test
+  account is never sent to xrero.com (`XreroAccount.refresh` / `deleteAccount` skip a local session) and nothing of it
+  is committed.
 
 The baseline profile used by every row is generated in the `profile` job from this branch (Home journey; the editor
 journey joins automatically when the editor implements the contract) and uploaded as the `baseline-profile` artifact.
@@ -96,17 +107,17 @@ calls); a renamed section is a contract change (bump `version` in all three plac
 `EditorActivity` is not exported and opens only the app's own files or `content://` documents, and a release-like
 build cannot be entered with `run-as`. The CI image is `google_apis` (userdebug), so `Env` uses `su root` to copy the
 document into `files/Documents` (owner + SELinux label of the app) and to start `EditorActivity` by component with
-`EXTRA_FILE` / `EXTRA_LANG=ar`. Without `su` the editor tests skip with that reason. Nothing is exported or opened up
-in the app for testing.
+`EXTRA_FILE` / `EXTRA_LANG=ar` (+ `XR_TEST_SESSION=true`, see "CI rows"). Without `su` the editor tests skip with
+that reason. Nothing is exported or opened up in the app for testing.
 
 ## Known limits (read the numbers with these)
 
 - **Emulator, software GPU:** numbers are a CI baseline for trends and the plan's gates, not a phone's numbers. The
   plan's real-device checks (M6: open a 10-page docx <= 4 s cold on the reference device) stay owner/remote-lab runs.
-- **"Home" is the first screen.** On main it is the M0 Home. With the account wall (feat/ui) a fresh benchmark install
-  shows the wall; measuring the signed-in Home needs a benchmark-variant test session (feat/release compiles the
-  test session out of every non-debug build, `src/release/.../TestSession.kt`, which the Baseline Profile plugin
-  copies into `benchmarkRelease`). Until then the startup number is "cold start to the first screen".
+- **"Home" = the first screen.** `branch` / `engine` rows: the account wall (signed out). `engine-contract` rows: the
+  signed-in Home through the runner-only CI test session (see "CI rows"). A committed way to measure the signed-in
+  Home without a runner patch needs a benchmark build type with the test session: feat/release's `ciRelease`
+  (`.ci` package, test session) gives one - the Baseline Profile plugin derives `benchmarkCiRelease` from it.
 - **Editor opens are cold** (fresh process + fresh renderer): the worst case. Opening from a running Home is faster.
 - **2 GB profile** = an emulator with 2048 MB RAM (the guest reports ~2.4 GB MemTotal) made a low-RAM device:
   `run-perf.sh` (`XR_LOW_RAM=1`) sets `ro.config.low_ram=true` as root (unset on the `google_apis` image, so it can be
@@ -124,17 +135,20 @@ in the app for testing.
 
 ## Merging with the other feature branches
 
-Checked by trial merges of `feat/perf` with each branch head of 2026-12-05 (no push):
+main d93e4c4 (integrate/dev1: feat/engine a1ab77e, feat/ui f0078c2, feat/editor-chrome f12fb24, feat/files 0ecf9f5,
+feat/store e57a208) is merged into `feat/perf`. The two conflicts were append-only and keep both sides:
+`settings.gradle.kts` (`include(":benchmark")` next to `:ui`, `:editor-chrome`, `:files`) and `app/build.gradle.kts`
+(`profileinstaller` + `baselineProfile(project(":benchmark"))` next to the three `implementation(project(...))`).
+main's debug-only web-assets block is replaced by this branch's allow-list (below), which still includes `debug`.
+So `feat/perf` -> main merges without conflicts as of d93e4c4.
 
-- `feat/engine` (a66cd65), `feat/ime`, `feat/store-graphics`: merge cleanly.
-- `feat/ui`, `feat/files`, `feat/scan`, `feat/qa`, `feat/editor-chrome`: `settings.gradle.kts` (each adds its own
-  `include(":x")` block after `include(":app", ":editors")`, as `:benchmark` does) and, for ui/files/scan,
-  `app/build.gradle.kts` (each appends its `implementation(project(":x"))` after `webkit`, where this branch appends
-  `profileinstaller` + `baselineProfile(project(":benchmark"))`). Both are append-only: keep both sides.
-- `feat/release` (3268104) also conflicts in `app/build.gradle.kts`: it keeps the web folder for `debug` only and adds
+Branches not in main yet, by trial merge with `feat/perf` (2026-12-05, no push):
+
+- `feat/ime`, `feat/store-graphics`: merge cleanly.
+- `feat/scan`, `feat/qa`: `settings.gradle.kts` (and for scan `app/build.gradle.kts`): append-only, keep both sides.
+- `feat/release` (3268104) conflicts in `app/build.gradle.kts`: it keeps the web folder for `debug` only and adds
   a guard (`-Pxrero.noDebugWebAssets=true` for its debug bundle), and adds a `ciRelease` build type. Resolved block
-  (both intents, nothing else; written from the two sides, not built here - perf.yml builds feat/perf and feat/engine
-  only):
+  (both intents, nothing else; written from the two sides, not built here):
 
   ```kotlin
   val debugWebAssetsInBase: Boolean =
@@ -155,10 +169,10 @@ Checked by trial merges of `feat/perf` with each branch head of 2026-12-05 (no p
 
   The Baseline Profile plugin will also derive `nonMinifiedCiRelease` / `benchmarkCiRelease` from `ciRelease` (every
   non-debuggable build type); unused by perf.yml, and they get no web folder in base.
-- `feat/release` adds `signingConfig = null`, `isShrinkResources = true` and `src/release/` (the no-op `TestSession`) to
-  `release`; the Baseline Profile plugin derives `benchmarkRelease` / `nonMinifiedRelease` from `release` (debug
-  signing when release has none, shrinking off for `nonMinifiedRelease`, `src/release` sources included), so the
-  benchmark builds stay release-like and carry no test session.
+- `feat/release` adds `signingConfig = null` and `isShrinkResources = true` to `release`; the Baseline Profile plugin
+  derives `benchmarkRelease` / `nonMinifiedRelease` from `release` (debug signing when release has none, shrinking off
+  for `nonMinifiedRelease`, `src/release` sources included - the no-op `TestSession`), so the benchmark builds stay
+  release-like and carry no test session unless the perf runner switches it on (engine-contract rows).
 
 ## Running it yourself
 

@@ -96,8 +96,15 @@ def main():
         else:
             row(what, test, "-", target, "FAIL: no result (see instrument-*.txt)")
 
-    for test, what in (("coldStartToHomeBaselineProfile", "Cold start to Home, baseline profile (= Play install)"),
-                       ("coldStartToHomeNoProfile", "Cold start to Home, no profile (worst case)")):
+    # which first screen: the engine-contract rows switch the CI test session on (engine_trace_preview.py prints this
+    # line into source.txt) -> the signed-in Home; otherwise MainActivity's first screen, which is the account wall in a
+    # tree with one (main d93e4c4 and later: the release TestSession is a no-op) and the M0 Home before it
+    src = os.path.join(a.out, "source.txt")
+    src = open(src, encoding="utf-8").read() if os.path.exists(src) else ""
+    home = ("the signed-in Home (CI test session)" if "TestSession = the debug one, switched on" in src
+            else "the first screen (account wall if the build has one)")
+    for test, what in (("coldStartToHomeBaselineProfile", "Cold start to %s, baseline profile (= Play install)" % home),
+                       ("coldStartToHomeNoProfile", "Cold start to %s, no profile (worst case)" % home)):
         b = benches.get(test)
         m = b and b["metrics"].get("timeToInitialDisplayMs")
         if not m:

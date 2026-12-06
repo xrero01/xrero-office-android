@@ -12,6 +12,13 @@ object Target {
     const val EDITOR_ACTIVITY = "com.xrero.office.editor.EditorActivity"
     const val EXTRA_FILE = "com.xrero.office.extra.FILE"
     const val EXTRA_LANG = "com.xrero.office.extra.LANG"
+    /**
+     * Boolean extra of the app's CI test session (app/src/debug/.../TestSession.kt, feat/ui): a launch with it is signed
+     * in with a local test account, past the account wall, and nothing is sent to xrero.com. Every launch of these
+     * tests passes it. Builds whose TestSession is the release no-op ignore it (the wall stays); the perf CI's
+     * engine-contract rows switch it on in the runner (scripts/perf/engine_trace_preview.py, docs/perf/PERF.md).
+     */
+    const val EXTRA_TEST_SESSION = "XR_TEST_SESSION"
     // EditorEngine's log tag (EditorEngine.TAG): read only for the CI diagnostic phase rows, never for a verdict
     const val EDITOR_LOG_TAG = "XrEditor"
 

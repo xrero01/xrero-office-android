@@ -107,7 +107,7 @@ object Env {
         sh("logcat -c")
         return su(
             "am start -W -n ${Target.PACKAGE}/${Target.EDITOR_ACTIVITY} " +
-                "--es ${Target.EXTRA_FILE} $path --es ${Target.EXTRA_LANG} $lang"
+                "--es ${Target.EXTRA_FILE} $path --es ${Target.EXTRA_LANG} $lang --ez ${Target.EXTRA_TEST_SESSION} true"
         )
     }
 
