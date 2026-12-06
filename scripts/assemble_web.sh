@@ -33,6 +33,11 @@ if compgen -G "$ROOT/web-android/*.js" >/dev/null; then cp "$ROOT"/web-android/*
 # 21.0: PDF form fields in an embedded font - every glyph saved as its outline (x2t WebAssembly has no access to the
 # PDF's own fonts; see the script)
 "$PY" "$ROOT/scripts/patch_field_ap_ios.py" "$OUT/editors"
+# Android (F-005): right-to-left Word tables (w:bidiVisual) keep their direction through open -> save. The Word engine
+# (sdkjs 9.4) drops x2t's tblPr item 22 on open and never writes it back; scripts/patch_rtl_tables.py adds it to
+# word/sdk-all.js of this copy (the pinned package is not changed; anchors must match exactly once, or the build fails).
+# The iOS app ships the same engine: docs/ios/RTL-TABLES-FIX-FOR-IOS.md
+"$PY" "$ROOT/scripts/patch_rtl_tables.py" "$OUT/editors"
 # The Windows build paints its modern-theme header in the Office kind colours with white text
 # (/*XR-HEADER*/ ... /*XR-HEADER-END*/ in each editor's app.css). The phone / tablet chrome is neutral, with Xrero's
 # own kind accents (xr-host.js neutralChrome) - drop that block from this bundle only; Windows is unchanged.
@@ -51,6 +56,7 @@ rm -f "$OUT/editors/sdkjs/common/AllFonts.js"          # the app serves fonts-ge
 cp "$ROOT/fonts-src/LICENSES.md" "$OUT/fonts-gen/LICENSES.md"
 test -f "$OUT/editors/web-apps/apps/documenteditor/main/index.html"
 test -f "$OUT/editors/sdkjs/word/sdk-all-min.js"
+"$PY" "$ROOT/scripts/patch_rtl_tables.py" --verify "$OUT/editors"
 test -f "$OUT/editors/web-apps/apps/pdfeditor/main/index.html"         # PDF editor (packages from 20.0.10 on)
 test -f "$OUT/editors/sdkjs/pdf/src/engine/drawingfile.wasm"
 test -f "$OUT/templates/en/new.docx" && test -f "$OUT/templates/ar/new.docx"

@@ -870,7 +870,7 @@
    "path": "scripts/assemble_web.sh",
    "ios_sha256": "7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea",
    "ios_git_blob": "1fc028aeee9c56b9329de15489f886b3a71ccccb",
-   "why": "Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present."
+   "why": "Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep w:bidiVisual through save)."
   }
  ]
 }

@@ -57,7 +57,9 @@ SYNC = [
 # Android has its own version of these; the iOS original is recorded, not copied
 ADAPTED = {
     "scripts/assemble_web.sh": "Android: the output folder is the 'editors' install-time asset pack "
-                               "(editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present.",
+                               "(editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; "
+                               "scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep "
+                               "w:bidiVisual through save).",
 }
 
 

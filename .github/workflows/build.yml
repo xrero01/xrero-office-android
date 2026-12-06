@@ -7,8 +7,11 @@ name: build
 #   apk      - the pinned editors package, the engine contract, the debug APK + test APK, an unsigned R8 release
 #              APK whose dex must not contain the test session, the APK size gate
 #   emulator - API 36 (target) + API 29 (minSdk): the engine suite (open + save through x2t, typing safety EN / AR
-#              through the test keyboard, renderer loss, ON_STOP save) and the UI + wiring suite (the account wall
-#              in front of Home, Open with and the Home screen shortcuts; Home -> the real editor)
+#              through the test keyboard, renderer loss, ON_STOP save, the Arabic templates' right-to-left tables
+#              through save -> reopen -> save) and the UI + wiring suite (the account wall in front of Home, Open with
+#              and the Home screen shortcuts; Home -> the real editor)
+#   F-005    - checks: scripts/patch_rtl_tables.py's unit tests, x2t carries w:bidiVisual; apk: the fix is in the
+#              packaged word/sdk-all.js and its table reader / writer keep the flag (the unpatched file must not)
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 on:
   workflow_dispatch:
@@ -75,6 +78,12 @@ jobs:
           node --check web-android/xr-bridge-android.js
           node scripts/engine/bridge_js_test.js
           python3 scripts/engine/make_typing_corpus.py --verify
+
+      - name: F-005 right-to-left tables - the patch script's unit tests + x2t carries w:bidiVisual both ways
+        run: |
+          set -euo pipefail
+          python3 scripts/test_patch_rtl_tables.py
+          node scripts/engine/x2t_bidi_visual_test.js vendor/x2t-wasm/x2t.js web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/cv.docx
 
       - uses: actions/setup-java@v6
         with:
@@ -181,6 +190,19 @@ jobs:
 
       - name: Engine contract (every editor internal xr-host.js relies on is in the packaged editors)
         run: python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
+
+      - name: F-005 fix installed - right-to-left tables (w:bidiVisual) kept by the packaged Word engine
+        # scripts/patch_rtl_tables.py (run by assemble_web.sh) must be in word/sdk-all.js; the engine's own table
+        # reader / writer / CTablePr, cut from the packaged file, keep the flag (scripts/engine/rtl_tables_sdk_test.js);
+        # the same test on the unpatched file from the pinned package must still show the defect (the test can fail)
+        run: |
+          set -euo pipefail
+          SDK=editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+          python3 scripts/patch_rtl_tables.py --verify editors/src/main/assets/web/editors
+          node --check "$SDK"
+          node scripts/engine/rtl_tables_sdk_test.js "$SDK"
+          unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/word/sdk-all.js > "$RUNNER_TEMP/sdk-all.unpatched.js"
+          node scripts/engine/rtl_tables_sdk_test.js "$RUNNER_TEMP/sdk-all.unpatched.js" --expect-defect
 
       - uses: actions/setup-java@v6
         with:

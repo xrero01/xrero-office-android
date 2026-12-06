@@ -22,7 +22,7 @@ the iOS release asset named in `scripts/editors.lock` and checks its full SHA-25
 
 | File | iOS original SHA-256 | Why |
 |---|---|---|
-| `scripts/assemble_web.sh` | `7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea` | Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present. |
+| `scripts/assemble_web.sh` | `7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea` | Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep w:bidiVisual through save). |
 
 ## Copied byte for byte
 
