@@ -11,7 +11,7 @@ replaces and says how the spike is tested. Results of the CI runs are in the run
 | `app/.../bridge/AssetRoutes.kt` | `WebResources.swift` | `WebViewAssetLoader` path handlers on `https://appassets.androidplatform.net`: `/app/<path>` = assets `web/<path>`; `/app/fonts/<id>`, `/app/__fontsprite?s=`, `/app/editors/sdkjs/common/AllFonts.js` = `fonts-gen`; `/media/<name>` = the open document's pictures (memory); `/xr-io/open/<token>` and `/xr-io/pick/<token>` = bytes the app hands to the page, streamed. The iOS MIME table (`x2t.wasm` as `application/wasm`, the plain `.wasm`, no `Content-Encoding`). 404 for anything else on the host, 403 for every other host: the page reaches nothing outside the app. Never `file://`. |
 | `web-android/xr-bridge-android.js` | `EditorWebView.bridgeScript()` | The JavaScript half of `window.XreroHost`, injected at document start into every frame of the app origin (`WebViewCompat.addDocumentStartJavaScript`) with a one-line config, before `xr-host.js`. Same members as iOS (`openFile`, `saveFile`, `exportFile`, `putMedia`, `mediaUrl`, `x2tBase`, `fontUrl`, `fontsSprite`, `pickFile`, `command`, `log`, `lang`, `theme`, `title`, `editMenu`, `read`) + `platform: 'android'`. Blocks service-worker registration (as the browser harness does). Focus guard: skips web-apps' `#editor_sdk.focus()` while the editors' hidden text field `#area_id` has the focus (see "Typing: the input restart" below). |
 | `web-android/xr-android-input.js` | - (Android only) | The keyboard (IME) layer for the Word editor's hidden text field (feat/ime, `docs/ime/`): Backspace / corrections outside a composition, re-opened compositions, and the words before the caret refilled after each space so Samsung Keyboard / AOSP / SwiftKey can delete and correct. Injected by `EditorEngine.load()` as the THIRD document-start script, after `xr-host.js`, with the same origin rule; it installs itself in the editor frames only. CI: `cmp` against the packaged copy (apk job) and the keyboard corpus as a required gate (every corpus sequence x its Gboard / Samsung / Samsung without prediction / AOSP / SwiftKey models, API 36 + 33, layer on; layer off reported only). Save end: `window.DesktopOfflineAppDocumentEndSave` is wrapped by `xr-bridge-android.js`, so every save's end code reaches the app (`ui` `save-end`). Back: `window.__xrBack()` closes the page's open menu or top window first. |
-| `app/.../bridge/HostBridge.kt` | `WKScriptMessageHandlerWithReply` "xr" | `WebViewCompat.addWebMessageListener` (`window.xrNative`, origin rule = the asset host). Commands `save`, `export`, `media`, `pick`, `ui`, `log`; answers by message id to the frame that asked. Bytes up: one ArrayBuffer message `XRB1` + u32 header length + JSON header + bytes (`WEB_MESSAGE_ARRAY_BUFFER`), else base64 chunks of 4 MB. Bytes down: `fetch` of `/xr-io/...` (no base64). |
+| `app/.../bridge/HostBridge.kt` | `WKScriptMessageHandlerWithReply` "xr" | `WebViewCompat.addWebMessageListener` (`window.xrNative`, origin rule = the asset host). Commands `save`, `export`, `media`, `pick`, `ui`, `log`, `clip` (Android only: Copy / Cut text + HTML for `ClipboardManager`); answers by message id to the frame that asked. Bytes up: one ArrayBuffer message `XRB1` + u32 header length + JSON header + bytes (`WEB_MESSAGE_ARRAY_BUFFER`), else base64 chunks of 4 MB. Bytes down: `fetch` of `/xr-io/...` (no base64). |
 | `app/.../bridge/WebViewSupport.kt` | - | Start-up check: `WEB_MESSAGE_LISTENER` + `DOCUMENT_START_SCRIPT` required, `WEB_MESSAGE_ARRAY_BUFFER` optional, Chromium major >= 105 (CSS `:has()` in xr-host.js; `Object.hasOwn` in web-apps needs 93; optional chaining in x2t.js needs 80). Otherwise the screen says "Update Android System WebView" with a Play link. |
 | `app/.../editor/EditorEngine.kt` | `EditorWebView.Coordinator` + `EditorController` | WebView settings (JavaScript, DOM storage, no file/content access, text zoom 100), the launcher URL `xr-editor.html?doctype&title&lang&theme&layout&platform=android` (layout `compact` under 600 dp window width, chosen at load, never reloaded on resize), `call(body)` into the editor iframe's realm, `requestSave`, the coalesced state diff (`state`), events, clipboard (copy fallback, paste on the user's tap), light / dark without a reload (`renderervars:changed`), 40 s ready watchdog (2 reloads at most). |
 | `EditorEngine.rendererGone` | `EditorWebView.recoverFromTermination` + `EditorRecovery.swift` | `onRenderProcessGone` returns `true`; the dead WebView is destroyed, a new one reopens the last saved version (the document file), a notice says so; a second loss within 60 s while on screen -> "too large" screen (Share / Back), no loop. Renderer priority `IMPORTANT`, waived when not visible. |
@@ -71,6 +71,48 @@ After the fix (run 47573621148): all 6 rounds saved exactly what was typed (61 c
 Select All complete), zero `@startInput` in all 21 keyboard replays (typing, `ON_STOP`, recovery), zero blur of the
 hidden field while typing, and in every round the trace shows web-apps' 2 focus calls on `#editor_sdk` arriving while
 `#area_id` had the focus (skipped). The caller before `_.defer` is not visible in the stack.
+
+## Clipboard: Copy / Cut reach the system clipboard (F-004, F-012)
+
+`xr-host.js` (shared with iOS) runs every Copy / Cut - the ribbon's, the context menu's, the native selection
+toolbar's `__xrEditMenu` - through sdkjs' browser copy with the desktop shell hidden. With `navigator.clipboard` present
+that is sdkjs' `Copy_New`: it fills its own copy (`LastCopyBinary`), hands `text/plain` + `text/html` to
+`navigator.clipboard.write` and ignores the promise; a Cut then deletes the selection. Android System WebView rejects
+that write without a user activation (the selection toolbar's actions come through `evaluateJavascript`: never one)
+and WebView 105-109 rejects it even inside a tap ("Write permission denied"; web-probe run 47569266457 on API 33 /
+WebView 109 and API 36 / WebView 133). Nothing reached the clipboard, the copy still counted as done (`ok`), and a Cut
+lost the text.
+
+Fix (Android only, `xr-host.js` unchanged): in the app's frames `xr-bridge-android.js` replaces
+`navigator.clipboard.write` / `writeText` with a `clip` command; `EditorEngine.clip` writes `ClipboardManager`
+(text + HTML when both fit in one binder transaction, `ClipboardPlan`, else the text alone; empty writes leave the
+clipboard alone). When sdkjs did not copy through that path (`copied` ok=false), the bridge adds sdkjs' own copy of that
+Copy (plain + HTML: a range of cells has no `asc_GetSelectedText`) and the app writes it. Paste is unchanged (the app
+reads the clipboard on the user's Paste, then `__xrPaste`: Xrero's own copy goes back with full formatting).
+
+Tests: `ClipboardTest` (emulator: `build.yml`'s API 36 phone + tablet app jobs and the API 33 / WebView 109 job
+"clipboard + typing", which also runs typing safety EN / AR) reads the clipboard back after the toolbar's Copy / Cut,
+the ribbon's Copy (a real tap), the Paste of Xrero's own copy and of another app's text, in Word, Excel, PowerPoint
+and PDF text, EN + AR, and a Word long press -> selection toolbar -> Copy; `bridge_js_test.js` covers the bridge half
+(`BRIDGE_JS=<main's bridge>`: RESULT FAIL (11)), `ClipboardPlanTest` the size rule.
+
+Before / after (build.yml on fix/clipboard): with main's app code under these tests (runs 47628218973, 47634662764,
+47637586069) the toolbar's Copy / Cut leave the clipboard as it was on API 36 and API 33 in Word, Excel, PowerPoint
+and PDF text, EN + AR, while the editor logs "clipboard written by the editor"; Paste then inserts the other app's
+text instead of Xrero's copy, a Cut loses the text (the saved .docx / .pptx no longer hold it), and a Word long press
+opens the desktop right-click menu. The ribbon's Copy by a real tap writes the clipboard on WebView 133 (API 36) and
+does not on WebView 109 (API 33, run 47637586069: the same tap point, clipboard unchanged in all 8 cases). With the
+fix (run 47631453135, API 36; run 47640074819, API 33) all 10 cases pass: the clipboard holds exactly sdkjs' own copy
+(text + HTML), Paste returns `internal`, the saved files hold the text twice plus the other app's text, and long press
+-> toolbar -> Copy fills the clipboard; typing safety EN / AR passes (3 rounds each). In run 47640074819 one ribbon
+tap on API 33 (PowerPoint EN) reached no handler at all (no "copy:" line in the editor log; the next step's Copy
+worked): `ribbonCopy` now taps once more when the first tap reached nothing and says so in the results.
+Arabic copied from a PDF's text arrives in visual order (sdkjs' PDF text, the same on iOS; not this fix).
+
+Selection toolbar: `editMenu` is `"1"` (`EditorEngine.bridgeScript`), as iOS (`xr.editMenu`, default on): in Word a
+long press on touch selects the word and shows the native toolbar (Cut, Copy, Paste, Select all, Bold, Italic) instead
+of the editors' desktop right-click menu; pointer input keeps the desktop menu (`xr-host.js` editMenu). It was held at
+`"0"` until its Copy / Cut reached the clipboard (F-004).
 
 ## Results (API 36, run 47573621148, `google_apis` x86_64 emulator, WebView 133)
 
