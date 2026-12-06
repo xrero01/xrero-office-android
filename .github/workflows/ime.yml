@@ -1,0 +1,164 @@
+name: ime
+# Keyboard (IME) corpus replay on emulators (plan risk 1 / milestone M1): the test keyboard (ReplayIme) types every
+# sequence of app/src/androidTest/assets/ime/corpus.json - keyboard MODELS (AOSP LatinIME rules; Samsung / SwiftKey
+# partly assumed), not real keyboards - into a native EditText with the editor field's inputType (control) and into the
+# editor (the app's packaged web editors, Word), in mode "baseline" (editors as on iOS) and "fix"
+# (web-android/xr-android-input.js on); after every run Undo must get back to the empty document. Then the
+# typing-safety test (ASCII, Arabic, mixed, 5x Enter, Bold, Select All, a screenshot per step) is saved to .docx and
+# the file checked (text, effective paragraph direction, Bold, empty lines), and spreadsheet cells + slide text are
+# typed with the layer off and on (no regression). Per-sequence PASS/FAIL in the job summary; full reports (every
+# InputConnection call + every DOM input event), the .docx files and the screenshots in the artifacts.
+# API 29's stock WebView (74) is below the app's minimum (105): the app shows "Update Android System WebView" there,
+# so that job runs the control replay only and reports the editor as NOT RUN (never as a pass).
+# Runs on pushes to feat/ime (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand
+# once merged. No secrets.
+on:
+  push:
+    branches: [feat/ime]
+  workflow_dispatch:
+    inputs:
+      modes:
+        description: "modes, comma separated (baseline, fix, fix1 = context 1 char, fix0 = no context)"
+        default: "baseline,fix"
+      ids:
+        description: "only these sequence ids (comma separated, empty = all)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Debug APK + androidTest APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Checker unit tests (docx_check.py, summarize.py gate)
+        run: python3 -m unittest discover -s scripts/ime -p "test_*.py" -v
+
+      - name: Assemble the web folder (includes web-android/xr-android-input.js)
+        run: |
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          test -f editors/src/main/assets/web/xr-android-input.js
+          node --check editors/src/main/assets/web/xr-android-input.js
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Build
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleDebugAndroidTest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ime-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  replay:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 36
+            name: Corpus replay API 36
+            allow: ""
+          - api: 33
+            name: Corpus replay API 33
+            allow: ""
+          # stock WebView 74: the app itself refuses it (feat/engine WebViewGateTest). The gate accepts the editor
+          # NOT running only because this image's WebView is below 105, and says so; typing is tested on 36 and 33
+          - api: 29
+            name: "API 29: editor not run (WebView 74 < 105, app shows Update screen) - control replay only"
+            allow: "--allow-unavailable-below 105"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ime-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Replay on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          IME_MODES: ${{ github.event.inputs.modes || 'baseline,fix' }}
+          IME_IDS: ${{ github.event.inputs.ids || '' }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/ime/run-ime-replay.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+
+      - name: Per-sequence PASS / FAIL
+        if: ${{ always() }}
+        run: |
+          python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json ${{ matrix.allow }} \
+            --md out/api${{ matrix.api }}/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 40 out/api${{ matrix.api }}/instrument.txt || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: ime-report-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
+          retention-days: 14
+
+      - name: Gate - every sequence, Undo, typing-safety .docx, cells + slides pass with the Android input layer
+        run: |
+          set -o pipefail
+          python3 scripts/ime/summarize.py out/api${{ matrix.api }}/ime-report/report-api*.json --gate fix ${{ matrix.allow }} | tail -n 3
