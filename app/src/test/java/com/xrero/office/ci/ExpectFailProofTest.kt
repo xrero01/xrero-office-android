@@ -14,4 +14,10 @@ class ExpectFailProofTest {
     fun seededFailure() {
         assertEquals("seeded proof failure (expected-fail CI check)", 1, 2)
     }
+
+    /** Negative proof: announced as failing, but it passes - the proof must end red. */
+    @Test
+    fun seededPass() {
+        assertEquals(2, 1 + 1)
+    }
 }
