@@ -61,6 +61,12 @@ jobs:
           gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # Maven Central 429s: Gradle download retries + whole-build retries (see the script)
           gw testDebugUnitTest lint :benchmark:assembleBenchmarkRelease
 
+      - name: The 429 fallback (scripts/perf/central-mirror.gradle) loads on this Gradle and redirects Maven Central
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -q --init-script scripts/perf/central-mirror.gradle help | tee "$RUNNER_TEMP/mirror.txt"
+          grep -q "central-mirror.gradle: Maven Central -> https://maven-central.storage-download.googleapis.com/maven2/" "$RUNNER_TEMP/mirror.txt"
+
       - name: Reports
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
