@@ -596,12 +596,35 @@ jobs:
             Remove-Item Env:\XR_TMP_PW -ErrorAction SilentlyContinue
           }
 
-      - name: make-upload-key.ps1 refuses a folder inside a git repository
+      # The owner's make-upload-key.ps1 (the one docs/play/OWNER-STEPS-AR.md walks through, with -DryRun and
+      # -PrintFingerprints) checks the console first: a runner's input is redirected, so a real run stops there and
+      # the folder guard is reached through -DryRun, which checks everything and creates nothing.
+      - name: make-upload-key.ps1 refuses redirected input and a folder inside a git repository; dry run creates nothing
         run: |
-          $out = (& .\scripts\android\make-upload-key.ps1 -Dir (Join-Path (Get-Location) 'not-here') 6>&1 | Out-String)
-          Write-Host $out
-          if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE" }
-          if ($out -notmatch 'inside a git folder') { throw 'the git-folder guard did not trigger' }
-          if (Test-Path 'not-here\xrero-office-upload.jks') { throw 'a keystore was created inside the repo' }
-          Write-Host 'guard OK'
+          $bin = Join-Path $env:JAVA_HOME_17_X64 'bin'
+          if (-not (Test-Path (Join-Path $bin 'keytool.exe'))) { $bin = Join-Path $env:JAVA_HOME 'bin' }
+          function Invoke-KeyScript([hashtable]$p) {
+            $out = (& .\scripts\android\make-upload-key.ps1 @p 6>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Host $out
+            return @{ code = $code; out = $out }
+          }
+          function Assert-Result($r, [int]$code, [string]$pattern, [string]$what) {
+            if ($r.code -ne $code -or $r.out -notmatch $pattern) { throw "FAILED: $what (exit $($r.code), expected $code and /$pattern/)" }
+            Write-Host "OK: $what" -ForegroundColor Green
+          }
+          $inRepo = Join-Path (Get-Location) 'not-here'
+          $outside = Join-Path $env:RUNNER_TEMP 'upload-key-dry'
+
+          # 1. a real run with redirected input (automation) stops before keytool can ask for a password
+          Assert-Result (Invoke-KeyScript @{ Dir = $outside; JdkBin = $bin }) 1 'keyboard input is redirected' 'a real run with redirected input is REFUSED'
+          # 2. the git-folder guard
+          Assert-Result (Invoke-KeyScript @{ Dir = $inRepo; JdkBin = $bin; DryRun = $true }) 1 'inside a git folder' 'a folder inside the repository is REFUSED'
+          # 3. a dry run outside every repository checks everything and creates nothing
+          Assert-Result (Invoke-KeyScript @{ Dir = $outside; JdkBin = $bin; DryRun = $true }) 0 'DRY RUN: nothing was created' 'the dry run passes its checks'
+          foreach ($d in @($inRepo, $outside)) {
+            if (Test-Path (Join-Path $d 'xrero-office-upload.jks')) { throw "a keystore was created in $d" }
+            if (Test-Path $d) { throw "the script made the folder $d" }
+          }
+          Write-Host 'guards OK'
           exit 0
