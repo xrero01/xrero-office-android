@@ -66,6 +66,9 @@ jobs:
       - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
         run: python3 scripts/ui/gen_strings.py --verify
 
+      - name: Crash / ANR guard of the emulator jobs (scripts/ci/crash_guard.py) on real device-matrix log excerpts
+        run: python3 scripts/ci/test_crash_guard.py
+
       - name: Strings gate + G-promise (tools/release, tools/qa) on every module of this tree
         run: |
           set -euo pipefail

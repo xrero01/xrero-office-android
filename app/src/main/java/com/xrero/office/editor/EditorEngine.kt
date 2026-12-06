@@ -45,8 +45,10 @@ import java.io.File
 import java.io.InputStream
 import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** One command or log line from the editor page (iOS `parent.onCommand(cmd, param)`). */
 data class EngineEvent(val cmd: String, val param: String = "")
@@ -111,7 +113,21 @@ class EditorEngine(
     var visible = false
 
     private val main = Handler(Looper.getMainLooper())
-    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /**
+     * The document's writes, exports and pictures, one at a time. NEVER shut down (F-029): the page can still send a
+     * save after the activity was destroyed - Back saves, then onStop asks for another save, and its bytes arrive
+     * after onDestroy - and that save is the user's document, so it is written, not refused. A shut-down executor
+     * threw RejectedExecutionException inside the WebView's message callback there: the app process ended (a FATAL
+     * EXCEPTION on WebView 124+, a Chromium JNI abort on WebView 109 / 113). The thread ends by itself after
+     * [IO_IDLE_S] idle seconds, so a closed editor keeps no thread.
+     */
+    private val io: ExecutorService = ThreadPoolExecutor(1, 1, IO_IDLE_S, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>()) { r ->
+        Thread(r, "xr-editor-io")
+    }.apply { allowCoreThreadTimeOut(true) }
+
+    /** the activity destroyed this engine: what the page still sends is answered, nothing new is shown */
+    @Volatile private var closed = false
     private val routes = AssetRoutes(activity.assets) { kind, token -> ioOpen(kind, token) }
     private val bridge = HostBridge(this)
     private val binary = !forceBase64 && support.arrayBuffer
@@ -378,7 +394,8 @@ class EditorEngine(
             return
         }
         val picker = pickImage
-        if (picker == null) {
+        if (picker == null || closed) {
+            if (closed) log("picture: none, the editor has closed")   // the picker of a destroyed screen cannot start
             done(null)
             return
         }
@@ -728,11 +745,14 @@ class EditorEngine(
     /**
      * The activity is going away. A save that is running keeps the page (and this engine's IO thread) until it ends -
      * the finding of the review: never drop the WebView under a save in flight - at most [DESTROY_GRACE_MS]; the
-     * page is already out of the window then, its JavaScript and the write go on.
+     * page is already out of the window then, its JavaScript and the write go on. The IO thread is NEVER shut down
+     * (F-029): a save the page sent just before (the onStop save after Back) can still arrive after this, and it is
+     * written (see [io]).
      */
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        closed = true
         main.removeCallbacks(watchdog)
         saveWaiters.clear()
         if (saveRunning && web != null) {
@@ -754,10 +774,13 @@ class EditorEngine(
         saveWaiters.clear()
         removeScripts()
         web?.let { destroyWebView(it) }
-        io.shutdown()
+        log("editor closed")
     }
 
-    /** Runs [block] on the engine's IO thread; false once the engine was torn down (never throws). */
+    /**
+     * Runs [block] on the engine's IO thread (never throws). [io] is never shut down (F-029), so a late save is still
+     * written after the editor closed; false only if the executor refuses the work all the same.
+     */
     private fun background(what: String, block: () -> Unit): Boolean = try {
         if (io.isShutdown) throw RejectedExecutionException("shut down")
         io.execute(block)
@@ -773,6 +796,8 @@ class EditorEngine(
         /** how long a closing editor keeps the page for a save that is still running */
         const val DESTROY_GRACE_MS = 30_000L
         private const val CLOSED = "the editor has closed"
+        /** idle seconds after which the IO thread ends (a new write starts it again) */
+        private const val IO_IDLE_S = 10L
         private const val MAX_LOG = 20_000
     }
 }

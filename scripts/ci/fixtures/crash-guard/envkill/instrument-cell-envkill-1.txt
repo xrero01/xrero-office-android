@@ -1,0 +1,2 @@
+INSTRUMENTATION_RESULT: shortMsg=Process crashed.
+Process crashed while executing cell(com.xrero.office.matrix.MatrixCellTest):

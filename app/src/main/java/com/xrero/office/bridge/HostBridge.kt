@@ -1,6 +1,7 @@
 package com.xrero.office.bridge
 
 import android.util.Base64
+import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
@@ -49,7 +50,22 @@ class HostBridge(private val host: Host) {
         return true
     }
 
+    /**
+     * One message of the page. This runs INSIDE the WebView's own message callback, so nothing may leave it (F-029): an
+     * exception thrown out of here is not an ordinary crash - on WebView 109 / 113 Chromium aborts the whole process
+     * ([FATAL:jni_android.cc], a SIGTRAP tombstone), on newer WebViews it is an uncaught FATAL EXCEPTION. A command
+     * whose handler throws is answered with the error and logged as "bridge: UNCAUGHT" (the CI crash guard fails on
+     * that line: the handler is still a bug to fix, but never one that ends the app).
+     */
     private fun onMessage(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
+        try {
+            receive(message, reply)
+        } catch (e: Exception) {
+            uncaught(reply, 0, "message", e)
+        }
+    }
+
+    private fun receive(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
         if (message.type == WebMessageCompat.TYPE_STRING) {
             text(message.data ?: return, reply)
             return
@@ -70,7 +86,16 @@ class HostBridge(private val host: Host) {
     private fun text(s: String, reply: JavaScriptReplyProxy) {
         val o = try { JSONObject(s) } catch (e: JSONException) { return }
         val id = o.optInt("id", 0)
-        when (o.optString("cmd")) {
+        val cmd = o.optString("cmd")
+        try {
+            command(o, id, cmd, reply)
+        } catch (e: Exception) {
+            uncaught(reply, id, cmd, e)
+        }
+    }
+
+    private fun command(o: JSONObject, id: Int, cmd: String, reply: JavaScriptReplyProxy) {
+        when (cmd) {
             "ui" -> host.ui(o.optString("c"), o.optString("p"))
             "log" -> host.log(o.optString("m"))
             "pick" -> host.pick(o.optString("filter")) { answer(reply, id, it ?: JSONObject.NULL) }
@@ -101,6 +126,14 @@ class HostBridge(private val host: Host) {
 
     private fun withBytes(head: JSONObject, bytes: ByteArray, reply: JavaScriptReplyProxy) {
         val id = head.optInt("id", 0)
+        try {
+            commandWithBytes(head, id, bytes, reply)
+        } catch (e: Exception) {
+            uncaught(reply, id, head.optString("cmd"), e)
+        }
+    }
+
+    private fun commandWithBytes(head: JSONObject, id: Int, bytes: ByteArray, reply: JavaScriptReplyProxy) {
         val name = head.optString("name")
         if (head.has("size") && head.optInt("size", -1) != bytes.size) {
             fail(reply, id, "size mismatch: ${bytes.size} of ${head.optInt("size", -1)} bytes")
@@ -143,9 +176,24 @@ class HostBridge(private val host: Host) {
         }
     }
 
+    /** A command handler threw (a bug): logged loudly, the page gets the error instead of a dead app. Never throws. */
+    private fun uncaught(reply: JavaScriptReplyProxy, id: Int, cmd: String, e: Exception) {
+        val line = "bridge: UNCAUGHT in '$cmd' (message $id): $e"
+        try {
+            host.log(line)
+        } catch (ignored: Exception) {
+        }
+        try {
+            Log.e(TAG, line, e)                     // release builds too (the engine's own log is debug-only)
+        } catch (ignored: RuntimeException) {       // JVM unit tests: android.util.Log is a stub
+        }
+        if (id > 0) post(reply, JSONObject().put("id", id).put("ok", false).put("error", e.toString()).toString())
+    }
+
     companion object {
         /** window.xrNative in the editor's frames (the iOS name is webkit.messageHandlers.xr) */
         const val JS_OBJECT = "xrNative"
+        private const val TAG = "XrBridge"
     }
 }
 

@@ -1,0 +1,213 @@
+name: crash
+# F-029 (blocker): the app process died after Back in the device matrix - 58 deaths in 5 matrix runs (dry-run
+# 47585346209, main 47590027980 / 47595190978 / 47597441806 / 47602505034), API 33-36, every one the same:
+# RejectedExecutionException at EditorEngine.save (the editor's IO thread was already shut down when the page's last
+# save arrived), thrown into the WebView's message callback - FATAL EXCEPTION on WebView 124 / 133, a Chromium JNI
+# abort (SIGTRAP tombstone) on WebView 109 / 113. Most of those matrix jobs were green.
+#   unit     - the bridge never throws into the WebView (HostBridgeCrashTest), the activity's late work
+#              (ActivityWorkTest), the crash guard itself (scripts/ci/test_crash_guard.py, on real matrix log excerpts)
+#   emulator - CloseCrashTest on the device matrix's own images (Google Play, x86_64): API 36 (WebView 133, the Java
+#              crash) and API 33 (WebView 109, the native abort); then scripts/ci/crash_guard.py over logcat, the
+#              crash buffer and the system dropbox: ANY crash / native abort / ANR of com.xrero.office fails the job.
+# Runs on pushes to main that touch the editor, its bridge or these tests (main's build.yml runs CloseCrashTest and the
+# guard on its own images on every push; this is the run on the device matrix's Google Play images), and on demand:
+#   gh workflow run crash.yml --ref <branch>
+# No secrets, no signing, debug builds only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/main/java/com/xrero/office/editor/**"
+      - "app/src/main/java/com/xrero/office/bridge/**"
+      - "app/src/androidTest/java/com/xrero/office/engine/CloseCrashTest.kt"
+      - "web-android/**"
+      - "scripts/ci/crash_guard.py"
+      - "scripts/ci/run-crash-tests.sh"
+      - "scripts/ci/collect-crash-logs.sh"
+      - ".github/workflows/crash.yml"
+
+permissions:
+  contents: read
+
+env:
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+
+concurrency:
+  group: crash-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Bridge, activity work and crash-guard tests (JVM + Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Crash guard on real matrix log excerpts
+        run: python3 scripts/ci/test_crash_guard.py
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: App JVM tests (bridge + editor)
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY :app:testDebugUnitTest --tests 'com.xrero.office.bridge.*' --tests 'com.xrero.office.editor.*'
+
+      - name: Test summary
+        if: ${{ always() }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          print('### JVM tests\n\n| class | tests | failures | errors |\n|---|---|---|---|')
+          for p in sorted(glob.glob('app/build/test-results/testDebugUnitTest/*.xml')):
+              r = ET.parse(p).getroot()
+              print(f"| {r.get('name')} | {r.get('tests')} | {r.get('failures')} | {r.get('errors')} |")
+              for c in r.iter('testcase'):
+                  for bad in list(c.findall('failure')) + list(c.findall('error')):
+                      print(f"\n- FAIL `{c.get('name')}`: {(bad.get('message') or '')[:300]}\n")
+          PY
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: crash-unit-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  apk:
+    name: Debug APK + test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: Assemble the web folder into the editors asset pack (+ the Android bridge)
+        run: bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Debug APK + test APK
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: crash-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  emulator:
+    name: Emulator API ${{ matrix.api }} (CloseCrashTest + crash guard)
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 33]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: crash-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: CloseCrashTest + crash guard on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_6
+          cores: 3
+          ram-size: 4096M
+          heap-size: 576M
+          disk-size: 8000M
+          emulator-boot-timeout: 1500
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/ci/run-crash-tests.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### API ${{ matrix.api }}: $(grep -m1 'com.google.android.webview' out/api${{ matrix.api }}/device.txt 2>/dev/null)"
+            for f in out/api${{ matrix.api }}/instrument-*.txt; do
+              [ -f "$f" ] || continue
+              echo "- \`$(basename "$f")\`: $(grep -E '^OK \(|^Tests run|Process crashed|shortMsg' "$f" | head -2 | tr '\n' ' ')"
+            done
+            echo
+            cat out/api${{ matrix.api }}/crash-guard.md 2>/dev/null || echo "no crash-guard report"
+            echo
+            python3 - "out/api${{ matrix.api }}/engine-out" <<'PY' || true
+          import json, os, sys
+          def load(n):
+              p = os.path.join(sys.argv[1], f'engine-results-{n}.json')
+              return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+          late = load('close-late').get('late', {})
+          print(f"a) after the editor closed: thrown={late.get('thrown')}, late save error={late.get('saveError')}, pass={late.get('pass')}")
+          r = load('close')
+          rows = r.get('rounds', [])
+          print(f"\nrounds alive: {len(rows)}; late save starts {r.get('lateSaveStarts')}, late saves written {r.get('lateSavesWritten')}\n")
+          print('| round | kind | lang | close | change | destroyed ms | late save starts | late saves written |\n|---|---|---|---|---|---|---|---|')
+          for x in rows:
+              print(f"| {x['round']} | {x['kind']} | {x['lang']} | {x['close']} | {str(x.get('change'))[:40]} | {x['destroyedMs']} | {x['lateSaveStarts']} | {x['lateSavesWritten']} |")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: crash-emulator-api${{ matrix.api }}
+          path: out/api${{ matrix.api }}
+          retention-days: 14

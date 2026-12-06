@@ -1,0 +1,31 @@
+Drop box contents: 3 entries
+Max entries: 1000
+
+========================================
+2026-12-06 02:09:00 data_app_anr (text, 900 bytes)
+Process: com.google.android.apps.nexuslauncher
+PID: 1288
+Subject: Input dispatching timed out
+
+========================================
+2026-12-06 02:10:05 data_app_crash (text, 1300 bytes)
+Process: com.xrero.office
+PID: 4321
+UID: 10174
+Flags: 0x38c8be46
+Package: com.xrero.office v1 (21.0)
+Foreground: Yes
+Build: google/sdk_gphone64_x86_64/emu64xa:16/BP22.250325.006/13344233:user/release-keys
+
+java.util.concurrent.RejectedExecutionException: Task rejected from java.util.concurrent.ThreadPoolExecutor[Terminated]
+	at java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2100)
+	at com.xrero.office.editor.EditorEngine.save(EditorEngine.kt:305)
+
+========================================
+2026-12-06 02:10:06 SYSTEM_TOMBSTONE (compressed text, 4000 bytes)
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+Build fingerprint: 'google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:user/release-keys'
+pid: 4321, tid: 4321, name: om.xrero.office  >>> com.xrero.office <<<
+signal 5 (SIGTRAP), code 128 (SI_KERNEL), fault addr 0x0000000000000000
+Abort message: '[FATAL:jni_android.cc(315)] Please include Java exception stack in crash report'
+
