@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -99,7 +98,8 @@ class EditorActivity : ComponentActivity() {
 
     private lateinit var services: AppServices
     private val main = Handler(Looper.getMainLooper())
-    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    /** this screen's background work: after onDestroy nothing new starts and no late answer touches the screen (F-029) */
+    private val work = ActivityWork(Executors.newSingleThreadExecutor(), { main.post(it) }, { !isDestroyed }) { Log.i(TAG, it) }
     private var scope: CoroutineScope? = null
 
     /** the files layer's session of this document (null on the direct ways in) and its token */
@@ -148,7 +148,7 @@ class EditorActivity : ComponentActivity() {
         val doc = documentOf(intent)
         if (doc == null) {
             Toast.makeText(this, R.string.xr_editor_cannot_open, Toast.LENGTH_LONG).show()
-            token?.let { EditorSessions.remove(it) }?.let { s -> io.execute { s.close() } }
+            token?.let { EditorSessions.remove(it) }?.let { s -> work.io("close the session") { s.close() } }
             finish()
             return
         }
@@ -257,9 +257,9 @@ class EditorActivity : ComponentActivity() {
         if (isFinishing) {
             discardUntouchedNewFile()
             val s = token?.let { EditorSessions.remove(it) }
-            if (s != null) io.execute { s.close() }
+            if (s != null) work.io("close the session") { s.close() }
         }
-        io.shutdown()
+        work.close()
         super.onDestroy()
     }
 
@@ -296,7 +296,7 @@ class EditorActivity : ComponentActivity() {
             val key = docSession?.ref?.key
             if (key != null) {
                 val app = applicationContext
-                io.execute { RecentFiles.get(app).remove(key) }
+                work.io("forget the removed file") { RecentFiles.get(app).remove(key) }
             }
         }
     }
@@ -324,8 +324,9 @@ class EditorActivity : ComponentActivity() {
 
         override fun write(bytes: ByteArray) {
             when (val r = session.save(bytes)) {
-                is SaveResult.Saved -> main.post { refreshFacts() }
-                is SaveResult.SavedAsCopy -> main.post { copyMade(r.ref, r.notice) }
+                // the engine's IO thread: this save may end after the screen was destroyed (Back, then the onStop save)
+                is SaveResult.Saved -> work.ui("file facts") { refreshFacts() }
+                is SaveResult.SavedAsCopy -> work.ui("copy made") { copyMade(r.ref, r.notice) }
                 is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
             }
         }
@@ -345,7 +346,7 @@ class EditorActivity : ComponentActivity() {
         val app = applicationContext
         val doc = engine?.document ?: return
         val session = docSession
-        io.execute {
+        work.io("file facts") {
             facts = try {
                 val ref = session?.ref
                 val file = ref?.file ?: doc.file
@@ -388,7 +389,7 @@ class EditorActivity : ComponentActivity() {
             val app = applicationContext
             val session = docSession
             val title = chrome?.fileName ?: doc.name
-            io.execute {
+            val queued = work.io("share") {
                 val intent = try {
                     if (session != null) {
                         ShareOut.chooserForSession(app, session, title)
@@ -406,11 +407,12 @@ class EditorActivity : ComponentActivity() {
                     Log.w(TAG, "share: $e")
                     null
                 }
-                main.post {
+                work.ui("share") {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
                 }
             }
+            if (!queued) chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
         }
 
         override fun openAccount() {
@@ -448,9 +450,9 @@ class EditorActivity : ComponentActivity() {
         override fun onFirstEdit() {
             edited = true
             val session = docSession ?: return
-            io.execute {
-                val notice = session.noteEdited() ?: return@execute
-                main.post { copyMade(notice.copy, notice) }
+            work.io("copy on the first edit") {
+                val notice = session.noteEdited()
+                if (notice != null) work.ui("copy made") { copyMade(notice.copy, notice) }
             }
         }
 
@@ -458,9 +460,9 @@ class EditorActivity : ComponentActivity() {
         override fun shareExport(file: File) {
             val app = applicationContext
             val title = file.name
-            io.execute {
+            work.io("share a copy") {
                 val intent = ShareOut.chooserForExport(app, file.path, title)
-                main.post {
+                work.ui("share a copy") {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.editor.chrome.R.string.xrc_export_failed))
                 }
