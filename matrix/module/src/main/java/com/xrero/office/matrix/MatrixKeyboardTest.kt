@@ -337,17 +337,51 @@ class MatrixKeyboardTest {
     }
 
     private fun case(id: String, corpus: String, startLang: String, model: String, want: String, body: () -> Unit) {
+        // a case whose keyboard steps failed while the system killed Gboard (Play services updating on a fresh image,
+        // run 47621133124 api33-foldable) is typed once more; the first attempt is kept in the step's text
+        var first: String? = null
+        for (attempt in 1..2) {
+            val deaths = Kit.gboardDeaths().size
+            val r = attemptCase(id, corpus, startLang, model, want, body)
+            val died = Kit.gboardDeaths().let { if (it.size > deaths) it.last().trim().takeLast(120) else null }
+            if (attempt == 1 && r.first != PASS && r.first != INFO && died != null) {
+                first = "attempt 1 set aside (the system killed Gboard's process during it: $died): ${r.second.take(300)}"
+                Kit.sleep(4000)
+                continue
+            }
+            rec.step("kb", id, r.first, (first?.let { "$it || attempt 2: " } ?: "") + r.second)
+            return
+        }
+    }
+
+    /** one attempt of a case: its verdict and detail, nothing recorded */
+    private fun attemptCase(id: String, corpus: String, startLang: String, model: String, want: String,
+                            body: () -> Unit): Pair<String, String> {
         note.setLength(0)
         forceFail = null
         notApplicable = null
         picked = null
         problems.clear()
-        try {
-            // empty document, caret back in the page, keyboard in the case's language
+        return try {
+            // empty document, caret back in the page, keyboard in the case's language. The tap goes on the caret's
+            // line (the empty document's first line), else on the page: a fixed point can be in the page's header
+            // zone on some screens (run 47621133124 api36-foldable: the editor's "Edit header" hint, no keyboard)
             val reset = ed.jsText(Js.WORD_RESET)
-            tap?.let { (x, y) -> Kit.device.click(x, y) }
+            Kit.sleep(300)
+            val caret = ed.caretOnScreen(StringBuilder())
+            val at = caret?.let { it.centerX() to it.centerY() } ?: tap
+            at?.let { (x, y) -> Kit.device.click(x, y) }
             Kit.sleep(700)
             if (!Gboard.shown()) Gboard.waitShown(4000)
+            if (!Gboard.shown() && at != tap) {
+                tap?.let { (x, y) -> Kit.device.click(x, y) }
+                Gboard.waitShown(4000)
+            }
+            if (!Gboard.shown()) {
+                // not the editor's typing: the keyboard is tested on its own (keyboard-up); screenshot kept
+                return BLOCKED to "the keyboard did not come up for this case (tap on the caret's line $at, then $tap): " +
+                    "nothing typed; screen ${rec.shot("kb-$id-no-keyboard")}"
+            }
             if (Gboard.language() != startLang) Gboard.switchTo(startLang)
             if (reset != "ok") note.append("reset: $reset; ")
             body()
@@ -364,13 +398,12 @@ class MatrixKeyboardTest {
                 want.contains("{pick}") && picked == null -> BLOCKED
                 else -> v
             }
-            rec.step("kb", id, status,
-                "Gboard typed into the editor -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra" +
-                    (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
-                    (forceFail?.let { "; $it" } ?: "") + (notApplicable?.let { "; not applicable: $it" } ?: "") + "; $note" +
-                    "| IME track ($corpus) Gboard model baseline / with layer: $model")
+            status to ("Gboard typed into the editor -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra" +
+                (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
+                (forceFail?.let { "; $it" } ?: "") + (notApplicable?.let { "; not applicable: $it" } ?: "") + "; $note" +
+                "| IME track ($corpus) Gboard model baseline / with layer: $model")
         } catch (t: Throwable) {
-            rec.step("kb", id, FAIL, "harness error: $t")
+            FAIL to "harness error: $t"
         }
     }
 }
