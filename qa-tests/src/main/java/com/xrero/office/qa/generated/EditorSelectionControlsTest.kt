@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Floating selection toolbar - plan §2.2, §9.5 E, milestone M4, 6 controls.
+ * Floating selection toolbar - plan §2.2, §9.5 E, milestone M4, 7 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -104,4 +104,20 @@ class EditorSelectionControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Floating selection toolbar (plan §2.2, §9.5 E, milestone M4)")
     fun editor_selection__italic() = harness.run("editor_selection.italic")
+
+    /**
+     * editor_selection.more - tag xr-sel-more - toolbar_button - required (word, cell, slide)
+     * Visible:
+     *   On a narrow window or at a large font size the selection toolbar shows the actions that fit with their whole
+     *   labels and puts the rest behind its ⋮; tapping it opens them as a list under the row, and each listed action
+     *   does what its toolbar twin does.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-TYPING, REG-NORELOAD):
+     *   Other controls on the screen keep their state.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Floating selection toolbar (plan §2.2, §9.5 E, milestone M4)")
+    fun editor_selection__more() = harness.run("editor_selection.more")
 }

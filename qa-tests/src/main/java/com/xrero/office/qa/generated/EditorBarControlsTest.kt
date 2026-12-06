@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Editor top bar - plan §9.5 E, milestone M4, 8 controls.
+ * Editor top bar - plan §9.5 E, milestone M4, 9 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -131,4 +131,19 @@ class EditorBarControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Editor top bar (plan §9.5 E, milestone M5)")
     fun editor_bar__present() = harness.run("editor_bar.present")
+
+    /**
+     * editor_bar.sheet_handle - tag xr-sheet-handle - drag_handle - required (word, cell, slide, pdf)
+     * Visible:
+     *   Every bottom sheet of the editor (Aa format, Sum, document info...) has a 48 × 48 dp drag handle at its top
+     *   edge; dragging it down (or a tap) closes the sheet, and the editor behind keeps its caret.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-NORELOAD):
+     *   Other controls on the screen keep their state.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor top bar (plan §9.5 E, milestone M4)")
+    fun editor_bar__sheet_handle() = harness.run("editor_bar.sheet_handle")
 }

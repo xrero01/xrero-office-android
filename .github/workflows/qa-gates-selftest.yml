@@ -14,7 +14,7 @@ name: qa-gates-selftest
 on:
   workflow_dispatch:
   push:
-    branches: [feat/qa]
+    branches: [main, feat/qa]
     paths:
       - "tools/qa/**"
       - "tools/release/**"
@@ -52,27 +52,17 @@ jobs:
       - name: Self-tests - matrix tools (controls_lib, generators, matrix_report, check_tags)
         run: python3 -m unittest discover -v -s tools/qa/tests -p 'test_*.py'
 
+      # every module of the integrated tree (app, ui, editor-chrome, files, scan, ...): feat/ui is merged, so its
+      # sources are checked here instead of a pinned feat/ui checkout. The licence notices quote product and licence
+      # names on purpose (About & Licences): the same exemptions as build.yml's strings gate.
       - name: G-promise (static) and G-strings on this tree
         run: |
           set -euo pipefail
-          for src in */src/main; do python3 tools/qa/check_tags.py --src "$src"; done
-          python3 tools/release/check_strings.py
-
-      # feat/ui is merged on its own; this matrix was reconciled with its tags at the pinned commit (pinned so other
-      # sessions' later pushes cannot turn this branch red: bump it when the matrix is reconciled again).
-      - name: Check out origin/feat/ui at the reconciled commit (read-only, for G-promise)
-        uses: actions/checkout@v7
-        with:
-          ref: 0412e2804e8201dfdc732ea57f1121b2f46ddae9
-          path: .xref/feat-ui
-          persist-credentials: false
-
-      - name: G-promise (static) on feat/ui's app and ui sources against this matrix
-        run: |
-          set -euo pipefail
           n=0
-          for src in .xref/feat-ui/*/src/main; do python3 tools/qa/check_tags.py --src "$src"; n=$((n+1)); done
-          [ "$n" -ge 2 ] || { echo "expected app/ and ui/ sources in feat/ui, found $n"; exit 1; }
+          for src in */src/main; do python3 tools/qa/check_tags.py --src "$src"; n=$((n+1)); done
+          [ "$n" -ge 5 ] || { echo "expected the app, ui, editor-chrome, files and scan sources, found $n"; exit 1; }
+          ex=""; for x in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $x"; done
+          python3 tools/release/check_strings.py $ex
 
       - name: Matrix report of this tree without test results (expected NOT READY, all UNTESTED)
         run: |

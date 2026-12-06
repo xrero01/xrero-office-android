@@ -365,11 +365,14 @@ class RequiredProfilesTest(unittest.TestCase):
         file) and account_sheet.dismiss (REG-NORELOAD over the editor) were required on API 29, where WebView 74 shows
         the Update-WebView screen instead of any editor."""
         on29 = [c for c in DOC['controls'] if 'pixel4a-api29' in cl.required_profiles(DOC, c)]
-        self.assertEqual((len(on29), sum(1 for c in on29 if c['status'] == 'forbidden')), (81, 10))  # RELEASE-GATE §3
+        self.assertEqual((len(on29), sum(1 for c in on29 if c['status'] == 'forbidden')), (82, 10))  # RELEASE-GATE §3
         for c in on29:
             self.assertEqual(cl.editor_text_problems(DOC, c), [], c['key'])
             self.assertFalse(set(c['regression']['probes']) & set(cl.EDITOR_PROBES), c['key'])
         self.assertIs(self.BY['settings.reading']['needs_editor'], True)
+        # the WebView gate's own screen is what API 29 shows: both of its buttons are required there
+        for key in ('editor_lifecycle.webview_update', 'editor_lifecycle.webview_back'):
+            self.assertIn('pixel4a-api29', cl.required_profiles(DOC, self.BY[key]), key)
         self.assertEqual(self.need('files.provider_root'), self.ALL)
         pers = self.BY['files.provider_root']['persistence']['check']
         self.assertIn('pixel4a-api29', pers)

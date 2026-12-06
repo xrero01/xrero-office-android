@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Editor lifecycle surfaces (back, recovery, too-large, WebView update) - plan §2.2, §2.3, §9.5 E, milestone M4, 6 controls.
+ * Editor lifecycle surfaces (back, recovery, too-large, WebView update) - plan §2.2, §2.3, §9.5 E, milestone M4, 14 controls.
  * A control passes only with its visible result, save + reopen and regression parts all passing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -106,4 +106,123 @@ class EditorLifecycleControlsTest {
     @Test
     @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
     fun editor_lifecycle__file_alert_ok() = harness.run("editor_lifecycle.file_alert_ok")
+
+    /**
+     * editor_lifecycle.save_retry - tag xr-save-retry - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   Back after a failed save shows "Couldn't save" (xr-save-problem) and the editor stays with the edits; Try
+     *   again saves again: when it succeeds the editor closes to Home and the file has the edits, when it fails again
+     *   the dialog comes back.
+     * Save + reopen (document):
+     *   Reopen → the typed text is present. Host: check_saved.py: typed text present
+     * Regression (REG-TYPING, REG-FILES):
+     *   Other controls on the screen keep their state; nothing typed is lost.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__save_retry() = harness.run("editor_lifecycle.save_retry")
+
+    /**
+     * editor_lifecycle.save_share_copy - tag xr-save-share-copy - button - required (word, cell, slide)
+     * Visible:
+     *   In the "Couldn't save" / "Still saving" dialog, Share a copy exports the document in its own format and opens
+     *   the share sheet with that copy; the editor and the edits stay.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-FILES):
+     *   The open document and its edits are unchanged by the share.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__save_share_copy() = harness.run("editor_lifecycle.save_share_copy")
+
+    /**
+     * editor_lifecycle.save_leave - tag xr-save-leave - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   In "Couldn't save", Leave without saving closes the editor to Home; the file keeps its last saved content (the
+     *   label says the edits since then are dropped).
+     * Save + reopen (document):
+     *   Reopen → the last saved content, without the unsaved edit. Host: check_saved.py: last saved text present,
+     *   unsaved text absent
+     * Regression (REG-FILES):
+     *   Home and Recent are unchanged apart from the file's row.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__save_leave() = harness.run("editor_lifecycle.save_leave")
+
+    /**
+     * editor_lifecycle.save_wait - tag xr-save-wait - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   When the save on Back takes longer than the wait ("Still saving", xr-save-slow), Keep waiting closes the
+     *   dialog and keeps the editor; when the save then ends well the editor closes to Home by itself with the edits
+     *   saved.
+     * Save + reopen (document):
+     *   Reopen → the typed text is present. Host: check_saved.py: typed text present
+     * Regression (REG-TYPING, REG-FILES):
+     *   Nothing typed is lost while waiting.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__save_wait() = harness.run("editor_lifecycle.save_wait")
+
+    /**
+     * editor_lifecycle.save_leave_now - tag xr-save-leave-now - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   In "Still saving", Leave now closes the editor to Home at once; the save goes on and still writes the edits
+     *   (nothing is dropped by this choice).
+     * Save + reopen (document):
+     *   Reopen → the typed text is present. Host: check_saved.py: typed text present
+     * Regression (REG-FILES):
+     *   Home and Recent are unchanged apart from the file's row.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__save_leave_now() = harness.run("editor_lifecycle.save_leave_now")
+
+    /**
+     * editor_lifecycle.copy_notice_ok - tag xr-copy-notice-ok - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   When the save on the way out had to go to a copy in "Xrero Office" (a read-only source), a dialog names the
+     *   copy (xr-copy-notice-name) before the editor closes; OK closes it and the editor closes to Home. The opened
+     *   file is unchanged; the copy has the edits and is in Recent.
+     * Save + reopen (document):
+     *   Reopen the copy → the typed text is present; the source is byte-identical. Host: check_saved.py: typed text
+     *   present in the copy
+     * Regression (REG-FILES):
+     *   The source document is unchanged (SHA-256).
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__copy_notice_ok() = harness.run("editor_lifecycle.copy_notice_ok")
+
+    /**
+     * editor_lifecycle.copy_notice_files - tag xr-copy-notice-files - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   In the copy notice, Show in Files opens the system Files app at the "Xrero Office" folder, where the copy is.
+     * Save + reopen (control_still_works):
+     *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
+     *   is still shown and a second tap gives the same visible result.
+     * Regression (REG-FILES):
+     *   The copy and the source are unchanged by opening Files.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__copy_notice_files() = harness.run("editor_lifecycle.copy_notice_files")
+
+    /**
+     * editor_lifecycle.webview_back - tag xr-webview-gate-back - button - required (word, cell, slide, pdf)
+     * Visible:
+     *   On the Update Android System WebView screen (old, turned off or missing WebView), Back to Documents closes it
+     *   and Home shows; no document was opened, and an untouched new blank is removed again.
+     * Save + reopen (control_still_works):
+     *   pixel4a-api29: am force-stop → relaunch → open a document again → the screen and its Back are shown again;
+     *   files unchanged (SHA-256).
+     * Regression (REG-SCREEN, REG-FILES):
+     *   Home and the account are unchanged after Back; no crash or ANR.
+     */
+    @Test
+    @Ignore("UNTESTED: screen not built yet - Editor lifecycle surfaces (back, recovery, too-large, WebView update) (plan §2.2, §2.3, §9.5 E, milestone M4)")
+    fun editor_lifecycle__webview_back() = harness.run("editor_lifecycle.webview_back")
 }

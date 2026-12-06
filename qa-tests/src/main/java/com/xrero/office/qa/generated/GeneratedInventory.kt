@@ -6,9 +6,9 @@ package com.xrero.office.qa.generated
 /** Every control of docs/qa/controls.json and the generated test that covers it. */
 object GeneratedInventory {
     /** SHA-256 of the controls.json these tests were generated from. */
-    const val CONTROLS_SHA256 = "b82735ce8d895f8f545d851e9be7c2e9ecc552720eb11d937f66580da3a3fa2a"
+    const val CONTROLS_SHA256 = "77a7d3e489e9a437e22c43159a7930a33e8e4e19d321a78505dd7e92424849b5"
 
-    const val COUNT = 263
+    const val COUNT = 273
 
     /** control key -> "TestClass#method" */
     val TESTS: Map<String, String> = linkedMapOf(
@@ -111,6 +111,7 @@ object GeneratedInventory {
         "editor_bar.edit_done" to "EditorBarControlsTest#editor_bar__edit_done",
         "editor_bar.more" to "EditorBarControlsTest#editor_bar__more",
         "editor_bar.present" to "EditorBarControlsTest#editor_bar__present",
+        "editor_bar.sheet_handle" to "EditorBarControlsTest#editor_bar__sheet_handle",
         "editor_title.rename" to "EditorTitleControlsTest#editor_title__rename",
         "editor_title.rename_field" to "EditorTitleControlsTest#editor_title__rename_field",
         "editor_title.rename_ok" to "EditorTitleControlsTest#editor_title__rename_ok",
@@ -156,12 +157,21 @@ object GeneratedInventory {
         "editor_selection.select_all" to "EditorSelectionControlsTest#editor_selection__select_all",
         "editor_selection.bold" to "EditorSelectionControlsTest#editor_selection__bold",
         "editor_selection.italic" to "EditorSelectionControlsTest#editor_selection__italic",
+        "editor_selection.more" to "EditorSelectionControlsTest#editor_selection__more",
         "editor_lifecycle.system_back" to "EditorLifecycleControlsTest#editor_lifecycle__system_back",
         "editor_lifecycle.recovery_snackbar" to "EditorLifecycleControlsTest#editor_lifecycle__recovery_snackbar",
         "editor_lifecycle.too_large_share" to "EditorLifecycleControlsTest#editor_lifecycle__too_large_share",
         "editor_lifecycle.too_large_back" to "EditorLifecycleControlsTest#editor_lifecycle__too_large_back",
         "editor_lifecycle.webview_update" to "EditorLifecycleControlsTest#editor_lifecycle__webview_update",
         "editor_lifecycle.file_alert_ok" to "EditorLifecycleControlsTest#editor_lifecycle__file_alert_ok",
+        "editor_lifecycle.save_retry" to "EditorLifecycleControlsTest#editor_lifecycle__save_retry",
+        "editor_lifecycle.save_share_copy" to "EditorLifecycleControlsTest#editor_lifecycle__save_share_copy",
+        "editor_lifecycle.save_leave" to "EditorLifecycleControlsTest#editor_lifecycle__save_leave",
+        "editor_lifecycle.save_wait" to "EditorLifecycleControlsTest#editor_lifecycle__save_wait",
+        "editor_lifecycle.save_leave_now" to "EditorLifecycleControlsTest#editor_lifecycle__save_leave_now",
+        "editor_lifecycle.copy_notice_ok" to "EditorLifecycleControlsTest#editor_lifecycle__copy_notice_ok",
+        "editor_lifecycle.copy_notice_files" to "EditorLifecycleControlsTest#editor_lifecycle__copy_notice_files",
+        "editor_lifecycle.webview_back" to "EditorLifecycleControlsTest#editor_lifecycle__webview_back",
         "editor_hw.ctrl_b" to "EditorHwControlsTest#editor_hw__ctrl_b",
         "editor_hw.ctrl_i" to "EditorHwControlsTest#editor_hw__ctrl_i",
         "editor_hw.ctrl_u" to "EditorHwControlsTest#editor_hw__ctrl_u",

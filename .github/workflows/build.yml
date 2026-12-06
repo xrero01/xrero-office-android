@@ -66,23 +66,20 @@ jobs:
       - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
         run: python3 scripts/ui/gen_strings.py --verify
 
-      - name: Strings gate (feat/qa tools/release/check_strings.py, while that branch exists)
+      - name: Strings gate + G-promise (tools/release, tools/qa) on every module of this tree
         run: |
           set -euo pipefail
-          if git fetch --quiet --depth=1 origin feat/qa 2>/dev/null; then
-            mkdir -p "$RUNNER_TEMP/qa"
-            for f in check_strings.py check_listing.py textfold.py; do git show FETCH_HEAD:tools/release/$f > "$RUNNER_TEMP/qa/$f"; done
-            ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
-            python3 "$RUNNER_TEMP/qa/check_strings.py" $ex ui/src/main/res app/src/main/res | tail -20
-            python3 "$RUNNER_TEMP/qa/check_strings.py" editor-chrome/src/main/res files/src/main/res | tail -8
-            # the Play listing: word gates + every claim maps to a control that exists (docs/qa/controls.json). The
-            # claim gate proper (--require-claims: every control PASS in the shipping build's matrix report) is the
-            # release step's; it is NOT READY until the control matrix runs on the integrated APK (docs/play/README.md)
-            git show FETCH_HEAD:docs/qa/controls.json > "$RUNNER_TEMP/qa/controls.json"
-            python3 "$RUNNER_TEMP/qa/check_listing.py" docs/play/listing.json --controls "$RUNNER_TEMP/qa/controls.json" --strict | tail -12
-          else
-            echo "::warning::feat/qa not found: strings gate skipped"
-          fi
+          ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
+          python3 tools/release/check_strings.py $ex | tail -20
+          # every xr-/sys- tag in the code has a row in the control matrix, and the matrix is in step with its outputs
+          for src in */src/main; do python3 tools/qa/check_tags.py --src "$src" | tail -3; done
+          python3 tools/qa/controls_lib.py
+          python3 tools/qa/gen_matrix_doc.py --check
+          python3 tools/qa/gen_android_tests.py --check
+          # the Play listing: word gates + every claim maps to a control that exists (docs/qa/controls.json). The
+          # claim gate proper (--require-claims: every control PASS in the shipping build's matrix report) is the
+          # release step's; it is NOT READY until the control matrix runs on the integrated APK (docs/play/README.md)
+          python3 tools/release/check_listing.py docs/play/listing.json --controls docs/qa/controls.json --strict | tail -12
 
       - name: JS half of the bridge (node, no browser) + the recorded keyboard calls match their generator
         run: |
@@ -119,7 +116,7 @@ jobs:
           import glob, xml.etree.ElementTree as ET
           print('### Unit + UI tests\n\n| module | tests | failures | errors | skipped |\n|---|---|---|---|---|')
           bad = []
-          for m in ('app', 'ui', 'editor-chrome', 'files'):
+          for m in ('app', 'ui', 'editor-chrome', 'files', 'scan'):
               t = f = e = s = 0
               for p in glob.glob(f'{m}/build/test-results/testDebugUnitTest/*.xml'):
                   r = ET.parse(p).getroot()
@@ -159,6 +156,8 @@ jobs:
             editor-chrome/build/test-results/
             files/build/reports/
             files/build/test-results/
+            scan/build/reports/
+            scan/build/test-results/
           if-no-files-found: ignore
           retention-days: 14
 

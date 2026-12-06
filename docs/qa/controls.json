@@ -3884,6 +3884,46 @@
    ]
   },
   {
+   "key": "editor_bar.sheet_handle",
+   "tag": "xr-sheet-handle",
+   "layer": "native",
+   "screen": "editor_bar",
+   "kind": "drag_handle",
+   "label": {
+    "en": "Sheet handle",
+    "ar": "مقبض اللوحة"
+   },
+   "status": "required",
+   "expected": "Every bottom sheet of the editor (Aa format, Sum, document info...) has a 48 × 48 dp drag handle at its top edge; dragging it down (or a tap) closes the sheet, and the editor behind keeps its caret.",
+   "verify": {
+    "tool": "compose",
+    "how": "open the Aa sheet → xr-sheet-handle 48 dp → swipe down → sheet gone; ATF reports no small touch target."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-NORELOAD"
+    ],
+    "check": "Other controls on the screen keep their state."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
    "key": "editor_title.rename",
    "tag": "xr-title-rename",
    "layer": "native",
@@ -5680,6 +5720,46 @@
    ]
   },
   {
+   "key": "editor_selection.more",
+   "tag": "xr-sel-more",
+   "layer": "native",
+   "screen": "editor_selection",
+   "kind": "toolbar_button",
+   "label": {
+    "en": "More options",
+    "ar": "المزيد"
+   },
+   "status": "required",
+   "expected": "On a narrow window or at a large font size the selection toolbar shows the actions that fit with their whole labels and puts the rest behind its ⋮; tapping it opens them as a list under the row, and each listed action does what its toolbar twin does.",
+   "verify": {
+    "tool": "compose",
+    "how": "font scale 2.0 on pixel8-api36 → select a word → xr-sel-more displayed → click → Select all listed → click → whole text selected."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-NORELOAD"
+    ],
+    "check": "Other controls on the screen keep their state."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
    "key": "editor_lifecycle.system_back",
    "tag": "sys-back-editor",
    "layer": "system",
@@ -5924,6 +6004,334 @@
     "slide",
     "pdf"
    ]
+  },
+  {
+   "key": "editor_lifecycle.save_retry",
+   "tag": "xr-save-retry",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Try again",
+    "ar": "إعادة المحاولة"
+   },
+   "status": "required",
+   "expected": "Back after a failed save shows \"Couldn't save\" (xr-save-problem) and the editor stays with the edits; Try again saves again: when it succeeds the editor closes to Home and the file has the edits, when it fails again the dialog comes back.",
+   "verify": {
+    "tool": "compose",
+    "how": "debug hook fails the next write → type → Back → xr-save-problem displayed → hook off → click → Home; check the file."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Reopen → the typed text is present.",
+    "host_check": "check_saved.py: typed text present"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-FILES"
+    ],
+    "check": "Other controls on the screen keep their state; nothing typed is lost."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.save_share_copy",
+   "tag": "xr-save-share-copy",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Share a copy",
+    "ar": "مشاركة نسخة"
+   },
+   "status": "required",
+   "expected": "In the \"Couldn't save\" / \"Still saving\" dialog, Share a copy exports the document in its own format and opens the share sheet with that copy; the editor and the edits stay.",
+   "verify": {
+    "tool": "intents",
+    "how": "debug hook fails the write → Back → click → chooser with a file from cache/xr-export of the document's type."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-FILES"
+    ],
+    "check": "The open document and its edits are unchanged by the share."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.save_leave",
+   "tag": "xr-save-leave",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Leave without saving",
+    "ar": "الخروج دون حفظ"
+   },
+   "status": "required",
+   "expected": "In \"Couldn't save\", Leave without saving closes the editor to Home; the file keeps its last saved content (the label says the edits since then are dropped).",
+   "verify": {
+    "tool": "compose",
+    "how": "debug hook fails the write → type → Back → click → Home; the file equals its last save (SHA-256)."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Reopen → the last saved content, without the unsaved edit.",
+    "host_check": "check_saved.py: last saved text present, unsaved text absent"
+   },
+   "regression": {
+    "probes": [
+     "REG-FILES"
+    ],
+    "check": "Home and Recent are unchanged apart from the file's row."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.save_wait",
+   "tag": "xr-save-wait",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Keep waiting",
+    "ar": "متابعة الانتظار"
+   },
+   "status": "required",
+   "expected": "When the save on Back takes longer than the wait (\"Still saving\", xr-save-slow), Keep waiting closes the dialog and keeps the editor; when the save then ends well the editor closes to Home by itself with the edits saved.",
+   "verify": {
+    "tool": "compose",
+    "how": "debug hook holds the write → Back → xr-save-slow displayed → click → dialog gone, editor shown → release the hook → Home."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Reopen → the typed text is present.",
+    "host_check": "check_saved.py: typed text present"
+   },
+   "regression": {
+    "probes": [
+     "REG-TYPING",
+     "REG-FILES"
+    ],
+    "check": "Nothing typed is lost while waiting."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.save_leave_now",
+   "tag": "xr-save-leave-now",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Leave now",
+    "ar": "الخروج الآن"
+   },
+   "status": "required",
+   "expected": "In \"Still saving\", Leave now closes the editor to Home at once; the save goes on and still writes the edits (nothing is dropped by this choice).",
+   "verify": {
+    "tool": "compose",
+    "how": "debug hook holds the write → Back → xr-save-slow → click → Home → release the hook → the file has the edits."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Reopen → the typed text is present.",
+    "host_check": "check_saved.py: typed text present"
+   },
+   "regression": {
+    "probes": [
+     "REG-FILES"
+    ],
+    "check": "Home and Recent are unchanged apart from the file's row."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.copy_notice_ok",
+   "tag": "xr-copy-notice-ok",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "OK (copy notice)",
+    "ar": "حسنًا"
+   },
+   "status": "required",
+   "expected": "When the save on the way out had to go to a copy in \"Xrero Office\" (a read-only source), a dialog names the copy (xr-copy-notice-name) before the editor closes; OK closes it and the editor closes to Home. The opened file is unchanged; the copy has the edits and is in Recent.",
+   "verify": {
+    "tool": "compose",
+    "how": "open a read-only shared document (files-fixtures) → type → Back → xr-copy-notice with the copy's name → click → Home; first Recent row = the copy."
+   },
+   "persistence": {
+    "type": "document",
+    "check": "Reopen the copy → the typed text is present; the source is byte-identical.",
+    "host_check": "check_saved.py: typed text present in the copy"
+   },
+   "regression": {
+    "probes": [
+     "REG-FILES"
+    ],
+    "check": "The source document is unchanged (SHA-256)."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.copy_notice_files",
+   "tag": "xr-copy-notice-files",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Show in Files",
+    "ar": "عرض في الملفات"
+   },
+   "status": "required",
+   "expected": "In the copy notice, Show in Files opens the system Files app at the \"Xrero Office\" folder, where the copy is.",
+   "verify": {
+    "tool": "intents",
+    "how": "read-only source → type → Back → click → intended ACTION_VIEW of the Xrero Office root document URI."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control is still shown and a second tap gives the same visible result."
+   },
+   "regression": {
+    "probes": [
+     "REG-FILES"
+    ],
+    "check": "The copy and the source are unchanged by opening Files."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ]
+  },
+  {
+   "key": "editor_lifecycle.webview_back",
+   "tag": "xr-webview-gate-back",
+   "layer": "native",
+   "screen": "editor_lifecycle",
+   "kind": "button",
+   "label": {
+    "en": "Back to Documents",
+    "ar": "العودة إلى المستندات"
+   },
+   "status": "required",
+   "expected": "On the Update Android System WebView screen (old, turned off or missing WebView), Back to Documents closes it and Home shows; no document was opened, and an untouched new blank is removed again.",
+   "verify": {
+    "tool": "compose",
+    "how": "pixel4a-api29 (stock WebView 74, the Update-WebView screen): Home › New document → xr-webview-update shown → click → Home; the new blank is not in Recent. API 36 profiles: the scripted gate state (WebViewGateDeviceTest) shows the same screen."
+   },
+   "persistence": {
+    "type": "control_still_works",
+    "check": "pixel4a-api29: am force-stop → relaunch → open a document again → the screen and its Back are shown again; files unchanged (SHA-256)."
+   },
+   "regression": {
+    "probes": [
+     "REG-SCREEN",
+     "REG-FILES"
+    ],
+    "check": "Home and the account are unchanged after Back; no crash or ANR."
+   },
+   "layouts": [
+    "phone",
+    "tablet",
+    "foldable"
+   ],
+   "plan_ref": "§2.2, §2.3, §9.5 E",
+   "milestone": "M4",
+   "doc_types": [
+    "word",
+    "cell",
+    "slide",
+    "pdf"
+   ],
+   "needs_editor": false
   },
   {
    "key": "editor_hw.ctrl_b",
@@ -10553,6 +10961,38 @@
   {
    "tag": "xr-acct-mode",
    "what": "Sign in | Create account segmented row, a container: its segments are account_wall.tab_sign_in and account_wall.tab_create"
+  },
+  {
+   "tag": "xr-editor",
+   "what": "the editor's page area (the engine's WebView inside the native chrome, app EditorScreens.kt)"
+  },
+  {
+   "tag": "xr-webview-gate",
+   "what": "Update Android System WebView screen root (WebViewGate, shown instead of the editor)"
+  },
+  {
+   "tag": "xr-webview-gate-title",
+   "what": "WebView gate: title (update / not available)"
+  },
+  {
+   "tag": "xr-webview-gate-body",
+   "what": "WebView gate: body with the installed version and the minimum"
+  },
+  {
+   "tag": "xr-save-problem",
+   "what": "leaving could not save: \"Couldn't save\" dialog root"
+  },
+  {
+   "tag": "xr-save-slow",
+   "what": "leaving is still saving: \"Still saving\" dialog root"
+  },
+  {
+   "tag": "xr-copy-notice",
+   "what": "the save on the way out went to a copy: notice dialog root"
+  },
+  {
+   "tag": "xr-copy-notice-name",
+   "what": "copy notice: the copy's file name"
   }
  ],
  "transitional_tags": [
