@@ -20,7 +20,8 @@ Checks the English and Arabic store listing before anything is saved in Play Con
   L-IMG-*        Image specs (icon, feature graphic, phone / 7" / 10" screenshots), alpha, aspect, counts,
                  captured from the release build within 7 days; the text drawn in each image (its "caption")
                  goes through the same word gates.
-  L-CLAIM        Every listing claim maps to control-matrix test ids that exist (and PASS, with --matrix-report).
+  L-CLAIM        Every listing claim maps to control-matrix test ids that exist and PASS: with --require-claims a
+                 --matrix-report is required and every mapped id must be PASS in it (UNTESTED / missing = FAIL).
 
 Input: a JSON listing (see tools/release/tests/fixtures/listing/good.json for the shape) and/or Markdown files per
 locale (--md en-US=store/listing-en.md): headings "Title" / "App name", "Short description", "Full description".
@@ -413,6 +414,10 @@ def check_claims(rep, listing, opts):
         if opts.require_claims:
             rep.fail('L-CLAIM', 'claims', 'no claim map (plan M8: every listing claim maps to a passing test id)')
         return
+    # plan M8: a claim is proven by a PASS in a real control-matrix run, not by a test id that merely exists
+    if opts.require_claims and not opts.matrix_report:
+        rep.fail('L-CLAIM', 'claims', 'no --matrix-report: with --require-claims every claim must be PASS in the '
+                 'control-matrix report of the build that ships (tools/qa/matrix_report.py JSON)')
     keys, status = set(), {}
     if opts.controls:
         with open(opts.controls, encoding='utf-8') as fh:
@@ -430,7 +435,7 @@ def check_claims(rep, listing, opts):
         for t in tests:
             if keys and t not in keys:
                 rep.fail('L-CLAIM', where, 'test id %s is not in the control matrix' % t)
-            elif status and status.get(t) != 'PASS':
+            elif opts.matrix_report and status.get(t) != 'PASS':
                 rep.fail('L-CLAIM', where, 'test %s is %s in the matrix report, must be PASS' % (t, status.get(t, 'UNTESTED')))
 
 

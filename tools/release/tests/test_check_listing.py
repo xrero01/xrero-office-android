@@ -82,8 +82,17 @@ class CheckListingTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- positive
 
+    def all_pass_report(self, listing):
+        keys = sorted({t for c in listing['claims'] for t in c['tests']})
+        p = os.path.join(self.tmp.name, 'report-pass.json')
+        with open(p, 'w', encoding='utf-8') as fh:
+            json.dump({'controls': [{'key': k, 'status': 'PASS'} for k in keys]}, fh)
+        return p
+
     def test_good_listing_passes_strict_with_claims(self):
-        code, out = self.run_listing(load_good(), '--strict', '--controls', CONTROLS, '--require-claims')
+        good = load_good()
+        code, out = self.run_listing(good, '--strict', '--controls', CONTROLS, '--require-claims',
+                                     '--matrix-report', self.all_pass_report(good))
         self.assertEqual(code, 0, out)
         self.assertIn('check_listing: PASS (0 fail, 0 warn)', out)
 
@@ -428,6 +437,18 @@ class CheckListingTest(unittest.TestCase):
 
     def test_claims_required(self):
         self.expect_fail(lambda g: g.pop('claims'), 'L-CLAIM', '--require-claims')
+
+    def test_required_claims_need_a_matrix_report(self):
+        # ids that exist are not proof: without the run's report the claim gate fails
+        out = self.expect_fail(lambda g: None, 'L-CLAIM', '--controls', CONTROLS, '--require-claims')
+        self.assertIn('no --matrix-report', out)
+
+    def test_claim_missing_from_the_report_is_untested(self):
+        p = os.path.join(self.tmp.name, 'report-empty.json')
+        with open(p, 'w', encoding='utf-8') as fh:
+            json.dump({'controls': []}, fh)
+        out = self.expect_fail(lambda g: None, 'L-CLAIM', '--controls', CONTROLS, '--require-claims', '--matrix-report', p)
+        self.assertIn('is UNTESTED in the matrix report', out)
 
 
 if __name__ == '__main__':
