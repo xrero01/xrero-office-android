@@ -204,6 +204,10 @@ class EngineSpikeTest {
 
     /** taps the page and waits until the editor's own input has the focus and the test keyboard is connected */
     private fun focusEditor(d: Doc) {
+        // the tap below and every test's typing assume the device's natural orientation; a rotation an earlier test
+        // left behind comes back when the editor opens (Kit.rotate) and the tap then lands on the editor's toolbar
+        assertEquals("the editor opened in rotation ${Kit.displayRotation()}, not the natural orientation - a rotation " +
+            "an earlier test left behind (Kit.rotate)", Surface.ROTATION_0, Kit.displayRotation())
         var ok = false
         for (attempt in 1..3) {
             d.tap(0.5f, 0.35f)
