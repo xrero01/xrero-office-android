@@ -13,6 +13,14 @@ Also one DIAGNOSTIC edit, CI only and not part of the contract: EditorEngine.log
 logcat in this build too (it does only when BuildConfig.DEBUG), so the benchmark can report where the load time goes
 (EditorBenchmark launch-<test>.json "editorLog"). A missing anchor only skips the diagnostic.
 
+And the CI TEST SESSION, also runner-only: with the account wall (feat/ui; on main since d93e4c4) Home and the editor
+are covered until an account is signed in, and the only way past it without a xrero.com account is the debug build's
+TestSession (src/debug), switched off in release builds by src/release/.../TestSession.kt - which the Baseline Profile
+build types (benchmarkRelease, nonMinifiedRelease) copy. Here src/release's TestSession becomes the debug one switched
+on, so a launch with `--ez XR_TEST_SESSION true` (the benchmarks pass it) is signed in with the local test account:
+nothing is sent to xrero.com (XreroAccount.refresh/deleteAccount skip a local session) and nothing is committed. A
+tree without src/release TestSession (no wall) is left as it is.
+
 Exit 0 = applied, 1 = already applied (the engine adopted the contract itself: nothing to do), 2 = cannot apply."""
 import os
 import sys
@@ -22,6 +30,10 @@ EDITOR = os.path.join(ROOT, "app", "src", "main", "java", "com", "xrero", "offic
 MANIFEST = os.path.join(ROOT, "app", "src", "main", "AndroidManifest.xml")
 P = "com.xrero.office.perf.PerfTrace"
 MARKER = '<meta-data android:name="com.xrero.office.perf.TRACE_CONTRACT" android:value="1" />'
+SESSION_DIR = os.path.join("java", "com", "xrero", "office", "testsession", "TestSession.kt")
+SESSION_DEBUG = os.path.join(ROOT, "app", "src", "debug", SESSION_DIR)
+SESSION_RELEASE = os.path.join(ROOT, "app", "src", "release", SESSION_DIR)
+SESSION_SWITCH = "BuildConfig.TEST_SESSION_ENABLED"
 
 # (file, anchor line (stripped), how: "after" | "before" | "replace", text)
 EDITS = [
@@ -39,7 +51,26 @@ def fail(msg):
     sys.exit(2)
 
 
+def ci_test_session():
+    """src/release TestSession := src/debug TestSession with its switch on (runner only; see the module doc)."""
+    if not os.path.isfile(SESSION_RELEASE):
+        print("test session: no app/src/release TestSession (no account wall in this tree): nothing to switch on")
+        return
+    if not os.path.isfile(SESSION_DEBUG):
+        fail("the account wall is there (app/src/release TestSession) but app/src/debug TestSession is missing: the "
+             "benchmarks cannot get past the wall - update scripts/perf/engine_trace_preview.py")
+    debug = open(SESSION_DEBUG, encoding="utf-8").read()
+    if debug.count(SESSION_SWITCH) != 1:
+        fail("%r found %d times in app/src/debug TestSession (expected once) - update scripts/perf/"
+             "engine_trace_preview.py" % (SESSION_SWITCH, debug.count(SESSION_SWITCH)))
+    with open(SESSION_RELEASE, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(debug.replace(SESSION_SWITCH, "true /* CI perf runner only: scripts/perf/engine_trace_preview.py */"))
+    print("test session: app/src/release TestSession = the debug one, switched on (runner only; nothing reaches "
+          "xrero.com)")
+
+
 def main():
+    ci_test_session()
     if not os.path.isdir(EDITOR):
         fail("no app/src/main/java/com/xrero/office/editor in %s (not an engine tree)" % ROOT)
     texts = {}

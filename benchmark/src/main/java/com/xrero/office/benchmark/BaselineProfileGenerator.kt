@@ -26,7 +26,7 @@ class BaselineProfileGenerator {
     @Test
     fun startup() = rule.collect(packageName = Target.PACKAGE, includeInStartupProfile = true) {
         pressHome()
-        startActivityAndWait()
+        startActivityAndWait { it.putExtra(Target.EXTRA_TEST_SESSION, true) }
         device.waitForIdle()
     }
 

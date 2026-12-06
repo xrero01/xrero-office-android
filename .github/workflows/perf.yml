@@ -5,10 +5,13 @@ name: perf
 # Baseline Profile generator. Targets: cold start <= 2 s (normal), editor ready <= 5 s, no OOM / renderer kill (2 GB).
 #
 # Rows ("source"):
-#   branch          this branch as it is (main + the perf module): no editor -> the editor rows are SKIPPED, with why
-#   engine          + feat/engine merged in the runner AS IT STANDS: the editor rows skip until it adopts the contract
-#   engine-contract + feat/engine + the five contract lines of scripts/perf/engine_trace_preview.py (CI only, never
-#                   pushed): the real editor's real numbers, i.e. what the engine gets once it adds those lines
+#   branch          this branch as it is = main (d93e4c4 and later: engine, account wall, Home, editor chrome, files) +
+#                   the perf module. The editor does not call PerfTrace -> the editor rows are SKIPPED, with why; cold
+#                   start shows the account wall (the release TestSession is a no-op) = a signed-out user's first screen
+#   engine          + ENGINE_REF (default feat/engine) merged in the runner AS IT STANDS (a no-op while it is in main)
+#   engine-contract + ENGINE_REF + the five contract lines and the CI test session of scripts/perf/engine_trace_preview.py
+#                   (runner only, never pushed): signed-in Home and the real editor's real numbers, i.e. what the
+#                   product gets once the engine adds those lines
 # Runs on pushes to feat/perf (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand.
 # No secrets; the builds are signed with the debug key by the Baseline Profile plugin.
 on:
@@ -32,7 +35,7 @@ env:
 
 jobs:
   checks:
-    name: Trace contract, 50-page fixture, unit tests, lint, benchmark APK
+    name: Trace contract, 50-page fixture, app lint, benchmark APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -55,11 +58,12 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Unit tests + lint (all modules) + the benchmark APK
+      - name: App lint (PerfTrace lives in :app) + the benchmark APK
         run: |
           set -euo pipefail
           gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # Maven Central 429s: Gradle download retries + whole-build retries (see the script)
-          gw testDebugUnitTest lint :benchmark:assembleBenchmarkRelease
+          # the other modules' unit tests and lint are main's build.yml (they came with main d93e4c4): not repeated here
+          gw :app:lintDebug :benchmark:assembleBenchmarkRelease
 
       - name: The 429 fallback (scripts/perf/central-mirror.gradle) loads on this Gradle and redirects Maven Central
         run: |
