@@ -307,10 +307,18 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             rec.info("$kind-keyboard-again", "the keyboard was gone before typing" +
                 (if (died != null) " (Gboard's process died: ${died.trim().takeLast(120)})" else "") + "; back after: $again")
         }
+        // Word: the editor's input events of each word, attached when the text comes out wrong (run 47597441806:
+        // 4 taps on 'سلام' gave 'سلاام' once, with nothing to tell the keyboard's part from the editor's)
+        val trace = kind == "word"
+        val events = ArrayList<String>()
         if (!Gboard.switchTo(lang)) problems += "could not switch the keyboard to $lang (layout ${Gboard.language()})"
+        if (trace) ed.jsText(Js.EVENTS_ON)
         Gboard.type("$w1 ")?.let { problems += it }
+        if (trace) events += ed.jsText(Js.EVENTS_READ)
         if (!Gboard.switchTo(other)) problems += "could not switch the keyboard to $other (layout ${Gboard.language()})"
+        if (trace) ed.jsText(Js.EVENTS_ON)
         Gboard.type("$w2 ")?.let { problems += it }
+        if (trace) events += ed.jsText(Js.EVENTS_READ)
         var expected = "$w1 $w2"
         if (kind == "word") {
             // typing-safety gate (CLAUDE.md / plan 7.3): 5 x Enter, then one more line
@@ -324,6 +332,10 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         val live = if (kind == "word") ed.jsObj(Js.WORD_READ) else null
         val liveText = live?.optString("text")
         val v = if (live != null && liveText != null && !live.has("err")) Txt.verdict(liveText, expected) else null
+        if (trace && v != null && v.first != PASS && events.isNotEmpty())
+            rec.attach("$kind-type-events.json", events.joinToString(",", "{\"words\":[", "]}") {
+                if (it.startsWith("[")) it else org.json.JSONObject.quote(it)
+            })
         rec.step(kind, "type", when {
             problems.isNotEmpty() -> FAIL
             v != null -> v.first

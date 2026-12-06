@@ -129,7 +129,10 @@ object Gboard {
         }
         // a whole part of the id: key_pos_ime_action, key_pos_del, key_pos_switch_to_next_language, key_pos_bottom_symbol_1
         fun idHas(id: String, p: String) = id == p || id.endsWith("_$p") || id.startsWith("${p}_") || id.contains("_${p}_")
+        // with one layout only, Gboard keeps the id key_pos_switch_to_next_language on its "Emoji button": that key
+        // opens the emoji picker, it is no language key (api33-foldable-en-light-1.0, run 47597441806)
         val byRes = cand.filter { k -> resPats.any { idHas(k.res.lowercase().substringAfterLast('/'), it) } }
+            .filter { kind != "language" || !it.label.contains("emoji", ignoreCase = true) }
         val byDesc = cand.filter { matches(it.label, descPats) }
         // the smallest node that matches: a key, not the row or the keyboard around it
         return (byRes.ifEmpty { byDesc }).minByOrNull { it.r.width() * it.r.height() }
@@ -300,6 +303,17 @@ object Gboard {
                 log.append("clicked Arabic; ")
                 Kit.sleep(2000)
                 rec.shot("gboard-arabic-layouts")
+                // some Gboard builds first list the regional variants ('Arabic (Algeria)' ... 'Arabic (Gulf)' ...,
+                // api33-foldable of run 47597441806) and only then the layouts page with Done: pick the UAE / Gulf one
+                if (d.findObject(By.text("Done")) == null && d.findObject(By.text("DONE")) == null &&
+                    d.findObject(By.textStartsWith("Arabic (")) != null) {
+                    val variant = listOf("Arabic (United Arab Emirates)", "Arabic (Gulf)").firstNotNullOfOrNull { d.findObject(By.text(it)) }
+                        ?: d.findObject(By.textStartsWith("Arabic ("))
+                    log.append("regional variant '${variant?.text}'; ")
+                    variant?.click()
+                    Kit.sleep(2000)
+                    rec.shot("gboard-arabic-variant")
+                }
                 clickText("Done", "DONE", "تم")
             }
             rec.shot("gboard-after-add")
