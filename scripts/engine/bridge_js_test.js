@@ -94,7 +94,9 @@ function loadEditor(cfg, o) {
   const document = {
     activeElement: null,
     createElement: (tag) => ({ tagName: String(tag).toUpperCase() }),
-    documentElement: o.noRoot ? null : { appendChild: (e) => { appended.push(e); return e; } },
+    documentElement: o.noRoot ? null : {
+      appendChild(e) { appended.push(e); e.parentNode = this; return e; },
+      removeChild(e) { const i = appended.indexOf(e); if (i >= 0) appended.splice(i, 1); e.parentNode = null; return e; } },
     getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
     querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
   };
@@ -325,11 +327,34 @@ async function editorFrameTests() {
   ok(pre(t).length === 0, 'preload: nothing in the top frame');
   // document start before the parser made <html>: the links go in as soon as it has
   t = loadEditor(cfg, { noRoot: true });
-  ok(pre(t).length === 0 && t.observers.length === 1 && t.observers[0].on, 'preload: no <html> yet -> waits for it');
+  ok(pre(t).length === 0 && t.observers.length >= 1 && t.observers.every((m) => m.on), 'preload: no <html> yet -> waits for it');
   t.document.documentElement = { appendChild: (e) => { t.appended.push(e); return e; } };
-  t.observers[0].fn([]);
-  ok(pre(t).length === 2 && pre(t)[1] === ORIGIN + '/app/editors/sdkjs/word/sdk-all.js' && !t.observers[0].on,
+  t.observers.forEach((m) => m.fn([]));
+  ok(pre(t).length === 2 && pre(t)[1] === ORIGIN + '/app/editors/sdkjs/word/sdk-all.js' && t.observers.every((m) => !m.on),
      'preload: added once <html> exists, then stops watching');
+
+  // ---- F-014: web-apps' loading animations (skeleton pulse, mask spinner) stand still until the document is shown
+  const still = (tt) => tt.appended.filter((e) => e.tagName === 'STYLE' && e.id === 'xr-still-loading');
+  t = loadEditor(cfg);
+  ok(still(t).length === 1 && /#loading-mask \.placeholder,#loading-mask \.placeholder \*,#loadmask-spinner\{animation:none!important\}/.test(still(t)[0].textContent),
+     'still: the editor frame stops the skeleton and spinner animations from its start ' + JSON.stringify(still(t).map((e) => e.textContent)));
+  t.H.command('ready', '');
+  await tick(60);
+  ok(still(t).length === 1, 'still: still while the skeleton is up');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().indexOf('ready') >= 0);
+  ok(still(t).length === 0, 'still: the style goes once the document is shown (later masks turn again)');
+  for (const [kind, title] of [['spreadsheeteditor', 'a.xlsx'], ['presentationeditor', 'a.pptx'], ['pdfeditor', 'a.pdf']]) {
+    t = loadEditor(Object.assign({}, cfg, { title }), { path: '/app/editors/web-apps/apps/' + kind + '/main/index.html' });
+    ok(still(t).length === 1, 'still: ' + kind + ' too');
+  }
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(still(t).length === 0, 'still: nothing in the top frame');
+  t = loadEditor(cfg, { noRoot: true });
+  ok(still(t).length === 0, 'still: no <html> yet -> waits for it');
+  t.document.documentElement = { appendChild: (e) => { t.appended.push(e); return e; } };
+  t.observers.forEach((m) => m.fn([]));
+  ok(still(t).length === 1, 'still: added once <html> exists');
 
   // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
   t = loadEditor(cfg);

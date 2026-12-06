@@ -396,6 +396,46 @@
   }
   try { preloadSdk(); } catch (e) { log('preload: ' + (e && e.message || e)); }
 
+  // F-014: the editors' loading animations stand still until the document is on screen. web-apps' skeleton pulses
+  // (index.html: the placeholder lines / sheet / slide, `flickerAnimation 2s infinite`) and its "Loading document"
+  // mask turns a spinner (`#loadmask-spinner`, `rotation .8s infinite`) for the whole load. Both are compositor
+  // animations: every display frame the app redraws its window (the WebView's draw functor) and the system composes
+  // it, even while the page's main thread is stuck in sdkjs's open - they ran beside it. CI emulator traces (run
+  // 47633707665, perfetto, 2 vCPU, software GPU): 7-21 app frames/s during the load, the app's RenderThread, the
+  // WebView's GPU thread and SurfaceFlinger took most of both cores, and the renderer's main thread got 0.4-1.2 s of
+  // CPU per load phase (runnable but not running for about as long again). On a phone's GPU each frame costs less,
+  // but it is still CPU taken from the load on the devices where the load is slowest. Nothing else changes: the
+  // skeleton and the mask show as before, still; the style goes when the document is shown (later masks - saving,
+  // printing - turn as before). Document, spreadsheet, presentation and PDF editors.
+  var STILL_CSS = '#loading-mask .placeholder,#loading-mask .placeholder *,#loadmask-spinner{animation:none!important}';
+  var still = null;
+  function stillLoading() {
+    var D = window.document;
+    if (!EDITOR || !D || typeof D.createElement !== 'function') return;
+    function add(root) {
+      still = D.createElement('style');
+      still.id = 'xr-still-loading';
+      still.textContent = STILL_CSS;
+      root.appendChild(still);
+      mark('still');
+    }
+    var root = D.head || D.documentElement, MO = window.MutationObserver;
+    if (root) { add(root); return; }
+    if (typeof MO !== 'function') return;
+    // document start can come before the parser has made <html>: add it as soon as it has
+    var mo = new MO(function () {
+      var r = D.head || D.documentElement;
+      if (r) { mo.disconnect(); add(r); }
+    });
+    mo.observe(D, { childList: true, subtree: true });
+  }
+  function moving() {
+    var e = still;
+    still = null;
+    try { if (e && e.parentNode) e.parentNode.removeChild(e); } catch (x) {}
+  }
+  try { stillLoading(); } catch (e) { log('still: ' + (e && e.message || e)); }
+
   // F-017: "ready" = the document is on screen and can be typed in. xr-host.js says 'ready' from the engine's
   // asc_onDocumentContentReady, which sdkjs fires in the middle of its open task (word/api.js _openDocumentEndCallback:
   // before End_SilentMode, RecalculateFromStart, GenerateStyles ...) - the page is laid out and painted only after
@@ -482,6 +522,7 @@
         if (readyStage !== 1) return;
         readyStage = 2;
         mark('shown');
+        moving();
         log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages + ')'
                : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
                  s.mask + ', pages ' + s.pages + '): ready reported anyway');
