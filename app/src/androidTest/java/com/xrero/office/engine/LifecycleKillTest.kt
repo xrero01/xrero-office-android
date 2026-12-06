@@ -45,9 +45,20 @@ class LifecycleKillTest {
         Life.commit(d, "kill-1s", TEXT)
         Life.waitFirstParagraph(d, TEXT)
         val from = d.log().size
+        val stamp0 = f.lastModified() to f.length()
         Kit.shell("input keyevent KEYCODE_HOME")
         val t0 = SystemClock.elapsedRealtime()
-        Thread.sleep(KILL_AFTER_MS - 150)
+        // measured, not asserted: when the document file changed after Home, and what a kill at exactly 1.0 s would
+        // leave (the write is a rename over the old file - atomic, so a copy taken now is what the disk holds)
+        var changedAfterMs = -1L
+        while (SystemClock.elapsedRealtime() - t0 < KILL_AFTER_MS) {
+            if (changedAfterMs < 0 && (f.lastModified() to f.length()) != stamp0) changedAfterMs = SystemClock.elapsedRealtime() - t0
+            Thread.sleep(20)
+        }
+        val at1s = File(Kit.out, "$NAME-at-1s.docx")
+        f.copyTo(at1s, overwrite = true)
+        Results.put("kill1s.fileChangedAfterHomeMs", changedAfterMs)
+        Results.put("kill1s.fileAt1s", try { Life.docxText(at1s) } catch (e: Exception) { "unreadable: $e" })
         val lines = d.log().drop(from)
         Results.put("kill1s.linesBeforeTheKill", JSONArray(lines.filter { it.contains("save") }))
         Results.put("kill1s.writtenBeforeTheKill", lines.any { it.startsWith("saved to the document:") })

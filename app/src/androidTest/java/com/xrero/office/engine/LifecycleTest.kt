@@ -304,7 +304,10 @@ class LifecycleTest {
      * (h) The stress run's own way: `input text` with GBOARD as the keyboard. Measured only (no assertion): Gboard
      * re-initialises on every configuration change ("clearInputMethodServiceData for configurationChange", "Skip
      * consuming an event as keyboard status is 0") and handles hardware keys itself - set against (g), the same app and
-     * the same key events with a keyboard that passes them on.
+     * the same key events with a keyboard that passes them on. Runs 47627738765 / 47629890678 (before / after the
+     * lifecycle fix): the editor left itself through its own close path (chrome close: no background save, "leaving")
+     * within ~3 s of Gboard's first key events and the words reached the launcher - recorded (editorClosed), not
+     * failed: the cause lies between Gboard and the injected events, not in the save path.
      */
     @Test
     fun h_gboardKeyEventsThroughRotationMeasured() {
@@ -313,7 +316,14 @@ class LifecycleTest {
         try {
             Kit.shell("ime enable $gboard")
             Kit.shell("ime set $gboard")
-            keyEventsThroughStorm("xr-life-rotate-gboard", assert = false)
+            try {
+                keyEventsThroughStorm("xr-life-rotate-gboard", assert = false)
+            } catch (e: Throwable) {
+                // a measurement: what went wrong is its result (the first runs: the editor closed under Gboard's keys)
+                Results.put("rotate_gboard.error", e.toString().take(600))
+                Results.put("rotate_gboard.front", Life.front())
+                Log.i(Kit.TAG, "Gboard measurement: $e")
+            }
         } finally {
             Ime.select()
         }
@@ -339,12 +349,26 @@ class LifecycleTest {
             }
             val ms = SystemClock.elapsedRealtime() - t0
             Thread.sleep(3000)
+            val key = name.removePrefix("xr-life-").replace('-', '_')
+            // the editor must still be the screen the keys went to (h, Gboard: the first run saw it closed under the
+            // key events and the words reach the launcher) - recorded as the measurement, a failure only for (g)
+            val open = d.main { !it.isFinishing && !it.isDestroyed && it.engine?.web != null }
+            if (!open) {
+                val r = JSONObject().put("configChanges", storm.changes.get()).put("typed", words.size).put("ms", ms)
+                    .put("editorClosed", true).put("editorLog", JSONArray(d.log().takeLast(30)))
+                    .put("storm", JSONArray(storm.log)).put("front", Life.front())
+                    .put("ime", Kit.shell("settings get secure default_input_method").trim())
+                Results.put(key, r)
+                Kit.screenshot(name)
+                Log.i(Kit.TAG, "$name: the editor closed while the key events were typed: $r")
+                if (assert) throw AssertionError("the editor closed while the key events were typed: $r")
+                return@use
+            }
             Life.focusEditorQuietly(d)
             val got = Life.words(d)
             val lost = words.filter { it !in got }
             val doubled = got.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
             val extra = got.filter { it !in words }
-            val key = name.removePrefix("xr-life-").replace('-', '_')
             Results.put(key, JSONObject().put("configChanges", storm.changes.get()).put("typed", words.size)
                 .put("ms", ms).put("lost", JSONArray(lost)).put("doubled", JSONArray(doubled.toList()))
                 .put("extra", JSONArray(extra)).put("got", JSONArray(got)).put("storm", JSONArray(storm.log))
@@ -389,6 +413,10 @@ object Life {
         }
         assertTrue("the editor's input never got the keyboard: ${Ime.ping()} / ${d.jsJson(Doc.WORD_PROBE)}", ok)
     }
+
+    /** the system's resumed activity lines (dumpsys), for the record */
+    fun front(): String = Kit.shell("dumpsys activity activities").lines()
+        .filter { it.contains("ResumedActivity") }.joinToString(" | ") { it.trim() }.take(500)
 
     /** a tap that gives the editor's input the focus, with any keyboard (no test keyboard ping) */
     fun focusEditorQuietly(d: Doc) {
