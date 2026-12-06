@@ -1,5 +1,6 @@
 package com.xrero.office.editor
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -287,6 +288,9 @@ class EditorActivity : ComponentActivity() {
     // editor closes itself - with the code path that asked for it - so a run where it left "by itself" says why
     private val keyTrail = ArrayDeque<String>()
 
+    // RestrictedApi: androidx.core's ComponentActivity marks its own override library-internal; this one only records
+    // the event and hands it on to it unchanged (Activity.dispatchKeyEvent is public platform API)
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BuildConfig.DEBUG) {
             if (keyTrail.size >= KEY_TRAIL) keyTrail.removeFirst()
