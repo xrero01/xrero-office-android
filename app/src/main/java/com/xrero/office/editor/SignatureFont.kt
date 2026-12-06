@@ -22,7 +22,8 @@ internal object SignatureFont {
     fun fileOf(js: String, family: String = FAMILY): String? {
         val files = FILES.find(js)?.groupValues?.get(1)?.let { list -> QUOTED.findAll(list).map { it.groupValues[1] }.toList() }
             ?: return null
-        val info = Regex("\[\"" + Regex.escape(family) + "\",(\d+),").find(js) ?: return null
+        // ["<family>",<index of the regular face's file>, ...
+        val info = Regex(Regex.escape("[\"$family\",") + """(\d+),""").find(js) ?: return null
         return files.getOrNull(info.groupValues[1].toInt())
     }
 
