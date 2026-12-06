@@ -57,7 +57,8 @@ const until = async (cond, ms) => { const end = Date.now() + (ms || 5000); while
 function loadEditor(cfg, o) {
   o = o || {};
   const sent = [];
-  const port = { postMessage: (m) => sent.push(m), addEventListener: () => {} };
+  let listener = null;
+  const port = { postMessage: (m) => sent.push(m), addEventListener: (type, fn) => { if (type === 'message') listener = fn; } };
   const fetched = [];
   const workers = [];
   // x2t-worker.js as the bridge and xr-host.js see it: requests in, {id, ok, data, media, ms} out, async
@@ -134,7 +135,9 @@ function loadEditor(cfg, o) {
   vm.runInContext('(function(window, location){' + (o.src || SRC) + '\n}).call(window, window, location);', ctx);
   const ui = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'ui').map((m) => m.c);
   const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
-  return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
+  const calls = () => sent.map((m) => JSON.parse(m)).filter((m) => m.id > 0 && m.cmd !== 'log' && m.cmd !== 'ui');
+  const reply = (o) => listener({ data: JSON.stringify(o) });
+  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
 }
 
 // what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
@@ -488,6 +491,56 @@ async function editorFrameTests() {
   await t.H.openFile();
   new XApi().GenerateStyles();
   ok(sx.length === 1, 'styles: other editors build theirs as before');
+
+  // ---- F-014 round 2: a pre-warmed page (cfg.warm, no document yet): the editor frame asks the app once ('warm'),
+  // boots, starts its x2t worker, and sdkjs's request for the document waits until the app hands one over
+  const wcfg = { lang: 'ar', theme: 'light', title: '', editMenu: '0', read: '0', origin: ORIGIN, warm: true, binary: true };
+  t = loadEditor(wcfg);
+  let wq = t.calls().filter((m) => m.cmd === 'warm');
+  ok(wq.length === 1, 'warm: the editor frame asks the app for its document at document start');
+  ok(t.workers.length === 1 && t.workers[0].url === X2T_URL, 'warm: the x2t worker starts at once (its start-up is part of the warm-up)');
+  ok(t.fetched.length === 0, 'warm: nothing is fetched before a document is handed over');
+  let wopen = null, wr = null;
+  xrHostOpen(t.H, t.window).then((x) => { wr = x; });
+  await tick(30);
+  ok(wr === null && t.fetched.length === 0 && t.workers[0].got.length === 0, "warm: sdkjs's request for the document waits");
+  t.clock.t = 7000;
+  t.reply({ id: wq[0].id, ok: true, value: { title: 'تقرير.docx', open: ORIGIN + '/xr-io/open/tok2' } });
+  await until(() => wr !== null);
+  ok(t.fetched.length === 1 && t.fetched[0] === ORIGIN + '/xr-io/open/tok2', 'warm: once handed over, the document is fetched from its route');
+  ok(wr && wr.f.name === 'تقرير.docx' && t.H.title === 'تقرير.docx', 'warm: xr-host.js gets the document under its name (and XreroHost.title)');
+  ok(wr && wr.w === t.workers[0] && t.workers.length === 1, "warm: xr-host.js's x2t worker is the one started with the page");
+  await until(() => wr.answers.length > 0);
+  ok(wr.answers.length === 1 && wr.answers[0].id === 1 && wr.answers[0].ok && t.workers[0].got.length === 1 &&
+     t.workers[0].got[0].id === 'xr-early-open' && t.workers[0].got[0].name === 'تقرير.docx',
+     'warm: the conversion runs once (the early request, under the document name) and xr-host.js gets it');
+  ok(t.logs().some((m) => /^warm: the document came 7000 ms after the page started \(sdkjs had asked for it at \d+ ms\)$/.test(m)),
+     'warm: logged, with whether sdkjs had asked already ' + JSON.stringify(t.logs().filter((m) => m.indexOf('warm') === 0)));
+  // handed over before sdkjs asks: the bytes are fetched at once and handed over when it does
+  t = loadEditor(wcfg);
+  wq = t.calls().filter((m) => m.cmd === 'warm');
+  t.reply({ id: wq[0].id, ok: true, value: { title: 'a.docx', open: ORIGIN + '/xr-io/open/tok3' } });
+  await until(() => t.workers[0].got.length > 0);
+  ok(t.fetched.length === 1 && t.workers[0].got[0].name === 'a.docx', 'warm, handed over first: fetched and converted at once');
+  wr = await xrHostOpen(t.H, t.window);
+  ok(t.fetched.length === 1 && wr.f.name === 'a.docx', 'warm, handed over first: openFile gets those bytes (no second fetch)');
+  await until(() => wr.answers.length > 0);
+  ok(wr.answers.length === 1 && wr.answers[0].ok && t.workers[0].got.length === 1, 'warm, handed over first: converted once');
+  ok(t.logs().some((m) => /sdkjs had not asked for it yet/.test(m)), 'warm, handed over first: logged as such');
+  // the app answers without a document (never in the app; a broken answer): the open fails, the log says why
+  t = loadEditor(wcfg);
+  wq = t.calls().filter((m) => m.cmd === 'warm');
+  let werr = null;
+  t.H.openFile().then(null, (e) => { werr = e; });
+  t.reply({ id: wq[0].id, ok: true, value: null });
+  await until(() => werr !== null);
+  ok(werr && /no document/.test(werr.message) && t.logs().some((m) => m === 'warm: the app gave no document'),
+     'warm: no document in the answer -> the open fails, logged');
+  // only the editor frame asks; a page that is not warm never asks
+  t = loadEditor(wcfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(t.calls().length === 0 && t.workers.length === 0, 'warm: the top frame (xr-editor.html) does not ask');
+  t = loadEditor(cfg);
+  ok(t.calls().filter((m) => m.cmd === 'warm').length === 0, 'warm: a cold page never asks');
 
   // the mask never goes: 'ready' anyway after 20 s, and says so
   t = loadEditor(cfg);

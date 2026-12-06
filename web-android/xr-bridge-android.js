@@ -234,6 +234,29 @@
     return fetchBytes(cfg.open).then(function (b) { mark('fetched'); return { name: String(cfg.title || ''), data: b }; });
   }
 
+  // F-014 (round 2): a pre-warmed editor (app: EditorWarmup). Behind Home the app loads this page before any document
+  // is chosen (cfg.warm, no title, no open URL): web-apps and sdkjs boot, the x2t worker starts, and sdkjs's request for
+  // the document (H.openFile) waits. At document start the editor frame asks the app once ('warm'); the app answers when
+  // an editor screen takes the page over, with the document's name and its /xr-io/open/<token> URL - from then on the
+  // page is the one a cold open would have made for that document (same editor, language, theme, layout and transport:
+  // the app adopts a warm page only when they are the same). Times stay ms from the warm page's start ('adopted' =
+  // when the document came; the app's own trace times the open from the editor screen's start).
+  var WARM = cfg.warm === true;
+  var adopted = null;
+  if (WARM && EDITOR) {
+    adopted = call({ cmd: 'warm' }).then(function (a) {
+      if (!a || !a.title || !a.open) throw new Error('the app gave no document');
+      cfg.title = String(a.title);
+      cfg.open = String(a.open);
+      if (window.XreroHost) window.XreroHost.title = cfg.title;
+      mark('adopted');
+      log('warm: the document came ' + marks.adopted + ' ms after the page started' +
+          (marks.open != null ? ' (sdkjs had asked for it at ' + marks.open + ' ms)' : ' (sdkjs had not asked for it yet)'));
+      return a;
+    });
+    adopted.then(null, function (e) { log('warm: ' + (e && e.message || e)); });
+  }
+
   // F-014: the document conversion starts with the editor frame. xr-host.js converts the document (x2t WebAssembly in
   // a worker: x2t.js + a 39 MB x2t.wasm to compile, then the conversion) only when sdkjs asks for it
   // (AscDesktopEditor.LocalStartOpen), about 4 s after the frame starts, and its first x2t() creates the worker - so
@@ -275,7 +298,8 @@
   function startEarly() {
     var NW = window.Worker;
     var ext = (/\.([a-z0-9]+)$/i.exec(String(cfg.title || '')) || [0, ''])[1].toLowerCase();
-    if (!EDITOR || typeof NW !== 'function' || !cfg.open || !ext || ext === 'pdf') return;
+    // a warm page (above) is always the document editor: its worker starts now, the document goes once it has come
+    if (!EDITOR || typeof NW !== 'function' || (!WARM && (!cfg.open || !ext || ext === 'pdf'))) return;
     var w;
     try { w = new NW(X2T_URL); } catch (e) { return; }
     mark('x2tWorker');
@@ -342,14 +366,18 @@
       }
       return send.apply(w, arguments);
     };
-    openP = fetchOpen();
-    openP.then(function (f) {
-      st.data = f.data;
-      mark('x2tPost');
-      send.call(w, { id: EARLY_ID, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [],
-                     fromChanges: false, fonts: null, formatTo: 0 });
-      timer(function () { abandon('worker did not answer in ' + EARLY_MAX_MS + ' ms'); }, EARLY_MAX_MS);
-    }, function () {});
+    function begin() {
+      st.name = String(cfg.title || '');
+      openP = fetchOpen();
+      openP.then(function (f) {
+        st.data = f.data;
+        mark('x2tPost');
+        send.call(w, { id: EARLY_ID, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [],
+                       fromChanges: false, fonts: null, formatTo: 0 });
+        timer(function () { abandon('worker did not answer in ' + EARLY_MAX_MS + ' ms'); }, EARLY_MAX_MS);
+      }, function () {});
+    }
+    if (adopted) adopted.then(begin, function () {}); else begin();
     XW = function Worker(url, opts) {
       if (!st.claimed && !st.dead && String(url) === X2T_URL) {
         st.claimed = true;
@@ -651,10 +679,15 @@
     openFile: function () {
       mark('open');
       try { timeOpenSteps(); } catch (e) {}
-      if (EDITOR && readyStage === 0) timer(stalled, STALL_MS);
-      var p = openP;                                     // fetched early (F-014): handed over once
-      openP = null;
-      return p || fetchOpen();
+      var take = function () {
+        if (EDITOR && readyStage === 0) timer(stalled, STALL_MS);
+        var p = openP;                                   // fetched early (F-014): handed over once
+        openP = null;
+        return p || fetchOpen();
+      };
+      // a warm page (F-014 round 2): the document is the one the app hands over; asked before that, the request waits
+      if (adopted) { var a = adopted; adopted = null; return a.then(take); }
+      return take();
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
     exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },

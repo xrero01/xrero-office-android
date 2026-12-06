@@ -11,6 +11,7 @@ import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.EditorActivity
 import com.xrero.office.editor.EditorDocument
 import com.xrero.office.editor.EditorSessions
+import com.xrero.office.editor.EditorWarmup
 import com.xrero.office.editor.OfficeKind
 import com.xrero.office.files.DocumentSession
 import com.xrero.office.files.FileRef
@@ -135,15 +136,47 @@ class EngineSpikeTest {
         assertTrue("typing-safety ($lang) failed in ${failures.size} of $rounds rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
-    private fun typingRound(lang: String, round: Int) {
+    /**
+     * Finding F-014 (round 2): the same typing-safety round in a PRE-WARMED editor - the Word page loaded behind Home
+     * before the document was chosen (EditorWarmup) and taken over by the editor screen - in English and in Arabic
+     * (xr-typing-<lang>-warm.docx, checked by scripts/engine/check_engine.py like every round): ASCII + Arabic
+     * sentence, 5x Enter, Bold, Select All, the saved file. The editor must really have taken the warm page.
+     */
+    @Test
+    fun n_typingSafetyInAPreWarmedEditor() {
+        val failures = ArrayList<String>()
+        for (lang in listOf("en", "ar")) {
+            try {
+                typingRound(lang, 1, warm = true)
+            } catch (e: AssertionError) {
+                failures += "$lang: ${e.message}"
+            }
+        }
+        Results.put("typing.warm.failed", JSONArray(failures))
+        assertTrue("typing-safety in a pre-warmed editor failed:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val tag = if (round == 1) lang else "$lang-r$round"
+        val tag = if (warm) "$lang-warm" else if (round == 1) lang else "$lang-r$round"
         val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
+        val home = if (warm) Kit.warmHome(lang) else null
+        try {
+            typingIn(f, lang, tag, name, seq, delay, warm)
+        } finally {
+            home?.let { Kit.closeHome(it) }
+        }
+    }
+
+    private fun typingIn(f: File, lang: String, tag: String, name: String, seq: JSONObject, delay: Int, warm: Boolean) {
         Kit.open(f, lang).use { d ->
             d.waitReady()
+            val adopted = d.main { it.engine!!.adopted }
+            Results.put("typing.$tag.prewarmed", adopted)
+            if (warm) assertTrue("the editor took over the pre-warmed page (${EditorWarmup.lastLog})", adopted)
             // the Android keyboard layer (web-android/xr-android-input.js) is loaded by EditorEngine into the editor
             var layer: Any? = null
             runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }

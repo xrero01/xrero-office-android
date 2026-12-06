@@ -21,6 +21,8 @@ import org.json.JSONObject
  *   pick {filter}           a picture for the document    -> answer {name, url} | null (the page fetches url)
  *   ui {c, p}               editor events (ready, modified, state, title, close, copied, paste, saveas, ...)
  *   log {m}                 a line for the editor log
+ *   warm                    Android only, a pre-warmed editor page (EditorWarmup, finding F-014): the document it
+ *                           opens -> answer {title, open} when an editor screen takes the page over | null
  *
  * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
  * messages followed by the command itself.
@@ -35,6 +37,9 @@ class HostBridge(private val host: Host) {
         fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
         fun ui(c: String, p: String)
         fun log(m: String)
+
+        /** A pre-warmed page asks for its document ([EditorWarmup]); every other page never asks: no document. */
+        fun warm(done: (answer: JSONObject?) -> Unit) = done(null)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
@@ -74,6 +79,7 @@ class HostBridge(private val host: Host) {
             "ui" -> host.ui(o.optString("c"), o.optString("p"))
             "log" -> host.log(o.optString("m"))
             "pick" -> host.pick(o.optString("filter")) { answer(reply, id, it ?: JSONObject.NULL) }
+            "warm" -> host.warm { answer(reply, id, it ?: JSONObject.NULL) }
             "chunk" -> {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)
