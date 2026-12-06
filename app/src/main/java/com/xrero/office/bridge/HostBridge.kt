@@ -19,6 +19,8 @@ import org.json.JSONObject
  *   save {name} + bytes     write the document            -> answer true | error
  *   export {name} + bytes   a Save As / Export copy       -> answer true | error
  *   media {name} + bytes    a picture of the document     -> answer true
+ *   snapshot {name} + bytes the editor's own bytes of the unsaved edits (Android only, F-002: kept so that they
+ *                           outlive the process; EditorEngine.snapshot)  -> answer true | error
  *   pick {filter}           a picture for the document    -> answer {name, url} | null (the page fetches url)
  *   ui {c, p}               editor events (ready, modified, state, title, close, copied, paste, saveas, ...)
  *   log {m}                 a line for the editor log
@@ -37,6 +39,8 @@ class HostBridge(private val host: Host) {
         fun save(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun export(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun media(name: String, bytes: ByteArray)
+        /** F-002: the unsaved edits as the editor's own bytes, to keep on disk; `done(null)` once they are kept */
+        fun snapshot(name: String, bytes: ByteArray, done: (error: String?) -> Unit) = done("snapshots are not kept here")
         fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
         fun ui(c: String, p: String)
         fun log(m: String)
@@ -119,7 +123,7 @@ class HostBridge(private val host: Host) {
                 val parts = chunks.getOrPut(key(reply, id)) { arrayOfNulls(n) }
                 if (parts.size == n) parts[i] = o.optString("data")
             }
-            "save", "export", "media" -> {
+            "save", "export", "media", "snapshot" -> {
                 val parts = chunks.remove(key(reply, id))
                 if (parts == null || parts.any { it == null }) {
                     fail(reply, id, "incomplete transfer")
@@ -162,6 +166,9 @@ class HostBridge(private val host: Host) {
             "media" -> {
                 host.media(name, bytes)
                 answer(reply, id, true)
+            }
+            "snapshot" -> if (bytes.isEmpty()) fail(reply, id, "no data") else host.snapshot(name, bytes) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
             }
             else -> fail(reply, id, "unknown command")
         }

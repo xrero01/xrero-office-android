@@ -7,6 +7,7 @@
   clean-other-app-anr  the same run, api36-foldable-en-light-1.0: the LAUNCHER's ANR, a passing cell (must not count)
   app-anr-and-dropbox  written for the test: an ANR of the app, a bridge exception, dropbox entries (ours and not)
   envkill              an instrumentation output matrix/run-device.sh renamed as the emulator's own trouble (skipped)
+  (in the test)        a LifecycleKillTest phase-1 run that reached its planned SIGKILL (*.plannedkill.txt, skipped)
 Run: python3 scripts/ci/test_crash_guard.py
 """
 import json
@@ -73,6 +74,22 @@ class CrashGuardTest(unittest.TestCase):
     def test_emulator_trouble_renamed_by_the_harness_is_skipped(self):
         rc, r = run(FIX / "envkill")
         self.assertEqual(rc, 0, r["findings"])
+
+    def test_a_planned_kill_of_the_lifecycle_test_is_skipped_any_other_process_crash_is_not(self):
+        # LifecycleKillTest phase 1 ends in the SIGKILL the test makes on purpose; run-engine-tests.sh keeps such a run
+        # as instrument-<case>.plannedkill.txt only once the test wrote that it reached that kill
+        out = ("INSTRUMENTATION_STATUS: class=com.xrero.office.engine.LifecycleKillTest\n"
+               "INSTRUMENTATION_STATUS: test=a1_kill1sAfterHome\nINSTRUMENTATION_STATUS_CODE: 1\n"
+               "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n")
+        with tempfile.TemporaryDirectory() as t:
+            d = pathlib.Path(t)
+            (d / "instrument-kill-1s.plannedkill.txt").write_text(out, encoding="utf-8")
+            rc, r = run(d)
+            self.assertEqual(rc, 0, r["findings"])
+            (d / "instrument-kill-after.txt").write_text(out, encoding="utf-8")
+            rc, r = run(d)
+            self.assertEqual(rc, 1, r["findings"])
+            self.assertEqual([f["file"] for f in r["findings"]], ["instrument-kill-after.txt"])
 
     def test_process_names(self):
         self.assertTrue(crash_guard.is_app("com.xrero.office", "com.xrero.office"))

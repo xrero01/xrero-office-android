@@ -1,5 +1,6 @@
 package com.xrero.office.editor
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -10,8 +11,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -97,8 +100,13 @@ import java.util.concurrent.Executors
  * can be read does the intent's own file / URI open, and a content:// one then only as read-only (edits go to a copy,
  * a notice says so). The manifest declares configChanges for everything that would recreate the
  * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
- * reload loses undo and the selection; plan 2.3). The document is saved when the screen goes to the background
- * (ON_STOP), on Back and before the page reopens in the other language.
+ * reload loses undo and the selection; plan 2.3). F-002 - the process may be ended within milliseconds of the screen
+ * leaving the front: when it loses the front (top-resumed lost: Overview / Recents, another window) and at ON_PAUSE
+ * the unsaved edits are kept on disk as a snapshot of the editor's own bytes (EditorEngine.snapshot: no conversion,
+ * the editor's input never blocked - the user may still see the editor and come straight back), and the next editor
+ * of the document reopens them after a process death; the document itself is saved at ON_STOP, on Back, and before
+ * the page reopens in the other language. A save that still runs when Android destroys the activity keeps the page
+ * until it wrote the file, and a save asked for meanwhile runs after it (EditorEngine.destroy).
  */
 class EditorActivity : ComponentActivity() {
 
@@ -120,6 +128,9 @@ class EditorActivity : ComponentActivity() {
     /** the editor finishes: its session record is gone, a late copy must not write it again */
     @Volatile
     private var leaving = false
+
+    /** Back / Close is leaving (the chrome saved first): the pause / stop of that finish snapshot and save nothing more */
+    private var exiting = false
 
     /** a notice for the first screen (the document came back read-only after the process was ended) */
     private var pendingNotice: String? = null
@@ -229,6 +240,8 @@ class EditorActivity : ComponentActivity() {
             pickDone = done
             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
+        // a re-created editor of the same files-layer session waits for this one's save (EditorEngine.start)
+        token?.let { e.saveKey = "session:$it" }
         engine = e
         val bridge = EngineEditorBridge(e)          // before start(): it sees the first page load
         editorStarted = e.start()
@@ -283,6 +296,7 @@ class EditorActivity : ComponentActivity() {
         s.launch {
             var was = services.account.signedIn.value
             services.account.signedIn.collect { now ->
+                if (was != now) engine?.log("account: signed ${if (now) "in" else "out"} (t=${SystemClock.elapsedRealtime()})")
                 if (was && !now) {
                     accountSheet = false
                     deletingAccount = false
@@ -302,8 +316,26 @@ class EditorActivity : ComponentActivity() {
         closeForWaitingRequest()
     }
 
+    /**
+     * Overview (Recents) opened, or another window took the focus: from here the task can be swiped away and the
+     * process ended within milliseconds of the next callback (F-002: the onPause of a Recents swipe comes only with
+     * the swipe, ~0.7 s before the kill) - a snapshot of the unsaved edits goes to disk now (no save: the user may come
+     * straight back, and a save blocks the editor's input while it runs).
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) snapshot("top resumed lost")
+    }
+
+    /** ON_PAUSE: Home, another app, the lock screen. ~1 s earlier than ON_STOP (F-002: "kill 1 s after Home"). */
+    override fun onPause() {
+        main.removeCallbacks(keyboardPoll)
+        if (!isChangingConfigurations) snapshot("pause")
+        super.onPause()
+    }
+
     override fun onStop() {
-        engine?.saveOnStop()                 // plan 2.2: Lifecycle ON_STOP -> save
+        saveInBackground("stop")             // plan 2.2: Lifecycle ON_STOP -> save, if the document changed
         engine?.visible = false
         super.onStop()
     }
@@ -314,10 +346,55 @@ class EditorActivity : ComponentActivity() {
         main.postDelayed(keyboardPoll, KEYBOARD_POLL_MS)
     }
 
-    override fun onPause() {
-        main.removeCallbacks(keyboardPoll)
-        super.onPause()
+    /**
+     * The screen left the front but may still be seen (Overview, a window beside it, Home on its way to ON_STOP): the
+     * unsaved edits go to disk as a snapshot - never a save here, a save blocks the editor's input while it runs.
+     */
+    private fun snapshot(why: String) {
+        if (exiting) return
+        engine?.snapshot(why)
     }
+
+    /** The document is saved now if it changed; never after Back's own save. */
+    private fun saveInBackground(why: String) {
+        if (exiting) return
+        engine?.saveInBackground(why)
+    }
+
+    // ---- F-011 diagnostics (debug builds): the last key events this window saw, written to the editor log when the
+    // editor closes itself - with the code path that asked for it - so a run where it left "by itself" says why
+    private val keyTrail = ArrayDeque<String>()
+
+    // RestrictedApi: androidx.core's ComponentActivity marks its own override library-internal; this one only records
+    // the event and hands it on to it unchanged (Activity.dispatchKeyEvent is public platform API)
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (BuildConfig.DEBUG) {
+            if (keyTrail.size >= KEY_TRAIL) keyTrail.removeFirst()
+            // eventTime +ms it waited until dispatched here, the key, and the view that had the focus then (run
+            // 47643565157: the close came from a key dispatched here, not from Back - which key, to which view)
+            keyTrail.addLast("${event.eventTime}+${SystemClock.uptimeMillis() - event.eventTime}:" +
+                "${if (event.action == KeyEvent.ACTION_DOWN) "d" else "u"}" +
+                "${KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")}" +
+                (if (event.deviceId < 0) "(virtual)" else "") + (if (event.isCanceled) "(canceled)" else "") +
+                "@" + (currentFocus?.javaClass?.simpleName ?: "none"))
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** debug builds: why the editor is closing, in the editor log (F-011) */
+    private fun closeDiagnostics(what: String) {
+        if (!BuildConfig.DEBUG) return
+        val e = engine ?: return
+        e.log("$what (t=${SystemClock.elapsedRealtime()}): " + callers())
+        e.log("keys (last ${keyTrail.size}, uptime ms): " + keyTrail.joinToString(" "))
+        e.log("focus now: ${currentFocus?.javaClass?.simpleName ?: "none"}, in touch mode: ${window.decorView.isInTouchMode}")
+    }
+
+    /** the app's own frames of the current call (and the activity library's: Back), innermost first */
+    private fun callers(): String = Throwable().stackTrace.drop(2)
+        .filter { it.className.startsWith("com.xrero") || it.className.startsWith("androidx.activity") }
+        .take(10).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -336,16 +413,23 @@ class EditorActivity : ComponentActivity() {
     override fun onDestroy() {
         scope?.cancel()
         main.removeCallbacks(keyboardPoll)
-        engine?.destroy()                    // a save that still runs keeps the page until it ends (EditorEngine)
+        var session: DocumentSession? = null
         if (isFinishing) {
             leaving = true
             discardUntouchedNewFile()
             val t = token
-            val s = t?.let { EditorSessions.remove(it) }
-            if (s != null) work.io("close the session") { s.close() }
+            session = t?.let { EditorSessions.remove(it) }
             if (t != null) memory.forget(t)
         }
-        work.close()
+        // a save that still runs keeps the page (and the session it writes through) until it wrote the file; only
+        // then is the session closed and this screen's background work ended (a close under the save lost it, F-002)
+        val s = session
+        val closed = {
+            if (s != null) work.io("close the session") { s.close() }
+            work.close()
+        }
+        val e = engine
+        if (e != null) e.destroy(closed) else closed()
         super.onDestroy()
     }
 
@@ -451,6 +535,7 @@ class EditorActivity : ComponentActivity() {
         if (isFinishing || !services.account.signedIn.value) return
         if (XreroFiles.held == null && ShortcutRouter.pending.value == null) return
         Log.i(TAG, "a new document waits: closing this one")
+        closeDiagnostics("close for a waiting document (held=${XreroFiles.held != null}, shortcut=${ShortcutRouter.pending.value != null})")
         val c = chrome
         if (c != null) c.close { leave() } else leave()
     }
@@ -458,6 +543,8 @@ class EditorActivity : ComponentActivity() {
     /** Back to the documents (the chrome saved first): an untouched new file goes away with the editor. */
     private fun leave() {
         if (isFinishing) return
+        closeDiagnostics("leave")
+        exiting = true
         discardUntouchedNewFile()
         finish()
     }
@@ -731,6 +818,8 @@ class EditorActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "XrEditor"
+        /** key events kept for the close diagnostics (debug builds) */
+        private const val KEY_TRAIL = 24
 
         /** absolute path of an app file (files/...) to open */
         const val EXTRA_FILE = "com.xrero.office.extra.FILE"

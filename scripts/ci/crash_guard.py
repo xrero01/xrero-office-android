@@ -9,7 +9,8 @@ It reads every file under the given paths (recursively) whose name says what it 
   *logcat*.txt / crash-buffer*.txt    `adb logcat -v threadtime` / `-v time` output (main, system or crash buffer)
   *dropbox*.txt                       `adb shell dumpsys dropbox --print <tag>` output
   instrument-*.txt                    `adb shell am instrument -r` output (files renamed *-envkill-* / *-syscrash-*
-                                      by matrix/run-device.sh are the emulator's own trouble and are skipped)
+                                      by matrix/run-device.sh are the emulator's own trouble and are skipped, and so
+                                      are *.plannedkill.txt: a run that reached the SIGKILL its own test planned)
 and reports, for the app's processes only (com.xrero.office and com.xrero.office:<name>):
   java-crash     AndroidRuntime "FATAL EXCEPTION" with "Process: com.xrero.office" (+ the stack)
   native-crash   a tombstone of the app: debuggerd ">>> com.xrero.office <<<", "Fatal signal ... (om.xrero.office)",
@@ -191,6 +192,10 @@ def kind_of(path):
     if not n.endswith(".txt"):
         return None
     if n.startswith("instrument-"):
+        # *.plannedkill.txt: a run that ended in the SIGKILL its test made on purpose, after the test wrote that it
+        # reached it (scripts/engine/run-engine-tests.sh kill_run, LifecycleKillTest phase 1) - not a crash
+        if n.endswith(".plannedkill.txt"):
+            return None
         return None if ("-envkill-" in n or "-syscrash-" in n or "system-crash" in n) else "instrument"
     if "dropbox" in n:
         return "dropbox"

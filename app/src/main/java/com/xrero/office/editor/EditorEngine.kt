@@ -157,8 +157,6 @@ class EditorEngine(
     private var pendingRecovery: RecoveryNotice? = null
     /** whoever waits for the save in progress (requestSave): each gets its outcome once, when that save ends */
     private val saveWaiters = ArrayList<(SaveOutcome) -> Unit>()
-    /** a save of the page is running ("save start" .. the page's 'save-end' / the app's write) */
-    private var saveRunning = false
     /** when the app's own write last failed (the page then also ends that save with code 2: one notice, not two) */
     private var writeFailedAt = 0L
     private var loadedTheme = ""
@@ -166,10 +164,81 @@ class EditorEngine(
     private val watchdog = Runnable {
         if (!ready && reloads < 2 && web != null) {
             reloads++
+            if (restoredUnsaved) {
+                // the page took the reopened edits and never became ready: they are not offered again (a snapshot
+                // the editor cannot open would stop every later open of the document for 40 s)
+                log("recovery: the editor did not open the reopened edits - they are removed, the last saved version opens")
+                recovery?.let { s -> background("recovery") { s.remove() } }
+            }
             log("editor not ready after 40 s - reloading ($reloads)")
             load(keepReloadCount = true)
         }
     }
+
+    // ---- saves in flight (F-002): a save started when the app leaves the screen must reach the file even when the
+    // activity is destroyed under it (Don't keep activities, a language switch), and a reopened editor of the same
+    // document must read the file only after that save wrote it
+    /** a save of the page is running: from its "save start" log line (or the page's 'ok' to [requestSave]) to its end */
+    private var saveRunning = false
+    /** [requestSave] calls the page has not answered yet */
+    private var saveAsked = 0
+    /** saves the page ended ('save-end'): a late 'ok' of a save that already ended does not start a "running" one */
+    private var saveEnds = 0
+    /** Save As copies waiting for the user's format (their 'save-end' 1 does not end a save of the document) */
+    private var saveAsOpen = 0
+
+    /** a save asked for while another ran; [done] = the caller's (null: a background save, or its screen is gone) */
+    private class Queued(val onlyIfModified: Boolean, val done: ((SaveOutcome) -> Unit)?)
+    /**
+     * Saves asked for while one ran: one save of the page at a time. When it ended they run as ONE save (an edit made
+     * meanwhile is in it) - also after the activity was destroyed, while the page is still kept for the running save.
+     */
+    private val saveQueue = ArrayList<Queued>()
+    /** this engine holds [saveKey] in [PendingSaves] (a save is asked for or runs) */
+    private var pendingHeld = false
+    private var afterDestroy: (() -> Unit)? = null
+    /** the delay [saveTimeout] was posted with (the log names it) */
+    private var saveTimeoutMs = SAVE_STUCK_MS
+    private val saveTimeout = Runnable {
+        val after = saveTimeoutMs
+        log("save: no end after ${after / 1000.0} s - treated as ended")
+        saveAsked = 0
+        saveRunning = false
+        // whoever waits keeps waiting for the write (the chrome's "Still saving" lets the user choose, as before); the
+        // page is free again for the saves asked for meanwhile, and a closing screen closes
+        saveStateChanged()
+    }
+    private val destroyTimeout = Runnable {
+        log("closing: the save did not end in ${DESTROY_GRACE_MS / 1000} s - the page closes now")
+        finishDestroy()
+    }
+
+    /**
+     * The document's name in [PendingSaves]: its file / URI, or - set by the activity before [start] - the files
+     * layer's session, so the next editor of the same document waits for this one's save.
+     */
+    var saveKey: String = document.file?.absolutePath ?: document.uri?.toString() ?: document.name
+
+    // ---- F-002 round 2: the unsaved edits on disk ([RecoveryStore]) - a snapshot of the page's own bytes when the
+    // screen loses the front (no save there: a save blocks the editor's input while it runs), reopened by the next
+    // editor of the document after the process died. Only for a Word document that is a FILE ([RecoveryStore.eligible]:
+    // its length + time tell whether the file changed since the snapshot; a content:// document has no such stamp, so
+    // a snapshot of it could silently bring an old version back over a newer one made elsewhere). Every other document
+    // keeps the ON_STOP save alone, as before.
+    private val recovery: RecoveryStore? = RecoveryStore.keysOf(document)
+        .takeIf { it.isNotEmpty() && RecoveryStore.eligible(document.file, document.kind) }
+        ?.let { RecoveryStore(activity.filesDir, it) }
+    /** the order in which the page captured its document for a save ("save start") or a snapshot (main thread) */
+    private var captureSeq = 0L
+    /** the capture order of the page's latest "save start" */
+    private var saveCapture = 0L
+    /** the snapshot this editor reopens (set before the first page load; the page fetches it once) */
+    @Volatile private var restore: RecoveryStore.Found? = null
+    @Volatile private var recoverToken = ""
+    /** the page shows a reopened snapshot that no save has written yet: "unmodified" is not true of the file */
+    private var restoredUnsaved = false
+    /** documents written by this editor (the log line says which one: the save frequency) */
+    private var saves = 0
 
     init {
         EditorWarmup.editorOpened()
@@ -183,15 +252,69 @@ class EditorEngine(
     fun start(): Boolean {
         log(support.describe())
         if (!support.usable) return false
-        val warm = EditorWarmup.take(activity, document, lang, binary)
-        if (warm != null) {
-            adopt(warm)
-            return true
+        if (PendingSaves.busy(saveKey)) {
+            // the editor this one replaces (Android re-created the activity) is still writing the document: the page
+            // reads the file once that save ended - never the version before it
+            log("the previous editor of this document is still saving: opening when that save ended")
+            PendingSaves.whenIdle(saveKey, DESTROY_GRACE_MS) {
+                log("previous save ended: opening")
+                if (!destroyed) openWithUnsavedEdits()
+            }
+        } else {
+            openWithUnsavedEdits()
         }
-        log("no pre-warmed page (" + EditorWarmup.lastLog.ifEmpty { "none started in this process" } + ")")
+        return true
+    }
+
+    /**
+     * F-002: the first page, after a look for this document's unsaved edits on disk (IO thread, a few ms): a snapshot
+     * left by an editor whose process died opens instead of the older file - silently, the text is simply there
+     * again; the user's next save puts it into the file.
+     */
+    private fun openWithUnsavedEdits() {
+        val store = recovery
+        if (store == null) {
+            openFirstPage()
+            return
+        }
+        val file = document.file
+        val queued = background("recovery") {
+            val notes = ArrayList<String>()
+            val found = try {
+                store.find(file?.let { RecoveryStore.stampOf(it) }, file != null, System.currentTimeMillis(), notes)
+            } catch (e: Exception) {
+                notes += "recovery: look-up failed: $e"
+                null
+            }
+            main.post {
+                notes.forEach { log(it) }
+                if (destroyed) return@post
+                if (found != null) {
+                    restore = found
+                    val ago = (System.currentTimeMillis() - found.savedAt) / 1000
+                    log("recovery: unsaved edits of $ago s ago found (${found.binSize} bytes, ${found.media.size} pictures): reopening them")
+                }
+                openFirstPage()
+            }
+        }
+        if (!queued) openFirstPage()
+    }
+
+    /**
+     * The first page: a pre-warmed one made for this editor ([EditorWarmup]: Word, same language, theme, layout,
+     * transport) is taken over - not for reopened edits, the warm page opens the FILE - else a new one loads.
+     */
+    private fun openFirstPage() {
+        if (restore == null) {
+            val warm = EditorWarmup.take(activity, document, lang, binary)
+            if (warm != null) {
+                adopt(warm)
+                return
+            }
+            log("no pre-warmed page (" + EditorWarmup.lastLog.ifEmpty { "none started in this process" } + ")")
+        }
         createWebView()
         load()
-        return true
     }
 
     // ------------------------------------------------------------------------------------------------ the WebView
@@ -304,6 +427,10 @@ class EditorEngine(
         routes.media.clear()
         picks.clear()
         openToken = token()
+        restoredUnsaved = false                  // set again by the page's 'restored' when it opens a snapshot
+        val r = restore
+        recoverToken = if (r != null) token() else ""
+        if (r != null) routes.media.putAll(r.media)
         loadedTheme = theme()
         themeInFlight = ""
         removeScripts()
@@ -338,10 +465,16 @@ class EditorEngine(
     private val inputScript: String? get() = EditorEngine.inputScript(activity)
 
     /** window.XreroHost for every frame: the config line + web-android/xr-bridge-android.js */
-    private fun bridgeScript(): String = EditorEngine.bridgeScript(
-        activity,
-        hostConfig(lang, document.name, loadedTheme, binary).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken"),
-    )
+    private fun bridgeScript(): String {
+        val cfg = hostConfig(lang, document.name, loadedTheme, binary).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
+        val r = restore
+        if (r != null && recoverToken.isNotEmpty()) {
+            // F-002: the page opens the snapshot's own bytes (and its pictures) instead of the file
+            cfg.put("restore", JSONObject().put("bin", "${AssetRoutes.ORIGIN}/xr-io/recover/$recoverToken")
+                .put("media", JSONArray(r.media.keys.toList())))
+        }
+        return EditorEngine.bridgeScript(activity, cfg)
+    }
 
     private fun theme() = themeOf(activity)
 
@@ -357,6 +490,7 @@ class EditorEngine(
     private fun ioOpen(kind: String, token: String): Pair<String, InputStream>? = when (kind) {
         "open" -> if (token == openToken) document.kind.mime to document.open(activity.contentResolver) else null
         "pick" -> picks.remove(token)?.let { it.first to ByteArrayInputStream(it.second) }
+        "recover" -> restore?.takeIf { token.isNotEmpty() && token == recoverToken }?.let { "application/octet-stream" to it.bin.inputStream() }
         else -> null
     }
 
@@ -364,7 +498,12 @@ class EditorEngine(
 
     override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
+        val delay = if (BuildConfig.DEBUG) debugWriteDelayMs else 0L
+        val capture = saveCapture
+        val store = recovery
+        val file = document.file
         val queued = background("save") {
+            if (delay > 0) Thread.sleep(delay)          // debug builds only (CI): a slow storage
             var elsewhere: SaveOutcome.SavedElsewhere? = null
             val err = try {
                 elsewhere = document.write(activity.contentResolver, bytes)
@@ -372,15 +511,23 @@ class EditorEngine(
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
+            // F-002: a snapshot older than what was just written goes; a newer one stays (same IO thread, in order)
+            val note = if (err == null && store != null) {
+                try { store.afterSave(capture, file?.let { RecoveryStore.stampOf(it) }) } catch (e: Exception) { "recovery: $e" }
+            } else {
+                null
+            }
             main.post {
-                done(err)
+                if (!torn) done(err)                 // never an answer to a page that was closed meanwhile
                 val ms = SystemClock.elapsedRealtime() - t0
-                saveRunning = false
                 if (err == null) {
+                    saves++
+                    restoredUnsaved = false
                     log(
                         (if (elsewhere != null) "saved to a copy in Xrero Office (not the file that was opened): " else "saved to the document: ") +
-                            "${bytes.size} bytes, written and read back in $ms ms",
+                            "${bytes.size} bytes, written and read back in $ms ms (save $saves of this editor)",
                     )
+                    note?.let { log(it) }
                     emit("saved", bytes.size.toString())
                     // whoever waits (Back) hears where the edits went: a copy must be told before the editor leaves
                     endSave(elsewhere ?: SaveOutcome.Saved)
@@ -390,6 +537,7 @@ class EditorEngine(
                     emit("save-failed", err)
                     endSave(SaveOutcome.Failed(err))
                 }
+                written()
             }
         }
         if (!queued) done(CLOSED)
@@ -406,7 +554,7 @@ class EditorEngine(
                 e.message ?: e.toString()
             }
             main.post {
-                done(err)
+                if (!torn) done(err)
                 if (err == null) emit("export", out.path) else emit("export-failed", err)
             }
         }
@@ -415,6 +563,36 @@ class EditorEngine(
 
     override fun media(name: String, bytes: ByteArray) {
         routes.media[name] = bytes
+    }
+
+    /**
+     * The page's snapshot of the unsaved edits ([snapshot]): kept on disk with the document's pictures, on the IO
+     * thread in the order the page captured it relative to its saves. [done]: null = kept.
+     */
+    override fun snapshot(name: String, bytes: ByteArray, done: (String?) -> Unit) {
+        val store = recovery
+        if (store == null) {
+            done("no snapshots for this document")
+            return
+        }
+        val order = ++captureSeq
+        val media = HashMap(routes.media)
+        val file = document.file
+        val t0 = SystemClock.elapsedRealtime()
+        val queued = background("snapshot") {
+            val err = try {
+                store.write(order, name, bytes, media, file?.let { RecoveryStore.stampOf(it) })
+                null
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            main.post {
+                if (!torn) done(err)
+                log(if (err == null) "snapshot kept: ${bytes.size} bytes, ${media.size} pictures, in ${SystemClock.elapsedRealtime() - t0} ms"
+                    else "snapshot not kept: $err")
+            }
+        }
+        if (!queued) done(CLOSED)
     }
 
     /** Set by the screen: shows the system photo picker and calls back with the chosen picture (null = cancelled). */
@@ -439,7 +617,7 @@ class EditorEngine(
             } else {
                 val queued = background("picture") {
                     val got = try { readPicture(uri) } catch (e: Exception) { null }
-                    main.post { done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
+                    main.post { if (!torn) done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
                 }
                 if (!queued) done(null)
             }
@@ -481,6 +659,19 @@ class EditorEngine(
                 saveEnded(p)
                 return
             }
+            "restored" -> {                      // the page opened the snapshot's bytes (xr-bridge-android.js)
+                restoredUnsaved = true
+                restore = null
+                recovery?.let { s -> background("recovery") { s.reopened() } }
+                log("recovery: the unsaved edits are back on screen ($p bytes); the next save writes them")
+                return
+            }
+            "restore-failed" -> {                // the snapshot could not be read: the file opened instead
+                restore = null
+                log("recovery: the snapshot could not be reopened ($p) - the last saved version opened")
+                return
+            }
+            "close" -> log("page command: close (t=${SystemClock.elapsedRealtime()})")   // F-011 diagnostics
             // the engine has the document (xr-host.js content-ready): the page is alive, so the watchdog stops; the
             // bridge sends "ready" once the document is laid out and drawn (or says in the log why it gave up waiting)
             "loaded" -> {
@@ -494,6 +685,10 @@ class EditorEngine(
             }
             "ready" -> {
                 ready = true
+                if (restore != null) {
+                    restore = null
+                    log("recovery: the page did not take the snapshot - the last saved version opened")
+                }
                 main.removeCallbacks(watchdog)
                 if (openMs < 0) {
                     openMs = SystemClock.elapsedRealtime() - loadStarted
@@ -524,7 +719,21 @@ class EditorEngine(
     }
 
     override fun log(m: String) {
-        if (m.startsWith("save start")) saveRunning = true      // xr-host.js LocalFileSave (also the user's own Save)
+        // xr-host.js LocalFileSave: every save of the page (also the user's own Save) starts with this line; a Save As
+        // then waits for the user's format - the document itself is not being written while it waits
+        if (m.startsWith("save start")) {
+            saveCapture = ++captureSeq           // the page captures its document right after this line
+            if (!saveRunning) {
+                saveRunning = true
+                saveStateChanged()
+            }
+        } else if (m.startsWith("save as: asking for a format")) {
+            saveAsOpen++
+            if (saveRunning) {
+                saveRunning = false
+                saveStateChanged()
+            }
+        }
         if (logLines.size >= MAX_LOG) logLines.subList(0, MAX_LOG / 10).clear()
         logLines += m
         if (BuildConfig.DEBUG) Log.i(TAG, m)
@@ -592,40 +801,112 @@ class EditorEngine(
      * [SaveOutcome.NoEditor] when no editor page is up.
      */
     fun requestSave(onlyIfModified: Boolean = false, done: ((SaveOutcome) -> Unit)? = null) {
+        if (destroyed) {
+            done?.invoke(SaveOutcome.NoEditor)
+            return
+        }
+        startSave(onlyIfModified, done)
+    }
+
+    /**
+     * One save of the page at a time (sdkjs would start a second one in the middle of the first): asked for while one
+     * is asked for or runs (ON_STOP's, the user's own Save), it waits in [saveQueue] and runs when that one ended, so
+     * an edit made meanwhile is in it - and whoever waits hears how THAT save went. Also used for the queued saves of
+     * a destroyed screen whose page is still kept for the running save ([destroy]).
+     */
+    private fun startSave(onlyIfModified: Boolean, done: ((SaveOutcome) -> Unit)?) {
+        if (saving) {
+            saveQueue += Queued(onlyIfModified, done)
+            return
+        }
+        if (web == null || torn) {
+            done?.invoke(SaveOutcome.NoEditor)
+            return
+        }
         // the waiter is in the list before the page can answer, so a fast save cannot end unseen
         var answered = false
         val waiter: ((SaveOutcome) -> Unit)? = done?.let { d -> { o: SaveOutcome -> if (!answered) { answered = true; d(o) } } }
         waiter?.let { saveWaiters += it }
-        val check = if (onlyIfModified) {
+        // no composition flush: a word still being composed is in the ON_STOP save without it (LifecycleTest e / e3),
+        // and ending it while the editor can be seen restarts the keyboard's input mid-word. A reopened snapshot is not
+        // in the file yet, whatever the page's "modified" says (it opened it unmodified).
+        val check = if (onlyIfModified && !restoredUnsaved) {
             "try{var a=w.Asc&&w.Asc.editor||w.editor;if(a){var m=a.isDocumentModified?a.isDocumentModified():" +
                 "(a.asc_isDocumentModified?a.asc_isDocumentModified():true);if(!m)return 'unmodified';}}catch(e){}"
         } else ""
         val js = "var w=window;$check" +
             "if(w.DesktopOfflineAppDocumentStartSave){w.DesktopOfflineAppDocumentStartSave(false);return 'ok';}" +
             "if(w.AscDesktopEditor_Save){w.AscDesktopEditor_Save();return 'ok';}return 'no save entry';"
+        val endsBefore = saveEnds
+        saveAsked++
+        saveStateChanged()
         call(js) { r, e ->
             val res = (r as? String) ?: e ?: "?"
             log("native save request: $res")
+            saveAsked = maxOf(0, saveAsked - 1)
             if (res == "ok") {
-                saveRunning = true
-                return@call                                  // the waiter ends with this save
+                // the page's save runs now (its "save start" line may come before or after this answer; a save that
+                // already ended before it does not start a "running" one); the waiter ends with this save
+                if (saveEnds == endsBefore && !torn) saveRunning = true
+            } else if (waiter != null && saveWaiters.remove(waiter)) {
+                waiter(
+                    when {
+                        res == "unmodified" -> SaveOutcome.Unmodified
+                        e == "no editor" || e == "no editor frame" || res == "no save entry" -> SaveOutcome.NoEditor
+                        else -> SaveOutcome.Failed(res)
+                    },
+                )
             }
-            // nothing changed - but a save that is still running (ON_STOP, the user's own Save) must end first:
-            // leaving now would drop the page under it
-            if (res == "unmodified" && saveRunning) return@call
-            if (waiter == null || !saveWaiters.remove(waiter)) return@call
-            waiter(
-                when {
-                    res == "unmodified" -> SaveOutcome.Unmodified
-                    e == "no editor" || e == "no editor frame" || res == "no save entry" -> SaveOutcome.NoEditor
-                    else -> SaveOutcome.Failed(res)
-                },
-            )
+            saveStateChanged()
+        }
+    }
+
+    /**
+     * ON_STOP (plan 2.2; iOS saves on willResignActive): the document is written to its file if it changed. Not when
+     * the screen merely loses the front - a full save blocks the editor's input while it runs, and there the user may
+     * still see the editor and come straight back ([snapshot] covers that moment). A save already running when the app
+     * leaves again is followed by one more, so an edit made in between reaches the file too.
+     */
+    fun saveInBackground(why: String) {
+        if (!ready || web == null || tooLarge.value || destroyed) return
+        if (saving) {
+            if (saveQueue.none { it.done == null }) {
+                saveQueue += Queued(onlyIfModified = true, done = null)
+                log("background save ($why): after the save in progress")
+            } else {
+                log("background save ($why): already queued after the save in progress")
+            }
+            return
+        }
+        log("background save ($why)")
+        startSave(onlyIfModified = true, done = null)
+    }
+
+    /**
+     * F-002: the screen lost the front (Overview, another window, Home on its way to ON_STOP) - from here the process
+     * can end within milliseconds. The page hands over its own document bytes (no conversion, no long action: the
+     * editor's input is never blocked) and they are kept on disk ([RecoveryStore]); nothing is sent when nothing
+     * changed since the last snapshot. When the document equals its file, an old snapshot goes.
+     */
+    fun snapshot(why: String) {
+        val store = recovery ?: return
+        if (!ready || web == null || tooLarge.value || destroyed) return
+        call("return window.__xrSnapshot ? window.__xrSnapshot() : 'no snapshot hook';") { r, e ->
+            val res = (r as? String) ?: e ?: "?"
+            log("snapshot ($why): $res")
+            // the page says the document equals its file: a snapshot left from before is not needed (not while a
+            // save runs - the file may not hold its capture yet - nor for a reopened snapshot no save wrote yet)
+            if (res == "unmodified" && !saving && !restoredUnsaved) background("recovery") { store.remove() }
         }
     }
 
     /** The page ended a save with [code] (0 = this file written, 1 = a Save As copy / cancelled, else failed). */
     private fun saveEnded(code: String) {
+        saveEnds++
+        if (code == "1" && saveAsOpen > 0) {
+            saveAsOpen--                         // a Save As copy ended: not the end of a save of the document
+            return
+        }
         saveRunning = false
         when (code) {
             "0" -> endSave(SaveOutcome.Saved)               // the write's own answer normally came first
@@ -640,6 +921,7 @@ class EditorEngine(
                 endSave(SaveOutcome.Failed(reason))
             }
         }
+        saveStateChanged()
     }
 
     private fun endSave(outcome: SaveOutcome) {
@@ -649,13 +931,70 @@ class EditorEngine(
         for (w in waiting) w(outcome)
     }
 
-    /** a save is running in the page (the activity keeps it alive; tests read it) */
-    val saving: Boolean get() = saveRunning
+    /** The app wrote (or failed to write) the page's bytes: the page's 'save-end' follows at once. */
+    private fun written() {
+        if (destroyed && saveQueue.isEmpty()) {
+            // the screen is gone and the bytes are on disk: nothing waits for the page any more (with saves queued
+            // behind this one the page's own end of it comes first - a save started before it would be refused)
+            saveRunning = false
+            saveAsked = 0
+            saveStateChanged()
+            return
+        }
+        if (saving) {
+            main.removeCallbacks(saveTimeout)
+            saveTimeoutMs = SAVE_END_WAIT_MS
+            main.postDelayed(saveTimeout, SAVE_END_WAIT_MS)
+        }
+    }
+
+    /**
+     * After every change of [saveRunning] / [saveAsked]: while a save is asked for or runs the document is held in
+     * [PendingSaves] (a re-created editor of it waits) and a stuck save is given up after [SAVE_STUCK_MS]; when it
+     * ended, the saves asked for meanwhile run as one - also when the activity went away meanwhile (the page is still
+     * kept, [destroy]) - and only then does a destroyed screen's page close.
+     */
+    private fun saveStateChanged() {
+        if (saving) {
+            if (!pendingHeld) {
+                pendingHeld = true
+                PendingSaves.begin(saveKey)
+                main.removeCallbacks(saveTimeout)
+                saveTimeoutMs = SAVE_STUCK_MS
+                main.postDelayed(saveTimeout, SAVE_STUCK_MS)
+            }
+            return
+        }
+        main.removeCallbacks(saveTimeout)
+        if (saveQueue.isNotEmpty() && !torn && web != null) {
+            val waiting = ArrayList(saveQueue)
+            saveQueue.clear()
+            log("save: ${waiting.size} asked for while the last one ran - one more save now" + if (destroyed) " (screen closed, page kept)" else "")
+            // PendingSaves stays held across the hand-over: the next save holds it again before it is let go
+            val dones = waiting.mapNotNull { it.done }
+            startSave(waiting.all { it.onlyIfModified }, if (dones.isEmpty()) null else { o -> for (d in dones) d(o) })
+            if (saving) return
+        }
+        if (pendingHeld) {
+            pendingHeld = false
+            PendingSaves.end(saveKey)
+        }
+        if (destroyed) {
+            finishDestroy()
+            return
+        }
+        if (saveQueue.isNotEmpty()) {                 // no page to save with (the renderer ended): nothing was saved
+            val waiting = ArrayList(saveQueue)
+            saveQueue.clear()
+            for (q in waiting) q.done?.invoke(SaveOutcome.Failed("the editor page ended"))
+        }
+    }
+
+    /** a save is asked for or runs in the page (the activity keeps it alive; tests read it) */
+    val saving: Boolean get() = saveRunning || saveAsked > 0
 
     /** ON_STOP (plan 2.2): the document is saved when the app leaves the screen, if it changed. */
-    fun saveOnStop() {
-        if (ready && web != null && !tooLarge.value) requestSave(onlyIfModified = true)
-    }
+    fun saveOnStop() = saveInBackground("stop")
 
     /** The PDF bar's picture: the answer to the editor's NEXT image request, within 10 s (iOS PDFStagedPick). */
     fun stagePick(name: String, bytes: ByteArray) {
@@ -814,7 +1153,11 @@ class EditorEngine(
         // a save that was running in the dead page can never finish: whoever waits for it hears that it failed (the
         // edits since the last save are gone with the page; the recovery notice says so)
         saveRunning = false
+        saveAsked = 0
+        saveAsOpen = 0
         endSave(SaveOutcome.Failed("the editor page ended"))
+        saveStateChanged()                       // queued requests: failed, nothing saved; a closing screen: closes now
+        if (destroyed) return
         if (visible) terminations = terminations.filter { now - it < 60_000 } + now
         if (terminations.size >= 2) {
             pendingRecovery = null
@@ -838,23 +1181,38 @@ class EditorEngine(
     }
 
     /**
-     * The activity is going away. A save that is running keeps the page (and this engine's IO thread) until it ends -
-     * the finding of the review: never drop the WebView under a save in flight - at most [DESTROY_GRACE_MS]; the
-     * page is already out of the window then, its JavaScript and the write go on. The IO thread is NEVER shut down
-     * (F-029): a save the page sent just before (the onStop save after Back) can still arrive after this, and it is
-     * written (see [io]).
+     * The activity is going away (Back, a Recents swipe, Don't keep activities, a language switch). A save that is
+     * asked for or running keeps the page (and this engine's IO thread) until it ended - never drop the WebView under
+     * a save in flight (the review; F-002, "Don't keep activities": 38 of 38 words lost) - at most [DESTROY_GRACE_MS];
+     * the page is out of the window then, its JavaScript and the write go on. Saves asked for behind the running one
+     * (Back's own, the ON_STOP save) are KEPT and run as one when it ended: the edit made meanwhile reaches the file.
+     * Nothing reaches the destroyed screen any more (its waiters are dropped). [then] runs once the page is closed and
+     * the IO thread finished what it still had (main thread): the activity closes the files-layer session there,
+     * never under a save that still writes through it. The IO thread is NEVER shut down (F-029): a save the page sent
+     * just before can still arrive after this, and it is written (see [io]).
      */
-    fun destroy() {
-        if (destroyed) return
+    fun destroy(then: (() -> Unit)? = null) {
+        if (destroyed) {
+            then?.invoke()
+            return
+        }
         destroyed = true
         closed = true
+        afterDestroy = then
         main.removeCallbacks(watchdog)
+        // the screen is gone: nothing reaches its chrome any more (the saves themselves go on)
+        stateDiffs = null
+        eventSink = null
+        pickImage = null
         saveWaiters.clear()
-        if (saveRunning && web != null) {
-            log("closing while a save runs: the page stays until it ends (at most ${DESTROY_GRACE_MS / 1000} s)")
-            val finish = Runnable { finishDestroy() }
-            saveWaiters += { _: SaveOutcome -> main.removeCallbacks(finish); finishDestroy() }
-            main.postDelayed(finish, DESTROY_GRACE_MS)
+        val kept = saveQueue.map { Queued(it.onlyIfModified, null) }
+        saveQueue.clear()
+        saveQueue += kept
+        if (saving && web != null) {
+            log("closing while a save runs: the page stays until it ends" +
+                (if (saveQueue.isNotEmpty()) " and the ${saveQueue.size} asked for meanwhile ran" else "") +
+                " (at most ${DESTROY_GRACE_MS / 1000} s)")
+            main.postDelayed(destroyTimeout, DESTROY_GRACE_MS)
             return
         }
         finishDestroy()
@@ -866,11 +1224,33 @@ class EditorEngine(
     private fun finishDestroy() {
         if (torn) return
         torn = true
+        main.removeCallbacks(destroyTimeout)
+        main.removeCallbacks(saveTimeout)
+        main.removeCallbacks(watchdog)
+        if (pendingHeld) {
+            pendingHeld = false
+            PendingSaves.end(saveKey)
+        }
+        saveQueue.clear()                        // only after the grace ran out: nothing more is saved
         EditorWarmup.editorClosed()
         saveWaiters.clear()
         removeScripts()
         web?.let { destroyWebView(it) }
         log("editor closed")
+        // [afterDestroy] closes the files-layer session the writes go through: only once the IO thread finished what
+        // it still has (a write that outlived the grace period), at most [IO_DRAIN_MS] later
+        val then = afterDestroy
+        afterDestroy = null
+        if (then != null) {
+            var ran = false
+            val once = Runnable {
+                if (!ran) {
+                    ran = true
+                    then()
+                }
+            }
+            if (background("closing") { main.post(once) }) main.postDelayed(once, IO_DRAIN_MS) else once.run()
+        }
     }
 
     /**
@@ -891,8 +1271,17 @@ class EditorEngine(
         /** the label of the app's clips (ClipDescription; other apps and the system clipboard UI may show it) */
         private const val CLIP_LABEL = "Xrero Office"
         const val WATCHDOG_MS = 40_000L
-        /** how long a closing editor keeps the page for a save that is still running */
+        /** how long a closing editor keeps the page for a save that is still asked for or running */
         const val DESTROY_GRACE_MS = 30_000L
+        /** a save with no end (no answer, no 'save-end', no write) is given up after this */
+        const val SAVE_STUCK_MS = 60_000L
+        /** after the app's write, how long the page's 'save-end' may take before the save counts as ended */
+        const val SAVE_END_WAIT_MS = 5_000L
+        /** a closed screen's session is closed once the IO thread is idle - at the latest after this */
+        const val IO_DRAIN_MS = 15_000L
+        /** Debug builds only (CI): every write of the document waits this long first, as on a slow storage. */
+        @Volatile
+        var debugWriteDelayMs = 0L
         private const val CLOSED = "the editor has closed"
         /** idle seconds after which the IO thread ends (a new write starts it again) */
         private const val IO_IDLE_S = 10L
@@ -970,5 +1359,55 @@ class EditorEngine(
 
         private fun script(context: Context, path: String): String = scriptCache[path]
             ?: context.assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }.also { scriptCache[path] = it }
+    }
+}
+
+/**
+ * Saves still being written, by document ([EditorEngine.saveKey]), across the editor screens of the process (main
+ * thread only). Android re-creates an editor activity (Don't keep activities, a language switch, back from the
+ * background) while the old one's save may still run: the new editor opens the file only after that save ended.
+ */
+internal object PendingSaves {
+    private val running = HashMap<String, Int>()
+    private val waiting = HashMap<String, MutableList<() -> Unit>>()
+    private val main = Handler(Looper.getMainLooper())
+
+    fun begin(key: String) {
+        running[key] = (running[key] ?: 0) + 1
+    }
+
+    fun end(key: String) {
+        val n = (running[key] ?: 1) - 1
+        if (n > 0) {
+            running[key] = n
+            return
+        }
+        running.remove(key)
+        waiting.remove(key)?.forEach { it() }
+    }
+
+    fun busy(key: String): Boolean = (running[key] ?: 0) > 0
+
+    /** Runs [then] once no save of [key] runs: at once when none does, at the latest after [timeoutMs]. */
+    fun whenIdle(key: String, timeoutMs: Long, then: () -> Unit) {
+        if (!busy(key)) {
+            then()
+            return
+        }
+        var done = false
+        lateinit var timeout: Runnable
+        val once: () -> Unit = {
+            if (!done) {
+                done = true
+                main.removeCallbacks(timeout)
+                then()
+            }
+        }
+        timeout = Runnable {
+            waiting[key]?.remove(once)
+            once()
+        }
+        waiting.getOrPut(key) { ArrayList() } += once
+        main.postDelayed(timeout, timeoutMs)
     }
 }

@@ -51,6 +51,12 @@ enum class AccountProblem(@param:StringRes val textRes: Int) {
     GENERIC(R.string.xr_acct_err_generic),
 }
 
+/**
+ * The wall's Sign in / Create account request as the account holds it (F-020): [busy] while it runs, then [problem]
+ * when it was refused (null after a sign-in, when the wall goes away). Never the password.
+ */
+data class SignInAttempt(val busy: Boolean = false, val problem: AccountProblem? = null)
+
 /** A refused account action. [serverMessage] is the server's own words (logs and tests only, never shown). */
 class AccountException(val problem: AccountProblem, val status: Int = 0, val serverMessage: String = "") :
     Exception("account: $problem (HTTP $status) $serverMessage")
