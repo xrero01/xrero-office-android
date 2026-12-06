@@ -39,6 +39,10 @@ tests main's head). Runs 1-3 below were made on the branch `test/real-user` agai
   right text is selected even if the view did not move (one defect does not hide the next steps).
 - **C - 60 seconds.** Open -> read three screens -> fix "teh" -> Bold "critically" -> Save -> Share (the system share
   sheet must appear) within 60 s on the real path.
+- **Reading view.** On main a Word document the user did not just create opens in the reading view (setting "Open
+  files in reading view", on by default, iOS parity). Before the first edit the test taps **Edit** in the top bar as a
+  user does (rows B4.9 and C2.1; INFO when the bar offers no Edit). Without it the keys went to the reading view
+  (run 47669708288 on integrate/rc2: B5.0 inputType 0, B5.2 / B6.2 / B7.2 / B11 / C3 / C4 FAIL).
 - **D / E.** The workbook (30 sheets; sheets 10, 20, 30 on screen; save) and the deck (60 slides; slides 30, 60; save).
 - **V1-V8 (python).** Page-50 typo fixed, page-75 phrase bold (w:b / w:bCs on every run), page-100 cell
   "REF-100-B approved", every other paragraph and cell unchanged and in order, structure kept (40 tables, 23 pictures

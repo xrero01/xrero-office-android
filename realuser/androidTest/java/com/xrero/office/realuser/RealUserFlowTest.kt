@@ -203,6 +203,27 @@ class RealUserFlowTest {
         Ui.dev.findObjects(androidx.test.uiautomator.By.desc(Pattern.compile(p, Pattern.CASE_INSENSITIVE))).isNotEmpty() ||
             Ui.dev.findObjects(androidx.test.uiautomator.By.text(Pattern.compile(p, Pattern.CASE_INSENSITIVE))).isNotEmpty()
 
+    /**
+     * A Word document the user did not just create opens in the reading view (setting "Open files in reading view",
+     * on by default, iOS ReadingModel): the user taps Edit in the top bar before typing. Taps it as a user does. Without
+     * this the harness typed into the reading view (real-user run 47669708288: B5.0 inputType 0, B5.2 / B6.2 / B7.2 /
+     * B11 / C3 / C4 FAIL, while runs 1-3 on dryrun-1, which had no reading view, passed them).
+     */
+    private fun tapEdit(id: String) {
+        val label = Pattern.compile("^(edit|تحرير)$", Pattern.CASE_INSENSITIVE)
+        val title = "tap Edit (the document opened in the reading view)"
+        val button = Ui.dev.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(label)), 5_000)
+        if (button == null) {
+            Report.step(id, title, "INFO", "no Edit button on screen: the editor is already editing", shots = listOf(Report.shot("edit-$id")))
+            return
+        }
+        button.click()
+        val gone = Ui.dev.wait(androidx.test.uiautomator.Until.gone(androidx.test.uiautomator.By.text(label)), 5_000) == true
+        sleep(500)
+        Report.step(id, title, if (gone) "PASS" else "FAIL",
+            if (gone) "tapped; the bar no longer offers Edit" else "tapped; Edit is still on screen", shots = listOf(Report.shot("edit-$id")))
+    }
+
     private fun closeWithBack(ed: Ed, id: String) {
         val t0 = now()
         var presses = 0
@@ -348,7 +369,8 @@ class RealUserFlowTest {
         findRow(ed, "B4.2", "find next: page 120", "Zanzibar", false, 120, 3)
         findRow(ed, "B4.3", "find next: page 180", "Zanzibar", false, 180, 3)
 
-        // B5: fix the typo on page 50 through the keyboard
+        // B5: fix the typo on page 50 through the keyboard (first Edit: the document opened in the reading view)
+        tapEdit("B4.9")
         try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         Report.step("B5.0", "the editor takes the keyboard (tap on the page)", if (focused) "PASS" else "FAIL",
@@ -477,7 +499,8 @@ class RealUserFlowTest {
         // read: three screens
         repeat(3) { ed.swipeUp(400); sleep(300) }
         Report.step("C2", "read (three screens)", "PASS", "on page ${page(ed).optInt("page")}", shots = listOf(Report.shot("read")))
-        // fix the typo
+        // fix the typo (first Edit: the document opened in the reading view)
+        tapEdit("C2.1")
         try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         var typo = false
