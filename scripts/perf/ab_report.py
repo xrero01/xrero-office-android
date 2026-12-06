@@ -8,7 +8,8 @@ Per document (EditorBenchmark: new document, 50-page Arabic document), all cold 
   Android 'Fully drawn' (launch intent -> reportFullyDrawn at ready, process start included)
   and the page's own milestones from the bridge's profile line ("perf {...}", ms from the top frame's start):
   editor frame start, H.openFile (sdkjs asks for the document), the conversion handed to xr-host.js, engine content-ready
-  ("loaded"), on screen ("shown"); sdk-all.js fetch; main-thread long tasks before / after "shown".
+  ("loaded"), on screen ("shown"); sdk-all.js fetch; main-thread long tasks before / after "shown"; for the boot (frame start
+  -> asks) and the opening (asks -> loaded): fetches, ms with a fetch in flight, ms in long tasks.
 Memory (MemoryOpenTest, first round): app + renderer PSS after opening the 50-page document, kills.
 Numbers come only from those files. Exit 0 (a report); 1 when a build has no editor result at all."""
 import argparse
@@ -91,6 +92,13 @@ def collect(out, label):
                     for name, start, dur in prof.get("res", []):
                         if name.endswith("sdk-all.js"):
                             d.setdefault("sdkAllFetchMs", []).append(dur)
+                    for k in ("boot", "opening"):
+                        st = prof.get(k) or {}
+                        for f in ("ms", "n", "net", "cpu"):
+                            if isinstance(st.get(f), (int, float)):
+                                d.setdefault("%s.%s" % (k, f), []).append(st[f])
+                    if isinstance(prof.get("nres"), (int, float)):
+                        d.setdefault("nres", []).append(prof["nres"])
                     lt = prof.get("lt") or {}
                     if isinstance(lt.get("ms"), (int, float)):
                         d.setdefault("longTasksBeforeShownMs", []).append(lt["ms"])
@@ -112,6 +120,13 @@ ROWS = (
     ("mark.frame", "page: editor frame starts (ms from top frame start)"),
     ("mark.open", "page: sdkjs asks for the document (H.openFile)"),
     ("frameToOpenMs", "page: editor frame start -> asks for the document (web-apps + sdk-all.js boot)"),
+    ("boot.n", "page: boot - fetches in it (count)"),
+    ("boot.net", "page: boot - ms with a fetch in flight (asset route)"),
+    ("boot.cpu", "page: boot - ms in main-thread long tasks"),
+    ("opening.ms", "page: asks for the document -> engine has it"),
+    ("opening.net", "page: opening - ms with a fetch in flight"),
+    ("opening.cpu", "page: opening - ms in main-thread long tasks"),
+    ("nres", "page: fetches by the editor frame up to on screen (count)"),
     ("openToConvertedMs", "page: asks -> converted (x2t; incl. worker start before the fix)"),
     ("x2tConvertMs", "page: x2t conversion alone"),
     ("mark.loaded", "page: engine content-ready ('loaded')"),

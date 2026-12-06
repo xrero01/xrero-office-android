@@ -51,6 +51,8 @@ function load(cfg) {
 const ORIGIN = 'https://appassets.androidplatform.net';
 const X2T_URL = ORIGIN + '/app/x2t/x2t-worker.js?base=' + encodeURIComponent(ORIGIN + '/app/x2t/');
 const tick = (ms) => new Promise((r) => setTimeout(r, ms || 0));
+// wait (real time, up to [ms]) until cond() holds: the bridge polls on real timers, a busy machine is slower than a fixed tick
+const until = async (cond, ms) => { const end = Date.now() + (ms || 5000); while (!cond() && Date.now() < end) await tick(10); return cond(); };
 
 function loadEditor(cfg, o) {
   o = o || {};
@@ -165,11 +167,11 @@ async function editorFrameTests() {
   ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed') === 0) === false, 'early: no failure logged');
 
   // xr-host.js asks before the early conversion is done: answered when it is
-  t = loadEditor(cfg, { earlyMs: 60 });
+  t = loadEditor(cfg, { earlyMs: 300 });
   r = await xrHostOpen(t.H, t.window);
   await tick(10);
   ok(r.answers.length === 0, 'early, still converting: no answer yet');
-  await tick(80);
+  await until(() => r.answers.length > 0);
   ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
      'early, still converting: answered once the conversion is done ' + JSON.stringify({ n: r.answers.length, got: t.workers[0].got.map((q) => q.id) }));
 
@@ -217,7 +219,7 @@ async function editorFrameTests() {
   ok(t.ui().join() === 'loaded', 'ready: not before a page is laid out');
   t.clock.t += 700;
   t.dom.pages = 3;
-  await tick(80);
+  await until(() => t.ui().length > 1 && t.logs().some((m) => m.indexOf('perf ') === 0));
   ok(t.ui().join() === 'loaded,ready', 'ready: once nothing covers the document, a page is laid out and drawn (one ready)');
   const lg = t.logs();
   ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3\)$/.test(m)), 'ready: logged as shown');
@@ -228,16 +230,26 @@ async function editorFrameTests() {
      'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
   t.H.command('ready', '');
   ok(t.ui().join() === 'loaded,ready,ready', 'ready: later readys go as they come');
-  await tick(3100);
+  await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
   const pa = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
   ok(pa && pa.shown === 1700 && pa.lt.n === 0 && pa.pack === null, 'ready: 3 s later, a line with the main-thread work after ready ' + JSON.stringify(pa));
+
+  // the profile line's boot stretch (editor frame start -> 'loaded' when sdkjs never asked): fetch / long-task time in it
+  t = loadEditor(cfg);
+  t.clock.t = 2000;
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
+  const pb = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(pb && pb.nres === 3 && pb.boot && pb.boot.ms === 1000 && pb.boot.n === 1 && pb.boot.net === 600 && pb.boot.cpu === 0 &&
+     pb.opening === null, 'ready: the profile line has the boot stretch ' + JSON.stringify(pb && { nres: pb.nres, boot: pb.boot }));
 
   // the mask never goes: 'ready' anyway after 20 s, and says so
   t = loadEditor(cfg);
   t.H.command('ready', '');
   await tick(60);
   t.clock.t += 20001;
-  await tick(80);
+  await until(() => t.ui().length > 1);
   ok(t.ui().join() === 'loaded,ready' && t.logs().some((m) => m.indexOf('shown: NOT confirmed after') === 0),
      'ready: reported after 20 s when the page never shows, with a log line');
 
@@ -245,7 +257,7 @@ async function editorFrameTests() {
   t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
   t.dom.skeleton = false;
   t.H.command('ready', '');
-  await tick(80);
+  await until(() => t.ui().length > 1);
   ok(t.ui().join() === 'loaded,ready', 'ready: an editor without a page count is ready once nothing covers it');
 
   // a document with no page at all (an empty presentation): ready after 3 s without one
@@ -255,7 +267,7 @@ async function editorFrameTests() {
   await tick(80);
   ok(t.ui().join() === 'loaded', 'ready: waits for a page');
   t.clock.t += 3000;
-  await tick(80);
+  await until(() => t.ui().length > 1);
   ok(t.ui().join() === 'loaded,ready', 'ready: no page after 3 s -> ready anyway');
 
   // other commands are untouched

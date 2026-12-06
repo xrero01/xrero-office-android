@@ -346,11 +346,21 @@
     if (typeof raf === 'function') raf(function () { raf(go); });
     timer(go, 1000);                                     // a hidden page draws no frames
   }
+  // ms of [a, b] covered by the intervals (union): how much of a stretch had a fetch in flight / a long task running
+  function busy(iv, a, b) {
+    var t = 0, s = -1, e = -1;
+    iv.map(function (x) { return [Math.max(a, x[0]), Math.min(b, x[1])]; })
+      .filter(function (x) { return x[1] > x[0]; })
+      .sort(function (p, q) { return p[0] - q[0]; })
+      .forEach(function (x) { if (x[0] > e) { t += e - s; s = x[0]; e = x[1]; } else if (x[1] > e) e = x[1]; });
+    return Math.round(t + e - s);
+  }
   function profile(s) {
-    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null };
+    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null }, iv = [];
     try {
       var off = ((PERF && PERF.timeOrigin) || T0) - T0;
       PERF.getEntriesByType('resource').forEach(function (e) {
+        iv.push([e.startTime + off, e.startTime + off + e.duration]);
         var n = String(e.name).replace(/[?#].*$/, '').split('/').slice(-2).join('/');
         if (e.duration >= 40 || /sdk-all|\/app\.js|\/code\.js|xr-io/.test(n)) {
           o.res.push([n, Math.round(e.startTime + off), Math.round(e.duration)]);
@@ -362,6 +372,16 @@
     var sum = 0;
     longTasks.forEach(function (t) { sum += t[1]; });
     o.lt = { n: longTasks.length, ms: sum, top: longTasks.slice().sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8) };
+    // the editor frame's boot (start -> sdkjs asks for the document) and the opening (asks -> the engine has it):
+    // length, fetches overlapping it, ms with a fetch in flight (net) and with a long task running (cpu)
+    var lti = longTasks.map(function (t) { return [t[0], t[0] + t[1]]; });
+    var span = function (a, b) {
+      return a == null || b == null || b < a ? null : { ms: Math.round(b - a), n: iv.filter(function (x) { return x[1] > a && x[0] < b; }).length,
+        net: busy(iv, a, b), cpu: busy(lti, a, b) };
+    };
+    o.nres = iv.length;
+    o.boot = span(marks.frame, marks.open != null ? marks.open : marks.loaded);
+    o.opening = marks.open != null ? span(marks.open, marks.loaded) : null;
     try {
       var L = window.Common && window.Common.Controllers && window.Common.Controllers.LaunchController;
       o.pack = L && typeof L.isScriptLoaded === 'function' ? !!L.isScriptLoaded() : null;
