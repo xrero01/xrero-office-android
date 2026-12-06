@@ -8,6 +8,14 @@
      ReplayIme: the test keyboard the corpus replay types through (a real InputMethodService, like the CTS MockIme). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Two instrumentations in one test APK. AGP writes the build's testInstrumentationRunner (AndroidJUnitRunner)
+         and its own attributes into the FIRST <instrumentation> of this file; with ImeInstrumentation first, its name
+         was replaced and the APK had no ImeInstrumentation at all ("Unable to find instrumentation info", the keyboard
+         corpus jobs of run 47626111711). The runner therefore comes first; build.yml checks the built APK has both. -->
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="com.xrero.office" />
+
     <instrumentation
         android:name="com.xrero.office.ime.ImeInstrumentation"
         android:label="Xrero keyboard corpus replay"

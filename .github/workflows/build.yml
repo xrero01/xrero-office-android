@@ -298,6 +298,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Test APKs - both instrumentations, and every class the ciRelease tests use is in the R8 app
+        # 1. The test APK carries two instrumentations: AndroidJUnitRunner (engine + UI + wiring suites) and
+        #    ImeInstrumentation (keyboard corpus). AGP writes the runner into the FIRST <instrumentation> of
+        #    app/src/androidTest/AndroidManifest.xml; run 47626111711 lost ImeInstrumentation that way.
+        # 2. scripts/gates/dexlink.py: the libraries the app already has are left out of the test APK, so a class of
+        #    theirs only the tests use must be kept by app/proguard-ci.pro, or the ciRelease run dies at start
+        #    (run 47626111711: NoClassDefFoundError androidx.tracing.Trace). easymock / jmock: named only by
+        #    hamcrest's integration adapters, never loaded.
+        run: |
+          set -euo pipefail
+          RC=0
+          for T in app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+                   app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk; do
+            NAMES=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$T" | awk '
+              /^ *E: / { inst = ($2 == "instrumentation") }
+              inst && /android:name\(0x01010003\)="/ { s = $0; sub(/.*android:name\(0x01010003\)="/, "", s); sub(/".*/, "", s); print s }')
+            echo "$T instrumentations: $(echo $NAMES)"
+            for I in androidx.test.runner.AndroidJUnitRunner com.xrero.office.ime.ImeInstrumentation; do
+              echo "$NAMES" | grep -qx "$I" || { echo "::error::$T has no <instrumentation android:name=\"$I\">"; RC=1; }
+            done
+          done
+          mkdir -p "$RUNNER_TEMP/ci-release-apks"
+          unzip -q -o ci-release.apks -d "$RUNNER_TEMP/ci-release-apks"
+          python3 scripts/gates/dexlink.py "$RUNNER_TEMP/ci-release-apks" \
+            app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk \
+            --allow Lorg/easymock/ --allow Lorg/jmock/ | tee dexlink-ci-release.txt || RC=1
+          exit $RC
+
   emulator:
     name: Emulator ${{ matrix.name }}
     needs: apk
