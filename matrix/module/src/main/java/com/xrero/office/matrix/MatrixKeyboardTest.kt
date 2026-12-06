@@ -85,20 +85,12 @@ class MatrixKeyboardTest {
         }
         case("k-en-double-space-period", "en-double-space-period", "en", "FAIL 'Hi  ok' / PASS 'Hi. ok'", "hi. ok") {
             t("en", "hi")
-            t("en", " ")
-            Kit.sleep(150)
-            t("en", " ")
+            space2()
             t("en", "ok")
         }
         case("k-en-suggestion-then-comma", "en-punct-after-pick", "en", "FAIL 'hello ,there' / PASS 'hello, there'", "{pick}, there") {
             t("en", "hel")
-            Kit.sleep(700)
-            val sug = Gboard.suggestions()
-            val pick = sug.firstOrNull { it.label.trim().lowercase().startsWith("hel") && it.label.trim().length > 3 }
-                ?: sug.getOrNull(sug.size / 2)
-            picked = pick?.label?.trim()
-            note.append("suggestions ${sug.map { it.label.trim() }}; picked '${picked}'; ")
-            if (pick != null) Gboard.tap(pick, 600)
+            pick("hel")
             t("en", ",")
             t("en", " there")
         }
@@ -117,10 +109,19 @@ class MatrixKeyboardTest {
         case("k-ar-lamalef-backspace", "ar-lamalef + ar-backspace", "ar", "PASS / PASS", "سل") {
             t("ar", "سلام")
             val a = read()
+            ed.jsText(Js.EVENTS_ON)
             t("ar", "\b")
             val b = read()
+            val ev1 = ed.jsText(Js.EVENTS_READ)
+            ed.jsText(Js.EVENTS_ON)
             t("ar", "\b")
-            note.append("after typing '${a}', after 1 backspace '${b}' (want 'سلا'), after 2 backspaces (want 'سل'); ")
+            Kit.sleep(500)
+            val ev2 = ed.jsText(Js.EVENTS_READ)
+            // what Gboard believes the word is now (its suggestion strip) against what the document holds
+            val strip = Gboard.suggestions().map { it.label.trim() }
+            rec.attach("k-ar-lamalef-events.json", "{\"backspace1\":$ev1,\"backspace2\":$ev2}")
+            note.append("after typing '${a}', after 1 backspace '${b}' (want 'سلا'), after 2 backspaces (want 'سل'); " +
+                "Gboard's suggestion strip after them: $strip; editor events for backspace 2: ${ev2.take(700)}; ")
             if (Txt.norm(a) != "سلام" || Txt.norm(b) != "سلا") forceFail = "intermediate text wrong: '$a' then '$b'"
         }
         case("k-ar-backspace-after-space", "ar-backspace-after-space", "ar", "PASS / PASS (Gboard model)", "قلم") {
@@ -170,10 +171,17 @@ class MatrixKeyboardTest {
         }
         // controls: the same keys on fields that are not the editor's. They say where an Enter or a correction is
         // lost: in Gboard, in the WebView, or in the editor's own text field.
-        ctlNative()
+        ctlNative("ctl-native-field-enter", "a\nb", "Enter") { mark ->
+            t("en", "a"); Kit.sleep(300); mark("Enter"); t("en", "\n"); Kit.sleep(600); mark("b"); t("en", "b")
+        }
+        ctlNative("ctl-native-field-lamalef", "سل", "the two backspaces after 'سلام'") { mark ->
+            t("ar", "سلام"); Kit.sleep(300); mark("backspace 1"); t("ar", "\b"); Kit.sleep(500); mark("backspace 2"); t("ar", "\b")
+        }
         ctlTextarea("ctl-web-textarea-enter", "a\nb") { t("en", "a"); t("en", "\n"); t("en", "b") }
         ctlTextarea("ctl-web-textarea-autocorrect", "the ") { t("en", "teh ") }
-        ctlTextarea("ctl-web-textarea-double-space", "hi. ok") { t("en", "hi"); t("en", " "); Kit.sleep(150); t("en", " "); t("en", "ok") }
+        ctlTextarea("ctl-web-textarea-double-space", "hi. ok") { t("en", "hi"); space2(); t("en", "ok") }
+        ctlTextarea("ctl-web-textarea-lamalef", "سل") { t("ar", "سلام"); t("ar", "\b"); t("ar", "\b") }
+        ctlTextarea("ctl-web-textarea-suggestion-then-comma", "{pick}, there") { t("en", "hel"); pick("hel"); t("en", ","); t("en", " there") }
         tap?.let { (x, y) -> Kit.device.click(x, y) }
         Kit.sleep(700)
         Editors.closeWithBack(ed, 60_000)
@@ -181,11 +189,11 @@ class MatrixKeyboardTest {
     }
 
     /**
-     * A native field with the editor field's EditorInfo, its input connection logged: 'a', Gboard's Enter, 'b'.
-     * The log is exactly what Gboard calls for its Enter key in such a field.
+     * A native field with the editor field's EditorInfo, its input connection logged. [body] types and calls mark(label)
+     * before each key whose calls are wanted: the log then says exactly what Gboard calls for that key in such a field
+     * (the editor's field cannot be logged this way, it lives in the WebView).
      */
-    private fun ctlNative() {
-        val id = "ctl-native-field-enter"
+    private fun ctlNative(id: String, want: String, what: String, body: (mark: (String) -> Unit) -> Unit) {
         problems.clear()
         val probe = ImeProbe(ed.activity)
         try {
@@ -194,21 +202,20 @@ class MatrixKeyboardTest {
             Kit.sleep(800)
             if (!Gboard.shown()) Gboard.waitShown(4000)
             val info = Kit.editorInfo()
-            t("en", "a")
-            Kit.sleep(300)
-            val mark = synchronized(probe.calls) { probe.calls.size }
-            t("en", "\n")
-            Kit.sleep(600)
-            val onEnter = synchronized(probe.calls) { ArrayList(probe.calls.drop(mark)) }
-            t("en", "b")
+            val marks = ArrayList<Pair<String, Int>>()
+            body { label -> marks += label to synchronized(probe.calls) { probe.calls.size } }
             Kit.sleep(500)
             val text = probe.text()
             val all = synchronized(probe.calls) { ArrayList(probe.calls) }
+            val per = marks.mapIndexed { i, (label, from) ->
+                val to = marks.getOrNull(i + 1)?.second ?: all.size
+                "$label: ${all.subList(from.coerceAtMost(all.size), to.coerceIn(from.coerceAtMost(all.size), all.size))}"
+            }
             rec.attach("$id-calls.txt", all.joinToString("\n"))
-            val (v, extra) = Txt.verdict(text, "a\nb")
+            val (v, extra) = Txt.verdict(text, want)
             rec.step("kb", id, if (problems.isNotEmpty()) FAIL else v,
                 "control: a native field with the editor field's EditorInfo (focus=${probe.focused()}); Gboard typed -> " +
-                    "'${Txt.show(text)}', want 'a⏎b'$extra; Gboard's calls for its Enter key: $onEnter; " +
+                    "'${Txt.show(text)}', want '${Txt.show(want)}'$extra; Gboard's calls for $what: ${per.joinToString("; ")}; " +
                     "EditorInfo: $info" + (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
                     "| IME track (control) Gboard model baseline / with layer: -")
         } catch (e: Throwable) {
@@ -222,6 +229,8 @@ class MatrixKeyboardTest {
     /** a plain <textarea> in the app's WebView (top page, outside the editor frame), tapped and typed on with Gboard */
     private fun ctlTextarea(id: String, want: String, body: () -> Unit) {
         problems.clear()
+        picked = null
+        note.setLength(0)
         try {
             val o = ed.jsObj(Js.TA_ADD, top = true)
             val web = ed.webRect()
@@ -234,7 +243,13 @@ class MatrixKeyboardTest {
             val y = web.top + ((o.optDouble("y") + o.optDouble("h") / 2) * dpr).toInt()
             Kit.device.click(x, y)
             Kit.sleep(800)
-            if (!Gboard.shown()) Gboard.waitShown(4000)
+            if (!Gboard.waitShown(4000)) {
+                Kit.device.click(x, y)
+                if (!Gboard.waitShown(4000)) {
+                    ed.showKeyboard()
+                    Gboard.waitShown(4000)
+                }
+            }
             if (Gboard.language() != "en") Gboard.switchTo("en")
             val info = Kit.editorInfo()
             ed.jsText(Js.EVENTS_ON, top = true)
@@ -244,10 +259,11 @@ class MatrixKeyboardTest {
             val ev = ed.jsText(Js.EVENTS_READ, top = true)
             rec.attach("$id-events.json", ev)
             val text = r.optString("v")
-            val (v, extra) = Txt.verdict(text, want)
-            rec.step("kb", id, if (problems.isNotEmpty()) FAIL else v,
+            val expected = picked?.let { want.replace("{pick}", it) } ?: want
+            val (v, extra) = Txt.verdict(text, expected)
+            rec.step("kb", id, if (problems.isNotEmpty() || (want.contains("{pick}") && picked == null)) FAIL else v,
                 "control: a plain <textarea> in the app's WebView, outside the editor (focus=${r.optString("focus")}); " +
-                    "Gboard typed -> '${Txt.show(text)}', want '${Txt.show(want)}'$extra; EditorInfo: $info; " +
+                    "Gboard typed -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra; $note EditorInfo: $info; " +
                     "page events: ${ev.take(900)}" + (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
                     "| IME track (control) Gboard model baseline / with layer: -")
         } catch (e: Throwable) {
@@ -269,6 +285,23 @@ class MatrixKeyboardTest {
     private fun t(lang: String, text: String) {
         if (Gboard.language() != lang && !Gboard.switchTo(lang)) problems += "no $lang layout"
         Gboard.type(text)?.let { problems += it }
+    }
+
+    /** taps the suggestion that completes [prefix] (else the middle one); sets [picked] */
+    private fun pick(prefix: String) {
+        Kit.sleep(700)
+        val sug = Gboard.suggestions()
+        val p = sug.firstOrNull { it.label.trim().lowercase().startsWith(prefix) && it.label.trim().length > prefix.length }
+            ?: sug.getOrNull(sug.size / 2)
+        picked = p?.label?.trim()
+        note.append("suggestions ${sug.map { it.label.trim() }}; picked '${picked}'; ")
+        if (p != null) Gboard.tap(p, 600)
+    }
+
+    /** two quick spaces (see Gboard.tapTwice) */
+    private fun space2() {
+        if (Gboard.language() != "en" && !Gboard.switchTo("en")) problems += "no en layout"
+        if (!Gboard.tapTwice("space")) problems += "no space key"
     }
 
     private fun read(): String {

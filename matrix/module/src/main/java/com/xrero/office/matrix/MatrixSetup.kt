@@ -1,7 +1,9 @@
 package com.xrero.office.matrix
 
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.LocaleList
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
@@ -37,13 +39,38 @@ class MatrixSetup {
             Kit.config().optString("locales").startsWith(locales.substringBefore(','))
         }
         Kit.sleep(1500)
+        if (Kit.config().optBoolean("night") != (night == "yes")) {
+            // Android 10 refuses `cmd uimode night` while the night mode is locked (config_lockDayNightMode): try
+            // UiModeManager.setNightMode with the shell's identity before calling the theme not set
+            val ua = Kit.inst.uiAutomation
+            val r = try {
+                ua.adoptShellPermissionIdentity()
+                Kit.onMain {
+                    Kit.app.getSystemService(UiModeManager::class.java)?.nightMode =
+                        if (night == "yes") UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO
+                }
+                "setNightMode called"
+            } catch (e: Throwable) {
+                "setNightMode: $e"
+            } finally {
+                try { ua.dropShellPermissionIdentity() } catch (e: Throwable) { }
+            }
+            rec.info("nightFallback", r)
+            Kit.waitUntil(5000, 300) { Kit.config().optBoolean("night") == (night == "yes") }
+        }
         val cfg = Kit.config()
         rec.info("after", cfg)
         val wantFirst = locales.substringBefore(',')
         rec.step("device", "locale", if (cfg.optString("locales").startsWith(wantFirst)) PASS else FAIL,
             "asked $locales via $how; system now ${cfg.optString("locales")} (setting ${cfg.optString("systemLocalesSetting")})", screenshot = false)
-        rec.step("device", "theme", if (cfg.optBoolean("night") == (night == "yes")) PASS else FAIL,
-            "asked night=$night; uiMode night=${cfg.optBoolean("night")} (${cfg.optString("uimode")})", screenshot = false)
+        val themeOk = cfg.optBoolean("night") == (night == "yes")
+        rec.step("device", "theme", when {
+            themeOk -> PASS
+            Build.VERSION.SDK_INT <= 29 -> BLOCKED  // the image's lock, not the app: the cell runs in the light theme
+            else -> FAIL
+        }, "asked night=$night; uiMode night=${cfg.optBoolean("night")} (${cfg.optString("uimode")})" +
+            (if (!themeOk && Build.VERSION.SDK_INT <= 29) "; Android 10 keeps the night mode locked against the shell (cmd uimode and UiModeManager.setNightMode refused), so this cell ran in the light theme" else ""),
+            screenshot = false)
         rec.step("device", "font", if (Math.abs(cfg.optDouble("fontScale") - font.toDouble()) < 0.01) PASS else FAIL,
             "asked font_scale=$font; configuration fontScale=${cfg.optDouble("fontScale")}", screenshot = false)
 

@@ -159,6 +159,17 @@ object Gboard {
     }
 
     /**
+     * Two quick taps on a function key (double-space period: Gboard only turns "  " into ". " when the second space
+     * comes soon after the first, so [type]'s scan between keys is too slow for it). False when the key is missing.
+     */
+    fun tapTwice(kind: String, gapMs: Long = 120): Boolean {
+        val k = special(scan(), kind) ?: return false
+        tap(k, gapMs)
+        tap(k, 400)
+        return true
+    }
+
+    /**
      * Types [s] key by key on the keyboard as it is (no language switch): ' ' = space, '\n' = enter, '\b' = delete.
      * Returns null when every key was found, else what was missing.
      */

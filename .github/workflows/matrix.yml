@@ -7,6 +7,8 @@ name: matrix
 # Per cell: launch -> account wall -> test session -> Home -> New Word / Excel / PowerPoint -> type Arabic + English
 # on the REAL Gboard (key presses on the keyboard window, language key) -> caret above the keyboard -> Bold -> Back
 # saves -> saved file text / order / bold / direction -> reopen; plus no crash / ANR; a screenshot at every step.
+# Foldable jobs also fold the device to its outer screen and open it again with the typed Word document open
+# (emulator console adb emu fold / unfold, served by matrix/run-device.sh).
 # The real-Gboard keyboard cases (composition, autocorrect, suggestion, backspace across lam-alef, switching AR/EN in
 # a word, Enter + caret) run in the font-1.0 cells. Verdicts: job summaries + the matrix-report artifact.
 # No secrets, no account on xrero.com (debug-only local test session), nothing is published.
@@ -26,6 +28,9 @@ on:
       profiles:
         description: "device profiles: phone, tablet, foldable"
         default: "phone,tablet,foldable"
+      extra:
+        description: "more single jobs beyond apis x profiles, e.g. api35-phone,api35-tablet (optional)"
+        default: ""
       subcells:
         description: "per emulator: <lang>-<theme>-<font>, comma separated (default = every pair of the three)"
         default: "en-light-1.0,ar-dark-1.0,en-dark-2.0,ar-light-2.0"
@@ -65,6 +70,7 @@ jobs:
           SUBJECT_REF: ${{ github.event.inputs.subject_ref }}
           APIS: ${{ github.event.inputs.apis }}
           PROFILES: ${{ github.event.inputs.profiles }}
+          EXTRA: ${{ github.event.inputs.extra }}
           SUBCELLS: ${{ github.event.inputs.subcells }}
           KINDS: ${{ github.event.inputs.kinds }}
           KEYBOARD: ${{ github.event.inputs.keyboard }}

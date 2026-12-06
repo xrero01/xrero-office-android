@@ -295,7 +295,8 @@ class Recorder(val cell: String, val suite: String) {
     /** a screenshot of the whole screen (keyboard and system bars included): <suite>-NN-<name>.jpg */
     fun shot(name: String): String? {
         shots++
-        val f = File(dir, "%s-%02d-%s.jpg".format(suite, shots, name.replace(Regex("[^A-Za-z0-9_.-]"), "_")))
+        // Locale.ROOT: in an Arabic phone language String.format writes Arabic-Indic digits on API 31 (setup-٠٣-...)
+        val f = File(dir, String.format(java.util.Locale.ROOT, "%s-%02d-%s.jpg", suite, shots, name.replace(Regex("[^A-Za-z0-9_.-]"), "_")))
         return try {
             val bmp = Kit.inst.uiAutomation.takeScreenshot() ?: return null
             val longest = maxOf(bmp.width, bmp.height)

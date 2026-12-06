@@ -93,6 +93,29 @@ instrument() {  # <cell id> <dest> <name> <class> <timeout s> [extra -e args...]
   pull_cell "$id" "$dest"
 }
 
+# foldable jobs: MatrixCellTest folds the device with the typed document open and opens it again. The fold comes
+# from the emulator console (adb emu fold / unfold, host side only): the test writes "<id> fold|unfold" into the app's
+# files and this loop runs it; the test checks the effect itself (its screen size changes, the editor stays).
+FOLD=false
+case "$JOB" in *foldable*) FOLD=true ;; esac
+fold_server() {
+  local last="" req what
+  while sleep 1; do
+    req=$(adb exec-out run-as $PKG cat files/xr-fold-request.txt 2>/dev/null | tr -d '\r')
+    if [ -z "$req" ] || [ "$req" = "$last" ]; then continue; fi
+    last="$req"
+    what="${req#* }"
+    case "$what" in fold|unfold) ;; *) continue ;; esac
+    echo "[$(date +%H:%M:%S)] $req -> $(adb emu "$what" 2>&1 | tr '\r\n' '  ')" >> "$OUT/$JOB-fold.log"
+  done
+}
+if [ "$FOLD" = "true" ]; then
+  fold_server &
+  FOLD_PID=$!
+  trap 'kill $FOLD_PID 2>/dev/null || true' EXIT
+  log "foldable: fold server up (pid $FOLD_PID)"
+fi
+
 IFS=',' read -ra CELLS <<< "$SUBCELLS"
 for sc in "${CELLS[@]}"; do
   IFS="-" read -r CLANG THEME FONT <<< "$sc"
@@ -107,7 +130,7 @@ for sc in "${CELLS[@]}"; do
   adb logcat -c || true
   instrument "$ID" "$DEST" setup MatrixSetup 900 -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
   adb shell am force-stop $PKG
-  instrument "$ID" "$DEST" cell MatrixCellTest 2700 -e lang "$CLANG" -e kinds "$KINDS"
+  instrument "$ID" "$DEST" cell MatrixCellTest 2700 -e lang "$CLANG" -e kinds "$KINDS" -e fold "$FOLD"
   if [ "$KB" = "true" ] && [ "$FONT" = "1.0" ]; then
     adb shell am force-stop $PKG
     instrument "$ID" "$DEST" kb MatrixKeyboardTest 1800 -e lang "$CLANG"

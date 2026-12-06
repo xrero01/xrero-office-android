@@ -74,7 +74,10 @@ object Ooxml {
         }
         // a paragraph list ends at the last paragraph with text (sections / an empty last paragraph are not content)
         while (paras.size > 1 && paras.last().isEmpty()) paras.removeAt(paras.size - 1)
-        return Saved(paras, runs, rtl, "styleDefaultBidi=$defaults")
+        // line breaks inside a paragraph (<w:br/>, Word's Shift+Enter; page / column breaks excluded): an Enter that
+        // became one is a line, not a paragraph, so the text check counts it as missing and the note says why
+        val lineBreaks = Regex("<w:br(?![^>]*w:type=\"(?:page|column)\")[^>]*/>").findAll(body).count()
+        return Saved(paras, runs, rtl, "styleDefaultBidi=$defaults lineBreaks=$lineBreaks")
     }
 
     private fun xlsx(shared: String?, sheet: String?, styles: String?): Saved {

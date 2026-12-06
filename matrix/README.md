@@ -26,7 +26,7 @@ The real app on real Android system images, typed on with the real system keyboa
 |---|---|
 | System image | `google_apis_playstore` x86_64: Gboard + Play services, as on a phone |
 | API level | 29, 31, 33, 34, 35, 36 |
-| Device profile | phone `pixel_6`, 10-inch tablet `pixel_tablet`, foldable `pixel_fold` |
+| Device profile | phone `pixel_6`, 10-inch tablet `pixel_tablet`, foldable `7.6in Foldable` (the SDK's fold-in foldable; the runners have no `pixel_fold`) |
 | Phone language | Arabic (`ar-AE,en-US`) / English (`en-US,ar-AE`), set as the system language list |
 | Theme | light / dark (`cmd uimode night`) |
 | Font size | 1.0 / 2.0 (`settings put system font_scale`) |
@@ -96,12 +96,12 @@ The real Gboard confirms or refutes the model.
 | k-en-basic | hello world | `hello world` |
 | k-en-autocorrect | teh + space | `the` |
 | k-en-revert-autocorrect | teh, space, Backspace, space, x | `teh x` |
-| k-en-double-space-period | hi, space, space, ok | `hi. ok` |
+| k-en-double-space-period | hi, two quick taps on space (120 ms apart: Gboard only makes `. ` of a fast second space), ok | `hi. ok` |
 | k-en-suggestion-then-comma | hel, tap a suggestion, `,`, space, there | `<word>, there` |
 | k-en-backspace-composing | hellp, Backspace, o | `hello` |
 | k-en-backspace-after-space | good, space, Backspace, s | `goods` |
 | k-ar-basic | مرحبا بالعالم | `مرحبا بالعالم` |
-| k-ar-lamalef-backspace | سلام, Backspace, Backspace | `سلا`, then `سل` |
+| k-ar-lamalef-backspace | سلام, Backspace, Backspace (the editor's input events for each Backspace in `k-ar-lamalef-events.json`, and Gboard's suggestion strip after them: what Gboard believes the word is) | `سلا`, then `سل` |
 | k-ar-backspace-after-space | قلم, space, Backspace | `قلم` |
 | k-mixed-line | hello, then AR: مرحبا, then EN: world | `hello مرحبا world` |
 | k-switch-mid-word | ab, then AR: مر, then EN: cd (no spaces) | `abمرcd` |
@@ -111,14 +111,22 @@ The real Gboard confirms or refutes the model.
 
 A letter-case-only difference is accepted as the editor's sentence capital, and the step says so.
 
-Three **control** cases follow, on fields that are not the editor's. They say where a lost Enter or correction is
-lost: in Gboard, in the WebView, or in the editor's own text field.
+**Control** cases follow, on fields that are not the editor's. They say where a lost Enter, correction or deletion
+is lost: in Gboard, in the WebView, or in the editor's own text field. A control that fails too clears the editor of
+that case (the same keys fail outside it).
 
 | Control | Field | Keys | Want |
 |---|---|---|---|
 | ctl-native-field-enter | a native `EditText` laid over the editor with the editor field's EditorInfo (`TEXT` + `WEB_EDIT_TEXT` + `MULTI_LINE`, `NO_EXTRACT_UI` + `NO_FULLSCREEN` + `ACTION_NONE`); its input connection is logged | a, Enter, b | `a⏎b`, and the exact calls Gboard makes for its Enter key (`*-calls.txt`) |
+| ctl-native-field-lamalef | the same native field | سلام, Backspace, Backspace | `سل`, and Gboard's calls for each Backspace |
 | ctl-web-textarea-enter | a plain `<textarea>` in the app's WebView (top page, outside the editor frame) | a, Enter, b | `a⏎b` (page events in `*-events.json`) |
 | ctl-web-textarea-autocorrect | the same plain `<textarea>` | teh, space | `the ` (its EditorInfo is recorded) |
+| ctl-web-textarea-double-space | the same plain `<textarea>` | hi, two quick spaces, ok | `hi. ok` |
+| ctl-web-textarea-lamalef | the same plain `<textarea>` | سلام, Backspace, Backspace | `سل` |
+| ctl-web-textarea-suggestion-then-comma | the same plain `<textarea>` | hel, tap a suggestion, `,`, space, there | `<word>, there` |
+
+The control textarea gets a second tap, then `showSoftInput`, when one tap brings up no keyboard (tablets: removing
+the previous control took the keyboard down).
 
 The keyboard-up step of both suites also records the focused field's `EditorInfo` (`inputType`, `imeOptions`)
 from `dumpsys input_method`; MatrixSetup records the native wall field's for comparison.

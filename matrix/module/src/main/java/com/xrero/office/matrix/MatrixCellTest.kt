@@ -30,7 +30,8 @@ class MatrixCellTest {
         rec.info("lang", lang)
         rec.info("kinds", kinds.joinToString(","))
         Kit.shell("logcat -c")
-        val flow = CellFlow(rec, lang)
+        // foldable jobs: run-device.sh serves fold / unfold requests from the emulator console (adb emu fold)
+        val flow = CellFlow(rec, lang, fold = Kit.arg("fold", "false") == "true")
         flow.guard("app", "wall") { flow.wall() }
         flow.guard("app", "home") { flow.home() }
         for (k in kinds) flow.guard(k, "flow") { flow.editor(k) }
@@ -39,7 +40,7 @@ class MatrixCellTest {
     }
 }
 
-class CellFlow(private val rec: Recorder, private val lang: String) {
+class CellFlow(private val rec: Recorder, private val lang: String, private val fold: Boolean = false) {
     private val d get() = Kit.device
     private val other = if (lang == "ar") "en" else "ar"
 
@@ -139,8 +140,56 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         }
         if (!openAndCheck(kind, ed)) return
         val expected = typeAndBold(kind, ed) ?: run { Editors.closeWithBack(ed); return }
+        if (fold && kind == "word") foldAndOpen(kind, ed, expected)
         save(kind, ed, file, expected)
         reopen(kind, file, expected)
+    }
+
+    /**
+     * Foldable only: with the typed (unsaved) document open, fold the device to its outer screen, then open it again.
+     * EditorActivity handles the size change itself (configChanges), so the same activity must stay up through both,
+     * still hold the typed text, and lay the page out for each screen (screenshots). The fold itself comes from the
+     * emulator console (adb emu fold / unfold), served by run-device.sh, asked for through a file in the app's files.
+     */
+    private fun foldAndOpen(kind: String, ed: EditorSession, expected: String) {
+        val req = File(Kit.app.filesDir, "xr-fold-request.txt")
+        fun size() = Kit.onMain {
+            val c = ed.activity.resources.configuration
+            "${c.screenWidthDp}x${c.screenHeightDp}dp"
+        }
+        fun text(): String {
+            val r = ed.jsObj(Js.WORD_READ)
+            return if (r.has("err")) "(read failed: ${r.optString("err")})" else r.optString("text")
+        }
+        fun ask(what: String): Pair<String, Boolean> {
+            val before = size()
+            req.writeText("${System.currentTimeMillis()} $what")
+            val changed = Kit.waitUntil(25_000, 500) { size() != before }
+            Kit.sleep(2500)
+            return "$before -> ${size()}" to changed
+        }
+        val open0 = size()
+        val (folded, c1) = ask("fold")
+        val alive1 = Kit.resumed() === ed.activity
+        val t1 = if (alive1) text() else ""
+        val (v1, x1) = Txt.verdict(t1, expected)
+        rec.step(kind, "fold", when {
+            !c1 -> BLOCKED
+            alive1 && v1 == PASS -> PASS
+            else -> FAIL
+        }, if (!c1) "the emulator did not fold (screen $folded; see run-device.sh's fold log): not tested"
+        else "folded to the outer screen ($folded): " + (if (alive1) "the same editor is up and holds '${Txt.show(t1)}'$x1"
+        else "the editor is gone (screen ${Kit.resumedName()})"))
+        if (!c1) return
+        val (unfolded, c2) = ask("unfold")
+        val alive2 = Kit.resumed() === ed.activity
+        val t2 = if (alive2) text() else ""
+        val (v2, x2) = Txt.verdict(t2, expected)
+        rec.step(kind, "unfold", when {
+            alive2 && c2 && v2 == PASS -> PASS
+            else -> FAIL
+        }, "opened again ($unfolded, at the start $open0): " + (if (!c2) "the screen did not change back; " else "") +
+            (if (alive2) "the same editor is up and holds '${Txt.show(t2)}'$x2" else "the editor is gone (screen ${Kit.resumedName()})"))
     }
 
     /** waits for the editor and records how it opened; false when the rest cannot run */
@@ -226,6 +275,15 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         val w1 = word(lang)
         val w2 = word(other)
         val problems = ArrayList<String>()
+        // the keyboard went away between the check and the typing: say why (Gboard's process can die while Play
+        // services restart on a fresh image) and bring it back with the same touch before typing
+        if (!Gboard.waitShown(1500)) {
+            val died = Kit.shell("logcat -d -s ActivityManager:I").lines()
+                .lastOrNull { it.contains("com.google.android.inputmethod.latin") && it.contains("has died") }
+            val again = focus(kind, ed)
+            rec.info("$kind-keyboard-again", "the keyboard was gone before typing" +
+                (if (died != null) " (Gboard's process died: ${died.trim().takeLast(120)})" else "") + "; back after: $again")
+        }
         if (!Gboard.switchTo(lang)) problems += "could not switch the keyboard to $lang (layout ${Gboard.language()})"
         Gboard.type("$w1 ")?.let { problems += it }
         if (!Gboard.switchTo(other)) problems += "could not switch the keyboard to $other (layout ${Gboard.language()})"
@@ -297,10 +355,28 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
             rec.info("$kind-select", sel)
             Kit.sleep(500)
         }
-        val button = boldButton()
-        val via = if (button != null) {
-            d.click(button.second.centerX(), button.second.centerY())
-            "the editor's own Bold button ('${button.first}' at ${button.second})"
+        // the app's own Bold: the selection toolbar's (xr-sel-bold) once the selection is reported, else in Word the
+        // format sheet's (Aa xr-bar-format > xr-fmt-bold, closed with Done); the editor's command only when the build
+        // has neither
+        var button: Pair<String, Rect>? = null
+        Kit.waitUntil(2500, 250) { boldButton().also { button = it } != null }
+        var sheet = false
+        if (button == null && kind == "word") {
+            nodeByRes("xr-bar-format")?.let { aa ->
+                d.click(aa.centerX(), aa.centerY())
+                sheet = true
+                Kit.waitUntil(5000, 250) { boldButton().also { button = it } != null }
+            }
+        }
+        val b = button
+        val via = if (b != null) {
+            d.click(b.second.centerX(), b.second.centerY())
+            Kit.sleep(600)
+            if (sheet) {
+                rec.shot("$kind-format-sheet")
+                nodeByRes("xr-fmt-done")?.let { d.click(it.centerX(), it.centerY()) }
+            }
+            "the app's own Bold button (${if (sheet) "Aa > " else ""}'${b.first}' at ${b.second})"
         } else {
             val r = ed.jsText(if (kind == "cell") Js.CELL_BOLD else Js.BOLD_ON)
             "no Bold button on screen (native format bar not wired in this build): the editor's bold command ($r)"
@@ -308,6 +384,14 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         Kit.sleep(900)
         rec.step(kind, "bold", INFO, "select ${if (kind == "cell") "the cell" else "all"}, Bold via $via")
         return expected
+    }
+
+    /** a visible native node of the app by its resource id (Compose test tag), read without UiAutomator's By */
+    private fun nodeByRes(res: String): Rect? = try {
+        Tree.roots(APP).flatMap { Tree.nodes(it) }.firstOrNull { it.isVisibleToUser && it.viewIdResourceName == res }
+            ?.let { Tree.bounds(it) }
+    } catch (e: Exception) {
+        null
     }
 
     /** a Bold control of the app's own (native format bar / selection toolbar), read from its native views */
@@ -342,7 +426,9 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         val v = Txt.verdict(got, expected)
         rec.step(kind, "saved-text", v.first,
             "saved text '${Txt.show(Txt.norm(got))}' vs typed '${Txt.show(expected)}'${v.second} (logical order: the " +
-                "${lang.uppercase()} word first)", screenshot = false)
+                "${lang.uppercase()} word first)" +
+                (Regex("lineBreaks=([1-9][0-9]*)").find(saved.note)?.let { "; ${it.groupValues[1]} Enter(s) saved as a line break <w:br/> inside a paragraph, not a new paragraph" } ?: ""),
+            screenshot = false)
         val ours = saved.runs.filter { r -> expected.split(' ', '\n').any { w -> w.isNotBlank() && r.text.contains(w) } }
         val bold = ours.isNotEmpty() && ours.all { it.bold }
         val arabicCs = ours.filter { Kit.hasArabic(it.text) }
@@ -393,12 +479,17 @@ class CellFlow(private val rec: Recorder, private val lang: String) {
         val fatal = lines.indices.filter { lines[it].contains("FATAL EXCEPTION") }
             .filter { i -> (i..minOf(i + 3, lines.size - 1)).any { lines[it].contains("Process: $APP") } }
         val anr = lines.filter { it.contains("ANR in $APP") }
-        val renderer = lines.filter { Regex("render(er)? process (gone|crash)|Renderer process .* crash|rendererGone", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        // a renderer that died under an open document: the app is told (onRenderProcessGone) and logs it
+        val renderer = lines.filter { it.contains("web renderer ended") }
+        // Chromium's line for a renderer that exits AFTER its WebView was destroyed (every editor close on WebView
+        // 124+, API 35/36 images); the app is not told and nothing is shown: recorded, not a failure
+        val teardown = lines.filter { Regex("Renderer process .* crash detected", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         val ok = fatal.isEmpty() && anr.isEmpty() && renderer.isEmpty()
         rec.attach("logcat.txt", log)
         rec.step("app", "crash-anr", if (ok) PASS else FAIL,
-            "app crashes ${fatal.size}, ANRs ${anr.size}, WebView renderer deaths ${renderer.size}" +
-                (if (!ok) ": " + (fatal.map { lines.getOrElse(it + 2) { "" } } + anr + renderer).take(5).joinToString(" | ") else ""),
+            "app crashes ${fatal.size}, ANRs ${anr.size}, WebView renderer deaths under an open document ${renderer.size}" +
+                (if (!ok) ": " + (fatal.map { lines.getOrElse(it + 2) { "" } } + anr + renderer).take(5).joinToString(" | ") else "") +
+                (if (teardown.isNotEmpty()) "; renderer exits after an editor closed (Chromium log only): ${teardown.size}" else ""),
             screenshot = false)
     }
 }

@@ -239,8 +239,11 @@ object Editors {
     /** opens [file] in the app's editor the way the app does (an app file by path) */
     fun open(file: File): EditorSession? {
         val before = Kit.resumed()
+        // the editor is behind the account wall once integrated (main d87ab0d): the debug-only local test session
+        // goes with every direct start, as the app's own EngineKit.open does (ignored by builds without the wall)
         val i = Intent().setClassName(APP, Names.EDITOR)
             .putExtra(Names.EXTRA_FILE, file.absolutePath)
+            .putExtra(Names.TEST_SESSION, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         Kit.app.startActivity(i)
         val ok = Kit.waitUntil(30_000) { Kit.resumedName() == Names.EDITOR && Kit.resumed() !== before }
