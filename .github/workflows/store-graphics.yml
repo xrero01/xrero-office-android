@@ -2,21 +2,22 @@ name: store-graphics
 # Google Play store graphics (ANDROID-PLAN-2026-12-05 section 11.2): feature graphic EN + AR, the 512 px hi-res icon,
 # framed phone / 7" / 10" screenshots EN + AR (from PLACEHOLDER raws until the release-config build exists).
 # Rendered with the runner's own Google Chrome (headless) + Pillow. No secrets; nothing leaves the run except the
-# workflow artifacts. Runs only when store/graphics or this file changes.
+# workflow artifacts. Runs on pushes to main and on pull requests that change store/graphics or this file, and on
+# demand for any branch (render + gate + rehearsal of the commit it was started on): gh workflow run store-graphics.yml --ref <branch>
 #
 # Release check of REAL captures (plan M8): run this workflow by hand with capture_run = the id of the capture run
 # whose artifact store-raw holds the raws. Job "release" (store/graphics/release.sh) fetches GitHub's record of that
 # run and of the verified_by run, downloads their artifacts (store-raw, control-matrix-report) through the API, checks
 # each zip against GitHub's artifact digest, renders the graphics again from those raws and runs
 # check_graphics.py --release on that render. Only its artifact store-graphics-release (uploaded only when the gate
-# passes) is meant for upload to Play. Each push run rehearses the same script on synthetic captures it records
-# itself (store/graphics/tests/rehearsal.py).
+# passes) is meant for upload to Play. Each push run and each render-only run started by hand rehearses the same
+# script on synthetic captures it records itself (store/graphics/tests/rehearsal.py).
 #
 # One source for every shared rule (store/graphics/upstream.py): the word rules and Play image rules come from
 # tools/release (feat/qa), the control keys from docs/qa/controls.json (feat/qa), the launcher icon the store icon is
-# compared with and the app strings the captures show from app/ and ui/ res (feat/ui). While those branches are not
-# merged, they are checked out read-only at the pinned commits below (the same values as upstream.PIN_QA / PIN_UI; a
-# self-test compares them).
+# compared with and the app strings the captures show from app/ and ui/ res (feat/ui). Both are in main, so a run on
+# main reads them from its own checkout; the pinned read-only checkouts below are only used by a tree that lacks
+# them (the same values as upstream.PIN_QA / PIN_UI; a self-test compares them).
 on:
   workflow_dispatch:
     inputs:
@@ -25,7 +26,7 @@ on:
         required: false
         default: ""
   push:
-    branches: [main, feat/store-graphics]
+    branches: [main]
     paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]
   pull_request:
     paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]
@@ -106,7 +107,7 @@ jobs:
         run: google-chrome --version
 
       - name: GitHub's record of this run (for the provenance self-test)
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -128,9 +129,10 @@ jobs:
         working-directory: store/graphics
         run: python check_graphics.py --out "$FRESH" | tee "$REPORTS/check-fresh.txt"
 
-      # ---- release rehearsal (push runs): release.sh end to end against THIS run, on synthetic inputs it records
+      # ---- release rehearsal (push and render-only dispatch runs, not pull requests): release.sh end to end against
+      #      THIS run, on synthetic inputs it records
       - name: Release rehearsal 1/3 - synthetic captures + matrix report recorded in this run (test inputs only)
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'pull_request' }}
         working-directory: store/graphics
         run: |
           python tests/rehearsal.py make-raws "$REHEARSAL/raw"
@@ -141,7 +143,7 @@ jobs:
 
       - name: Release rehearsal 2/3 - upload the raws as this run's artifact
         id: rehearsal_raw
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: store-raw-rehearsal
@@ -151,7 +153,7 @@ jobs:
 
       - name: Release rehearsal 2/3 - upload the matrix report as this run's artifact
         id: rehearsal_matrix
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: control-matrix-report-rehearsal
@@ -160,7 +162,7 @@ jobs:
           retention-days: 3
 
       - name: Release rehearsal 3/3 - release.sh (fetch + digest check + re-render + --release gate), 4 expected failures
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           # read by id: an artifact uploaded seconds ago can be missing from the run's listing (run 47582432635)

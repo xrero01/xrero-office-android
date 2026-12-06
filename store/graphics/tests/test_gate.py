@@ -452,6 +452,66 @@ class GateTest(unittest.TestCase):
                                                          "digest": None}]}, 5, "store-raw")[1],
                          ["artifact 'store-raw' of run 5 has no sha256 digest in GitHub's record (None)"])
 
+    def test_fetch_by_id_waits_for_a_just_uploaded_artifact(self):
+        """CI run 47597897782: GET .../actions/artifacts/<id> answered 'Not Found (HTTP 404)' seconds after the upload
+        of that very artifact, and the rehearsal failed. A 404 by id is read again (tries x wait); any other error, or
+        a 404 that lasts, still stops the fetch."""
+        F = fetch_release_inputs
+        f = Fixture(self.tmp / "fx").build()
+        copy_path = self.tmp / "fx" / "copy.json"
+
+        def zipped(files):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+            return b.getvalue()
+        raw_zip = zipped({p.relative_to(f.raw).as_posix(): p.read_bytes() for p in f.raw.rglob("*") if p.is_file()})
+        mat_zip = zipped({"matrix-report.json": f.matrix.read_bytes()})
+        arts = {11: (CAPTURE_RUN, "store-raw", raw_zip), 12: (CLAIM_RUN, "control-matrix-report", mat_zip)}
+        misses = {"left": 0}
+        calls = []
+
+        def api(path, binary=False):
+            calls.append(path)
+            parts = path.split("?")[0].split("/")
+            if parts[-1] == "zip":
+                return arts[int(parts[-2])][2]
+            if parts[-2] == "artifacts":                              # GET .../actions/artifacts/<id>
+                if misses["left"] > 0:
+                    misses["left"] -= 1
+                    raise SystemExit(f"gh api {path}: gh: Not Found (HTTP 404)")
+                rid, n, z = arts[int(parts[-1])]
+                return {"id": int(parts[-1]), "name": n, "expired": False, "workflow_run": {"id": rid},
+                        "digest": "sha256:" + hashlib.sha256(z).hexdigest(), "size_in_bytes": len(z)}
+            rid = int(parts[-1])
+            return facts(rid) if rid == CAPTURE_RUN else facts(rid, path=".github/workflows/qa-gates-selftest.yml")
+
+        misses["left"] = 2                                            # two 404s, then GitHub has it
+        rec = F.fetch(CAPTURE_RUN, self.tmp / "t1", copy_path, api=api, raw_artifact_id=11, matrix_artifact_id=12,
+                      wait=0)
+        self.assertEqual([(r["name"], r["id"]) for r in rec], [("store-raw", 11), ("control-matrix-report", 12)])
+        self.assertEqual(sum(c.endswith("/actions/artifacts/11") for c in calls), 3)
+        misses["left"] = 99                                           # still missing after every try: stop
+        calls.clear()
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t2", copy_path, api=api, raw_artifact_id=11, matrix_artifact_id=12,
+                    tries=3, wait=0)
+        self.assertIn("HTTP 404", str(cm.exception))
+        self.assertEqual(sum(c.endswith("/actions/artifacts/11") for c in calls), 3)
+        misses["left"] = 0
+
+        def denied(path, binary=False):                               # not a 404: no retry
+            if path.split("/")[-2] == "artifacts" and "?" not in path:
+                calls.append(path)
+                raise SystemExit(f"gh api {path}: gh: Resource not accessible by integration (HTTP 403)")
+            return api(path, binary)
+        calls.clear()
+        with self.assertRaises(SystemExit) as cm:
+            F.fetch(CAPTURE_RUN, self.tmp / "t3", copy_path, api=denied, raw_artifact_id=11, wait=0)
+        self.assertIn("HTTP 403", str(cm.exception))
+        self.assertEqual(sum(c.endswith("/actions/artifacts/11") for c in calls), 1)
+
     def test_rehearsal_log_check(self):
         """the push-run rehearsal accepts only the four failures a store-graphics.yml push run cannot avoid"""
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))

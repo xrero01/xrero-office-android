@@ -12,9 +12,10 @@ person who starts the job except the capture run id:
   DIR/fetch.json          what was fetched: artifact ids, names, digests, sizes
 
 Each artifact is listed through the API for exactly that run (GET .../runs/<id>/artifacts), or, when its id is given,
-read with GET .../artifacts/<id>, which must name that run and that artifact name (the push-run rehearsal does this:
+read with GET .../artifacts/<id>, which must name that run and that artifact name (the rehearsal does this:
 an artifact uploaded seconds earlier can be missing from the run's listing; CI run 47582432635 listed 0 two seconds
-after the upload, and the listing retries 3 times 20 s apart for the same reason). It is downloaded as its zip through the API, and its
+after the upload, and the listing retries 3 times 20 s apart for the same reason; the read by id can answer 404 just
+as briefly, CI run 47597897782, so a 404 by id is read again the same way). It is downloaded as its zip through the API, and its
 SHA-256 must equal the digest GitHub recorded when the run uploaded it (upload-artifact v4+), so the files are the
 ones that run produced. The zip is unpacked without absolute or '..' paths. captures.json inside store-raw must name the run it
 was downloaded from and that artifact.
@@ -91,9 +92,22 @@ def claims_run(copy):
     return runs.pop() if runs else None
 
 
+def get_retrying_not_found(api, path, tries, wait):
+    """GET path; a 404 is read again up to `tries` times, `wait` s apart: an artifact uploaded seconds earlier can
+    answer 404 when read by id (CI run 47597897782). Any other error, or a 404 that lasts, stops as before."""
+    for i in range(tries):
+        try:
+            return api(path)
+        except SystemExit as e:
+            if "HTTP 404" not in str(e) or i == tries - 1:
+                raise
+            print(f"{path}: not found yet, reading it again in {wait} s ({i + 1}/{tries})")
+            time.sleep(wait)
+
+
 def fetch_artifact(run_id, name, dest, record, api=gh_api, artifact_id=None, tries=3, wait=20):
     if artifact_id:
-        a = api(f"repos/{REPO}/actions/artifacts/{artifact_id}")
+        a = get_retrying_not_found(api, f"repos/{REPO}/actions/artifacts/{artifact_id}", tries, wait)
         if a.get("id") != artifact_id or a.get("name") != name:
             raise SystemExit(f"artifact {artifact_id} is {a.get('name')!r} (id {a.get('id')}) of run "
                              f"{(a.get('workflow_run') or {}).get('id')}, not {name!r} of run {run_id}")
