@@ -6,8 +6,9 @@ this repository's agents uses the owner's account, so every red run is an e-mail
 
 **Plainly: only the owner's setting (section 1, Email off) brings the Actions e-mails to 0.** The CI change on this
 branch (section 2) removes only the e-mails that come from pushes to main / integrate/** and from Maven Central 429s:
-about **5-15 % of today's e-mails** (section 0). The rest come from agents' dispatches and from pushes to their own
-branches, which only the agents' own rules (section 3) or the owner's setting can stop.
+about **5-15 % of today's e-mails** (section 0), and only once it has landed on main (section 6): until then it changes
+nothing for the owner. The rest come from agents' dispatches and from pushes to their own branches, which only the
+agents' own rules (section 3) or the owner's setting can stop.
 
 ## 0. Where the e-mails came from (measured)
 
@@ -18,7 +19,7 @@ them is not documented.
 
 | Source | Runs | Failed | Cancelled | Earlier attempts | Failure e-mails (est.) | Stopped by this branch? |
 |---|---|---|---|---|---|---|
-| Agents' dispatches (`gh workflow run ...`, any ref) | 203 | 81 | 32 | 25 | 106 (48 %) | only the 429 part (in-job retry); the rest only if agents follow rules 1-4 |
+| Agents' dispatches (`gh workflow run ...`, any ref) | 203 | 81 | 32 | 25 | 106 (48 %) | only the 429 part (in-job retry); the rest only if agents follow rules 1-4 (rules 2 and 4 only on a branch with this layout, i.e. after Land: section 3) |
 | Pushes to other branches (feat/*, test/*, fix/*, integration/*) | 172 | 91 | 30 | 2 | 93 (42 %) | no (those branches carry their own workflow copies); new branches cut from main after Land have no push trigger at all |
 | Pushes to integrate/** | 25 | 12 | 7 | 2 | 14 (6 %) | already 1 run per push before; now 1 run with every module |
 | Pushes to main | 24 | 6 | 1 | 3 | 9 (4 %) | yes: up to 10 runs per push become 1 |
@@ -36,8 +37,10 @@ integrate pushes 3, a fix/perf push 2. What the CI change alone would have remov
   scripts/ui/gradle-retry.sh plus the three above) of 222: about 5 %.
 
 So the CI change alone takes roughly 5-15 % off at today's traffic; 85-95 % remain until the owner switches e-mail off
-(section 1) or the agents' prompts carry the rules of section 3 (one dispatch per round instead of about 10 by name,
-no `gh run rerun`, no push triggers on their own branches, planned failures as expect=fail proofs).
+(section 1) or, after Land, the agents' prompts carry the rules of section 3 (one dispatch per round instead of about
+10 by name, planned failures as expect=fail proofs, no rerun loops, no push triggers on their own branches). Before
+Land the running release-candidate workflow can take only rules 1, 3 and 5: its branches do not have this layout
+(section 3).
 
 ## 1. The owner's setting (the only switch that silences everything at once)
 
@@ -86,11 +89,14 @@ announced test that passes) ended red, its verdict naming all three.
 Not solved here, stated as limits:
 
 - the e-mails of section 0 that do not come from main / integrate pushes or from 429s;
-- branches that are not merged yet keep their own workflow copies (fix/* and proof/* have no `modules` / `expect`
-  inputs - `-f expect` there answers HTTP 422; the push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml
-  (fix/rtl-tables, integrate/**) fire on their own branches until they are merged and converted. On integrate/rc3
-  (0e83f0d, 6 Dec) rtl-tables.yml already has push [main, "integrate/**"] + paths, so an rc3 push that touches those
-  paths starts 2 runs there (build + rtl-tables) until Land converts it);
+- every branch without this layout keeps its own workflow copies. On 6 Dec that is every branch of the running
+  release-candidate workflow: main a21af5e, integrate/rc3 fc4222a, fix/*, proof/*. Their build.yml has a bare
+  `workflow_dispatch:`, so `-f modules=...` or `-f expect=...` there answers HTTP 422, and their module workflows start
+  on a push to main only (with paths), never on a push to integrate/** (section 3 says how agents work there). The
+  push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml (fix/rtl-tables, integrate/**) fire on their own
+  branches until they are merged and converted. On integrate/rc3 (0e83f0d and fc4222a, 6 Dec) rtl-tables.yml already
+  has push [main, "integrate/**"] (no paths), so every rc3 push starts 2 runs there (build + rtl-tables: 47702082105 +
+  47702082077 at 21:09Z, 47708663285 + 47708663423 at 22:12Z) until Land converts it;
 - every heavy-suite dispatch is its own run by design;
 - **a run superseded by a newer push to the same ref ends "cancelled"** (`cancel-in-progress: true` kept for push).
   GitHub's notification settings cover cancelled runs too, so with "Email" for all runs every superseded push is one
@@ -106,17 +112,47 @@ run that called them does not qualify.
 
 ## 3. Rules for agents (integrators, fix agents, suite runners)
 
-**For integrators, first:** push the integration branch; its single `build` run includes every module as
-`<module> / <job>` jobs. Do not dispatch module workflows separately on integrate/**. Check a commit with
+**First, which layout does the branch have?** The integrator paragraph "new layout" and rules 2, 4 and 7 work only on
+a branch whose build.yml has this branch's `modules` input (and calls every module workflow). Check before using them:
+
+    git fetch origin && git show origin/<branch>:.github/workflows/build.yml | grep -q '^      modules:' && echo new || echo old
+
+On 6 Dec 2026 every branch of the running release-candidate (RC) workflow answers **old**: main a21af5e,
+integrate/rc3 fc4222a, fix/crash, fix/perf and the other fix/* and proof/* branches. There build.yml has a bare
+`workflow_dispatch:` (`-f modules=...` and `-f expect=...` answer HTTP 422), and the module workflows (engine, ui,
+files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash on integrate/rc3) start on a push to main
+only, never on a push to integrate/**. Today only ci/quiet-notifications answers **new**; another branch does only
+after Land (section 6) has reached it, or when it was cut from main after Land.
+
+**Integrators, old layout (every RC branch until Land):** keep dispatching every module workflow by its file name on
+the integration branch, **once per module per integration round**, after the round's last push:
+`gh workflow run engine.yml --ref integrate/rcN`, and the same for ui, files, ime, editor-chrome, scan, webview-gate,
+qa-gates-selftest and (where it exists) crash. A push to integrate/** runs build only there (plus rtl-tables on
+integrate/rc3). Without those dispatches the modules do not run before main is fast-forwarded: on integrate/rc3
+0e83f0d only build, rtl-tables, crash and web-roundtrip ran, and `green.py 0e83f0d` answers NO-EVIDENCE for
+editor-chrome, engine, files, ime, qa-gates-selftest, scan, ui and webview-gate. Only rules 1, 3 and 5 apply here.
+(green.py, rule 6, can read an old-layout commit too - it then looks for the push runs and the dispatches by name of
+build and of every workflow whose push could fire on main at that commit - but until Land it exists on this branch
+only.)
+
+**Integrators, new layout (after Land):** push the integration branch; its single `build` run includes every module as
+`<module> / <job>` jobs. Do not dispatch module workflows separately there. Check a commit with
 `python3 scripts/ci/green.py <sha>` (section 4), not with `gh run list --workflow <module>.yml`.
 
-1. **One push = one run.** Push to main / integrate/** only when the step needs CI; batch commits into one push.
-   Never push a branch just to start CI - dispatch instead.
-2. **One iteration = one dispatch.** To test a branch: `gh workflow run build.yml --ref <branch> -f modules=all`
-   (or `-f modules=engine,ui`), not one dispatch per workflow. Without `-f modules` build runs alone (as before).
-3. **Never rerun a run for a 429** (Maven Central / plugin portal). The retry is inside the job now. If all four
-   attempts failed, dispatch once more later; never loop `gh run rerun`.
-4. **Planned failures are proofs, not red runs:**
+1. **One push = one run (old layout: one push = build + the module workflows its paths start on main).** Push to
+   main / integrate/** only when the step needs CI; batch commits into one push. Never push a branch just to start
+   CI - dispatch instead.
+2. **New layout only - one iteration = one dispatch.** To test a branch:
+   `gh workflow run build.yml --ref <branch> -f modules=all` (or `-f modules=engine,ui`), not one dispatch per
+   workflow. Without `-f modules` build runs alone (as before). On an old-layout branch this answers HTTP 422: there
+   dispatch each module workflow by name, once per round.
+3. **No rerun loops.** New layout: never rerun a run for a 429 (Maven Central / plugin portal); every Gradle step
+   retries inside the job (scripts/ui/gradle-retry.sh, 4 attempts). If all four failed, dispatch once more later.
+   Old layout: only some Gradle steps retry in the job (gradle-retry.sh on main: 3 tries, in build, ui, files, crash
+   and part of editor-chrome; engine, ime, scan, webview-gate and qa-gates-selftest call `./gradlew` directly), so a
+   429 failure may be re-run once, as the RC rules allow - never a second time. Never loop `gh run rerun`.
+4. **New layout only - planned failures are proofs, not red runs** (an old-layout workflow has no `expect` input:
+   HTTP 422):
    `gh workflow run engine.yml --ref <b> -f expect=fail -f expect_failing='EngineSpikeTest#g' -f expect_reason='rotation'`
    (also build.yml, without `modules`). Green = exactly those tests failed for that reason and nothing else failed or
    failed differently (a build, lint, install or download failure in any module is "failed differently" = red). The
@@ -176,21 +212,75 @@ main / integrate/** only; section 0 has every source.
 ## 6. Landing this branch on main (checklist)
 
 Every push to main and to integrate/** then runs all modules (63 jobs, one of them the skipped expect-verdict, in run
-47693177460: 19:43Z-20:30Z), and module results live in the build run instead of runs named after the module. So:
+47693177460: 19:43Z-20:30Z; crash's 4 legs and rtl-tables' 1 more after step 2.2), and module results live in the build
+run instead of runs named after the module. The RC's own rule ("push main only after the full CI on the exact commit
+is green") holds for Land in this form: main moves only to the exact tree that ran green, and the run is checked
+before the push, not after it. The converted crash.yml and rtl-tables.yml have never run as called modules (every
+CI run of this branch so far, e.g. 47693177460 and 47700892870, covers the 8 original modules), so they run first on
+ci/quiet-notifications (step 2), never first on main.
 
-1. **Land only after the release-candidate workflow has ended**, or after its integrator and suite-runner prompts carry
-   section 3. Its integrators check "every module workflow green on the exact commit" by workflow name and dispatch
-   about 10 module workflows per round: during the RC, Land would double the runner demand per round and e-mail one
-   module failure twice (once in build, once in the dispatch).
-2. In the **same Land commit**, convert every workflow that reached main with a push trigger on main / integrate/**
-   (recipe, section 3.7): crash.yml (integrate/rc3: push [main] + paths) and rtl-tables.yml (integrate/rc3 0e83f0d:
-   push [main, "integrate/**"] + paths; fix/rtl-tables: push [fix/rtl-tables, integrate/**]) become modules;
-   perf-fix.yml is already classed dispatch-only (push on fix/perf only). Then `python3 scripts/ci/check_triggers.py`
-   = 0 errors and `python3 -m unittest discover -s scripts/ci/tests` = all pass, on the merged tree. Checked on a local
-   merge of this branch with integrate/rc3 0e83f0d: right after the merge 2 errors (crash.yml, rtl-tables.yml) and 1
-   failed self-test; after converting both by the recipe 0 errors and 57/57 tests, no test edited.
-3. Merge with `git merge --squash` (one commit), so `git revert <land sha>` undoes it in one commit; keep that command
-   ready.
-4. After the first real push of main: `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=<sha>&event=push"`
-   must show 1 run (2 when store/graphics/** changed), and `python3 scripts/ci/green.py <sha>` must answer GREEN (or
-   name the failed leg). Then update docs/qa/INTEGRATION-GUIDE.md section 2 if anything differs.
+1. **Land only after the release-candidate workflow has ended.** There is no earlier option: its branches have the old
+   layout (section 3), its integrators check "every module workflow green on the exact commit" by workflow name and
+   dispatch about 10 module workflows per round. During the RC, Land would double the runner demand per round and
+   e-mail one module failure twice (once in build, once in the dispatch). Waiting also keeps the pre-flight run below
+   from competing with the RC's suites for runners.
+2. **Pre-flight on ci/quiet-notifications** (main is not touched in this step):
+   1. Bring main in: `git fetch origin && git checkout ci/quiet-notifications && git merge origin/main` (conflicts:
+      keep both sides' behaviour).
+   2. Conversion commit on top: every workflow that reached main with a push trigger that can fire on main /
+      integrate/** becomes a module by the recipe (section 3.7). Expected: crash.yml (integrate/rc3: push [main] +
+      paths) and rtl-tables.yml (integrate/rc3: push [main, "integrate/**"], no paths; fix/rtl-tables: push
+      [fix/rtl-tables, integrate/**]); perf-fix.yml is dispatch-only on integrate/rc3 fc4222a and listed in
+      DISPATCH_ONLY. Then, on that tree, `python3 scripts/ci/check_triggers.py` = 0 errors,
+      `python3 -m unittest discover -s scripts/ci/tests` = all pass, and no workflow's push trigger fires on this
+      branch (the next push must start no run):
+
+          python3 - <<'EOF'
+          import pathlib, sys
+          sys.path.insert(0, 'scripts/ci'); import wflib
+          bad = []
+          for p in sorted(pathlib.Path('.github/workflows').glob('*.y*ml')):
+              push = wflib.triggers(wflib.load(p.read_text(encoding='utf-8'))).get('push', 'absent')
+              if push != 'absent' and wflib.branch_selected(push or {}, 'ci/quiet-notifications'):
+                  bad.append(p.name)
+          print('push fires on ci/quiet-notifications:', bad or 'none')
+          sys.exit(1 if bad else 0)
+          EOF
+
+      Rehearsed locally on 6 Dec about 22:40Z (local branch sim/preflight-r2 in clone-quiet, nothing pushed): this
+      branch merged with integrate/rc3 fc4222a gives 2 errors (crash.yml, rtl-tables.yml) and 1 failed self-test; with the conversion
+      kit a2fa7d7 cherry-picked unchanged (build.yml: ALL + 2 call jobs; crash.yml and rtl-tables.yml: push ->
+      workflow_call + the module concurrency group) 0 errors, 0 warnings, 57/57 tests, no test edited, and only
+      build.yml (main, integrate/**) and store-graphics.yml (main) have a push trigger.
+   3. Push the branch: `git push origin ci/quiet-notifications`. It must start **0** runs:
+      `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=$(git rev-parse HEAD)" --jq .total_count` = 0.
+   4. One run of everything: `T=$(git rev-parse HEAD)`, then
+      `gh workflow run build.yml --ref ci/quiet-notifications -f modules=all` (it calls the same module list as a
+      push to main; expect stays pass). Poll at most every 10 minutes.
+   5. `python3 scripts/ci/green.py $T` must exit 0: GREEN for build and for every module of ALL, crash and rtl-tables
+      included. A red leg is fixed on ci/quiet-notifications (a new commit, back to 2.2), never on main. A leg that is
+      red for a reason older than this branch (e.g. the API 36 tablet leg, red on main's own push run 47687764437
+      too) is still red: dispatch once more later (rule 3); never land on red.
+3. **Land exactly the tested tree, as one commit** (so one `git revert` undoes it):
+   1. `git fetch origin && git merge-base --is-ancestor origin/main $T` must succeed: main has not moved since 2.1.
+      If it moved: back to 2.1 and test again.
+   2. Make the land commit with the tested tree and origin/main as its only parent, citing the run of 2.4:
+
+          S=$(git commit-tree "$T^{tree}" -p origin/main \
+                -m "ci: one push = one run - ci/quiet-notifications $T, green in build run <id> (green.py)" \
+                -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+          [ "$(git rev-parse "$S^{tree}")" = "$(git rev-parse "$T^{tree}")" ] && \
+          [ "$(git rev-parse "$S^1")" = "$(git rev-parse origin/main)" ] && echo "S = the tested tree on main"
+
+      (Rehearsed on sim/preflight-r2: S has 1 commit over the simulated main and the tree of T.)
+   3. `git push origin "$S:main"`: a fast-forward. If main moved meanwhile GitHub refuses it; never force: back to 2.1.
+   4. Undo, ready before 3.3: `git checkout --detach origin/main && git revert --no-edit $S && git push origin HEAD:main`
+      (one commit; main then runs CI as before Land). Pushing $T itself instead of S is also a fast-forward, but main
+      would then carry every commit of this branch, the two throw-away proof seeds (abc7ea2, 085eff4) included, and
+      the undo would take several reverts.
+4. **After the push of S:**
+   `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=$S&event=push" --jq .total_count` must be 1 (2
+   when store/graphics/** changed), and `python3 scripts/ci/green.py $S` must answer GREEN. The tree is the one that
+   was green in 2.5, so a red leg there is a flake or a runner difference: dispatch once more later (rule 3); revert
+   (3.4) only if a leg that was green in 2.5 fails again. Then update docs/qa/INTEGRATION-GUIDE.md section 2 if
+   anything differs.

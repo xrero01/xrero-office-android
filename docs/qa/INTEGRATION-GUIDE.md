@@ -27,12 +27,21 @@ Rule for every step: merge into an integration branch (never straight into `main
 its `build` run to be green, then go on. A red step is fixed on the integration branch before the next merge. Owner
 rule: no new features beyond iOS 21.0 parity.
 
-CI on integrate/** and main (docs/qa/CI-NOTIFICATIONS.md, once ci/quiet-notifications is on the branch): the push's
-single `build` run includes every module as `<module> / <job>` jobs (engine, ui, files, ime, editor-chrome, scan,
-webview-gate, qa-gates-selftest). Do not dispatch module workflows separately on integrate/**: that duplicates runs and
-red-run e-mails to the owner. Check the exact commit with `python3 scripts/ci/green.py <sha>` (exit 0 = build and every
-module green on that sha, with the run and job ids it relied on). On a branch without that layout yet, green.py checks
-the old per-workflow runs. Planned failing proofs: `-f expect=fail` on the proof's own branch, never on integrate/**.
+CI on integrate/** and main (docs/qa/CI-NOTIFICATIONS.md section 3). First check the layout of the integration branch:
+`git show origin/<branch>:.github/workflows/build.yml | grep -q '^      modules:'` succeeds only once
+ci/quiet-notifications has landed on it (new layout).
+
+- **Old layout** (every branch of the release-candidate workflow on 6 Dec 2026, main a21af5e and integrate/rc3 fc4222a
+  included): a push to integrate/** runs `build` only (plus rtl-tables on integrate/rc3). After the round's last push,
+  dispatch every module workflow by its file name on the integration branch, once per module per round (engine, ui,
+  files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash where it exists), and check that each is
+  green on the exact commit before main is fast-forwarded. `-f modules` and `-f expect` do not exist there (HTTP 422).
+- **New layout** (after Land): the push's single `build` run includes every module as `<module> / <job>` jobs (engine,
+  ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and every module converted at Land). Do not
+  dispatch module workflows separately on integrate/**: that duplicates runs and red-run e-mails to the owner. Check the
+  exact commit with `python3 scripts/ci/green.py <sha>` (exit 0 = build and every module green on that sha, with the
+  run and job ids it relied on). Planned failing proofs: `-f expect=fail` on the proof's own branch, never on
+  integrate/**.
 
 | # | Branch @ head | What it brings | Trial merge (chained) | After the merge |
 |---|---|---|---|---|
@@ -167,7 +176,7 @@ Done in integrate/rc2 (6 Dec 2026): every workflow above, plus stress, matrix an
 run was started on unless an input names another ref (`perf` lost its `engine` row and `ENGINE_REF`, `web-roundtrip`
 lost `bridge_ref`: both pieces are in main). Heavy suites (perf, web-roundtrip, real-user, stress, matrix) run on
 demand only; the module gates (engine, ui, ime, webview-gate) run on demand and on a push to main that touches their
-paths (with ci/quiet-notifications: on every push to main / integrate/**, inside that push's `build` run). The file name was already fixed on test/matrix (`Kit.attach` + a rename in the workflow); the job now fails on
+paths (once ci/quiet-notifications has landed: on every push to main / integrate/**, inside that push's `build` run). The file name was already fixed on test/matrix (`Kit.attach` + a rename in the workflow); the job now fails on
 a CRASH or FAIL cell (`summarize.py --fail-on`, tested by `matrix/test_summarize.py` in build.yml).
 
 ## 5. What the dry-run learned (integration/dryrun-1, 5 Dec 2026)
@@ -211,9 +220,11 @@ test, not main. Their results are in `TEST-RESULTS-2026-12-05.md`; re-run them o
 
 ## 6. After the last step: checks on main
 
-1. `python3 scripts/ci/green.py <main sha>` GREEN: main's push `build` run, with every module inside it as
-   `<module> / <job>` jobs (files, editor-chrome, ime, webview-gate, ...; do not dispatch them separately), and `perf`
-   (dispatch-only: `gh workflow run perf.yml --ref main`) green on that sha. See docs/qa/CI-NOTIFICATIONS.md.
+1. `python3 scripts/ci/green.py <main sha>` GREEN. New layout: main's push `build` run, with every module inside it
+   as `<module> / <job>` jobs (files, editor-chrome, ime, webview-gate, ...; do not dispatch them separately). Old
+   layout (before Land): build plus each module workflow's own run on that sha (its push run, or a dispatch by name
+   where the push's paths did not start it). In both: `perf` (dispatch-only: `gh workflow run perf.yml --ref main`)
+   green on that sha. See docs/qa/CI-NOTIFICATIONS.md sections 3 and 4.
 2. `tools/qa/check_tags.py` PASS for app, ui, editor-chrome and files (and qa-tests).
 3. `release.yml` with `emulator_smoke=true`: the ciRelease (R8) APK opens a blank document and the editor is on
    screen (F-013).
