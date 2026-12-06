@@ -78,6 +78,10 @@ of settings.gradle.kts, so a proof keeps Gradle's log (`GRADLE_RETRY_KEEP_LOG`) 
 results and reports (engine.yml: artifact `engine-proof-reports`; build.yml: `checks-reports`): a failed lint,
 compile or resolve task in any module, a unit-test task that died without failing tests, or an unannounced failed
 test of any module makes the proof red. engine.yml's APK gate also runs in a proof after the failed test step.
+Live on 8d33f8f + a throw-away seed: proof 47700951486 (`ExpectFailProofTest#seededFailure` failing in :app) ended
+green with 832 passed tests read from app, ui, editor-chrome, files and scan (the earlier proof 47693186390 read 32,
+:app only) and the APK gate run; proof 47704223217 (the same announced failure + an unannounced failing :ui test + an
+announced test that passes) ended red, its verdict naming all three.
 
 Not solved here, stated as limits:
 
@@ -169,8 +173,8 @@ main / integrate/** only; section 0 has every source.
 
 ## 6. Landing this branch on main (checklist)
 
-Every push to main and to integrate/** then runs all modules (62 jobs in run 47693177460, 47 minutes), and module
-results live in the build run instead of runs named after the module. So:
+Every push to main and to integrate/** then runs all modules (63 jobs, one of them the skipped expect-verdict, in run
+47693177460: 19:43Z-20:30Z), and module results live in the build run instead of runs named after the module. So:
 
 1. **Land only after the release-candidate workflow has ended**, or after its integrator and suite-runner prompts carry
    section 3. Its integrators check "every module workflow green on the exact commit" by workflow name and dispatch
