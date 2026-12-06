@@ -34,7 +34,7 @@ object Target {
     const val FIXTURES = "/data/local/tmp/xr-perf"
     /** the app's own Arabic blank (web/templates/ar/new.docx): what "New document" copies */
     const val NEW_DOC = "new_ar.docx"
-    /** 50 pages of right-to-left Arabic with tables (tests/perf/ar_reading_50p.docx, scripts/perf/make_arabic_50p.py) */
+    /** 50 pages of right-to-left Arabic with tables (perf-fixtures/ar_reading_50p.docx, scripts/perf/make_arabic_50p.py) */
     const val AR_50P = "ar_reading_50p.docx"
 
     /** plan target: editor ready (document on screen, editable) within 5 s */

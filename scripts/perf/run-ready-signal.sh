@@ -2,7 +2,7 @@
 # run-ready-signal.sh <out dir> <label> <app apk> <androidTest apk> [<label> <app apk> <androidTest apk> ...]
 # F-017 (fix/perf): ReadySignalTest on the connected emulator for each build given, one after the other, each from a
 # clean install (.github/workflows/perf-fix.yml: "pre-fix" = the commit before fix(F-017), "head" = the branch).
-# Documents: tests/*.docx + tests/perf/ar_reading_50p.docx + a 200-page one generated here (make_arabic_50p.py).
+# Documents: tests/*.docx + perf-fixtures/ar_reading_50p.docx + a 200-page one generated here (make_arabic_50p.py).
 # Writes <out>/<label>/ (instrument output, engine-out/ results + screenshots, logcat) and <out>/<label>/verdict.txt
 # (PASS / FAIL). Exit 1 when the LAST build given fails (the branch under test); the others are reported only.
 set -uo pipefail
@@ -38,7 +38,7 @@ for s in window_animation_scale transition_animation_scale animator_duration_sca
 python3 "$ROOT/scripts/perf/make_arabic_50p.py" --pages 200 --out "$OUT/ar_reading_200p.docx"
 adb shell rm -rf $FIX
 adb shell mkdir -p $FIX
-for f in "$ROOT"/tests/*.docx "$ROOT/tests/perf/ar_reading_50p.docx" "$OUT/ar_reading_200p.docx"; do
+for f in "$ROOT"/tests/*.docx "$ROOT/perf-fixtures/ar_reading_50p.docx" "$OUT/ar_reading_200p.docx"; do
   adb push "$f" $FIX/ >/dev/null
 done
 adb shell chmod 644 "$FIX/*"

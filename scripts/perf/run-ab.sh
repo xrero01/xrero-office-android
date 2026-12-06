@@ -51,7 +51,7 @@ adb install -r -t "$TEST" || { echo "benchmark APK install failed"; exit 1; }
 adb shell rm -rf $FIX
 adb shell mkdir -p $FIX
 adb push "$ROOT/web/templates/ar/new.docx" $FIX/new_ar.docx >/dev/null
-adb push "$ROOT/tests/perf/ar_reading_50p.docx" $FIX/ar_reading_50p.docx >/dev/null
+adb push "$ROOT/perf-fixtures/ar_reading_50p.docx" $FIX/ar_reading_50p.docx >/dev/null
 adb shell chmod 644 "$FIX/*"
 adb shell rm -rf $DEV_OUT
 
