@@ -1,18 +1,27 @@
 package com.xrero.office.editor.chrome
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.xrero.office.editor.chrome.bridge.CallResult
+import com.xrero.office.editor.chrome.bridge.CopyNoticeText
 import com.xrero.office.editor.chrome.bridge.EditorState
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import com.xrero.office.editor.chrome.bridge.SelectionMath
 import com.xrero.office.editor.chrome.testing.FakeEditorBridge
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -96,13 +105,70 @@ abstract class ChromeScreenshots(private val lang: String, private val dark: Boo
 
     @Test fun pdf_annotate() {
         rule.chrome(DocKind.PDF, fileName = (if (lang == "ar") "نموذج الحجز" else "Booking form") + ".pdf", lang = lang, dark = dark)
+        if (device == "tablet") pdfModeLabelsFit()
         shot("pdf_annotate")
     }
 
     @Test fun pdf_fill_and_sign() {
         rule.chrome(DocKind.PDF, fileName = (if (lang == "ar") "نموذج الحجز" else "Booking form") + ".pdf", lang = lang, dark = dark)
         rule.onNodeWithTag("xr-pdf-mode-fill").performClick()
+        if (device == "tablet") pdfModeLabelsFit()
         shot("pdf_fill_and_sign")
+    }
+
+    /**
+     * Tablet: the PDF bar's two segments show their whole words on one line - «تعبئة وتوقيع» used to wrap inside the
+     * segment and lose its second line (only «تعبئة» was visible). Every label: one line, not ellipsized, no overflow.
+     */
+    private fun pdfModeLabelsFit() {
+        rule.waitForIdle()
+        val res = RuntimeEnvironment.getApplication()
+        for (label in listOf(res.getString(R.string.xrc_pdf_annotate), res.getString(R.string.xrc_pdf_fill))) {
+            val nodes = rule.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("'$label' is on the PDF bar", nodes.isNotEmpty())
+            for (n in nodes) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                val r = layouts.firstOrNull() ?: continue
+                assertFalse(
+                    "'$label' does not fit its segment: lines=${r.lineCount}, ellipsized=${r.isLineEllipsized(0)}, overflow=${r.hasVisualOverflow}",
+                    r.lineCount != 1 || r.isLineEllipsized(0) || r.hasVisualOverflow,
+                )
+            }
+        }
+    }
+
+    // ---- leaving the editor: the save problem dialog (failed / still saving) and the copy notice (review findings)
+
+    @Test fun save_failed_dialog() {
+        val c = rule.chrome(DocKind.WORD, fileName = "$name.docx", lang = lang, dark = dark,
+            state = EditorState(canUndo = true, saved = false, modified = true))
+        c.bridge.saveOutcomes += SaveOutcome.Failed("x2t")
+        rule.runOnIdle { c.session.close { c.host.leave() } }
+        shot("save_failed_dialog")
+    }
+
+    @Test fun save_slow_dialog() {
+        val c = rule.chrome(DocKind.WORD, fileName = "$name.docx", lang = lang, dark = dark,
+            state = EditorState(canUndo = true, saved = false, modified = true))
+        c.bridge.holdSaves = true
+        rule.runOnIdle { c.session.close { c.host.leave() } }
+        rule.waitForIdle()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(EditorChromeSession.CLOSE_WAIT_MS + 1, java.util.concurrent.TimeUnit.MILLISECONDS)
+        shot("save_slow_dialog")
+    }
+
+    @Test fun save_copy_notice() {
+        val c = rule.chrome(DocKind.WORD, fileName = "$name.docx", lang = lang, dark = dark,
+            state = EditorState(canUndo = true, saved = false, modified = true))
+        val notice = if (lang == "ar") {
+            CopyNoticeText("تعذّر الحفظ في الملف الأصلي", "تعديلاتك محفوظة في نسخة داخل إكسريرو أوفيس.", "$name 2.docx")
+        } else {
+            CopyNoticeText("Couldn't save to the original", "Your changes are saved in a copy in Xrero Office.", "$name 2.docx")
+        }
+        c.bridge.saveOutcomes += SaveOutcome.SavedElsewhere(notice)
+        rule.runOnIdle { c.session.close { c.host.leave() } }
+        shot("save_copy_notice")
     }
 }
 

@@ -175,6 +175,44 @@ function load(cfg) {
     ok(t.window.__xrBack() === 'none', '__xrBack with nothing open -> none (the app saves and leaves)');
   }
 
+  // ---- the IME corpus harness (androidTest assets/xrtest/port.js): the app's end of the port, stubbed, in front of
+  // THIS bridge - the measured page runs the shipped bridge (focus guard included), not a test double
+  {
+    const PORT = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'androidTest', 'assets', 'xrtest', 'port.js'), 'utf8');
+    for (const binary of [true, false]) {
+      const loc = { origin: 'https://appassets.androidplatform.net', search: '?doctype=word&title=ime-test.docx&lang=ar&theme=light' };
+      const w = { location: loc, navigator: {} };
+      function El(id) { this.id = id; }
+      El.prototype.focus = function () {};
+      w.HTMLElement = El;
+      w.document = { activeElement: null };
+      w.top = w;
+      const c = {
+        window: w, location: loc, navigator: w.navigator, TextEncoder, TextDecoder, DataView, Uint8Array, ArrayBuffer, Promise,
+        JSON, Math, String, Error, Object, setTimeout,
+        btoa: (s) => Buffer.from(s, 'binary').toString('base64'), atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        fetch: () => Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new Uint8Array([1]).buffer) }),
+      };
+      c.window.window = w;
+      vm.createContext(c);
+      vm.runInContext('(function(window, location){' + PORT + '\n}).call(window, window, location);', c);
+      ok(w.__xrHostConfig && w.__xrHostConfig.open === '/app/templates/ar/new.docx', 'harness port: the config names the blank of the language');
+      w.__xrHostConfig.binary = binary;
+      vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', c);
+      const HH = w.XreroHost;
+      ok(!!HH && HH.platform === 'android' && HH.lang === 'ar', 'harness port: the shipped bridge installed XreroHost (' + (binary ? 'ArrayBuffer' : 'base64') + ')');
+      const doc = new Uint8Array(5 * 1024 * 1024 + 3);
+      for (let i = 0; i < doc.length; i += 4099) doc[i] = i & 0xff;
+      const r = await Promise.race([HH.saveFile('ime-test.docx', doc.buffer), new Promise((res) => setTimeout(() => res('timeout'), 2000))]);
+      const s = w.__xrSaved;
+      ok(r === true && s && s.size === doc.length && Buffer.from(s.b64, 'base64').equals(Buffer.from(doc)),
+        'harness port: a save arrives whole in top.__xrSaved and is answered (' + (binary ? 'XRB1 envelope' : '4 MB base64 chunks') + ')');
+      HH.command('ready', '');
+      ok((w.__xrCmds || []).some((x) => x[0] === 'ready'), 'harness port: ui commands reach top.__xrCmds');
+      ok((await HH.pickFile('image')) === null, 'harness port: pick answers null');
+    }
+  }
+
   // ---- not an app frame: no port, no host
   const w2 = { __xrHostConfig: {}, location: { origin: 'https://example.com' } };
   const c2 = { window: w2, location: w2.location, JSON, Promise };

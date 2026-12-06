@@ -46,6 +46,8 @@ import com.xrero.office.editor.chrome.EditorChromeHost
 import com.xrero.office.editor.chrome.EditorChromeSession
 import com.xrero.office.editor.chrome.ReadingMemory
 import com.xrero.office.editor.chrome.ReadingModel
+import com.xrero.office.editor.chrome.bridge.CopyNoticeText
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import com.xrero.office.editor.chrome.rememberEditorChromeSession
 import com.xrero.office.files.CopyNotice
 import com.xrero.office.files.DocumentSession
@@ -472,15 +474,20 @@ class EditorActivity : ComponentActivity() {
     private inner class SessionStore(private val session: DocumentSession) : DocumentStore {
         override fun open(): InputStream = session.openInput()
 
-        override fun write(bytes: ByteArray) {
-            when (val r = session.save(bytes)) {
-                is SaveResult.Saved -> work.ui("file facts") { refreshFacts() }
-                is SaveResult.SavedAsCopy -> {
-                    rememberRef(r.ref)               // now, on this thread: the process may end before the main thread runs
-                    work.ui("copy made") { copyMade(r.ref, r.notice) }
-                }
-                is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
+        override fun write(bytes: ByteArray): SaveOutcome.SavedElsewhere? = when (val r = session.save(bytes)) {
+            is SaveResult.Saved -> {
+                work.ui("file facts") { refreshFacts() }
+                null
             }
+            is SaveResult.SavedAsCopy -> {
+                rememberRef(r.ref)                   // now, on this thread: the process may end before the main thread runs
+                work.ui("copy made") { copyMade(r.ref, r.notice) }
+                // the engine hands this to whoever waits for the save: Back shows the notice BEFORE leaving
+                SaveOutcome.SavedElsewhere(
+                    r.notice?.let { n -> CopyNoticeText(n.title(this@EditorActivity), n.detail(this@EditorActivity), r.ref.name) },
+                )
+            }
+            is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
         }
     }
 
@@ -495,7 +502,9 @@ class EditorActivity : ComponentActivity() {
         edited = true
         val c = chrome
         if (c != null && c.fileName != ref.name) c.fileRenamed(ref.name)
-        if (notice != null) c?.notify(notice.title(this))
+        // while Back / Close is on its way out the chrome tells it in a dialog before leaving (a snackbar would go with
+        // the screen); otherwise the snackbar, once
+        if (notice != null && c?.leavingInProgress != true) c?.notify(notice.title(this))
         AppEditorLauncher.homeFile(ref)?.let { services.files.touch(it) }
         refreshFacts()
     }
@@ -594,6 +603,9 @@ class EditorActivity : ComponentActivity() {
         override fun openAbout() {
             page = Routes.ABOUT
         }
+
+        /** The copy notice's Show in Files: the system Files app at "Xrero Office" (where the copy is). */
+        override fun showInFiles(): Boolean = XreroFiles.showInFiles(this@EditorActivity)
 
         /** The per-app language, then the page reopens in it (the chrome saved first). */
         override fun switchLanguage(lang: String) {

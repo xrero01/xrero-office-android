@@ -235,4 +235,10 @@
     <string name="xrc_save_retry">Try again</string>
     <string name="xrc_save_share_copy">Share a copy</string>
     <string name="xrc_save_leave">Leave without saving</string>
+    <!-- the save on the way out is only slow (no answer yet): it goes on -->
+    <string name="xrc_save_slow_title">Still saving</string>
+    <string name="xrc_save_keep_waiting">Keep waiting</string>
+    <string name="xrc_save_leave_now">Leave now</string>
+    <!-- the save on the way out went to a copy in Xrero Office (CopyNoticeDialog) -->
+    <string name="xrc_show_in_files">Show in Files</string>
 </resources>

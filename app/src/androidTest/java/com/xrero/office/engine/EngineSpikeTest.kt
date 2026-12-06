@@ -542,6 +542,116 @@ class EngineSpikeTest {
         assertTrue("the read-only source was never written", srcSha.contentEquals(EditorDocument.sha256(src.readBytes())))
     }
 
+    /**
+     * Back after a save that could not write the file that was opened (another app's file refused "rwt" and "wt") and
+     * went to a copy in "Xrero Office" instead: the editor says so BEFORE it goes - the copy notice (Show in Files /
+     * OK) with the copy's name - and leaves on OK. Before, Back left at once and the only word was a snackbar that went
+     * away with the screen. The provider here is the app's own FileProvider over a file made read-only.
+     */
+    @Test
+    fun k_backAfterASaveThatWentToACopyTellsTheUserFirst() {
+        val share = File(Kit.app.cacheDir, "xr-share").apply { mkdirs() }
+        val src = File(share, "xr-refuses.docx")
+        if (src.exists()) src.setWritable(true, false)
+        Kit.blank(OfficeKind.WORD, "en", "xr-refuses-src").copyTo(src, overwrite = true)
+        val srcSha = EditorDocument.sha256(src.readBytes())
+        val uri = FileProvider.getUriForFile(Kit.app, Kit.app.packageName + ".fileprovider", src)
+        // ORIGINAL: the app was given the file to edit in place - the save tries the provider first
+        val ref = FileRef(
+            key = uri.toString(), name = src.name, format = OfficeFormats.detect(src.name, null)!!,
+            origin = Origin.ORIGINAL, uri = uri, place = uri.authority.orEmpty(),
+        )
+        val session = DocumentSession(Kit.app, ref)
+        val token = EditorSessions.put(session)
+        val i = Intent(Kit.app, EditorActivity::class.java)
+            .putExtra(EditorActivity.EXTRA_SESSION, token).putExtra(EditorActivity.EXTRA_TITLE, src.name)
+            .putExtra(EditorActivity.EXTRA_LANG, "en").putExtra("XR_TEST_SESSION", true)
+            .setData(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Ime.select()
+        try {
+            val a = Kit.inst.startActivitySync(i) as EditorActivity
+            Doc(a, src).use { d ->
+                d.waitReady()
+                typeSavedText(d, "copy-notice")
+                d.main { it.engine!!.hideKeyboard() }
+                // the provider refuses the write from now on (the file opened fine before)
+                assertTrue("source made read-only", src.setWritable(false, false))
+                val from = d.log().size
+                d.main { it.onBackPressedDispatcher.onBackPressed() }
+                Kit.waitFor("the copy notice", 120_000, 300) { d.main { it.chromeSession?.copyNotice != null } }
+                val notice = d.main { it.chromeSession?.copyNotice }
+                Kit.waitFor("'Couldn't save to the original' on screen", 10_000, 300) { Kit.onScreen("Couldn't save to the original") }
+                Kit.screenshot("copy-notice")
+                Thread.sleep(1500)
+                Results.put("copyNotice.text", notice.toString())
+                Results.put("copyNotice.log", JSONArray(d.log().drop(from).takeLast(12)))
+                assertFalse("the editor waits for the user to read it", d.main { it.isFinishing })
+                assertEquals("the notice names the copy", session.ref.name, notice!!.copyName)
+                assertTrue("Show in Files is offered", Kit.onScreen("Show in Files"))
+                d.main { it.chromeSession!!.acknowledgeCopy(showInFiles = false) }
+                Kit.waitFor("the editor left after OK", 60_000, 300) { d.main { it.isFinishing } }
+            }
+        } finally {
+            src.setWritable(true, false)
+            EditorSessions.remove(token)
+        }
+        assertEquals("the edits went to a copy in Xrero Office", Origin.OWN, session.ref.origin)
+        assertEquals("the copy holds the typing", "Saved text", docxText(session.ref.file!!))
+        assertTrue("the file that was opened is unchanged", srcSha.contentEquals(EditorDocument.sha256(src.readBytes())))
+    }
+
+    /**
+     * The keyboard corpus (scripts/ime, ImeInstrumentation) types into a test page; here every sequence that FAILS
+     * there without the Android input layer (Samsung: backspace after a space, a backspace run, a paragraph join, the
+     * double-space period; Arabic; raw deletes) is typed into the SHIPPED editor - EditorActivity with the app's own
+     * bridge, focus guard and input layer - each in a new blank, through the real Android input path (ScriptIme;
+     * "recompose" reads THIS field). Every sequence must give exactly its text. Gate: the keyboard jobs (API 36 + 33)
+     * run this test alone, the app jobs with the whole class.
+     */
+    @Test
+    fun l_keyboardRoundsThatFailWithoutTheLayerPassInTheShippedEditor() {
+        val rounds = corpus().getJSONArray("keyboardRounds")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        val failures = ArrayList<String>()
+        val results = JSONArray()
+        Ime.select()
+        for (n in 0 until rounds.length()) {
+            val r = rounds.getJSONObject(n)
+            val id = r.getString("id")
+            val lang = r.getString("blank")
+            val expect = r.getJSONArray("expect").let { e -> (0 until e.length()).map { e.getString(it) } }
+            var got: List<String> = emptyList()
+            try {
+                Kit.open(Kit.blank(OfficeKind.WORD, lang, "xr-kbd-$id"), lang).use { d ->
+                    d.waitReady()
+                    var layer: Any? = null
+                    runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+                    assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+                    focusEditor(d)
+                    val rep = imeRun("kbd-$id", r.getJSONArray("steps"), delay)
+                    assertTrue("keyboard replay failed: $rep".take(600), rep.optBoolean("ok"))
+                    runCatching {
+                        Kit.waitFor("$expect in the document", 15_000, 400) { paras(d.jsJson(Doc.WORD_PROBE)).take(expect.size) == expect }
+                    }
+                    got = paras(d.jsJson(Doc.WORD_PROBE))
+                    Kit.screenshot("kbd-$id")
+                    if (got.take(expect.size) != expect || !got.drop(expect.size).all { it.isEmpty() }) {
+                        failures += "$id (${r.optString("corpus")}): expected $expect, the document holds $got (calls: ime-kbd-$id.json)"
+                    }
+                }
+            } catch (e: Throwable) {
+                failures += "$id: ${e.message?.take(500)}"
+            }
+            results.put(JSONObject().put("id", id).put("corpus", r.optString("corpus")).put("expect", JSONArray(expect)).put("got", JSONArray(got)))
+        }
+        Results.put("keyboardRounds.results", results)
+        Results.put("keyboardRounds.failures", JSONArray(failures))
+        assertTrue(
+            "keyboard rounds failed in the shipped editor (${failures.size} of ${rounds.length()}):\n" + failures.joinToString("\n"),
+            failures.isEmpty(),
+        )
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)

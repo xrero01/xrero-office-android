@@ -315,8 +315,9 @@ class EditorEngine(
     override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
         val queued = background("save") {
+            var elsewhere: SaveOutcome.SavedElsewhere? = null
             val err = try {
-                document.write(activity.contentResolver, bytes)
+                elsewhere = document.write(activity.contentResolver, bytes)
                 null
             } catch (e: Exception) {
                 e.message ?: e.toString()
@@ -326,9 +327,13 @@ class EditorEngine(
                 val ms = SystemClock.elapsedRealtime() - t0
                 saveRunning = false
                 if (err == null) {
-                    log("saved to the document: ${bytes.size} bytes, written and read back in $ms ms")
+                    log(
+                        (if (elsewhere != null) "saved to a copy in Xrero Office (not the file that was opened): " else "saved to the document: ") +
+                            "${bytes.size} bytes, written and read back in $ms ms",
+                    )
                     emit("saved", bytes.size.toString())
-                    endSave(SaveOutcome.Saved)
+                    // whoever waits (Back) hears where the edits went: a copy must be told before the editor leaves
+                    endSave(elsewhere ?: SaveOutcome.Saved)
                 } else {
                     log("save failed: $err")
                     writeFailedAt = SystemClock.elapsedRealtime()

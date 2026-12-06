@@ -22,6 +22,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 
+import androidx.core.content.ContextCompat;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -145,8 +147,9 @@ public final class ImeInstrumentation extends Instrumentation {
         f.addAction(ReplayIme.ACTION_PONG);
         f.addAction(ReplayIme.ACTION_HOST);
         Handler h = new Handler(rxThread.getLooper());
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(rx, f, null, h, Context.RECEIVER_EXPORTED);
-        else app.registerReceiver(rx, f, null, h);
+        // exported: the test keyboard answers here from the test package's own process. One call on every API level;
+        // ContextCompat resolves here because this instrumentation runs in the app's process (the app's androidx.core)
+        ContextCompat.registerReceiver(app, rx, f, null, h, ContextCompat.RECEIVER_EXPORTED);
 
         // the test keyboard becomes the device's keyboard for this run; everything changed here is restored at the end
         shell("input keyevent KEYCODE_WAKEUP");
@@ -180,6 +183,8 @@ public final class ImeInstrumentation extends Instrumentation {
         waitForIdleSync();
         report.put("harnessActivity", activity.getClass().getName());
         report.put("androidInputLayerPresent", harness.hasAndroidInput());
+        // the shipped bridge (web/xr-bridge-android.js: focus guard, save-end hook) behind a stub port, not bridge.js
+        report.put("productionBridge", harness.hasAndroidBridge());
 
         // 1. the control: a native EditText gets each sequence (what Android itself makes of the keyboard's calls)
         Map<String, JSONObject> control = new HashMap<>();

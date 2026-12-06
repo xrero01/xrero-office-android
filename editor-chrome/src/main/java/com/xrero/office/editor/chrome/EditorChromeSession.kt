@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import com.xrero.office.editor.chrome.bridge.CopyNoticeText
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
 import com.xrero.office.editor.chrome.bridge.MiniJson
@@ -225,12 +226,19 @@ class EditorChromeSession(
 
     /**
      * Back (and the page's File ▸ Close): save when something changed, then leave - ONLY when the document on disk
-     * holds what the editor holds ([SaveOutcome.safe]). A failed save, or one that has not answered after
-     * [CLOSE_WAIT_MS], keeps the editor (and the WebView with the edits) open and shows [saveProblem]: Try again /
-     * Share a copy / Leave without saving. A slow save that then succeeds still leaves, as the user asked.
+     * holds what the editor holds ([SaveOutcome.safe]). A failed save keeps the editor (and the WebView with the edits)
+     * open and shows [saveProblem] "Couldn't save": Try again / Share a copy / Leave without saving. A save that has not
+     * answered after [CLOSE_WAIT_MS] shows "Still saving": Keep waiting / Share a copy / Leave now; a slow save that
+     * then succeeds still leaves, as the user asked. A save that went to a COPY ([SaveOutcome.SavedElsewhere]) says so
+     * in [copyNotice] before the editor goes: a snackbar would go away with the screen.
      */
     fun close(leave: () -> Unit) {
-        if (closing) return                                   // Back again while the save runs: one close at a time
+        if (copyNotice != null) { acknowledgeCopy(showInFiles = false); return }   // Back over the notice = OK
+        if (closing) {
+            // Back again while the save runs: one close at a time; after "Keep waiting" Back asks again at once
+            if (keptWaiting && saveProblem == null) saveProblem = SaveProblem(failed = null)
+            return
+        }
         reading.remember(readingMemory, fileId)
         if (tooLarge) { leave(); return }                    // the page is gone: nothing more can be saved
         saveThen(onlyIfModified = true, leave)
@@ -240,21 +248,25 @@ class EditorChromeSession(
     private fun saveThen(onlyIfModified: Boolean, leave: () -> Unit) {
         if (closing) return
         closing = true
+        keptWaiting = false
         saveProblem = null
         leaveAction = leave
         lastOnlyIfModified = onlyIfModified
         val attempt = ++closeAttempt
-        main.postDelayed({
-            if (closing && attempt == closeAttempt && saveProblem == null) {
-                controller.log("close: no answer from the save after ${CLOSE_WAIT_MS / 1000} s - the editor stays open")
-                saveProblem = SaveProblem(failed = null)
-            }
-        }, CLOSE_WAIT_MS)
+        armSlowSave(attempt)
         bridge.requestSave(onlyIfModified) { outcome ->
             if (attempt != closeAttempt) return@requestSave   // the user chose something else meanwhile
             closing = false
+            keptWaiting = false
             if (outcome.safe) {
                 saveProblem = null
+                val notice = (outcome as? SaveOutcome.SavedElsewhere)?.notice
+                if (notice != null) {
+                    // the edits are safe, but in a copy - the file the user opened is unchanged: say so first
+                    controller.log("close: saved as a copy (${notice.copyName}) - the notice comes before leaving")
+                    copyNotice = notice
+                    return@requestSave
+                }
                 leaveAction = null
                 leave()
             } else {
@@ -265,13 +277,35 @@ class EditorChromeSession(
         }
     }
 
-    /** The save problem dialog's Try again: the same close, saved again. */
+    /** "Still saving" when the save of close [attempt] has not answered after [CLOSE_WAIT_MS]. */
+    private fun armSlowSave(attempt: Int) {
+        main.postDelayed({
+            if (closing && attempt == closeAttempt && saveProblem == null) {
+                controller.log("close: no answer from the save after ${CLOSE_WAIT_MS / 1000} s - the editor stays open")
+                saveProblem = SaveProblem(failed = null)
+            }
+        }, CLOSE_WAIT_MS)
+    }
+
+    /** The save problem dialog's Try again (a failed save): the same close, saved again. */
     fun retryClose() {
         val leave = leaveAction ?: return
         saveProblem = null
         closing = false
         closeAttempt++
         saveThen(lastOnlyIfModified, leave)
+    }
+
+    /**
+     * "Still saving" ▸ Keep waiting: the dialog closes, the save goes on, and the editor still leaves when it ends well
+     * (a failure then shows "Couldn't save"). Asks again after another [CLOSE_WAIT_MS], or at once on the next Back.
+     */
+    fun keepWaiting() {
+        if (!closing) { saveProblem = null; return }          // the answer came meanwhile
+        saveProblem = null
+        keptWaiting = true
+        controller.log("close: keep waiting for the save")
+        armSlowSave(closeAttempt)
     }
 
     /**
@@ -285,18 +319,24 @@ class EditorChromeSession(
         val ext = copyFormat ?: return
         saveProblem = null
         closing = false
+        keptWaiting = false
         closeAttempt++
         controller.export(ext)
     }
 
-    /** The save problem dialog's Leave without saving (the user's own choice: the edits are dropped). */
+    /**
+     * The save problem dialog's Leave without saving (a failed save: the edits are dropped) or Leave now (a slow save:
+     * it goes on - the engine keeps the page until it ends). The user's own choice either way.
+     */
     fun leaveWithoutSaving() {
         val leave = leaveAction
+        val stillSaving = saveProblem?.failed == null && closing
         saveProblem = null
         closing = false
+        keptWaiting = false
         closeAttempt++
         leaveAction = null
-        controller.log("close: left without saving (the user's choice)")
+        controller.log(if (stillSaving) "close: left while the save still runs (the user's choice)" else "close: left without saving (the user's choice)")
         leave?.invoke()
     }
 
@@ -304,16 +344,38 @@ class EditorChromeSession(
     fun dismissSaveProblem() {
         saveProblem = null
         closing = false
+        keptWaiting = false
         closeAttempt++
+    }
+
+    /**
+     * The copy notice was read: OK (or Back), or Show in Files (the system Files app at "Xrero Office", where the copy
+     * is) - then the editor leaves, as the user asked when the save started.
+     */
+    fun acknowledgeCopy(showInFiles: Boolean) {
+        val leave = leaveAction
+        copyNotice = null
+        leaveAction = null
+        if (showInFiles && host?.showInFiles() != true) controller.log("close: no app could show the Xrero Office folder")
+        controller.log("close: copy notice read (${if (showInFiles) "Show in Files" else "OK"}) - leaving")
+        leave?.invoke()
     }
 
     /** The close in progress, and the dialog's state (null = no dialog). */
     private var closing = false
     private var closeAttempt = 0
+    private var keptWaiting = false
     private var leaveAction: (() -> Unit)? = null
     private var lastOnlyIfModified = true
     var saveProblem by mutableStateOf<SaveProblem?>(null)
         private set
+
+    /** The last save on the way out went to a copy: what the dialog says before leaving (null = no dialog). */
+    var copyNotice by mutableStateOf<CopyNoticeText?>(null)
+        private set
+
+    /** Back / Close is saving or waiting for the user (a snackbar now would go away with the screen). */
+    val leavingInProgress: Boolean get() = closing || copyNotice != null || saveProblem != null
 
     /** Edit / Done. */
     fun toggleReading() = reading.toggle(controller, readingMemory, fileId)

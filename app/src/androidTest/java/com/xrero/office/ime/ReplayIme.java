@@ -1,5 +1,6 @@
 package com.xrero.office.ime;
 
+import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -89,6 +90,12 @@ public final class ReplayIme extends InputMethodService {
         }
     };
 
+    // The instrumentation (the app's process) drives this keyboard, so the receiver is exported. ContextCompat cannot
+    // be used here: the system runs this service in the TEST package's own process, whose dex holds no androidx.core
+    // (the test APK leaves out every library the app already has - checked in the test APK of run 47586005408: 0
+    // androidx/core classes), so ContextCompat would end in NoClassDefFoundError. Before API 33 there is no flag to
+    // pass; lint cannot see the version check (same as ScriptIme).
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override
     public void onCreate() {
         super.onCreate();

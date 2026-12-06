@@ -6,11 +6,20 @@
 #   3. EngineSpikeTest            - fixtures + blanks open/save, typing-safety EN/AR through the test keyboard,
 #                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save,
 #                                   rotation / dark / resize keep the page, a failed save keeps the editor open with
-#                                   its dialog, Back closes the page's window first, process death -> the copy back
+#                                   its dialog, Back closes the page's window first, process death -> the copy back,
+#                                   Back after a save that went to a copy shows the copy notice first, the keyboard
+#                                   corpus's failing-at-baseline sequences typed into the shipped editor
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
 # system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
+# Env:
+#   ENGINE_ONLY=<class[#method]>  run only that (the keyboard jobs: EngineSpikeTest#l_..., the corpus's failing-at-
+#                                 baseline sequences in the shipped editor), not steps 1-4
+#   STRICT_SKIP=1                 a SKIPPED test (an assumption: the WebView cannot run the editor) fails the run, except
+#                                 EditorRtlTest on Android 13+ (Android itself applies the per-app language there). For
+#                                 every emulator whose WebView runs the editor (build.yml: API 33 and up); on API 29
+#                                 (WebView 74 < 105) the editor cannot run and every editor test is SKIPPED by design.
 set -uo pipefail
 APP="$1"; TEST="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -44,6 +53,10 @@ ime_ready() {
 }
 IME=$PKG.test/com.xrero.office.engine.ScriptIme
 device_ready
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+# tests that skip by design on this Android version (STRICT_SKIP): the RTL test is for Android 10-12 only
+ALLOW_SKIP='^$'
+[ "${SDK:-0}" -ge 33 ] && ALLOW_SKIP='EditorRtlTest'
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 {
   echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
@@ -91,17 +104,29 @@ run() {
        /^INSTRUMENTATION_STATUS_CODE: (0|1)$/{r=""}' "$OUT/instrument-$name.txt" | cut -c1-400 | head -40
   if grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=" "$OUT/instrument-$name.txt"; then BAD=1; fi
   if ! grep -qE "^OK \(|^Tests run:" "$OUT/instrument-$name.txt"; then echo "   (no test result line)"; BAD=1; fi
+  # STRICT_SKIP: a skipped test is not a pass where the editor can run (the test that skipped is named above)
+  if [ "${STRICT_SKIP:-0}" = "1" ]; then
+    local skipped
+    skipped=$(awk '/^INSTRUMENTATION_STATUS: class=/{c=substr($0, 31)} /^INSTRUMENTATION_STATUS_CODE: -4/{print c}' \
+      "$OUT/instrument-$name.txt" | grep -vE "$ALLOW_SKIP" | sort -u | tr '\n' ' ')
+    if [ -n "$skipped" ]; then echo "   SKIPPED counted as a failure here (STRICT_SKIP): $skipped"; BAD=1; fi
+  fi
 }
 
-run gate -e class com.xrero.office.engine.WebViewGateTest
-for k in word cell slide pdf; do
+if [ -n "${ENGINE_ONLY:-}" ]; then
   adb shell am force-stop $PKG
-  run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
-done
-adb shell am force-stop $PKG
-run spike -e class com.xrero.office.engine.EngineSpikeTest
-adb shell am force-stop $PKG
-run rtl -e class com.xrero.office.engine.EditorRtlTest
+  run only -e class "$ENGINE_ONLY"
+else
+  run gate -e class com.xrero.office.engine.WebViewGateTest
+  for k in word cell slide pdf; do
+    adb shell am force-stop $PKG
+    run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
+  done
+  adb shell am force-stop $PKG
+  run spike -e class com.xrero.office.engine.EngineSpikeTest
+  adb shell am force-stop $PKG
+  run rtl -e class com.xrero.office.engine.EditorRtlTest
+fi
 
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out
 adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || \

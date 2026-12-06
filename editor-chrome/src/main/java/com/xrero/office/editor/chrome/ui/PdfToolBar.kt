@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xrero.office.editor.chrome.DocKind
 import com.xrero.office.editor.chrome.EditorChromeHost
@@ -112,7 +114,13 @@ internal fun PdfToolBar(session: EditorChromeSession, host: EditorChromeHost, wi
                     ) { Text(stringResource(R.string.xrc_done), fontWeight = FontWeight.SemiBold) }
                 } else {
                     val setLabel = stringResource(R.string.xrc_pdf_tool_set)
-                    SingleChoiceSegmentedButtonRow(Modifier.semantics { contentDescription = setLabel }.testTag("xr-pdf-mode")) {
+                    // tablet: at least the iOS segment width (176), and every label on ONE line - the row sizes to its
+                    // children's MIN intrinsic width, which for a wrapping label is its widest word («تعبئة» of
+                    // «تعبئة وتوقيع»: the second line was clipped); with softWrap off that is the whole label
+                    SingleChoiceSegmentedButtonRow(
+                        Modifier.then(if (compact) Modifier else Modifier.widthIn(min = 176.dp))
+                            .semantics { contentDescription = setLabel }.testTag("xr-pdf-mode"),
+                    ) {
                         val modes = listOf(
                             Triple(PdfToolModel.Mode.ANNOTATE, R.string.xrc_pdf_annotate, ChromeIcons.Highlight),
                             Triple(PdfToolModel.Mode.FILL, R.string.xrc_pdf_fill, ChromeIcons.Signature),
@@ -127,7 +135,11 @@ internal fun PdfToolBar(session: EditorChromeSession, host: EditorChromeHost, wi
                                 icon = {},
                                 label = {
                                     // phone: the two glyphs (labels stay for TalkBack); tablet: the words
-                                    if (compact) Icon(icon, null, Modifier.size(20.dp)) else Text(text, maxLines = 1)
+                                    if (compact) {
+                                        Icon(icon, null, Modifier.size(20.dp))
+                                    } else {
+                                        Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
                                 },
                             )
                         }

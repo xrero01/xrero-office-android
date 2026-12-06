@@ -210,4 +210,10 @@
     <string name="xrc_save_retry">إعادة المحاولة</string>
     <string name="xrc_save_share_copy">مشاركة نسخة</string>
     <string name="xrc_save_leave">الخروج دون حفظ</string>
+    <!-- the save on the way out is only slow (no answer yet): it goes on -->
+    <string name="xrc_save_slow_title">ما زال الحفظ جاريًا</string>
+    <string name="xrc_save_keep_waiting">متابعة الانتظار</string>
+    <string name="xrc_save_leave_now">الخروج الآن</string>
+    <!-- the save on the way out went to a copy in Xrero Office (CopyNoticeDialog) -->
+    <string name="xrc_show_in_files">عرض في الملفات</string>
 </resources>

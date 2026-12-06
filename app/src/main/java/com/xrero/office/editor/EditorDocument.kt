@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -35,7 +36,13 @@ enum class OfficeKind(val doctype: String, val extension: String, val mime: Stri
  */
 interface DocumentStore {
     fun open(): InputStream
-    fun write(bytes: ByteArray)
+
+    /**
+     * Saves [bytes]: null when they went to the document itself; [SaveOutcome.SavedElsewhere] when they went to a copy
+     * in "Xrero Office" instead (the original refused the write, a read-only source), with the notice the user must
+     * still get (null inside = told already).
+     */
+    fun write(bytes: ByteArray): SaveOutcome.SavedElsewhere?
 }
 
 /**
@@ -60,13 +67,11 @@ class EditorDocument private constructor(
     /**
      * Writes [bytes] as the document's new content and verifies it by reading it back. App files: a temporary file
      * renamed over the old one (atomic). Other apps' documents: openFileDescriptor("rwt") (truncate, the plan's SAF
-     * rule). Throws IOException with the reason when anything differs.
+     * rule). Throws IOException with the reason when anything differs. Returns null when the document itself was
+     * written; a [SaveOutcome.SavedElsewhere] when its [store] put the bytes into a copy instead.
      */
-    fun write(resolver: ContentResolver, bytes: ByteArray) {
-        store?.let {
-            it.write(bytes)
-            return
-        }
+    fun write(resolver: ContentResolver, bytes: ByteArray): SaveOutcome.SavedElsewhere? {
+        store?.let { return it.write(bytes) }
         val want = sha256(bytes)
         if (file != null) {
             val tmp = File(file.parentFile, ".${file.name}.saving")
@@ -83,6 +88,7 @@ class EditorDocument private constructor(
         if (back.size != bytes.size || !sha256(back).contentEquals(want)) {
             throw IOException("read-back differs: wrote ${bytes.size} bytes, read ${back.size}")
         }
+        return null
     }
 
     override fun toString() = "$name (${kind.doctype}, ${file?.path ?: uri})"

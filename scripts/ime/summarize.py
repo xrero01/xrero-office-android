@@ -82,6 +82,8 @@ def summarize(r, path, gate, allow_below, out):
             bad.append("the control field's EditorInfo differs from the editor's: " + "; ".join(par.get("diff") or []))
     out.append(f"- Android input layer in APK: {r.get('androidInputLayerPresent')}, installed in the editor: "
                f"{ready.get('fixInstalled')}")
+    # the page runs the app's own bridge (focus guard, save-end hook) behind a stub port - not the test double
+    out.append(f"- Shipped bridge (web/xr-bridge-android.js) in the measured page: {r.get('productionBridge')}")
     if r.get("fatal"):
         out.append("- **FATAL:** ```" + r["fatal"][:1500] + "```")
         bad.append("the replay stopped with an error")

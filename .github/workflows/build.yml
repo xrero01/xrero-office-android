@@ -12,9 +12,13 @@ name: build
 #              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12) and
 #              the UI + wiring suite (the account wall in front of Home, Open with and the Home screen shortcuts;
 #              Home -> the real editor); the keyboard corpus (75 runs: 15 sequences x Gboard / Samsung / Samsung
-#              without prediction / AOSP / SwiftKey models) on API 36 + 33, REQUIRED with the layer on (the run
-#              with the layer off is reported only); the ciRelease APK set on API 36 (WebView gate, cold Word + PDF
-#              open, one typing-safety round)
+#              without prediction / AOSP / SwiftKey models, in a test page running the app's own bridge) on API 36 +
+#              33, REQUIRED with the layer on (the run with the layer off is reported only), and REQUIRED there too:
+#              every sequence that fails at baseline typed into the SHIPPED editor (EngineSpikeTest#l); the ciRelease
+#              APK set on API 36 (WebView gate, cold Word + PDF open, one typing-safety round)
+#              A SKIPPED test fails every job whose WebView runs the editor (STRICT_SKIP, API 33 and up; Android 13+
+#              skips only the Android 10-12 RTL test). API 29's image has WebView 74 < 105: the editor cannot run there,
+#              every editor test is skipped and the job summary says that Android 10-12 editor behaviour is UNVERIFIED.
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 on:
   workflow_dispatch:
@@ -281,14 +285,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 36, profile: pixel_6, suite: app, name: "API 36 phone (engine + UI + wiring)" }
-          - { api: 29, profile: pixel_6, suite: app, name: "API 29 phone (engine + UI + wiring)" }
-          - { api: 36, profile: pixel_tablet, suite: app, name: "API 36 tablet (engine + UI + wiring)" }
-          - { api: 36, profile: pixel_6, suite: keyboard, name: "API 36 keyboard corpus (layer on = gate)" }
-          - { api: 33, profile: pixel_6, suite: keyboard, name: "API 33 keyboard corpus (layer on = gate)" }
-          - { api: 36, profile: pixel_6, suite: ci-release, name: "API 36 ciRelease (R8 build)" }
+          - { api: 36, profile: pixel_6, suite: app, strict: "1", name: "API 36 phone (engine + UI + wiring)" }
+          - { api: 29, profile: pixel_6, suite: app, strict: "0", name: "API 29 phone (engine + UI + wiring)" }
+          - { api: 36, profile: pixel_tablet, suite: app, strict: "1", name: "API 36 tablet (engine + UI + wiring)" }
+          - { api: 36, profile: pixel_6, suite: keyboard, strict: "1", name: "API 36 keyboard corpus (layer on = gate)" }
+          - { api: 33, profile: pixel_6, suite: keyboard, strict: "1", name: "API 33 keyboard corpus (layer on = gate)" }
+          - { api: 36, profile: pixel_6, suite: ci-release, strict: "1", name: "API 36 ciRelease (R8 build)" }
     env:
       OUT: out/${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
+      # a SKIPPED engine test is a failure where the WebView runs the editor (scripts/engine/run-engine-tests.sh)
+      STRICT_SKIP: ${{ matrix.strict }}
     steps:
       - uses: actions/checkout@v7
 
@@ -334,6 +340,24 @@ jobs:
           disable-animations: true
           script: bash scripts/ci/emulator-run.sh ${{ matrix.suite }} apks ${{ env.OUT }}
 
+      - name: Editor coverage of this Android version
+        if: ${{ always() && matrix.suite == 'app' }}
+        run: |
+          WV=$(grep -m1 -oE 'versionName=[0-9]+' "$OUT/engine/device.txt" 2>/dev/null | head -1 | cut -d= -f2)
+          SKIPS=$(cat "$OUT"/engine/instrument-*.txt 2>/dev/null | grep -c '^INSTRUMENTATION_STATUS_CODE: -4' || true)
+          {
+            echo "### Editor coverage, API ${{ matrix.api }} (${{ matrix.profile }})"
+            echo
+            echo "WebView major: ${WV:-unknown}; skipped engine tests: ${SKIPS:-0}; a skip fails this job: ${{ matrix.strict == '1' && 'yes' || 'no' }}"
+            if [ "${{ matrix.api }}" -lt 33 ] && { [ -z "$WV" ] || [ "$WV" -lt 105 ]; }; then
+              echo
+              echo "**Android 10-12 editor behaviour is UNVERIFIED in CI:** this emulator image's WebView (${WV:-unknown}) is"
+              echo "below the editor's minimum (105), so the editor never runs here - every editor test is SKIPPED, not"
+              echo "passed. Covered on Android 10-12: the 'Update Android System WebView' screen (WebViewGateTest), the native"
+              echo "screens and the wiring (UI suite). Not covered: typing, saving, rotation and RTL in the editor."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Independent check of the saved files (scripts/engine/check_engine.py)
         if: ${{ always() && matrix.suite == 'app' }}
         run: |
@@ -348,6 +372,7 @@ jobs:
         run: |
           python3 scripts/ime/summarize.py "$OUT"/ime-report/report-api*.json --md "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           tail -n 40 "$OUT/instrument.txt" || true
+          python3 scripts/engine/keyboard_rounds_summary.py "$OUT/real-editor" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Keyboard corpus gate - every run passes with the Android input layer on
         if: ${{ matrix.suite == 'keyboard' }}

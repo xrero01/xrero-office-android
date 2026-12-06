@@ -2,7 +2,7 @@
 
 Generated from `listing.json` by `check_listing_lengths.py --write-md` (do not edit by hand). Nothing was entered in Play Console. The owner pastes each block into **Grow users > Store presence > Main store listing**.
 
-Counts (Play limits): App name 12/30; Short description 80/80; Full description 1749/4000; What's new (release notes) 173/500; Full description + Scan bullet 1805/4000.
+Counts (Play limits): App name 12/30; Short description 80/80; Full description 1850/4000; What's new (release notes) 173/500; Full description + Scan bullet 1906/4000.
 
 ## App name
 
@@ -26,7 +26,7 @@ Xrero Office is a free office app for documents, spreadsheets, presentations and
 OPEN AND EDIT THE FILES YOU ALREADY HAVE
 • Documents (.docx), spreadsheets (.xlsx) and presentations (.pptx) open in a full editor.
 • Open files from your phone's storage, from attachments and from other apps with "Open with" or "Share".
-• Save your changes to the same file, or save a copy as .odt, .rtf, .odp or a template.
+• Save your changes to the same file (files from attachments are saved as a copy in the Xrero Office folder), or export a copy as .odt, .rtf, .odp or a template and send it to another app.
 • Spreadsheets: formulas with a formula bar, the sum of the selected cells, and several sheets in one file.
 • Presentations: add and arrange slides, then present them full screen.
 • PDF files: highlight, underline, draw, add notes, fill in forms and sign them.

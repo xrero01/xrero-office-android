@@ -36,8 +36,11 @@ import org.json.JSONObject;
  * answers (explicit, to com.xrero.office): DONE {token, result: JSON}.
  * A step: ["setComposingText", text, pos] | ["commitText", text, pos] | ["finishComposingText"] |
  * ["beginBatchEdit"] | ["endBatchEdit"] | ["deleteSurroundingText", before, after] | ["setComposingRegion", a, b] |
- * ["key", KEYCODE_NAME, metaState] | ["wait", ms]. Calls inside a batch edit run back to back (as a real keyboard
- * makes them, in one go); between batches the keyboard waits `delay` ms (a fast typist).
+ * ["key", KEYCODE_NAME, metaState] | ["wait", ms] | ["getTextBeforeCursor", n, 0] | ["getTextAfterCursor", n, 0]
+ * (what a keyboard reads before it decides; logged) | ["recompose"] (computed here: the composition goes back on the
+ * word the cursor touches, from what the field reports - KeyboardPlayer.recompose). Calls inside a batch edit run
+ * back to back (as a real keyboard makes them, in one go); between batches the keyboard waits `delay` ms (a fast
+ * typist).
  */
 public final class ScriptIme extends InputMethodService {
     static final String TAG = "XrScriptIme";
@@ -211,6 +214,10 @@ public final class ScriptIme extends InputMethodService {
                             break;
                         case "deleteSurroundingText": res = ic.deleteSurroundingText(s.optInt(1), s.optInt(2)); break;
                         case "setComposingRegion": res = ic.setComposingRegion(s.optInt(1), s.optInt(2)); break;
+                        // what a keyboard reads before it decides (Samsung: before every backspace); logged, as text
+                        case "getTextBeforeCursor": res = str(ic.getTextBeforeCursor(s.optInt(1, 1), s.optInt(2, 0))); break;
+                        case "getTextAfterCursor": res = str(ic.getTextAfterCursor(s.optInt(1, 1), s.optInt(2, 0))); break;
+                        case "recompose": res = recompose(ic); break;
                         case "key": {
                             int code = KeyEvent.keyCodeFromString(s.optString(1));
                             int meta = s.optInt(2, 0);
@@ -234,6 +241,42 @@ public final class ScriptIme extends InputMethodService {
             }
         };
         main.post(next[0]);
+    }
+
+    private static String str(CharSequence t) { return t == null ? "null" : "=" + t; }
+
+    /**
+     * After a backspace that removed a separator, the word the cursor now touches becomes the composition again: the
+     * keyboard reads the field (text after, the last 48 characters before, the absolute cursor) and calls
+     * setComposingRegion over that word - exactly KeyboardPlayer.recompose (LatinIME restartSuggestionsOnWordTouchedByCursor,
+     * the corpus's Samsung / AOSP models). Computed from what THIS field reports, so the replay follows the real editor.
+     */
+    private static String recompose(InputConnection ic) {
+        CharSequence after = ic.getTextAfterCursor(1, 0);
+        if (after != null && after.length() > 0 && isWordChar(Character.codePointAt(after, 0))) return "none (inside a word)";
+        CharSequence t = ic.getTextBeforeCursor(48, 0);
+        if (t == null) return "none (no text)";
+        int e = t.length(), b = e;
+        while (b > 0) {
+            int cp = Character.codePointBefore(t, b);
+            if (!isWordChar(cp)) break;
+            b -= Character.charCount(cp);
+        }
+        if (b == e) return "none (no word before '" + t + "')";
+        int len = e - b;
+        int cur;
+        android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
+        if (et != null && et.selectionEnd >= 0) cur = et.startOffset + et.selectionEnd;
+        else cur = t.length();
+        boolean r = ic.setComposingRegion(cur - len, cur);
+        return "setComposingRegion(" + (cur - len) + "," + cur + ")=" + r + " over '" + t.subSequence(b, e) + "'";
+    }
+
+    /** KeyboardPlayer.isWordChar: letters, combining marks (harakat) and the tatweel. */
+    private static boolean isWordChar(int cp) {
+        if (Character.isLetter(cp)) return true;
+        int t = Character.getType(cp);
+        return t == Character.NON_SPACING_MARK || t == Character.COMBINING_SPACING_MARK || cp == 0x0640;
     }
 
     private void done(String token, JSONObject result) {

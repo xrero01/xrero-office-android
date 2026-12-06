@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -49,6 +50,7 @@ import com.xrero.office.editor.chrome.DocKind
 import com.xrero.office.editor.chrome.DocumentMenuModel
 import com.xrero.office.editor.chrome.R
 import com.xrero.office.editor.chrome.SaveProblem
+import com.xrero.office.editor.chrome.bridge.CopyNoticeText
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -189,38 +191,87 @@ internal fun SaveAsDialog(formats: List<String>, onPick: (String) -> Unit, onCan
 }
 
 /**
- * Leaving the editor could not save (EditorChromeSession.close): the editor and the edits stay. Try again / Share a
- * copy (Word, spreadsheets, slides: Export in the document's own format) / Leave without saving.
+ * Leaving the editor could not save (EditorChromeSession.close): the editor and the edits stay.
+ *  - The save FAILED ([SaveProblem.failed] set): "Couldn't save" - Try again / Share a copy / Leave without saving.
+ *  - The save is only SLOW (no answer after CLOSE_WAIT_MS): "Still saving" - Keep waiting (the dialog closes; the
+ *    editor still leaves when the save ends well) / Share a copy / Leave now (the save goes on; nothing is dropped
+ *    by this choice, so the button does not say "without saving").
+ * Share a copy (Word, spreadsheets, slides): Export in the document's own format.
  */
 @Composable
 internal fun SaveProblemDialog(
     problem: SaveProblem,
     canShareCopy: Boolean,
     onRetry: () -> Unit,
+    onKeepWaiting: () -> Unit,
     onShareCopy: () -> Unit,
     onLeave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val failed = problem.failed != null
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("xr-save-problem"),
-        title = { Text(stringResource(R.string.xrc_save_failed_title)) },
-        text = {
-            Text(stringResource(if (problem.failed != null) R.string.xrc_save_failed_body else R.string.xrc_save_slow_body))
-        },
+        modifier = Modifier.testTag(if (failed) "xr-save-problem" else "xr-save-slow"),
+        title = { Text(stringResource(if (failed) R.string.xrc_save_failed_title else R.string.xrc_save_slow_title)) },
+        text = { Text(stringResource(if (failed) R.string.xrc_save_failed_body else R.string.xrc_save_slow_body)) },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onRetry, modifier = Modifier.testTag("xr-save-retry")) {
-                    Text(stringResource(R.string.xrc_save_retry))
+                if (failed) {
+                    TextButton(onClick = onRetry, modifier = Modifier.testTag("xr-save-retry")) {
+                        Text(stringResource(R.string.xrc_save_retry))
+                    }
+                } else {
+                    TextButton(onClick = onKeepWaiting, modifier = Modifier.testTag("xr-save-wait")) {
+                        Text(stringResource(R.string.xrc_save_keep_waiting))
+                    }
                 }
                 if (canShareCopy) {
                     TextButton(onClick = onShareCopy, modifier = Modifier.testTag("xr-save-share-copy")) {
                         Text(stringResource(R.string.xrc_save_share_copy))
                     }
                 }
-                TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave")) {
-                    Text(stringResource(R.string.xrc_save_leave), color = MaterialTheme.colorScheme.error)
+                if (failed) {
+                    TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave")) {
+                        Text(stringResource(R.string.xrc_save_leave), color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave-now")) {
+                        Text(stringResource(R.string.xrc_save_leave_now))
+                    }
                 }
+            }
+        },
+    )
+}
+
+/**
+ * The save on the way out went to a copy in "Xrero Office" (EditorChromeSession.copyNotice): the file the user opened
+ * is unchanged. Said BEFORE the editor leaves (a snackbar would go with the screen): Show in Files / OK, then it leaves.
+ */
+@Composable
+internal fun CopyNoticeDialog(notice: CopyNoticeText, onShowInFiles: () -> Unit, onOk: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onOk,
+        modifier = Modifier.testTag("xr-copy-notice"),
+        title = { Text(notice.title) },
+        text = {
+            Column {
+                Text(notice.detail)
+                // the copy's file name, left to right in both languages (plan 9.6: file names are LTR-isolated)
+                Text(
+                    ltrIsolate(notice.copyName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp).testTag("xr-copy-notice-name"),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOk, modifier = Modifier.testTag("xr-copy-notice-ok")) { Text(stringResource(R.string.xrc_ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onShowInFiles, modifier = Modifier.testTag("xr-copy-notice-files")) {
+                Text(stringResource(R.string.xrc_show_in_files))
             }
         },
     )

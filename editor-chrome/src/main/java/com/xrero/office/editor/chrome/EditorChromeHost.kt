@@ -51,6 +51,12 @@ interface EditorChromeHost {
      */
     fun shareExport(file: File) {}
 
+    /**
+     * The system Files app at the "Xrero Office" folder (the copy notice's Show in Files, after a save that had to go to
+     * a copy). false when no app can show it.
+     */
+    fun showInFiles(): Boolean = false
+
     /** The title menu's file operations; null = the title is not a button (no file, CI screens). */
     val fileOps: FileOps? get() = null
 

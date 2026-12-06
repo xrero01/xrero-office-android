@@ -9,10 +9,11 @@ first into the editor and then into a native field. The two results are compared
 | Corpus (data) | `app/src/androidTest/assets/ime/corpus.json` |
 | Test keyboard | `app/src/androidTest/java/com/xrero/office/ime/ReplayIme.java` (a real `InputMethodService`) |
 | Keyboard rules | `.../ime/KeyboardPlayer.java` |
-| Harness | `.../ime/ImeInstrumentation.java`, `EditorHarness.java`, `DocxText.java`, `assets/xrtest/{bridge,trace}.js` |
+| Harness | `.../ime/ImeInstrumentation.java`, `EditorHarness.java`, `DocxText.java`, `assets/xrtest/{port,trace}.js` (+ `bridge.js` for an APK without the Android bridge) |
 | Fix under test | `web-android/xr-android-input.js` (see `docs/ime/ANDROID-INPUT-PATHS.md`) |
 | CI | main's `.github/workflows/build.yml` (emulator job, suite `keyboard`): API 36 and API 33, `summarize.py --gate fix` REQUIRED (layer on), the layer-off run reported only; `.github/workflows/ime.yml` on demand (other modes / ids, API 29 control replay); `scripts/ime/run-ime-replay.sh`, `scripts/ime/summarize.py` |
 | App | `EditorEngine.load()` injects `xr-android-input.js` into the real editor (third document-start script, after `xr-host.js`); EngineSpikeTest asserts it is installed before the typing-safety rounds |
+| Shipped editor | Every sequence that fails at baseline is ALSO typed into the real editor (EditorActivity, the app's bridge + focus guard + layer): `EngineSpikeTest#l_keyboardRoundsThatFailWithoutTheLayerPassInTheShippedEditor`, steps from `scripts/engine/make_typing_corpus.py` (`keyboardRounds`, the Samsung model's calls of the layer-on run), REQUIRED in the same keyboard jobs (API 36 + 33, `<out>/real-editor`, a SKIPPED test fails) |
 
 ## 1. How a run works
 
@@ -23,9 +24,12 @@ first into the editor and then into a native field. The two results are compared
    - Nothing is injected with CDP or `dispatchEvent`.
 2. The screen holds two fields:
    - a native multi-line `EditText` (**control**);
-   - the editor WebView. It loads the app's own packaged editors from `assets/web`, with the iOS routes, the shared
-     `xr-host.js`, a test `XreroHost` (`assets/xrtest/bridge.js`: blank template in, save kept in memory) and
-     `xr-android-input.js`. Word, blank document, phone layout.
+   - the editor WebView. It loads the app's own packaged editors from `assets/web`, with the iOS routes, the app's
+     own bridge `xr-bridge-android.js` (the shipped `XreroHost`, with the `#editor_sdk` focus guard and the save-end
+     hook) behind a stub of the app's end of the port (`assets/xrtest/port.js`: `__xrHostConfig` + `xrNative`; blank
+     template in, save kept in memory), the shared `xr-host.js` and `xr-android-input.js`. Word, blank document, phone
+     layout. The report says `productionBridge: true`. (Before 6 Dec 2026 the page ran a test `XreroHost`,
+     `assets/xrtest/bridge.js`, without the focus guard: the measured path was not the shipped one.)
 3. For each sequence × keyboard model:
    1. the keyboard types it into the control, and the control's text is read;
    2. the document is emptied (select all + Delete), the keyboard types the same user actions into the editor, and the

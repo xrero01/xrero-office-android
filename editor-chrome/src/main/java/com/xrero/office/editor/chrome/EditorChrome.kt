@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xrero.office.editor.chrome.ui.ChromeAlert
+import com.xrero.office.editor.chrome.ui.CopyNoticeDialog
 import com.xrero.office.editor.chrome.ui.DocumentInfoSheet
 import com.xrero.office.editor.chrome.ui.EditorTopBar
 import com.xrero.office.editor.chrome.ui.FormatSheetHost
@@ -255,9 +256,18 @@ fun EditorChrome(
                 problem,
                 canShareCopy = session.copyFormat != null,
                 onRetry = { session.retryClose() },
+                onKeepWaiting = { session.keepWaiting() },
                 onShareCopy = { session.shareCopyAfterFailedSave() },
                 onLeave = { session.leaveWithoutSaving() },
-                onDismiss = { session.dismissSaveProblem() },
+                // the slow case: dismissing = keep waiting (the save goes on); the failed case: stay, nothing more
+                onDismiss = { if (problem.failed == null) session.keepWaiting() else session.dismissSaveProblem() },
+            )
+        }
+        session.copyNotice?.let { notice ->
+            CopyNoticeDialog(
+                notice,
+                onShowInFiles = { session.acknowledgeCopy(showInFiles = true) },
+                onOk = { session.acknowledgeCopy(showInFiles = false) },
             )
         }
     }

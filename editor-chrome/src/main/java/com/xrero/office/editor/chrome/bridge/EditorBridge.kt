@@ -57,8 +57,9 @@ interface EditorBridge {
     /**
      * The shell's save entry point (iOS `requestSave`): engine -> x2t -> file. `onlyIfModified` skips an unchanged
      * document. [done] runs once, with how it ended: [SaveOutcome.Saved] when the file is written and read back,
-     * [SaveOutcome.Unmodified] at once when there was nothing to save, [SaveOutcome.Failed] when the converter or the
-     * write failed (the edits are still only in the editor), [SaveOutcome.NoEditor] when no editor page is up.
+     * [SaveOutcome.SavedElsewhere] when the bytes went to a copy in "Xrero Office" instead (the original refused the
+     * write), [SaveOutcome.Unmodified] at once when there was nothing to save, [SaveOutcome.Failed] when the converter
+     * or the write failed (the edits are still only in the editor), [SaveOutcome.NoEditor] when no editor page is up.
      */
     fun requestSave(onlyIfModified: Boolean = false, done: ((SaveOutcome) -> Unit)? = null)
 
@@ -83,6 +84,13 @@ sealed interface SaveOutcome {
     /** Written to the document's file and read back. */
     data object Saved : SaveOutcome
 
+    /**
+     * Written and read back - but into a COPY in the "Xrero Office" folder, not the file that was opened (another app's
+     * file refused the write, or a read-only source). The edits are safe; the file the user opened is unchanged.
+     * [notice] is what the user must be told before the editor goes away (null = told already, once per document).
+     */
+    data class SavedElsewhere(val notice: CopyNoticeText?) : SaveOutcome
+
     /** Nothing had changed since the last save: nothing was written. */
     data object Unmodified : SaveOutcome
 
@@ -92,9 +100,12 @@ sealed interface SaveOutcome {
     /** No editor page is up (it is still opening, or it ended): there is nothing that could be saved. */
     data object NoEditor : SaveOutcome
 
-    /** The document on disk holds what the editor holds: leaving loses nothing. */
-    val safe: Boolean get() = this == Saved || this == Unmodified || this == NoEditor
+    /** The document on disk holds what the editor holds (for [SavedElsewhere]: its copy does): leaving loses nothing. */
+    val safe: Boolean get() = this == Saved || this == Unmodified || this == NoEditor || this is SavedElsewhere
 }
+
+/** "Your edits are in a copy": [title] and [detail] in the app language, [copyName] the copy's file name. */
+data class CopyNoticeText(val title: String, val detail: String, val copyName: String)
 
 /** One command or log line from the editor page. */
 data class EditorEvent(val cmd: String, val param: String = "")

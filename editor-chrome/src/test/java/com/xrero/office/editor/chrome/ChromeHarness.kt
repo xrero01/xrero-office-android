@@ -41,6 +41,7 @@ class RecordingHost(withFileOps: Boolean = true) : EditorChromeHost {
     override fun onFirstEdit() { log += "edited" }
     override fun shareExport(file: java.io.File) { log += "export:" + file.path }
     override fun fileInfo(): DocFileInfo? = info
+    override fun showInFiles(): Boolean { log += "files"; return true }
 
     override val fileOps: FileOps? = if (!withFileOps) null else object : FileOps {
         override fun rename(newBaseName: String, done: (RenameResult) -> Unit) { log += "rename:$newBaseName"; done(renameAnswer(newBaseName)) }

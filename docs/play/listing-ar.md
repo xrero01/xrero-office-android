@@ -2,7 +2,7 @@
 
 Generated from `listing.json` by `check_listing_lengths.py --write-md` (do not edit by hand). Nothing was entered in Play Console. The owner pastes each block into **Grow users > Store presence > Main store listing** (Arabic: "Manage translations" > Arabic, then the same fields).
 
-Counts (Play limits): App name 13/30; Short description 73/80; Full description 1604/4000; What's new (release notes) 169/500; Full description + Scan bullet 1654/4000.
+Counts (Play limits): App name 13/30; Short description 73/80; Full description 1690/4000; What's new (release notes) 169/500; Full description + Scan bullet 1740/4000.
 
 ## App name
 
@@ -26,7 +26,7 @@ Counts (Play limits): App name 13/30; Short description 73/80; Full description 
 افتح ملفاتك الحالية وعدّلها
 • تُفتح المستندات (‎.docx) وجداول البيانات (‎.xlsx) والعروض التقديمية (‎.pptx) في محرر كامل.
 • افتح الملفات من ذاكرة هاتفك، ومن المرفقات، ومن التطبيقات الأخرى عبر «فتح باستخدام» أو «مشاركة».
-• احفظ تعديلاتك في الملف نفسه، أو احفظ نسخة بصيغة odt أو rtf أو odp، أو احفظها قالبًا.
+• احفظ تعديلاتك في الملف نفسه (وتُحفظ الملفات المفتوحة من المرفقات نسخةً في مجلد إكسريرو أوفيس)، أو صدِّر نسخة بصيغة odt أو rtf أو odp أو بصيغة قالب، وأرسلها إلى تطبيق آخر.
 • جداول البيانات: صيغ مع شريط الصيغة، ومجموع الخلايا المحددة، وعدة أوراق في ملف واحد.
 • العروض التقديمية: أضف الشرائح ورتّبها، ثم اعرضها بملء الشاشة.
 • ملفات PDF: التمييز والتسطير والرسم وإضافة الملاحظات وتعبئة النماذج وتوقيعها.

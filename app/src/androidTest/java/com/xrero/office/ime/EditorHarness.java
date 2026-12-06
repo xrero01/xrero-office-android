@@ -39,10 +39,13 @@ import java.util.regex.Pattern;
  * (assets/web, assembled by scripts/assemble_web.sh) from https://appassets.androidplatform.net/app/ with the same
  * routes as the iOS app's WebResources.swift (fonts, font sprite, AllFonts.js from fonts-gen).
  *
- * The editor pages get the test bridge (assets/xrtest/bridge.js: window.XreroHost, documents from the blank
- * templates, saves kept in memory for the test), the shared xr-host.js and - when the APK carries it - the Android
- * input layer xr-android-input.js, injected at the top of <head> like the iOS app's document-start user scripts and
- * the browser harness (harness/serve.py). Runs in the app process (instrumentation), framework APIs only.
+ * The editor pages get the SHIPPED bridge, the app's own web/xr-bridge-android.js (window.XreroHost, the #editor_sdk
+ * focus guard, the save-end hook) behind a stub of the app's end of it (assets/xrtest/port.js: window.__xrHostConfig
+ * + window.xrNative; documents from the blank templates, saves kept in memory for the test) - so what is measured
+ * here is the editor page as the app runs it (review finding: the corpus measured a test bridge without the focus
+ * guard). An APK without the Android bridge gets the old test double (assets/xrtest/bridge.js). Then the shared
+ * xr-host.js and - when the APK carries it - the Android input layer xr-android-input.js, injected at the top of
+ * <head> like the app's document-start scripts. Runs in the app process (instrumentation), framework APIs only.
  */
 final class EditorHarness {
     static final String TAG = "XrImeHarness";
@@ -69,7 +72,7 @@ final class EditorHarness {
     private LinearLayout root;
     private boolean recording;
     final StringBuilder console = new StringBuilder();
-    private final boolean hasAndroidInput;
+    private final boolean hasAndroidInput, hasAndroidBridge;
 
     EditorHarness(Activity activity, Context testContext) {
         this.activity = activity;
@@ -78,9 +81,15 @@ final class EditorHarness {
         boolean has = false;
         try (InputStream in = appAssets.open("web/xr-android-input.js")) { has = in != null; } catch (IOException ignored) { }
         hasAndroidInput = has;
+        has = false;
+        try (InputStream in = appAssets.open("web/xr-bridge-android.js")) { has = in != null; } catch (IOException ignored) { }
+        hasAndroidBridge = has;
     }
 
     boolean hasAndroidInput() { return hasAndroidInput; }
+
+    /** true = the pages run the app's own bridge (web/xr-bridge-android.js) behind xrtest/port.js */
+    boolean hasAndroidBridge() { return hasAndroidBridge; }
 
     /** Main thread. */
     void install() { install(false); }
@@ -222,7 +231,12 @@ final class EditorHarness {
     private String inject(String html) {
         StringBuilder tags = new StringBuilder();
         tags.append("<script src=\"/app/__xrtest/trace.js\"></script>");
-        tags.append("<script src=\"/app/__xrtest/bridge.js\"></script>");
+        if (hasAndroidBridge) {
+            tags.append("<script src=\"/app/__xrtest/port.js\"></script>");
+            tags.append("<script src=\"/app/xr-bridge-android.js\"></script>");
+        } else {
+            tags.append("<script src=\"/app/__xrtest/bridge.js\"></script>");
+        }
         tags.append("<script src=\"/app/xr-host.js\"></script>");
         if (hasAndroidInput) tags.append("<script src=\"/app/xr-android-input.js\"></script>");
         Matcher m = HEAD.matcher(html);
