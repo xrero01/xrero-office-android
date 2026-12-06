@@ -190,6 +190,47 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 
 ## Results
 
+### main d93e4c4 as merged (the product as it stands): run [47588084802](https://github.com/xrero01/xrero-office-android/actions/runs/47588084802)
+
+feat/perf 5ba4062 = main d93e4c4 (engine, account wall, Home, editor chrome, files) + the perf module, 2026-12-06.
+`branch` rows: the build as it is (cold start = the account wall). `engine-contract` rows: + the five contract lines and
+the CI test session (signed-in Home, the editor inside its chrome). Medians (min-max), API 36 `google_apis` x86_64
+emulator, 2 vCPU, software GPU; "2 GB" = 2048 MB + `ro.config.low_ram=true` (checked: `lowRam=True`).
+
+| Cold start (10 each) | baseline profile | no profile |
+|---|---|---|
+| branch / normal: account wall | 1660 ms (1563-2195) **PASS** | 1131 ms (1020-1237) |
+| branch / 2 GB low-RAM: account wall | 2449 ms (1290-3710) over 2000 (not gated) | 1477 ms (1357-2026) |
+| engine-contract / normal: signed-in Home | 1843 ms (1615-2175) **PASS** | 1219 ms (1074-1716) |
+| engine-contract / 2 GB low-RAM: signed-in Home | 2038 ms (1696-2496) over 2000 (not gated) | 1483 ms (1361-2432) |
+
+| Editor (engine-contract rows; 5 cold opens each) | normal (4 GB) | 2 GB low-RAM |
+|---|---|---|
+| New document: `XR.editor.ready` (target <= 5000 ms) | **7609 ms (7480-11299) FAIL** | **10594 ms (9576-10707) FAIL** |
+| &nbsp;&nbsp;`XR.editor.load` (loadUrl -> ready) | 7417 ms | 10384 ms |
+| &nbsp;&nbsp;editor log: open -> converted (x2t incl. its first load) / x2t convert alone | 2552 / 222 ms | 3019 / 372 ms |
+| &nbsp;&nbsp;`XR.editor.webview` | 34 ms | 39 ms |
+| &nbsp;&nbsp;Android "Displayed" / "Fully drawn" (from the launch intent) | 1228 / 8080 ms | 1392 / 11227 ms |
+| 50-page Arabic docx: `XR.editor.ready` (target <= 5000 ms) | **8795 ms (7984-9306) FAIL** | **12806 ms (11174-19142) FAIL** |
+| &nbsp;&nbsp;`XR.editor.load` | 8612 ms | 12555 ms |
+| &nbsp;&nbsp;editor log: open -> converted / x2t convert alone | 2577 / 554 ms | 3188 / 586 ms |
+| &nbsp;&nbsp;Android "Displayed" / "Fully drawn" | 1133 / 9289 ms | 1514 / 13344 ms |
+| Memory 5 s after ready, 50-page docx (3 opens): app + renderer PSS | 464 MB, max 466 (app 91 MB) | 446 MB, max 447 (app 88 MB) |
+| App / renderer killed, low-memory kill | none - **PASS** | none - **PASS** |
+
+Against the targets: cold start to Home <= 2 s on the CI baseline (normal) **PASS** (1843 ms signed-in, 1660 ms wall;
+the account wall, Home and chrome modules added ~600-800 ms to the M0 Home's ~1000 ms, so the margin is small); editor
+ready <= 5 s **FAIL** in all four editor rows; no OOM / renderer kill on 2 GB **PASS**. The x2t worker's start ("open
+-> converted" minus "convert alone": 2.0-2.6 s) is still serial after the page and sdkjs boot (`XR.editor.load` minus
+"open -> converted": ~4.9 s new document, ~6.0 s 50 pages on 4 GB).
+
+The cancelled run [47586653466](https://github.com/xrero01/xrero-office-android/actions/runs/47586653466) (feat/perf
+b6bc280, before the merge, M0 Home) finished three rows: branch / normal 1005 / 669 ms, engine / normal 1050 / 723 ms,
+branch / 2 GB low-RAM 1002 / 769 ms (baseline profile / no profile); its branch / 2 GB build got the 429 and went
+through the mirror (`central-mirror.gradle`) on the second attempt.
+
+### feat/engine alone (before main d93e4c4)
+
 **Run [47572580579](https://github.com/xrero01/xrero-office-android/actions/runs/47572580579)** (feat/perf 9abea4e,
 2026-12-05; feat/engine a66cd65 merged in the engine rows). Medians, (min-max), MB = MiB of PSS. API 36 `google_apis`
 x86_64 emulator, 2 vCPU, software GPU. "2 GB" = 2048 MB + `ro.config.low_ram=true` (`isLowRamDevice` = true, checked).
@@ -246,7 +287,8 @@ Editor ready is over 5000 ms in every measured row of every run (lowest median 6
 (medians 589-1404 ms over all runs); no app, renderer or low-memory kill in any memory run.
 
 The baseline profile does not make the emulator's cold start faster: in every row of every run the no-profile launch was faster
-(e.g. 626 vs 812 ms above; the cause is not established here, and a phone may behave differently). So the
+(e.g. 626 vs 812 ms above, and 1219 vs 1843 ms on main d93e4c4; the cause is not established here, and a phone may
+behave differently). So the
 generated profile is **not committed** to `app/src/release/generated/baselineProfiles/` yet: it is the `baseline-profile`
 artifact of every run, to be committed after the same two `StartupBenchmark` cases run on a reference phone show
 `coldStartToHomeBaselineProfile` faster than `coldStartToHomeNoProfile`.
