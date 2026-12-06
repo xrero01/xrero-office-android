@@ -12,7 +12,7 @@ The real app on real Android system images, typed on with the real system keyboa
 ## What is under test
 
 - **The app:** the debug APK of `subject_ref` (default `main`; push runs use `SUBJECT_REF` in `scope.env`, now
-  `integration/dryrun-1`). The build job prints the exact commit in its summary and in `subject.txt`.
+  `integrate/review-fixes` pinned at `d71c852`). The build job prints the exact commit in its summary and in `subject.txt`.
 - The web editors come from the app's own `scripts/editors.lock` package (SHA-256 checked) and its own
   `scripts/assemble_web.sh`, the same way the app's CI builds it.
 - **The harness changes nothing in the app.**
@@ -86,8 +86,9 @@ A screenshot is taken at every step: `cell-NN-<editor>-<step>.jpg`, the whole sc
 
 These cases run in the app's Word editor. Each one names the IME track's corpus sequence it mirrors (`feat/ime`, `docs/ime/KEYBOARD-CORPUS.md` §6). It also gives what that track's Gboard *model* predicted:
 
-- **baseline**: the editors without `xr-android-input.js`. This is what the app's `EditorEngine` loads today.
-- **with the layer**.
+- **baseline**: the editors without `xr-android-input.js` (what `main` d93e4c4 loads).
+- **with the layer** (what `integrate/review-fixes` d71c852 loads: `EditorEngine.load` adds the layer; every cell
+  reports `Android input layer loaded=true|false` in its open step).
 
 The real Gboard confirms or refutes the model.
 
@@ -162,7 +163,17 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   suite's log is kept as `instrument-<suite>-syscrash-<try>.txt`, the job waits until the activity and package
   managers answer again, and the suite runs once more.
 - **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is pressed
-  away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr.
+  away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr. The
+  check runs inside every wait (at most once a second), before every focus tap, before typing and in Gboard's settings:
+  in run 47602505034 the launcher's dialog came back four times over the foldables' first sub-cell.
+- **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
+  Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
+  steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under
+  "Editor attempts run again") and the editor runs once more with a new document; a keyboard case is typed once more.
+  A second death makes the step BLOCKED, never PASS.
+- **Keyboard cases' focus:** each case taps the caret's line of the emptied document (a fixed point hit the page's
+  header zone on the foldable: the editor's "Edit header" hint, no keyboard); a case whose keyboard does not come up
+  is BLOCKED with a screenshot (the keyboard itself is tested by `keyboard-up`).
 - **File names:** attachments are written with file-system-safe names and the job renames any `? : * < > | "` before
   upload (one '?' lost a whole job's artifact once).
 - **Gboard's own screens:** with one layout, Gboard's "Emoji button" keeps the language key's id, so it is never pressed as
@@ -188,8 +199,9 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   - Otherwise it is **PASS**.
   - INFO steps are evidence only.
 
-- **Write-up:** [RESULTS.md](RESULTS.md) (main, with the defects, the IME comparison and the screenshots looked at)
-  and [RESULTS-dryrun1.md](RESULTS-dryrun1.md) (the integration/dryrun-1 baseline).
+- **Write-up:** [RESULTS.md](RESULTS.md) (integrate/review-fixes d71c852 and main d93e4c4, with the defects, the IME
+  comparison and the screenshots looked at) and [RESULTS-dryrun1.md](RESULTS-dryrun1.md) (the integration/dryrun-1
+  baseline).
 
 ## Re-run
 

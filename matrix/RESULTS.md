@@ -1,18 +1,22 @@
-# Matrix results: main @ d93e4c4 (the integrated app)
+# Matrix results: integrate/review-fixes @ d71c852, and main @ d93e4c4
 
 Everything below ran in GitHub Actions on Google Play emulator images with the real Gboard. It is what the result
 files, logcats, saved documents and screenshots show; nothing is assumed.
 
 | Run | Harness (test/matrix) | Subject | What |
 |---|---|---|---|
-| [47597441806](https://github.com/xrero01/xrero-office-android/actions/runs/47597441806) | 2d2bb76 | main d93e4c4 | **the final full matrix: 18 emulators, 72 cells, all artifacts (the verdict table below)** |
+| [47621133124](https://github.com/xrero01/xrero-office-android/actions/runs/47621133124) | f5e6358 | integrate/review-fixes d71c852 | **full matrix on the review fixes: 18 emulators, 72 cells, every job green, every artifact downloaded and summarized** |
+| [47626667969](https://github.com/xrero01/xrero-office-android/actions/runs/47626667969) | b13104d | integrate/review-fixes d71c852 | re-run of the 3 emulators with an environment / harness keyboard miss in 47621133124 (api33-foldable, api34-tablet, api36-foldable): 12 / 12 PASS |
+| [47597441806](https://github.com/xrero01/xrero-office-android/actions/runs/47597441806) | 2d2bb76 | main d93e4c4 | the final full matrix on main: 18 emulators, 72 cells (the main verdict table below) |
 | [47590027980](https://github.com/xrero01/xrero-office-android/actions/runs/47590027980) | 3ec5e80 | main d93e4c4 | first full matrix on main: 18 emulators, 72 cells |
-| [47595190978](https://github.com/xrero01/xrero-office-android/actions/runs/47595190978) | 98fff7c | main d93e4c4 | re-run of the 8 emulators whose results the first run lost to the harness (below) |
-| [47602505034](https://github.com/xrero01/xrero-office-android/actions/runs/47602505034) | f7ed050 | main d93e4c4 | 6-job check of the harness fixes from the final run (API 33-36 phones, API 33 / 34 foldables) |
+| [47595190978](https://github.com/xrero01/xrero-office-android/actions/runs/47595190978) | 98fff7c | main d93e4c4 | re-run of the 8 emulators whose results the first run lost to the harness |
+| [47602505034](https://github.com/xrero01/xrero-office-android/actions/runs/47602505034) | f7ed050 | main d93e4c4 | 6-job check of the harness fixes from the final main run (API 33-36 phones, API 33 / 34 foldables) |
 | [47585346209](https://github.com/xrero01/xrero-office-android/actions/runs/47585346209) | 436e8c3 | integration/dryrun-1 c5a7ed2 | the baseline before the integration: [RESULTS-dryrun1.md](RESULTS-dryrun1.md) |
 
-- **Subject:** the debug APK built from `main` = `d93e4c4` (integrate/dev1, includes d87ab0d: Home > New opens the
-  real editor). The run records it in `subject.txt` of every artifact.
+- **Subjects:** the debug APK built in the run from the commit named (`subject.txt` in every artifact).
+  - `integrate/review-fixes` @ `d71c852` = main d93e4c4 + feat/ime's Android keyboard layer (3f8e04e) + the review
+    fixes (c0841e6, da1ae7b, 506344b, d71c852). Pinned by SHA in `scope.env`; that branch has moved since.
+  - `main` @ `d93e4c4` (integrate/dev1, includes d87ab0d: Home > New opens the real editor).
 - **Emulators:** API 29, 31, 33, 34, 35, 36, each as a phone (pixel_6, 411 dp), a 10.95-inch tablet (pixel_tablet,
   landscape 1280 dp) and a 7.6-inch foldable ("7.6in Foldable", 674 dp unfolded, 337 dp folded).
 - **Cells:** every emulator runs 4 sub-cells, a half fraction of language x theme x font size that covers every pair:
@@ -30,7 +34,141 @@ files, logcats, saved documents and screenshots show; nothing is assumed.
   Gboard 14.2.09, WebView 124. API 36: Gboard 15.1.08, WebView 133. API 29 / 31: WebView 74 / 91, below the
   editors' minimum.
 
-## Verdicts per cell
+## integrate/review-fixes @ d71c852: verdicts per cell
+
+**Totals (47621133124, with the 12 cells of 47626667969 for its 3 emulators): 48 PASS, 24 BLOCKED, 0 FAIL, 0 CRASH.**
+
+- The full run alone: 46 PASS, 2 FAIL, 24 BLOCKED, **0 CRASH** (main: 21 CRASH).
+  - The 2 FAILs were the environment: Play services updated itself on the fresh image (`PackageManager: Update system
+    package com.google.android.gms`, `Force stopping com.google.android.gms ... pkg removed`) and the system killed
+    Gboard with it (`Process com.google.android.inputmethod.latin ... has died`). The keyboard vanished mid-word in
+    Word (api34-tablet-en-light-1.0 `cell-06-word-type.jpg`: 'hello سلام', no keyboard) or before the caret check
+    (api36-foldable-en-light-1.0 `cell-07-word-caret.jpg`: the full text and the caret, no keyboard).
+  - The re-run of those emulators (harness b13104d: an attempt during which the system kills Gboard is set aside and
+    run again) passed all 12 cells; no attempt needed setting aside there.
+- **BLOCKED, 24 cells:** API 29 and 31, WebView 74 / 91 below the editors' minimum. The app shows its "Update Android
+  System WebView" screen (PASS for that screen). The account wall and Home pass there in all 24 cells, RTL included
+  (wall-rtl / home-rtl PASS in the 12 Arabic cells; review fix "RTL on API < 33"). API 29 refuses dark mode (theme
+  BLOCKED in its 6 dark cells).
+- **Editors on API 33-36 (48 cells):** Word 48 PASS, Excel 48 PASS, PowerPoint 48 PASS (full run: Word 46 + the 2
+  environment FAILs, re-run PASS).
+- **Android input layer:** `loaded=true` in all 144 editor opens of the 48 API 33-36 cells (`open` step).
+- **Save after Back (D1):** no `RejectedExecutionException` at `EditorEngine` in any logcat; the late second save is
+  now logged as `save: skipped, the editor has closed` (17 times in the full run, 8 in the re-run). The 4
+  `RejectedExecutionException` lines in the full run's logs are the test runner's accessibility client shutting down
+  (`AccessibilityService$IAccessibilityServiceClientWrapper.init`), not the app.
+- Editor load times in the full run (312 `XrEditor: ready in` lines: 48 cells x 3 editors x open + reopen, and the 24
+  keyboard suites): median 11.9 s, min 4.7 s, max 40.2 s on these emulators; no 40 s
+  watchdog reload happened in this run (D10 is not fixed in the code, it was not triggered).
+
+| Cell | Word | Excel | PowerPoint | App | Real-Gboard cases (PASS / run) | Verdict | Note |
+|---|---|---|---|---|---|---|---|
+| API 36 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: PASS; keyboard cases in the full run 21 / 23 |
+| API 36 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 36 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 36 foldable EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: FAIL (Word: the system killed Gboard mid-typing while Play services updated itself) |
+| API 36 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 36 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 36 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 36 phone EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 36 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 21 / 23 | **PASS** | |
+| API 36 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 36 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 36 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** | |
+| API 35 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 35 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 foldable EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 35 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 35 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 phone EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 35 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 21 / 23 | **PASS** | |
+| API 35 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 35 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 21 / 23 | **PASS** | |
+| API 34 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 34 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 34 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 34 foldable EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 34 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 34 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 34 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 34 phone EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 34 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: PASS |
+| API 34 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 34 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 34 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: FAIL (Word: the system killed Gboard mid-typing while Play services updated itself) |
+| API 33 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: PASS |
+| API 33 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 33 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | re-run 47626667969; full run: PASS |
+| API 33 foldable EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | re-run 47626667969; full run: PASS; keyboard cases in the full run 21 / 23 |
+| API 33 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 33 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 33 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 33 phone EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 33 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 33 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 33 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** | |
+| API 33 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 22 / 23 | **PASS** | |
+| API 31 phone / tablet / foldable, 12 cells | BLOCKED | BLOCKED | BLOCKED | PASS | 0 / 1 (open BLOCKED) | **BLOCKED** | WebView 91 below the editors' minimum: the app's "Update Android System WebView" screen |
+| API 29 phone / tablet / foldable, 12 cells | BLOCKED | BLOCKED | BLOCKED | PASS (light cells); theme BLOCKED in the 6 dark cells | 0 / 1 (open BLOCKED) | **BLOCKED** | WebView 74; the image refuses dark mode |
+
+**Real-Gboard cases on review-fixes, the 24 font-1.0 cells on API 33-36** (Word editor; the 6 cells of the 3 re-run
+emulators counted from 47626667969), against main (47597441806):
+
+| Case | review-fixes (with the layer) | main (no layer) | Reading |
+|---|---|---|---|
+| open, keyboard-up, en-basic, en-backspace-composing, en-backspace-after-space, ar-basic, ar-backspace-after-space, mixed-line, switch-mid-word, enter-events, enter-keyevent, enter-lines-caret | 24 / 24 PASS | 23-24 / 24 | unchanged, all pass |
+| en-double-space-period | **24 / 24 PASS** ('hi. ok') | 0 / 24 ('hi  ok') | **D4 fixed** by the layer |
+| en-suggestion-then-comma | **24 / 24 PASS** ('hello, there') | 0 / 14 (+10 BLOCKED) | **D4 fixed** |
+| ar-lamalef-backspace | **24 / 24 PASS** ('سل', API 35 Gboard 14.2 included) | 17 / 24 (all 6 API 35 FAIL) | **D7 fixed** |
+| en-autocorrect | 0 / 24 ('teh ' / 'Teh ') | 0 / 24 | D5 (owner decision), unchanged |
+| en-revert-autocorrect | INFO 24 | INFO 24 | nothing to revert |
+| controls: native field Enter / lam-alef, textarea Enter / double-space / suggestion | 24 / 24 PASS | 24 / 24 | the keyboard itself |
+| control: textarea autocorrect | 20 / 24 (FAIL on the API 35 / 36 tablets) | 20 / 24 | Gboard does not autocorrect a plain textarea on those tablets either |
+| control: textarea lam-alef | 23 / 24 (api36-tablet-en-light-1.0: the control's keyboard did not come up, '' typed) | 24 / 24 | harness focus on the control, not the editor |
+
+In the full run, two editor cases failed for reasons outside the app and passed in the re-run: k-en-basic on
+api33-foldable-en-light-1.0 ('hello wor': Play services updated and Gboard died 2 s before, logcat 23:43:33-23:43:36)
+and k-ar-lamalef-backspace on api36-foldable-ar-dark-1.0 (the harness's fixed tap point hit the page's header zone,
+the editor showed its "تحرير الترويسة" / Edit header hint and no keyboard: `kb-11-kb-k-ar-lamalef-backspace.jpg`).
+The harness now taps the caret's line (b13104d).
+
+### Defect status on review-fixes d71c852
+
+| Defect | Severity | On main d93e4c4 | On review-fixes d71c852 | Evidence |
+|---|---|---|---|---|
+| D1 crash after Back (second save after destroy) | blocker | 21 / 48 editor cells CRASH | **fixed: 0 CRASH in 60 editor-cell runs (48 + the 12 re-run)** | logcats: no `RejectedExecutionException` at EditorEngine; `save: skipped, the editor has closed` |
+| D4 double-space period, punctuation after a suggestion | medium | every cell | **fixed** (24 / 24 both cases) | kb.json of every font-1.0 cell |
+| D7 second backspace after lam-alef lost (Gboard 14.2) | medium | all API 35 cells | **fixed** (API 35 6 / 6; `kb-11-kb-k-ar-lamalef-backspace.jpg` 'سل') | api35-phone-ar-dark-1.0 screenshot looked at |
+| D13 Arabic letter doubled | medium | 1 of 108 Word typings | not seen (60 Word typings: 59 saved exactly as typed, 1 cut short when the system killed Gboard on api34-tablet-en-light-1.0; no doubled letter) | Word type / saved-text steps |
+| D6 Enter saved as a line break | low | dryrun-1 only | not seen (`lineBreaks=0` in all 48 Word saves) | saved-direction steps |
+| D10 stale "ready" after the 40 s watchdog reload | major | 4 cells of 47590027980 | **open in the code** (no load generation in `EditorEngine.load` / `ui("ready")`); not triggered in this run (no reload) | `EditorEngine.kt` d71c852 lines 138-141, 225-263, 433-438 |
+| D11 PowerPoint slide shrinks to 5-15 % on a landscape tablet with the keyboard up | medium | API 33-36 tablets | **open**: Zoom 15 % on api35-tablet-en-light-1.0 `cell-24-slide-type.jpg` | screenshot looked at |
+| D12 folded outer screen keeps the large-screen design | low | every foldable | **open**: api35-foldable-en-light-1.0 `cell-10-word-fold.jpg`, ribbon + rails + tiny page at 337 dp | screenshot looked at |
+| D8 avatar initials overflow at 200 % font | low | yes | **open**: api36-phone-en-dark-2.0 `cell-02-app-home.jpg` shows a clipped 'X' | screenshot looked at |
+| D9 New tile names cut at 200 % font | low | yes | **open**: 'Docum…', 'Spread…', 'Present…' / 'عرض تقد…', 'جدول بيان..' | api36-phone en-dark / ar-light 2.0 screenshots |
+| D5 no autocorrect in the editors | low (owner decision) | yes | unchanged (`inputType=0x200a1`, no AUTO_CORRECT flag) | k-en-autocorrect 0 / 24 |
+
+### Screenshots looked at (review-fixes)
+
+| Run | Cell / file | What it shows |
+|---|---|---|
+| 47621133124 | api35-phone-ar-dark-1.0 / kb-11-kb-k-ar-lamalef-backspace.jpg | Gboard 14.2 Arabic, dark: the document holds 'سل' after two backspaces from 'سلام' (D7 fixed); strip 'سل', 'سلام', 'سلبي' |
+| 47621133124 | api35-tablet-en-light-1.0 / cell-24-slide-type.jpg | PowerPoint on the landscape tablet, Gboard's split Arabic keyboard: Zoom 15 %, 'Hello سلام' in the title, readable only in the thumbnail (D11 open) |
+| 47621133124 | api35-foldable-en-light-1.0 / cell-10-word-fold.jpg | folded to 337 dp (wm size): ribbon, both rails and a tiny page with the typed text selected; 'All changes saved' (D12 open) |
+| 47621133124 | api36-phone-ar-light-2.0 / cell-02-app-home.jpg | Home in Arabic at 2.0x: «إكسريرو أوفيس», mirrored; 'XT' fills the avatar circle; tile names 'عرض تقد…', 'جدول بيان..' cut (D9) |
+| 47621133124 | api36-phone-en-dark-2.0 / cell-02-app-home.jpg | Home EN dark 2.0x: 'Docum…', 'Spread…', 'Present…' (D9); the avatar shows a clipped 'X' (D8) |
+| 47621133124 | api34-tablet-en-light-1.0 / cell-06-word-type.jpg | Word on the tablet, 'hello سلام' and no keyboard: Gboard was killed by the system while Play services updated (environment) |
+| 47621133124 | api36-foldable-en-light-1.0 / cell-07-word-caret.jpg | unfolded foldable, 'Hello سلام' and 'كتاب' after 5 Enters, caret visible, no keyboard (Gboard killed, environment) |
+| 47621133124 | api36-foldable-ar-dark-1.0 / kb-11-kb-k-ar-lamalef-backspace.jpg | Arabic dark Word on the foldable: the editor's "تحرير الترويسة" (Edit header) hint where the harness's fixed point tapped, no keyboard (harness; fixed b13104d) |
+| 47602505034 | api34-foldable-en-light-1.0 / setup-01-device-keyboard-field.jpg, cell-05-word-keyboard-up.jpg | "Pixel Launcher isn't responding" over the account wall and over the Word editor: why Gboard never came up in that main check (harness fixed f5e6358) |
+| 47602505034 | api34-foldable-ar-dark-1.0 / cell-07-word-caret.jpg | main, Arabic dark Word: 'سلام hello' right-aligned, Cairo 12, the caret after 'end' above Gboard; this cell then crashed on Back (D1, logcat `EditorEngine.save(EditorEngine.kt:305)`) |
+
+The rest of this file is the main d93e4c4 baseline (run 47597441806) with every defect's full write-up.
+
+## main @ d93e4c4: verdicts per cell
 
 The final full run, [47597441806](https://github.com/xrero01/xrero-office-android/actions/runs/47597441806) (harness
 2d2bb76, main d93e4c4, 18 emulators, 72 cells, every job green, every artifact downloaded and summarized with
