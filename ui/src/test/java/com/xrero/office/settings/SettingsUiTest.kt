@@ -97,16 +97,29 @@ class SettingsUiTest {
 
     @Test
     fun everyNoticeHasItsLicenceTextInTheApp() {
+        val assets = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().assets
         for (n in Notices.all) {
             val f = Fixed.repoFile("licenses/" + n.file)
             assertTrue("licence text ${n.file} of ${n.id}", f.isFile && f.length() > 500)
+            // what LicenceTextScreen reads: the module's assets carry the repo's file (ui/build.gradle.kts)
+            val inApp = assets.open(n.file).use { it.readBytes() }
+            assertEquals("asset ${n.file} is licenses/${n.file}", f.length(), inApp.size.toLong())
         }
         compose.showIn(phone) {
             XreroTheme { LicenceTextScreen(Notices.all.first(), onBack = {}) }
         }
-        compose.waitUntil(5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true))
-                .fetchSemanticsNodes().isNotEmpty()
+        val shown = { compose.onAllNodes(androidx.compose.ui.test.hasText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true))
+            .fetchSemanticsNodes().isNotEmpty() }
+        try {
+            compose.waitUntil(5_000) { shown() }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            // say what the screen shows instead (CI run 47650345406 timed out here twice with no other clue)
+            val texts = compose.onAllNodes(androidx.compose.ui.test.hasText("", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().flatMap { node ->
+                    node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }
+                        .map { "${it.text.length} chars: " + it.text.take(80).replace('\n', ' ') }
+                }
+            throw AssertionError("the AGPL text is not on the licence screen; texts on screen: $texts", e)
         }
     }
 }
