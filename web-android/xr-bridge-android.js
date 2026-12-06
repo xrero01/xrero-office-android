@@ -255,6 +255,21 @@
     if (typeof ME === 'function' && typeof w.dispatchEvent === 'function') w.dispatchEvent(new ME('message', { data: data }));
     else if (typeof w.onmessage === 'function') w.onmessage({ data: data });
   }
+  // xr-host.js points sdkjs's font and picture loading at the app's routes (patchEngine, every 25 ms). sdk-all.js,
+  // when it loads, puts the desktop's own font loader back (an XMLHttpRequest to ascdesktop://fonts/<id>: here a
+  // request that fails without an error, so the open waits for that font for ever) and asks for the document in the
+  // same task. The normal conversion answers seconds later, long after xr-host.js has patched it again; the early
+  // answer must not overtake that (CI run 47629064300: the 200-page document never opened, three loads in a row).
+  // So it goes once the patches are in place - in practice the next 25 ms tick - and after PATCH_MAX_MS anyway.
+  var PATCH_MAX_MS = 3000;
+  function enginePatched() {
+    var F = window.AscFonts && window.AscFonts.CFontFileLoader, D = window.AscCommon && window.AscCommon.DocumentUrls;
+    var load = F && F.prototype && F.prototype.LoadFontAsync;
+    if (!(load && load.__xr)) return false;
+    return !(D && D.prototype) || ['getImageUrl', 'getUrl', 'getImageLocal'].every(function (k) {
+      return typeof D.prototype[k] !== 'function' || !!D.prototype[k].__xr;
+    });
+  }
   function startEarly() {
     var NW = window.Worker;
     var ext = (/\.([a-z0-9]+)$/i.exec(String(cfg.title || '')) || [0, ''])[1].toLowerCase();
@@ -269,9 +284,16 @@
       if (!q || !d) return;
       st.q = null; st.reply = null;
       if (d.ok) {
-        mark('handed');
-        var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms };
-        timer(function () { deliver(w, out); }, 0);
+        var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms }, t0 = clock();
+        timer(function go() {
+          var waited = clock() - t0;
+          if (!enginePatched() && waited < PATCH_MAX_MS) { timer(go, 10); return; }
+          if (waited >= PATCH_MAX_MS) {
+            log('x2t: the engine patches of xr-host.js not in place after ' + Math.round(waited) + ' ms: the document goes anyway');
+          }
+          mark('handed');
+          deliver(w, out);
+        }, 0);
       } else {
         log('x2t: the early conversion failed (' + d.error + '): converting again');
         send.call(w, q);
@@ -419,6 +441,19 @@
     })();
   }
 
+  // the engine has not got the document STALL_MS after asking for it (the app reloads at 40 s): one log line with
+  // where it stands, so a reload has a cause in the log
+  var STALL_MS = 20000;
+  function stalled() {
+    if (readyStage !== 0) return;
+    var a = window.__xrApi || {}, st = {};
+    ['isLoadFullApi', 'isDocumentLoadComplete', 'ServerIdWaitComplete', 'ServerImagesWaitComplete', 'LoadedObject',
+     'bInit_word_control'].forEach(function (k) { try { st[k] = a[k]; } catch (e) {} });
+    var F = window.AscFonts && window.AscFonts.CFontFileLoader, fl = F && F.prototype && F.prototype.LoadFontAsync;
+    log('stall: no document in the engine ' + STALL_MS + ' ms after it asked ' + JSON.stringify({ marks: marks, api: st,
+      fontLoader: fl ? (fl.__xr ? 'xr-host' : 'sdkjs') : 'none', patched: enginePatched() }));
+  }
+
   window.XreroHost = {
     platform: 'android',
     lang: cfg.lang === 'ar' ? 'ar' : 'en',
@@ -428,6 +463,7 @@
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
       mark('open');
+      if (EDITOR && readyStage === 0) timer(stalled, STALL_MS);
       var p = openP;                                     // fetched early (F-014): handed over once
       openP = null;
       return p || fetchOpen();

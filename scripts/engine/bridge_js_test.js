@@ -106,6 +106,8 @@ function loadEditor(cfg, o) {
     MessageEvent: FakeMessageEvent,
     setTimeout,
     requestAnimationFrame: (fn) => setTimeout(fn, 2),
+    // sdkjs as xr-host.js's patchEngine leaves it: its font loader (and picture URLs) are xr-host.js's
+    AscFonts: { CFontFileLoader: { prototype: { LoadFontAsync: Object.assign(function () {}, { __xr: true }) } } },
     getComputedStyle: (e) => ({ display: dom[e.key] ? 'block' : 'none', visibility: 'visible' }),
     __xrApi: o.noPages ? {} : { getCountPages: () => dom.pages },
   };
@@ -117,7 +119,7 @@ function loadEditor(cfg, o) {
     location: window.location,
   };
   vm.createContext(ctx);
-  vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', ctx);
+  vm.runInContext('(function(window, location){' + (o.src || SRC) + '\n}).call(window, window, location);', ctx);
   const ui = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'ui').map((m) => m.c);
   const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
   return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock };
@@ -174,6 +176,59 @@ async function editorFrameTests() {
   await until(() => r.answers.length > 0);
   ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
      'early, still converting: answered once the conversion is done ' + JSON.stringify({ n: r.answers.length, got: t.workers[0].got.map((q) => q.id) }));
+
+  // sdk-all.js has just put the desktop's own font loader back (ascdesktop://fonts/, xr-host.js re-patches it on its
+  // next 25 ms tick): the early answer waits for that - delivered before it, the open waits for its fonts for ever
+  t = loadEditor(cfg);
+  await tick(5);
+  const FL = t.window.AscFonts.CFontFileLoader.prototype;
+  FL.LoadFontAsync = function () {};
+  r = await xrHostOpen(t.H, t.window);
+  await tick(60);
+  ok(r.answers.length === 0, "early: no answer while sdkjs's font loader is not xr-host.js's (sdk-all.js just loaded)");
+  FL.LoadFontAsync = Object.assign(function () {}, { __xr: true });
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
+     'early: answered once xr-host.js has patched it again');
+  // the same for the picture URLs (AscCommon.DocumentUrls)
+  t = loadEditor(cfg);
+  await tick(5);
+  t.window.AscCommon = { DocumentUrls: { prototype: { getImageUrl: function () {}, getUrl: Object.assign(function () {}, { __xr: true }) } } };
+  r = await xrHostOpen(t.H, t.window);
+  await tick(60);
+  ok(r.answers.length === 0, "early: no answer while the picture URLs are not xr-host.js's");
+  t.window.AscCommon.DocumentUrls.prototype.getImageUrl.__xr = true;
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].ok, 'early: answered once they are');
+  // never patched (xr-host.js gone): the document goes anyway after 3 s, and the log says so
+  t = loadEditor(cfg);
+  await tick(5);
+  t.window.AscFonts.CFontFileLoader.prototype.LoadFontAsync = function () {};
+  r = await xrHostOpen(t.H, t.window);
+  await tick(40);
+  t.clock.t += 3001;
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the engine patches of xr-host.js not in place after') === 0),
+     'early: never patched -> answered after 3 s anyway, logged');
+
+  // the engine has no document 20 s after asking (here 50 ms): one 'stall:' line with where it stands; none once loaded
+  const STALL_SRC = SRC.replace('var STALL_MS = 20000;', 'var STALL_MS = 50;');
+  ok(STALL_SRC !== SRC, 'stall: the delay is the constant STALL_MS');
+  t = loadEditor(cfg, { src: STALL_SRC });
+  t.window.__xrApi.isLoadFullApi = true;
+  t.window.AscFonts.CFontFileLoader.prototype.LoadFontAsync = function () {};
+  await t.H.openFile();
+  await until(() => t.logs().some((m) => m.indexOf('stall:') === 0), 2000);
+  const sl = t.logs().filter((m) => m.indexOf('stall:') === 0);
+  const sj = sl.length ? JSON.parse(sl[0].slice(sl[0].indexOf('{'))) : null;
+  ok(sl.length === 1 && sj.api.isLoadFullApi === true && sj.fontLoader === 'sdkjs' && sj.patched === false && sj.marks.open >= 0,
+     'stall: logged with the engine state and whose font loader is in place ' + (sl[0] || '').slice(0, 160));
+  t = loadEditor(cfg, { src: STALL_SRC });
+  await t.H.openFile();
+  t.H.command('ready', '');
+  await tick(120);
+  ok(!t.logs().some((m) => m.indexOf('stall:') === 0), 'stall: nothing when the engine has the document');
 
   // the early conversion failed: xr-host.js's request goes to the worker (the normal path, its normal answer)
   t = loadEditor(cfg, { failEarly: true });
