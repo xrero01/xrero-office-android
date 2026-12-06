@@ -241,11 +241,14 @@
   // page is the one a cold open would have made for that document (same editor, language, theme, layout and transport:
   // the app adopts a warm page only when they are the same). Times stay ms from the warm page's start ('adopted' =
   // when the document came; the app's own trace times the open from the editor screen's start).
+  // The app learns that the page has booted (sdkjs waits for its document) from the log line WARM_WAITS (EditorWarmup).
   var WARM = cfg.warm === true;
-  var adopted = null;
+  var WARM_WAITS = 'warm: sdkjs waits for its document';
+  var adopted = null, handedOver = false;
   if (WARM && EDITOR) {
     adopted = call({ cmd: 'warm' }).then(function (a) {
       if (!a || !a.title || !a.open) throw new Error('the app gave no document');
+      handedOver = true;
       cfg.title = String(a.title);
       cfg.open = String(a.open);
       if (window.XreroHost) window.XreroHost.title = cfg.title;
@@ -686,7 +689,12 @@
         return p || fetchOpen();
       };
       // a warm page (F-014 round 2): the document is the one the app hands over; asked before that, the request waits
-      if (adopted) { var a = adopted; adopted = null; return a.then(take); }
+      if (adopted) {
+        if (!handedOver) log(WARM_WAITS + ' (booted in ' + marks.open + ' ms)');
+        var a = adopted;
+        adopted = null;
+        return a.then(take);
+      }
       return take();
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },

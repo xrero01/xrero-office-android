@@ -88,8 +88,11 @@ def collect(out, label):
                     if re.match(r"load #1: ", line):
                         warm = "the pre-warmed page" in line
                         d.setdefault("warmAdopted", []).append(1 if warm else 0)
-                        if warm:
-                            d.setdefault("warmBootedBeforeTap", []).append(1 if "waiting for its document" in line else 0)
+                    # the bridge's own line at the hand-over: how old the page was, whether sdkjs had booted (asked) by then
+                    m = re.match(r"warm: the document came (\d+) ms after the page started \((sdkjs had asked|sdkjs had not asked)", line)
+                    if m:
+                        d.setdefault("warmPageAgeMs", []).append(int(m.group(1)))
+                        d.setdefault("warmBootedBeforeTap", []).append(1 if m.group(2) == "sdkjs had asked" else 0)
                     m = re.match(r"no pre-warmed page \((.*)\)$", line)
                     if m:
                         d.setdefault("warmNone", []).append(m.group(1))
@@ -184,6 +187,7 @@ ROWS = (
     ("stylesAtMs", "page: ... built this long after on screen"),
     ("warmAdopted", "pre-warmed page taken over (1 = yes, 0 = no)"),
     ("warmBootedBeforeTap", "pre-warmed page had booted (sdkjs waiting) before the tap (1/0)"),
+    ("warmPageAgeMs", "pre-warmed page: its age when the document was handed over"),
     ("adoptedToShownMs", "page: document handed over -> on screen (pre-warmed page)"),
     ("home.appPssKb", "Home before the tap: app PSS (MB)"),
     ("home.rendererPssKb", "Home before the tap: WebView renderer PSS (MB; none = no renderer)"),

@@ -95,7 +95,7 @@ object Kit {
         waitFor("the pre-warmed page booted (sdkjs waits for its document)", 180_000, 250) {
             var st = ""
             inst.runOnMainSync { st = EditorWarmup.state() }
-            st == "asked"
+            st == "booted"
         }
         return home
     }

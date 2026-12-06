@@ -224,7 +224,7 @@ class EditorEngine(
         themeInFlight = ""
         log("load #$loads: ${document.kind.doctype} '${document.name}' lang=$lang theme=$loadedTheme layout=${warm.key.layout} " +
             "(window ${activity.resources.configuration.screenWidthDp} dp) bridge=$transport - the pre-warmed page " +
-            "(started ${SystemClock.elapsedRealtime() - warm.startedAt} ms ago, ${if (warm.host.asked) "waiting for its document" else "still starting"})")
+            "(started ${SystemClock.elapsedRealtime() - warm.startedAt} ms ago, ${warm.host.stage()})")
         main.removeCallbacks(watchdog)
         main.postDelayed(watchdog, WATCHDOG_MS)
         loadStarted = SystemClock.elapsedRealtime()

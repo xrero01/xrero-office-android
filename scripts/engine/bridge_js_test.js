@@ -504,6 +504,8 @@ async function editorFrameTests() {
   xrHostOpen(t.H, t.window).then((x) => { wr = x; });
   await tick(30);
   ok(wr === null && t.fetched.length === 0 && t.workers[0].got.length === 0, "warm: sdkjs's request for the document waits");
+  ok(t.logs().filter((m) => /^warm: sdkjs waits for its document \(booted in \d+ ms\)$/.test(m)).length === 1,
+     'warm: the app is told that the page has booted (sdkjs waits) ' + JSON.stringify(t.logs().filter((m) => m.indexOf('warm') === 0)));
   t.clock.t = 7000;
   t.reply({ id: wq[0].id, ok: true, value: { title: 'تقرير.docx', open: ORIGIN + '/xr-io/open/tok2' } });
   await until(() => wr !== null);
@@ -527,6 +529,7 @@ async function editorFrameTests() {
   await until(() => wr.answers.length > 0);
   ok(wr.answers.length === 1 && wr.answers[0].ok && t.workers[0].got.length === 1, 'warm, handed over first: converted once');
   ok(t.logs().some((m) => /sdkjs had not asked for it yet/.test(m)), 'warm, handed over first: logged as such');
+  ok(!t.logs().some((m) => m.indexOf('warm: sdkjs waits') === 0), 'warm, handed over first: sdkjs never waited, never said');
   // the app answers without a document (never in the app; a broken answer): the open fails, the log says why
   t = loadEditor(wcfg);
   wq = t.calls().filter((m) => m.cmd === 'warm');

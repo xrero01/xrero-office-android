@@ -79,8 +79,11 @@ object EditorWarmup {
     private var editors = 0
     private var trimRegistered: Context? = null
 
-    /** for tests: "none", "loading", "asked" (sdkjs waits for its document) */
-    fun state(): String = warm?.let { if (it.host.asked) "asked" else "loading" } ?: "none"
+    /**
+     * for tests: "none"; "loading" (the page is loading); "frame" (the editor frame has started and asked the app for
+     * its document); "booted" (web-apps and sdkjs have booted: sdkjs waits for its document)
+     */
+    fun state(): String = warm?.let { if (it.host.booted) "booted" else if (it.host.asked) "frame" else "loading" } ?: "none"
 
     /** for tests and the log: the key of the page waiting now, or null */
     fun key(): Key? = warm?.key
@@ -231,7 +234,7 @@ object EditorWarmup {
         warm = null
         unregisterTrim()
         w.context.baseContext = activity
-        log("taken by an editor after ${SystemClock.elapsedRealtime() - w.startedAt} ms (${if (w.host.asked) "booted" else "still booting"})")
+        log("taken by an editor after ${SystemClock.elapsedRealtime() - w.startedAt} ms (${w.host.stage()})")
         return w
     }
 
@@ -240,7 +243,7 @@ object EditorWarmup {
         val w = warm ?: return
         warm = null
         unregisterTrim()
-        log("released: $why (after ${SystemClock.elapsedRealtime() - w.startedAt} ms, ${if (w.host.asked) "booted" else "still booting"})")
+        log("released: $why (after ${SystemClock.elapsedRealtime() - w.startedAt} ms, ${w.host.stage()})")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) w.scripts.forEach { it.remove() }
         w.web.destroy()
     }
@@ -295,9 +298,16 @@ object EditorWarmup {
         private var question: ((JSONObject?) -> Unit)? = null
         private var answer: JSONObject? = null
 
-        /** sdkjs asked for the document (the bridge's 'warm' came) */
+        /** the editor frame started and asked for its document (the bridge's 'warm' came) */
         var asked = false
             private set
+
+        /** web-apps and sdkjs have booted: sdkjs waits for its document (the bridge's log line [BOOTED]) */
+        var booted = false
+            private set
+
+        /** for the log: how far the page had come */
+        fun stage() = if (booted) "booted: sdkjs waits for its document" else "still booting"
 
         fun adopt(editor: HostBridge.Host, document: JSONObject) {
             target = editor
@@ -336,11 +346,14 @@ object EditorWarmup {
         }
 
         override fun log(m: String) {
-            target?.log(m) ?: run { if (held.size < MAX_HELD) held += "\u0000log" to "warm: $m" }
+            if (m.startsWith(BOOTED)) booted = true
+            target?.log(m) ?: run { if (held.size < MAX_HELD) held += "\u0000log" to (if (m.startsWith("warm: ")) m else "warm: $m") }
         }
 
         private companion object {
             const val MAX_HELD = 500
+            /** web-android/xr-bridge-android.js WARM_WAITS: sdkjs asked for its document before the app handed it over */
+            const val BOOTED = "warm: sdkjs waits for its document"
         }
     }
 }
