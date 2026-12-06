@@ -62,8 +62,11 @@ function loadEditor(cfg, o) {
   const workers = [];
   // x2t-worker.js as the bridge and xr-host.js see it: requests in, {id, ok, data, media, ms} out, async
   class FakeWorker {
-    constructor(url) { this.url = url; this.got = []; this.listeners = []; this.onmessage = null; workers.push(this); }
-    addEventListener(type, fn) { if (type === 'message') this.listeners.push(fn); }
+    constructor(url) { this.url = url; this.got = []; this.listeners = []; this.errorListeners = []; this.onmessage = null;
+                       this.terminated = false; workers.push(this); }
+    addEventListener(type, fn) { if (type === 'message') this.listeners.push(fn); if (type === 'error') this.errorListeners.push(fn); }
+    terminate() { this.terminated = true; }
+    fail(message) { this.errorListeners.forEach((fn) => fn({ type: 'error', message })); }
     // listeners in the order they were added, then onmessage (set later by xr-host.js); stopImmediatePropagation works
     dispatchEvent(e) {
       let stop = false;
@@ -76,7 +79,8 @@ function loadEditor(cfg, o) {
       this.got.push(q);
       const fail = o.failEarly && q.id === 'xr-early-open';
       const delay = q.id === 'xr-early-open' ? (o.earlyMs || 0) : 0;
-      setTimeout(() => this.dispatchEvent({ type: 'message', data: fail
+      if (o.hangEarly && q.id === 'xr-early-open') return;   // a worker that never answers
+      setTimeout(() => this.terminated || this.dispatchEvent({ type: 'message', data: fail
         ? { id: q.id, ok: false, error: 'x2t exit code 89' }
         : { id: q.id, ok: true, data: new Uint8Array([q.to.length, 1, 2]).buffer, media: [{ name: 'image1.png', data: new ArrayBuffer(2) }], ms: 42 } }), delay);
     }
@@ -236,14 +240,53 @@ async function editorFrameTests() {
   await tick(120);
   ok(!t.logs().some((m) => m.indexOf('stall:') === 0), 'stall: nothing when the engine has the document');
 
-  // the early conversion failed: xr-host.js's request goes to the worker (the normal path, its normal answer)
+  // the early conversion failed: a new worker converts xr-host.js's request (what xr-host.js would have started)
   t = loadEditor(cfg, { failEarly: true });
   await tick(5);
   r = await xrHostOpen(t.H, t.window);
-  await tick(10);
-  ok(t.workers[0].got.length === 2 && t.workers[0].got[1].id === 1 && r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok,
-     'early failed: the request is converted again the normal way');
-  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed (x2t exit code 89)') === 0), 'early failed: logged');
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && t.workers[0].terminated && t.workers[1].got.length === 1 && t.workers[1].got[0].id === 1 &&
+     r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok,
+     'early failed: a new worker converts the request, the answer reaches xr-host.js through its worker object');
+  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed (x2t exit code 89): a new worker converts') === 0),
+     'early failed: logged');
+  r.w.postMessage({ id: 2, name: 'x.docx', data: new ArrayBuffer(3), to: 'out.docx', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+  await until(() => r.answers.length > 1);
+  ok(t.workers[1].got.length === 2 && t.workers[1].got[1].id === 2 && r.answers[1].id === 2 && t.workers[0].got.length === 1,
+     "early failed: xr-host.js's later requests (a save) go to the new worker");
+
+  // the early worker reports an error after xr-host.js asked: the same take-over
+  t = loadEditor(cfg, { hangEarly: true });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await tick(20);
+  ok(r.answers.length === 0, 'early worker error: nothing before it');
+  t.workers[0].fail('out of memory');
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && t.workers[1].got[0].id === 1 && r.answers.length === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the early worker failed (out of memory): a new worker converts') === 0),
+     'early worker error: a new worker converts, logged');
+
+  // the early worker never answers: after EARLY_MAX_MS (here 100 ms) a new worker converts
+  const HANG_SRC = SRC.replace('var EARLY_MAX_MS = 20000;', 'var EARLY_MAX_MS = 100;');
+  ok(HANG_SRC !== SRC, 'early: the time limit is the constant EARLY_MAX_MS');
+  t = loadEditor(cfg, { hangEarly: true, src: HANG_SRC });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await tick(30);
+  ok(r.answers.length === 0, 'early, no answer: xr-host.js waits for the time limit');
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the early worker did not answer in 100 ms: a new worker converts') === 0),
+     'early, no answer: a new worker converts after the time limit, logged');
+
+  // ... and when that happens before xr-host.js asked for a worker, xr-host.js simply starts its own
+  t = loadEditor(cfg, { hangEarly: true, src: HANG_SRC });
+  await until(() => t.window.Worker === t.FakeWorker);
+  r = await xrHostOpen(t.H, t.window);
+  await until(() => r.answers.length > 0);
+  ok(t.window.Worker === t.FakeWorker && t.workers.length === 2 && r.w === t.workers[1] && r.answers[0].ok && t.workers[0].terminated,
+     'early, no answer before xr-host.js asked: xr-host.js gets a new worker of its own');
 
   // a request that is not the open conversion (other bytes) is not answered from the early result
   t = loadEditor(cfg);

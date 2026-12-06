@@ -250,6 +250,8 @@
   var X2T_BASE = ORIGIN + '/app/x2t/';
   var X2T_URL = X2T_BASE + 'x2t-worker.js?base=' + encodeURIComponent(X2T_BASE);
   var EARLY_ID = 'xr-early-open';
+  var EARLY_MAX_MS = 20000;
+  var early = null;                                      // the early conversion's state (the stall line shows it)
   function deliver(w, data) {
     var ME = window.MessageEvent;
     if (typeof ME === 'function' && typeof w.dispatchEvent === 'function') w.dispatchEvent(new ME('message', { data: data }));
@@ -278,36 +280,57 @@
     try { w = new NW(X2T_URL); } catch (e) { return; }
     mark('x2tWorker');
     var send = w.postMessage;                            // the browser's own (Worker.prototype.postMessage)
-    var st = { name: String(cfg.title || ''), data: null, reply: null, q: null, used: false, claimed: false };
+    var st = early = { name: String(cfg.title || ''), data: null, reply: null, q: null, used: false, claimed: false,
+                       done: false, dead: false, alt: null };
+    var XW;
     function hand() {
       var q = st.q, d = st.reply;
       if (!q || !d) return;
       st.q = null; st.reply = null;
-      if (d.ok) {
-        var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms }, t0 = clock();
-        timer(function go() {
-          var waited = clock() - t0;
-          if (!enginePatched() && waited < PATCH_MAX_MS) { timer(go, 10); return; }
-          if (waited >= PATCH_MAX_MS) {
-            log('x2t: the engine patches of xr-host.js not in place after ' + Math.round(waited) + ' ms: the document goes anyway');
-          }
-          mark('handed');
-          deliver(w, out);
-        }, 0);
-      } else {
-        log('x2t: the early conversion failed (' + d.error + '): converting again');
-        send.call(w, q);
-      }
+      var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms }, t0 = clock();
+      timer(function go() {
+        var waited = clock() - t0;
+        if (!enginePatched() && waited < PATCH_MAX_MS) { timer(go, 10); return; }
+        if (waited >= PATCH_MAX_MS) {
+          log('x2t: the engine patches of xr-host.js not in place after ' + Math.round(waited) + ' ms: the document goes anyway');
+        }
+        mark('handed');
+        deliver(w, out);
+      }, 0);
+    }
+    // The early worker failed (an error event, a failed conversion) or has not answered EARLY_MAX_MS after the request
+    // (CI run 47632164405: the first cold open of the 200-page document, no answer 31 s after it - xr-host.js waited
+    // for ever, the app reloaded at 40 s). A new worker - the one xr-host.js would have started without F-014 - takes
+    // over: before xr-host.js asked for a worker, it simply gets its own; after, it keeps the object it holds, its
+    // requests go to the new worker and the answers come back through that object.
+    function abandon(why) {
+      if (st.done || st.dead) return;
+      st.dead = true;
+      mark('x2tAbandoned');
+      log('x2t: the early ' + why + ': a new worker converts');
+      try { w.terminate(); } catch (e) {}
+      if (!st.claimed) { if (window.Worker === XW) window.Worker = NW; return; }
+      var alt = st.alt = new NW(X2T_URL);
+      alt.addEventListener('message', function (e) { deliver(w, e.data); });
+      alt.addEventListener('error', function (e) { log('x2t worker error ' + (e && e.message || '')); });
+      if (st.q) { var q = st.q; st.q = null; alt.postMessage(q); }
     }
     w.addEventListener('message', function (e) {      // registered first: runs before xr-host.js's onmessage
       var d = e && e.data;
       if (!d || d.id !== EARLY_ID) return;
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();   // not xr-host.js's answer
+      if (st.dead) return;
       mark('x2tDone');
+      if (!d.ok) { abandon('conversion failed (' + d.error + ')'); return; }
+      st.done = true;
       st.reply = d;
       hand();
     });
+    w.addEventListener('error', function (e) {
+      if (!st.done && !st.dead) abandon('worker failed (' + (e && e.message || 'error') + ')');
+    });
     w.postMessage = function (q) {
+      if (st.alt) return st.alt.postMessage.apply(st.alt, arguments);
       if (!st.used && st.data && q && q.id !== EARLY_ID && q.data === st.data && q.to === 'Editor.bin' &&
           q.name === st.name && !(q.media && q.media.length) && !(q.changes && q.changes.length) && !q.fromChanges &&
           !q.fonts && !q.formatTo) {
@@ -325,9 +348,10 @@
       mark('x2tPost');
       send.call(w, { id: EARLY_ID, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [],
                      fromChanges: false, fonts: null, formatTo: 0 });
+      timer(function () { abandon('worker did not answer in ' + EARLY_MAX_MS + ' ms'); }, EARLY_MAX_MS);
     }, function () {});
-    var XW = function Worker(url, opts) {
-      if (!st.claimed && String(url) === X2T_URL) {
+    XW = function Worker(url, opts) {
+      if (!st.claimed && !st.dead && String(url) === X2T_URL) {
         st.claimed = true;
         if (window.Worker === XW) window.Worker = NW;
         mark('claimed');
@@ -485,7 +509,8 @@
      'bInit_word_control'].forEach(function (k) { try { st[k] = a[k]; } catch (e) {} });
     var F = window.AscFonts && window.AscFonts.CFontFileLoader, fl = F && F.prototype && F.prototype.LoadFontAsync;
     log('stall: no document in the engine ' + STALL_MS + ' ms after it asked ' + JSON.stringify({ marks: marks, api: st,
-      fontLoader: fl ? (fl.__xr ? 'xr-host' : 'sdkjs') : 'none', patched: enginePatched() }));
+      fontLoader: fl ? (fl.__xr ? 'xr-host' : 'sdkjs') : 'none', patched: enginePatched(),
+      x2t: early ? { claimed: early.claimed, asked: early.used, done: early.done, abandoned: early.dead } : null }));
   }
 
   // Where the open's last task goes (profile line 'steps', ms): CI run 47629064300 showed one main-thread task of
