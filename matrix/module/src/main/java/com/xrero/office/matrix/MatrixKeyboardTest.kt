@@ -280,7 +280,11 @@ class MatrixKeyboardTest {
             val text = r.optString("v")
             val expected = picked?.let { want.replace("{pick}", it) } ?: want
             val (v, extra) = Txt.verdict(text, expected)
-            rec.step("kb", id, if (problems.isNotEmpty() || (want.contains("{pick}") && picked == null)) FAIL else v,
+            rec.step("kb", id, when {
+                problems.isNotEmpty() -> FAIL
+                want.contains("{pick}") && picked == null -> BLOCKED   // no suggestion read: nothing was tested
+                else -> v
+            },
                 "control: a plain <textarea> in the app's WebView, outside the editor (focus=${r.optString("focus")}); " +
                     "Gboard typed -> '${Txt.show(text)}', want '${Txt.show(expected)}'$extra; $note EditorInfo: $info; " +
                     "page events: ${ev.take(900)}" + (if (problems.isNotEmpty()) "; keyboard: $problems" else "") +
@@ -298,6 +302,7 @@ class MatrixKeyboardTest {
     private var forceFail: String? = null
     private var notApplicable: String? = null
     private var picked: String? = null
+    private var noSug = 0
     private val problems = ArrayList<String>()
 
     /** keyboard in [lang], then [text] key by key (' ' space, '\n' enter, '\b' delete) */
@@ -315,6 +320,7 @@ class MatrixKeyboardTest {
         val p = sug.firstOrNull { it.label.trim().lowercase().startsWith(prefix) && it.label.trim().length > prefix.length }
             ?: sug.getOrNull(sug.size / 2)
         picked = p?.label?.trim()
+        if (sug.isEmpty()) rec.attach("gboard-no-suggestions-${++noSug}.txt", Gboard.dump())
         note.append("suggestions ${sug.map { it.label.trim() }}; picked '${picked}'; ")
         if (p != null) Gboard.tap(p, 600)
     }
@@ -354,7 +360,8 @@ class MatrixKeyboardTest {
                 problems.isNotEmpty() -> FAIL
                 forceFail != null -> FAIL
                 notApplicable != null -> INFO
-                want.contains("{pick}") && picked == null -> FAIL
+                // the harness could not read a suggestion to tap (seen with an Arabic phone language): not tested
+                want.contains("{pick}") && picked == null -> BLOCKED
                 else -> v
             }
             rec.step("kb", id, status,
