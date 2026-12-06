@@ -22,7 +22,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.FixMethodOrder
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 import java.io.File
@@ -60,9 +62,13 @@ class LifecycleTest {
 
     private val support by lazy { WebViewSupport.check(Kit.app) }
 
+    @get:Rule
+    val testName = TestName()
+
     @Before
     fun webViewCanRunTheEditor() {
-        Results.name = "lifecycle"
+        // (h) runs in an instrumentation run of its own: its own results file (it overwrote the gating run's results)
+        Results.name = if (testName.methodName.startsWith("h_")) "lifecycle-gboard" else "lifecycle"
         Results.put("webview", support.describe())
         assumeTrue("editor needs ${WebViewSupport.MIN_MAJOR}+: ${support.describe()}", support.usable)
     }
@@ -519,6 +525,10 @@ class LifecycleTest {
             }.isSuccess
             assertTrue("control: the keyboard's Paste does not reach the editor on this device (no leave yet): $first", pasteWorks)
             val from = d.log().size
+            // a save started by the leave (round 1: at top-resumed lost) blocks the editor's input until it ends; its
+            // write waits 8 s here, so that it is still running while the user types - on the emulator the return from
+            // Overview itself can take seconds (the recents transition), and a 2 s save would end before the typing
+            EditorEngine.debugWriteDelayMs = 8000
             val t0 = SystemClock.elapsedRealtime()
             Kit.shell("input keyevent KEYCODE_APP_SWITCH")
             Life.waitUntil(t0 + 200)
@@ -547,6 +557,7 @@ class LifecycleTest {
                     got == expected
                 }
             }
+            EditorEngine.debugWriteDelayMs = 0
             val counts = got.groupingBy { it }.eachCount()
             val lost = words.filter { (counts[it] ?: 0) < 1 } +
                 (if ((counts[pasted] ?: 0) < 2) listOf("<the paste>") else emptyList())
@@ -556,7 +567,8 @@ class LifecycleTest {
             Results.put(key, JSONObject().put("backAtMs", backAt).put("typingFromMs", typeAt).put("typingDoneMs", doneAt)
                 .put("typed", words.size).put("lost", JSONArray(lost)).put("doubled", JSONArray(doubled))
                 .put("extra", JSONArray(extra)).put("got", JSONArray(got))
-                .put("lines", JSONArray(lines.filter { it.contains("sav") || it.contains("snapshot") || it.contains("paste") })))
+                .put("lines", JSONArray(lines.filter { it.contains("sav") || it.contains("snapshot") || it.contains("paste") }))
+                .put("savesStartedBeforeTypingEnded", lines.count { it.startsWith("save start") }))
             Kit.screenshot(name)
             d.save()
             d.keepFile("$name.docx")
