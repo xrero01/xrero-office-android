@@ -340,6 +340,38 @@
   }
   try { startEarly(); } catch (e) { log('x2t: early start failed: ' + (e && e.message || e)); }
 
+  // F-014: sdkjs's engine, fetched from the frame's start. web-apps asks for sdk-all.js (30 MB) only after require.js,
+  // app.js, sdk-all-min.js and all its controllers and views are in and the API object exists - seconds into the boot,
+  // and the asset route serves it from then on. A <link rel=preload> for the same URL (the one sdkjs builds from
+  // sdk-all-min.js's directory) starts that fetch at document start; the <script> sdkjs adds later takes the preloaded
+  // response instead of fetching again. Document, spreadsheet and presentation editors (the PDF editor is left as is).
+  var SDK = { document: 'word', spreadsheet: 'cell', presentation: 'slide' };
+  function preloadSdk() {
+    var m = /^(.*)\/web-apps\/apps\/(document|spreadsheet|presentation)editor\/main\//.exec(String(location.pathname || ''));
+    var D = window.document;
+    if (!m || !D || typeof D.createElement !== 'function') return;
+    function add(root) {
+      ['sdk-all-min.js', 'sdk-all.js'].forEach(function (f) {
+        var l = D.createElement('link');
+        l.rel = 'preload';
+        l.as = 'script';
+        l.href = ORIGIN + m[1] + '/sdkjs/' + SDK[m[2]] + '/' + f;
+        root.appendChild(l);
+      });
+      mark('preload');
+    }
+    var root = D.head || D.documentElement, MO = window.MutationObserver;
+    if (root) { add(root); return; }
+    if (typeof MO !== 'function') return;
+    // document start can come before the parser has made <html>: add them as soon as it has
+    var mo = new MO(function () {
+      var r = D.head || D.documentElement;
+      if (r) { mo.disconnect(); add(r); }
+    });
+    mo.observe(D, { childList: true, subtree: true });
+  }
+  try { preloadSdk(); } catch (e) { log('preload: ' + (e && e.message || e)); }
+
   // F-017: "ready" = the document is on screen and can be typed in. xr-host.js says 'ready' from the engine's
   // asc_onDocumentContentReady, which sdkjs fires in the middle of its open task (word/api.js _openDocumentEndCallback:
   // before End_SilentMode, RecalculateFromStart, GenerateStyles ...) - the page is laid out and painted only after
@@ -383,6 +415,7 @@
       var off = ((PERF && PERF.timeOrigin) || T0) - T0;
       PERF.getEntriesByType('resource').forEach(function (e) {
         iv.push([e.startTime + off, e.startTime + off + e.duration]);
+        if (/\/sdk-all\.js$/.test(String(e.name).replace(/[?#].*$/, ''))) o.sdkFetches = (o.sdkFetches || 0) + 1;
         var n = String(e.name).replace(/[?#].*$/, '').split('/').slice(-2).join('/');
         if (e.duration >= 40 || /sdk-all|\/app\.js|\/code\.js|xr-io/.test(n)) {
           o.res.push([n, Math.round(e.startTime + off), Math.round(e.duration)]);

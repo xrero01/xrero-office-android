@@ -85,8 +85,12 @@ function loadEditor(cfg, o) {
   // the page: web-apps' skeleton, its load mask, the engine's page count
   const dom = { skeleton: true, mask: false, pages: 0 };
   const el = (key) => ({ key, getClientRects: () => (dom[key] ? [{}] : []) });
+  const appended = [];
+  const observers = [];
   const document = {
     activeElement: null,
+    createElement: (tag) => ({ tagName: String(tag).toUpperCase() }),
+    documentElement: o.noRoot ? null : { appendChild: (e) => { appended.push(e); return e; } },
     getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
     querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
   };
@@ -106,6 +110,8 @@ function loadEditor(cfg, o) {
     MessageEvent: FakeMessageEvent,
     setTimeout,
     requestAnimationFrame: (fn) => setTimeout(fn, 2),
+    MutationObserver: class { constructor(fn) { observers.push(this); this.fn = fn; this.on = false; }
+                              observe() { this.on = true; } disconnect() { this.on = false; } },
     // sdkjs as xr-host.js's patchEngine leaves it: its font loader (and picture URLs) are xr-host.js's
     AscFonts: { CFontFileLoader: { prototype: { LoadFontAsync: Object.assign(function () {}, { __xr: true }) } } },
     getComputedStyle: (e) => ({ display: dom[e.key] ? 'block' : 'none', visibility: 'visible' }),
@@ -122,7 +128,7 @@ function loadEditor(cfg, o) {
   vm.runInContext('(function(window, location){' + (o.src || SRC) + '\n}).call(window, window, location);', ctx);
   const ui = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'ui').map((m) => m.c);
   const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
-  return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock };
+  return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
 }
 
 // what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
@@ -259,6 +265,29 @@ async function editorFrameTests() {
   t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
   ok(t.workers.length === 0 && t.fetched.length === 0 && t.window.Worker === t.FakeWorker, 'early: nothing in the top frame');
 
+  // ---- F-014: sdkjs's engine (sdk-all-min.js, sdk-all.js) is preloaded from the editor frame's start
+  const pre = (tt) => tt.appended.filter((e) => e.tagName === 'LINK' && e.rel === 'preload' && e.as === 'script').map((e) => e.href);
+  t = loadEditor(cfg);
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/word/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/word/sdk-all.js'].join(),
+     'preload: the document editor frame preloads word/sdk-all-min.js + sdk-all.js ' + JSON.stringify(pre(t)));
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/cell/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/cell/sdk-all.js'].join(),
+     'preload: spreadsheets preload cell/');
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pptx' }), { path: '/app/editors/web-apps/apps/presentationeditor/main/index.html' });
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/slide/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/slide/sdk-all.js'].join(),
+     'preload: presentations preload slide/');
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pdf' }), { path: '/app/editors/web-apps/apps/pdfeditor/main/index.html' });
+  ok(pre(t).length === 0, 'preload: nothing in the PDF editor');
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(pre(t).length === 0, 'preload: nothing in the top frame');
+  // document start before the parser made <html>: the links go in as soon as it has
+  t = loadEditor(cfg, { noRoot: true });
+  ok(pre(t).length === 0 && t.observers.length === 1 && t.observers[0].on, 'preload: no <html> yet -> waits for it');
+  t.document.documentElement = { appendChild: (e) => { t.appended.push(e); return e; } };
+  t.observers[0].fn([]);
+  ok(pre(t).length === 2 && pre(t)[1] === ORIGIN + '/app/editors/sdkjs/word/sdk-all.js' && !t.observers[0].on,
+     'preload: added once <html> exists, then stops watching');
+
   // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
   t = loadEditor(cfg);
   t.H.command('ready', '');
@@ -281,7 +310,7 @@ async function editorFrameTests() {
   const pl = lg.filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
   ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.pages === 3,
      'ready: the profile line has the milestones (ms from the top frame start) ' + JSON.stringify(pl && pl.marks));
-  ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0,
+  ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0 && pl.sdkFetches === 1,
      'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
   t.H.command('ready', '');
   ok(t.ui().join() === 'loaded,ready,ready', 'ready: later readys go as they come');

@@ -97,6 +97,10 @@ def collect(out, label):
                         for f in ("ms", "n", "net", "cpu"):
                             if isinstance(st.get(f), (int, float)):
                                 d.setdefault("%s.%s" % (k, f), []).append(st[f])
+                    if isinstance(prof.get("sdkFetches"), (int, float)):
+                        d.setdefault("sdkFetches", []).append(prof["sdkFetches"])
+                    if isinstance(mk.get("preload"), (int, float)):
+                        d.setdefault("mark.preload", []).append(mk["preload"])
                     if isinstance(prof.get("nres"), (int, float)):
                         d.setdefault("nres", []).append(prof["nres"])
                     lt = prof.get("lt") or {}
@@ -118,6 +122,7 @@ ROWS = (
     ("displayedMs", "Android 'Displayed' - launch intent -> first frame"),
     ("editorWebViewFirstMs", "XR.editor.webview - WebView construction"),
     ("mark.frame", "page: editor frame starts (ms from top frame start)"),
+    ("mark.preload", "page: sdk-all.js preload issued"),
     ("mark.open", "page: sdkjs asks for the document (H.openFile)"),
     ("frameToOpenMs", "page: editor frame start -> asks for the document (web-apps + sdk-all.js boot)"),
     ("boot.n", "page: boot - fetches in it (count)"),
@@ -133,6 +138,7 @@ ROWS = (
     ("loadedToShownMs", "page: 'loaded' -> on screen (F-017 gap)"),
     ("mark.shown", "page: on screen ('ready')"),
     ("sdkAllFetchMs", "page: sdk-all.js fetch (29 MB through the asset route)"),
+    ("sdkFetches", "page: sdk-all.js fetches (count; 2 = the preload was not used)"),
     ("longTasksBeforeShownMs", "page: main-thread long tasks before on screen (sum)"),
     ("longTasksAfterShownMs", "page: main-thread long tasks in the 3 s after on screen (sum)"),
 )
