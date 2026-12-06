@@ -24,7 +24,7 @@ adb shell svc power stayon true || true
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true
 # a Play image updates Play services in its first minutes, and the system kills the clients of a dying Play services
-# process (the device matrix's "envkill"): let it settle first
+# process (the device matrix's "envkill"): let it settle first (SETTLE_S=0 on an image without Play, emulator-suite.sh)
 log "letting the system settle (${SETTLE_S:-120} s)"
 sleep "${SETTLE_S:-120}"
 {
@@ -34,6 +34,10 @@ sleep "${SETTLE_S:-120}"
   adb shell dumpsys package com.google.android.webview 2>/dev/null | grep -m1 versionName | sed 's/^ */com.google.android.webview /'
   echo "screen: $(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r')"
 } | tee "$OUT/device.txt"
+# the editor needs WebView 105+ (WebViewSupport.MIN_MAJOR): below that CloseCrashTest skips itself, and that is not a
+# failure (main's API 29 image has WebView 74); a skip where the editor can run is (unknown version = can run)
+WV_MAJOR=$(grep -m1 -oE 'versionName=[0-9]+' "$OUT/device.txt" | cut -d= -f2)
+WV_MAJOR=${WV_MAJOR:-999}
 
 log "installing $(du -h "$APP" | cut -f1) app + $(du -h "$TEST" | cut -f1) test APK"
 adb install -r -t "$APP" || { echo "app install failed"; exit 1; }
@@ -69,7 +73,11 @@ run() {  # <name> <test method>
   if grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=" "$OUT/instrument-$name.txt"; then BAD=1; fi
   if ! grep -qE "^OK \(|^Tests run:" "$OUT/instrument-$name.txt"; then echo "   (no test result line)"; BAD=1; fi
   if grep -q "^OK (0 tests)" "$OUT/instrument-$name.txt" || grep -q "INSTRUMENTATION_STATUS_CODE: -4" "$OUT/instrument-$name.txt"; then
-    echo "   SKIPPED: the editor did not run on this image - not a pass"; BAD=1
+    if [ "$WV_MAJOR" -ge 105 ]; then
+      echo "   SKIPPED although this WebView ($WV_MAJOR) runs the editor - not a pass"; BAD=1
+    else
+      echo "   SKIPPED: WebView $WV_MAJOR < 105, the editor cannot run on this image (not counted, not passed)"
+    fi
   fi
 }
 
