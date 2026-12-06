@@ -142,11 +142,15 @@ feat/store e57a208) is merged into `feat/perf`. The two conflicts were append-on
 main's debug-only web-assets block is replaced by this branch's allow-list (below), which still includes `debug`.
 So `feat/perf` -> main merges without conflicts as of d93e4c4.
 
-Branches not in main yet, by trial merge with `feat/perf` (2026-12-05, no push):
+Branches not in main yet, by trial merge with `feat/perf` after that merge and, for comparison, with main d93e4c4
+itself (2026-12-06, no push): `feat/perf` adds no conflicting file to any of them.
 
-- `feat/ime`, `feat/store-graphics`: merge cleanly.
-- `feat/scan`, `feat/qa`: `settings.gradle.kts` (and for scan `app/build.gradle.kts`): append-only, keep both sides.
-- `feat/release` (3268104) conflicts in `app/build.gradle.kts`: it keeps the web folder for `debug` only and adds
+- `feat/store-graphics` (4350526): clean.
+- `feat/ime` (ade565b): `app/src/androidTest/AndroidManifest.xml` - the same conflict with main itself, not perf's.
+- `feat/scan` (5a1ac10), `feat/qa` (c5f4a1d): `settings.gradle.kts` (scan also `app/build.gradle.kts`), the files they
+  already conflict on with main; the perf lines there are append-only: keep both sides.
+- `feat/release` (3268104): `.github/workflows/build.yml` and `scripts/android/make-upload-key.ps1` conflict with main
+  itself. In `app/build.gradle.kts` it keeps the web folder for `debug` only and adds
   a guard (`-Pxrero.noDebugWebAssets=true` for its debug bundle), and adds a `ciRelease` build type. Resolved block
   (both intents, nothing else; written from the two sides, not built here):
 
