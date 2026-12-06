@@ -67,7 +67,8 @@ object Env {
         if (version != Target.CONTRACT_VERSION) {
             return "the editor does not implement the perf trace contract v${Target.CONTRACT_VERSION} yet " +
                 "(manifest meta-data ${Target.META_CONTRACT} = $version): it emits no ${Target.EDITOR_READY} / " +
-                "${Target.EDITOR_LOAD} / ${Target.EDITOR_WEBVIEW} trace sections and no reportFullyDrawn, so a release " +
+                "${Target.EDITOR_LOAD} / ${Target.EDITOR_LOADED} / ${Target.EDITOR_WEBVIEW} trace sections and no " +
+                "reportFullyDrawn, so a release " +
                 "build shows no 'ready' to measure (docs/perf/PERF.md, Integration)"
         }
         if (!rooted()) {

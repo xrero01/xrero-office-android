@@ -16,11 +16,13 @@ import org.junit.runner.RunWith
 
 /**
  * Time to editor ready, cold (no app process, no renderer): EditorActivity is started on a document and the clock
- * stops when xr-host.js says "ready" - the document is on screen and can be edited.
+ * stops at "ready" - the document is on screen and can be edited (contract v2: the bridge sends it once the page shows
+ * the document, F-017).
  *
  * Measured from the trace contract (docs/perf/trace-contract.json):
  *  - editorReadyFirstMs   = XR.editor.ready   (EditorActivity.onCreate -> ready)          target <= 5000 ms
- *  - editorLoadFirstMs    = XR.editor.load    (loadUrl -> ready: page + engine + x2t + layout)
+ *  - editorLoadFirstMs    = XR.editor.load    (loadUrl -> ready: page + engine + x2t + layout + paint)
+ *  - editorLoadedFirstMs  = XR.editor.loaded  (loadUrl -> the engine has the document: v1's "ready")
  *  - editorWebViewFirstMs = XR.editor.webview (WebView construction; Chromium load in a fresh process)
  *  - launch-<test>.json: Android's own "Displayed" (launch -> first frame) and "Fully drawn" (launch -> ready, the
  *    reportFullyDrawn at ready, process start included) per iteration, from the log (Env.systemLaunchTimes; not
@@ -60,6 +62,7 @@ class EditorBenchmark {
             metrics = listOf(
                 TraceSectionMetric(Target.EDITOR_READY, TraceSectionMetric.Mode.First, "editorReady"),
                 TraceSectionMetric(Target.EDITOR_LOAD, TraceSectionMetric.Mode.First, "editorLoad"),
+                TraceSectionMetric(Target.EDITOR_LOADED, TraceSectionMetric.Mode.First, "editorLoaded"),
                 TraceSectionMetric(Target.EDITOR_WEBVIEW, TraceSectionMetric.Mode.First, "editorWebView"),
             ),
             compilationMode = CompilationMode.Partial(

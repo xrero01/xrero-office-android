@@ -47,6 +47,147 @@ function load(cfg) {
   return { H: window.XreroHost, window, sent, fetched, focused, El, document, reply: (o) => listener({ data: JSON.stringify(o) }) };
 }
 
+// ---- the editor frame (fix/perf F-014 / F-017): a fake Worker (x2t-worker.js protocol), a fake clock, a small DOM
+const ORIGIN = 'https://appassets.androidplatform.net';
+const X2T_URL = ORIGIN + '/app/x2t/x2t-worker.js?base=' + encodeURIComponent(ORIGIN + '/app/x2t/');
+const tick = (ms) => new Promise((r) => setTimeout(r, ms || 0));
+
+function loadEditor(cfg, o) {
+  o = o || {};
+  const sent = [];
+  const port = { postMessage: (m) => sent.push(m), addEventListener: () => {} };
+  const fetched = [];
+  const workers = [];
+  // x2t-worker.js as the bridge and xr-host.js see it: requests in, {id, ok, data, media, ms} out, async
+  class FakeWorker {
+    constructor(url) { this.url = url; this.got = []; this.listeners = []; this.onmessage = null; workers.push(this); }
+    addEventListener(type, fn) { if (type === 'message') this.listeners.push(fn); }
+    // listeners in the order they were added, then onmessage (set later by xr-host.js); stopImmediatePropagation works
+    dispatchEvent(e) {
+      let stop = false;
+      e.stopImmediatePropagation = () => { stop = true; };
+      for (const fn of this.listeners) { fn(e); if (stop) return true; }
+      if (typeof this.onmessage === 'function') this.onmessage(e);
+      return true;
+    }
+    postMessage(q) {
+      this.got.push(q);
+      const fail = o.failEarly && q.id === 'xr-early-open';
+      const delay = q.id === 'xr-early-open' ? (o.earlyMs || 0) : 0;
+      setTimeout(() => this.dispatchEvent({ type: 'message', data: fail
+        ? { id: q.id, ok: false, error: 'x2t exit code 89' }
+        : { id: q.id, ok: true, data: new Uint8Array([q.to.length, 1, 2]).buffer, media: [{ name: 'image1.png', data: new ArrayBuffer(2) }], ms: 42 } }), delay);
+    }
+  }
+  class FakeMessageEvent { constructor(type, init) { this.type = type; this.data = init.data; } }
+  // the page: web-apps' skeleton, its load mask, the engine's page count
+  const dom = { skeleton: true, mask: false, pages: 0 };
+  const el = (key) => ({ key, getClientRects: () => (dom[key] ? [{}] : []) });
+  const document = {
+    activeElement: null,
+    getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
+    querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
+  };
+  const clock = { t: 1000 };
+  const performance = { timeOrigin: 5000, now: () => clock.t, getEntriesByType: () => [
+    { name: ORIGIN + '/app/editors/sdkjs/word/sdk-all.js?_dc=1', startTime: 900, duration: 700 },
+    { name: ORIGIN + '/app/editors/web-apps/apps/documenteditor/main/app.js', startTime: 300, duration: 20 },
+    { name: ORIGIN + '/app/editors/web-apps/apps/documenteditor/main/x.css', startTime: 300, duration: 10 } ] };
+  const window = {
+    __xrHostConfig: cfg,
+    xrNative: port,
+    location: { origin: ORIGIN, pathname: o.path === undefined ? '/app/editors/web-apps/apps/documenteditor/main/index.html' : o.path },
+    navigator: {},
+    document,
+    performance,
+    Worker: FakeWorker,
+    MessageEvent: FakeMessageEvent,
+    setTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 2),
+    getComputedStyle: (e) => ({ display: dom[e.key] ? 'block' : 'none', visibility: 'visible' }),
+    __xrApi: o.noPages ? {} : { getCountPages: () => dom.pages },
+  };
+  window.top = window;
+  const ctx = {
+    window, navigator: window.navigator, TextEncoder, DataView, Uint8Array, ArrayBuffer, Promise, JSON, Math, String, Error, Object, Date,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    fetch: (url) => { fetched.push(url); return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new Uint8Array([7, 8, 9]).buffer) }); },
+    location: window.location,
+  };
+  vm.createContext(ctx);
+  vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', ctx);
+  const ui = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'ui').map((m) => m.c);
+  const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
+  return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock };
+}
+
+async function editorFrameTests() {
+  const cfg = { lang: 'ar', theme: 'light', title: 'تقرير.docx', editMenu: '0', read: '0', origin: ORIGIN,
+                open: ORIGIN + '/xr-io/open/tok', binary: true };
+
+  // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
+  let t = loadEditor(cfg);
+  t.H.command('ready', '');
+  ok(t.ui().join() === 'loaded', "ready: 'loaded' goes at once, 'ready' waits");
+  t.H.command('ready', '');                              // xr-host.js says it twice (content-ready + AscDesktopEditor)
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not while the skeleton is on screen');
+  t.dom.skeleton = false; t.dom.mask = true; t.dom.pages = 2;
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not while the "Loading document" mask is on screen');
+  t.dom.mask = false; t.dom.pages = 0;
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not before a page is laid out');
+  t.clock.t += 700;
+  t.dom.pages = 3;
+  await tick(80);
+  ok(t.ui().join() === 'loaded,ready', 'ready: once nothing covers the document, a page is laid out and drawn (one ready)');
+  const lg = t.logs();
+  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3\)$/.test(m)), 'ready: logged as shown');
+  const pl = lg.filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.pages === 3,
+     'ready: the profile line has the milestones (ms from the top frame start) ' + JSON.stringify(pl && pl.marks));
+  ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0,
+     'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
+  t.H.command('ready', '');
+  ok(t.ui().join() === 'loaded,ready,ready', 'ready: later readys go as they come');
+  await tick(3100);
+  const pa = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pa && pa.shown === 1700 && pa.lt.n === 0 && pa.pack === null, 'ready: 3 s later, a line with the main-thread work after ready ' + JSON.stringify(pa));
+
+  // the mask never goes: 'ready' anyway after 20 s, and says so
+  t = loadEditor(cfg);
+  t.H.command('ready', '');
+  await tick(60);
+  t.clock.t += 20001;
+  await tick(80);
+  ok(t.ui().join() === 'loaded,ready' && t.logs().some((m) => m.indexOf('shown: NOT confirmed after') === 0),
+     'ready: reported after 20 s when the page never shows, with a log line');
+
+  // spreadsheets (no page count): skeleton and mask only
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  t.dom.skeleton = false;
+  t.H.command('ready', '');
+  await tick(80);
+  ok(t.ui().join() === 'loaded,ready', 'ready: an editor without a page count is ready once nothing covers it');
+
+  // a document with no page at all (an empty presentation): ready after 3 s without one
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pptx' }));
+  t.dom.skeleton = false;
+  t.H.command('ready', '');
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: waits for a page');
+  t.clock.t += 3000;
+  await tick(80);
+  ok(t.ui().join() === 'loaded,ready', 'ready: no page after 3 s -> ready anyway');
+
+  // other commands are untouched
+  t = loadEditor(cfg);
+  t.H.command('state', '{"bold":true}');
+  t.H.command('modified', '1');
+  ok(t.ui().join() === 'state,modified', 'other commands go at once, as before');
+}
+
 (async () => {
   // ---- API shape (iOS bridgeScript members + platform)
   const cfg = { lang: 'ar', theme: 'dark', title: 'تقرير.docx', editMenu: '0', read: '0',
@@ -242,6 +383,8 @@ function load(cfg) {
   vm.createContext(c2);
   vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', c2);
   ok(w2.XreroHost === undefined, 'no window.xrNative -> no XreroHost');
+
+  await editorFrameTests();
 
   console.log(failed ? 'RESULT FAIL (' + failed + ')' : 'RESULT PASS');
   process.exit(failed ? 1 : 0);

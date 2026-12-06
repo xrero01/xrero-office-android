@@ -200,6 +200,119 @@
       return r.arrayBuffer();
     });
   }
+  function timer(fn, ms) { return window.setTimeout(fn, ms); }
+  function log(m) { post({ cmd: 'log', m: String(m) }); }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Opening (fix/perf, findings F-014 / F-017). Android only: xr-host.js (shared with iOS) is unchanged.
+  //
+  // The editor frame (web-apps/apps/<kind>editor/main/...) runs sdkjs and xr-host.js's open. Times below are ms from
+  // the start of the TOP frame's navigation (performance.timeOrigin of xr-editor.html, i.e. right after loadUrl).
+  var EDITOR = /\/apps\/(document|spreadsheet|presentation|pdf)editor\/main\//.test(String(location.pathname || ''));
+  var PERF = window.performance;
+  function clock() { return PERF && PERF.now ? (PERF.timeOrigin || 0) + PERF.now() : Date.now(); }
+  var T0 = 0;
+  try { T0 = (window.top && window.top.performance && window.top.performance.timeOrigin) || 0; } catch (e) {}
+  if (!T0) T0 = (PERF && PERF.timeOrigin) || clock();
+  var marks = {};
+  function mark(k) { if (!(k in marks)) marks[k] = Math.round(clock() - T0); }
+  // main-thread tasks over 50 ms in this frame (the profile line at "ready")
+  var longTasks = [];
+  if (EDITOR && typeof window.PerformanceObserver === 'function') {
+    try {
+      new window.PerformanceObserver(function (l) {
+        var off = ((PERF && PERF.timeOrigin) || T0) - T0;
+        l.getEntries().forEach(function (e) { longTasks.push([Math.round(e.startTime + off), Math.round(e.duration)]); });
+      }).observe({ entryTypes: ['longtask'] });
+    } catch (e) {}
+  }
+  if (EDITOR) mark('frame');
+
+  // the document's bytes (H.openFile), from the app's route
+  function fetchOpen() {
+    return fetchBytes(cfg.open).then(function (b) { mark('fetched'); return { name: String(cfg.title || ''), data: b }; });
+  }
+
+  // F-017: "ready" = the document is on screen and can be typed in. xr-host.js says 'ready' from the engine's
+  // asc_onDocumentContentReady, which sdkjs fires in the middle of its open task (word/api.js _openDocumentEndCallback:
+  // before End_SilentMode, RecalculateFromStart, GenerateStyles ...) - the page is laid out and painted only after
+  // that task, seconds later on a long document (QA: 200 pages "ready" at 11.7 s, on screen at 19.2 s). So the app
+  // gets 'loaded' at once (the engine has the document; the app's watchdog stops) and 'ready' when this frame shows
+  // it: web-apps' skeleton (#loading-mask) and its blocking "Loading document" mask (.asc-loadmask-body) are gone, at
+  // least one page is laid out (the engine's page count; editors without one - spreadsheets - skip that, and a
+  // document with no page after 3 s too) and a frame with all that has been drawn (two animation frames). The same
+  // test the QA harness uses for "on screen" (test/real-user RealKit Probes.SHOWN). If that never happens (a mask
+  // that stays), 'ready' still goes after READY_MAX_MS, with a log line that says so. Later 'ready's go as they come.
+  var READY_MAX_MS = 20000, NO_PAGE_MS = 3000, AFTER_MS = 3000;
+  var readyStage = 0;                                    // 0 = engine not ready, 1 = waiting for the screen, 2 = shown
+  function seen(e) {
+    if (!e || typeof window.getComputedStyle !== 'function') return false;
+    var c = window.getComputedStyle(e);
+    return !!c && c.display !== 'none' && c.visibility !== 'hidden' && e.getClientRects().length > 0;
+  }
+  function screenState() {
+    var D = window.document, a = window.__xrApi, n = -1;
+    try { if (a && typeof a.getCountPages === 'function') n = a.getCountPages() | 0; } catch (e) {}
+    return { skeleton: seen(D.getElementById('loading-mask')), mask: seen(D.querySelector('.asc-loadmask-body')), pages: n };
+  }
+  function afterPaint(fn) {
+    var done = false, go = function () { if (!done) { done = true; fn(); } };
+    var raf = window.requestAnimationFrame;
+    if (typeof raf === 'function') raf(function () { raf(go); });
+    timer(go, 1000);                                     // a hidden page draws no frames
+  }
+  function profile(s) {
+    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null };
+    try {
+      var off = ((PERF && PERF.timeOrigin) || T0) - T0;
+      PERF.getEntriesByType('resource').forEach(function (e) {
+        var n = String(e.name).replace(/[?#].*$/, '').split('/').slice(-2).join('/');
+        if (e.duration >= 40 || /sdk-all|\/app\.js|\/code\.js|xr-io/.test(n)) {
+          o.res.push([n, Math.round(e.startTime + off), Math.round(e.duration)]);
+        }
+      });
+      o.res.sort(function (a, b) { return b[2] - a[2]; });
+      o.res = o.res.slice(0, 12);
+    } catch (e) {}
+    var sum = 0;
+    longTasks.forEach(function (t) { sum += t[1]; });
+    o.lt = { n: longTasks.length, ms: sum, top: longTasks.slice().sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8) };
+    try {
+      var L = window.Common && window.Common.Controllers && window.Common.Controllers.LaunchController;
+      o.pack = L && typeof L.isScriptLoaded === 'function' ? !!L.isScriptLoaded() : null;
+    } catch (e) {}
+    return o;
+  }
+  function engineReady(p) {
+    readyStage = 1;
+    mark('loaded');
+    post({ cmd: 'ui', c: 'loaded', p: '' });
+    var t0 = clock();
+    (function check() {
+      if (readyStage !== 1) return;
+      var s = screenState(), waited = clock() - t0;
+      var on = !s.skeleton && !s.mask && (s.pages !== 0 || waited >= NO_PAGE_MS);
+      if (!on && waited < READY_MAX_MS) { timer(check, 50); return; }
+      afterPaint(function () {
+        if (readyStage !== 1) return;
+        readyStage = 2;
+        mark('shown');
+        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages + ')'
+               : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
+                 s.mask + ', pages ' + s.pages + '): ready reported anyway');
+        try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
+        post({ cmd: 'ui', c: 'ready', p: p });
+        // and what the page still does in the 3 s after it (typing waits behind main-thread tasks)
+        timer(function () {
+          var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
+          after.forEach(function (t) { sum += t[1]; });
+          var o = profile(s);
+          log('perf-after ' + JSON.stringify({ shown: marks.shown, lt: { n: after.length, ms: sum,
+            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms }));
+        }, AFTER_MS);
+      });
+    })();
+  }
 
   window.XreroHost = {
     platform: 'android',
@@ -209,7 +322,8 @@
     editMenu: cfg.editMenu === '1' ? '1' : '0',
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
-      return fetchBytes(cfg.open).then(function (b) { return { name: String(cfg.title || ''), data: b }; });
+      mark('open');
+      return fetchOpen();
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
     exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },
@@ -224,7 +338,15 @@
         return fetchBytes(r.url).then(function (b) { return { name: String(r.name || 'image.jpg'), data: b }; });
       });
     },
-    command: function (c, p) { post({ cmd: 'ui', c: String(c), p: String(p || '') }); },
-    log: function (m) { post({ cmd: 'log', m: String(m) }); }
+    command: function (c, p) {
+      c = String(c);
+      p = String(p || '');
+      if (c === 'ready' && readyStage < 2) {             // F-017: 'loaded' now, 'ready' once it is on screen
+        if (readyStage === 0) engineReady(p);
+        return;
+      }
+      post({ cmd: 'ui', c: c, p: p });
+    },
+    log: log
   };
 })();

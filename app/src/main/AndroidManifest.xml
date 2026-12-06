@@ -17,6 +17,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.XreroOffice">
 
+        <!-- perf trace contract v2 (app/.../perf/PerfTrace.kt, docs/perf/trace-contract.json): the editor emits every
+             section, so the Macrobenchmark editor tests measure it -->
+        <meta-data android:name="com.xrero.office.perf.TRACE_CONTRACT" android:value="2" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

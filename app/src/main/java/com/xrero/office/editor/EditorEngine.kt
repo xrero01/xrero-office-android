@@ -32,6 +32,7 @@ import com.xrero.office.bridge.AssetRoutes
 import com.xrero.office.bridge.HostBridge
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.chrome.bridge.SaveOutcome
+import com.xrero.office.perf.PerfTrace
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -96,11 +97,17 @@ class EditorEngine(
     /** The native editor chrome's feed: every event of [events], as it is emitted (main thread). */
     var eventSink: ((EngineEvent) -> Unit)? = null
 
-    /** "ready" arrived for the current page */
+    /**
+     * "ready" arrived for the current page: the document is on screen and can be typed in (xr-bridge-android.js sends
+     * it once the page shows the document, F-017; the engine's own content-ready comes first, as "loaded")
+     */
     var ready = false
         private set
     /** ms from loadUrl to the first "ready" of the current page; -1 while loading */
     var openMs = -1L
+        private set
+    /** ms from loadUrl to "loaded" (the engine has the document, before it is laid out and drawn); -1 before */
+    var loadedMs = -1L
         private set
     /** pages loaded since the engine started (1 = the first open; recoveries and watchdog reloads add one) */
     var loads = 0
@@ -157,7 +164,7 @@ class EditorEngine(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        val w = WebView(activity)
+        val w = PerfTrace.webView { WebView(activity) }
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true             // xr-host.js and the editors keep their settings in localStorage
@@ -230,6 +237,7 @@ class EditorEngine(
         ready = false
         edited = false
         openMs = -1
+        loadedMs = -1
         loads++
         _state.value = emptyMap()
         stateDiffs?.invoke(null)
@@ -262,6 +270,7 @@ class EditorEngine(
         main.removeCallbacks(watchdog)
         main.postDelayed(watchdog, WATCHDOG_MS)
         loadStarted = SystemClock.elapsedRealtime()
+        PerfTrace.pageLoad()
         w.loadUrl(url.toString())
     }
 
@@ -430,12 +439,24 @@ class EditorEngine(
                 saveEnded(p)
                 return
             }
+            // the engine has the document (xr-host.js content-ready): the page is alive, so the watchdog stops; the
+            // bridge sends "ready" once the document is laid out and drawn (or says in the log why it gave up waiting)
+            "loaded" -> {
+                main.removeCallbacks(watchdog)
+                if (loadedMs < 0) {
+                    loadedMs = SystemClock.elapsedRealtime() - loadStarted
+                    log("loaded in $loadedMs ms (load #$loads)")
+                    PerfTrace.editorLoaded()
+                }
+                return
+            }
             "ready" -> {
                 ready = true
                 main.removeCallbacks(watchdog)
                 if (openMs < 0) {
                     openMs = SystemClock.elapsedRealtime() - loadStarted
                     log("ready in $openMs ms (load #$loads)")
+                    PerfTrace.editorReady()
                 }
                 syncTheme()
             }

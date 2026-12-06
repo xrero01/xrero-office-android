@@ -102,6 +102,36 @@ com.xrero.office.perf.PerfTrace.editorReady()
 Rules: the marker goes in with the calls, never alone (`check_trace_contract.py` fails a marker without the four
 calls); a renamed section is a contract change (bump `version` in all three places).
 
+## Trace contract v2 (fix/perf, finding F-017): "ready" = the document on screen
+
+v1 ended `XR.editor.ready` at xr-host.js's `ready`, i.e. the engine's `asc_onDocumentContentReady`. sdkjs fires that
+in the MIDDLE of its open task (word/api.js `_openDocumentEndCallback`: then `End_SilentMode`, `RecalculateFromStart`,
+`GenerateStyles`, ...); nothing is drawn until that task is over, so on a long document "ready" came seconds before the
+document showed (QA, 200 pages: ready 11.7 s, on screen 19.2 s). v2:
+
+- `web-android/xr-bridge-android.js` turns xr-host.js's first `ready` into `loaded` (sent at once) and sends `ready`
+  when the editor frame shows the document: no skeleton (`#loading-mask`), no blocking load mask
+  (`.asc-loadmask-body`), a page laid out (`getCountPages() != 0`; editors without a page count skip that, and a
+  document still without a page after 3 s too), then two animation frames (drawn). Never more than 20 s after
+  `loaded` (a mask that stays): `ready` goes anyway and the log says `shown: NOT confirmed ...`.
+- `EditorEngine`: `loaded` stops the watchdog and is logged (`loaded in N ms`); `ready` is what it always was (the
+  screen's `ready`, `openMs`, saves, recovery notice) - now meaning on screen.
+- New section `XR.editor.loaded` (async, `pageLoad` -> `loaded`, metric `editorLoadedFirstMs`) = v1's "ready", so
+  both are measured; `PerfTrace.editorLoaded()` is the fifth call; the manifest marker is `android:value="2"`.
+- The bridge logs one profile line at `ready` (`perf {...}`: milestones in ms from the top frame's start - editor frame
+  start, `open` = sdkjs asks for the document, `handed` = the conversion given to xr-host.js, `loaded`, `shown`; the
+  slowest resources; the frame's main-thread long tasks) and one 3 s later (`perf-after {...}`: long tasks after
+  `ready`, whether web-apps' post-launch code pack is in). Debug builds and the perf runner's diagnostic put them in
+  logcat; `ab_report.py` turns them into phase rows.
+
+`engine_trace_preview.py` no longer patches trees without the contract (they are older than v2): for a v2 tree it
+applies only the runner's test session and the log diagnostic (exit 1).
+
+`.github/workflows/perf-fix.yml` (pushes to fix/perf): `ready-signal` runs `ReadySignalTest` (the moment `ready`
+arrives, the page must already show the document and answer within 1 s; 50- and 200-page Arabic documents) on the
+commit before `fix(F-017)` (expected FAIL) and on the branch head (must PASS); `ab` measures `fix(F-017)` against the
+branch head alternately on one emulator, normal and 2 GB low-RAM (`run-ab.sh`, `ab_report.py`).
+
 ## How the editor is opened (no app change for tests)
 
 `EditorActivity` is not exported and opens only the app's own files or `content://` documents, and a release-like
