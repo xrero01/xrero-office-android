@@ -48,7 +48,11 @@ jobs:
           path: dl/${{ env.EDITORS_ASSET }}
           key: editors-${{ env.EDITORS_SHA256 }}
 
-      - name: Templates for the debug APK (the blanks + the gallery; the editors themselves are not needed here)
+      # Integrated app: the device tests open the REAL editor (Home -> a real blank -> editor), which needs the whole
+      # web folder - EditorEngine reads xr-bridge-android.js / xr-host.js and the editors from these assets. A folder
+      # with the templates only crashed the editor on API 36 (FileNotFoundException: web/xr-bridge-android.js); API 29
+      # hid it behind the WebView gate's update screen.
+      - name: The web folder for the debug APK (editors, bridge, templates, fonts - scripts/assemble_web.sh)
         run: |
           set -euo pipefail
           mkdir -p dl
@@ -56,14 +60,10 @@ jobs:
           [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
           test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
           echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
-          OUT=editors/src/main/assets/web/templates
-          rm -rf editors/src/main/assets/web && mkdir -p "$OUT/en" "$OUT/ar"
-          unzip -q -j "dl/$EDITORS_ASSET" 'templates/en/new.docx' 'templates/en/new.xlsx' 'templates/en/new.pptx' -d "$OUT/en"
-          cp web/templates/ar/new.docx web/templates/ar/new.xlsx web/templates/ar/new.pptx "$OUT/ar/"
-          cp -R web/templates/en/gallery "$OUT/en/gallery"
-          cp -R web/templates/ar/gallery "$OUT/ar/gallery"
-          cp web/templates/gallery.json "$OUT/gallery.json"
-          find editors/src/main/assets/web -type f | sort
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          cmp web-android/xr-bridge-android.js editors/src/main/assets/web/xr-bridge-android.js
+          cmp web/xr-host.js editors/src/main/assets/web/xr-host.js
+          test -f editors/src/main/assets/web/templates/gallery.json
 
       - uses: actions/setup-java@v6
         with:
@@ -90,7 +90,10 @@ jobs:
           if grep -q XR_TEST_SESSION /tmp/rel/classes*.dex; then echo "XR_TEST_SESSION found in the release dex"; exit 1; fi
           echo "release dex: no test session"
           find app/build -path '*locale*' -name '*.xml' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; | head -40
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'templates/|xr-|ic_launcher|licen|AGPL|OFL' | head -60
+          # the full web folder lists thousands of files: grep -m (not | head) so pipefail never sees a SIGPIPE
+          unzip -l app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/apk-list.txt"
+          grep -E -m 60 'templates/|xr-|ic_launcher|licen|AGPL|OFL' "$RUNNER_TEMP/apk-list.txt"
+          grep -q 'assets/web/xr-bridge-android.js' "$RUNNER_TEMP/apk-list.txt"
 
       - name: Test summary
         if: ${{ always() }}

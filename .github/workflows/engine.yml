@@ -68,14 +68,18 @@ jobs:
       - name: Android SDK platform 36 + build tools 36.0.0
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
-      - name: Unit tests, lint, debug APK, androidTest APK
-        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
+      - name: Unit tests, lint, debug APK, androidTest APK, release bundle (unsigned, R8)
+        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest bundleRelease
 
-      - name: APK gate and size report (debug APK)
+      - name: APK gate and size report
+        # Same gate as build.yml (integrated app, M2+): the 190 MB download budget (plan section 5) applies to the
+        # release bundle (R8: base + the editors asset pack); the debug APK is checked for its assets, native code and
+        # launcher, and its size is reported (unminified code - material-icons-extended alone is tens of MB of debug
+        # dex that R8 removes). The exact Play figure is bundletool get-size total (G-size, release pipeline).
         run: |
           set +e
           python3 scripts/gates/apk_report.py app/build/outputs/apk/debug/app-debug.apk editors/src/main/assets/web \
-            --limit-mb 190 --out size-report.md
+            --limit-mb 190 --aab "$(find app/build/outputs/bundle/release -name '*.aab' | head -1)" --out size-report.md
           RC=$?
           [ -f size-report.md ] && cat size-report.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
@@ -85,7 +89,6 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --stacktrace bundleRelease
           AAB=$(find app/build/outputs/bundle/release -name '*.aab' | head -1)
           python3 scripts/engine/aab_size.py "$AAB" --md aab-size.md
           cat aab-size.md >> "$GITHUB_STEP_SUMMARY"
