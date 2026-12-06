@@ -206,7 +206,18 @@ class EditorActivity : ComponentActivity() {
         // the editor's does (an untouched new blank goes, the session closes in onDestroy).
         val language = AppLanguage.controller(this)
         if (WebViewGate.holdEditor(this, onBack = { leave() }, frame = { content ->
-                XreroTheme { AccountGate(services, language) { content() } }
+                val dark = isSystemInDarkTheme()
+                XreroTheme(darkTheme = dark) {
+                    // how the gated screen is drawn, as the editor screen reports it below (EditorRtlTest: an Arabic
+                    // app on an English Android 10-12 phone stays right-to-left on this screen after a rotation and
+                    // dark mode - API 29's WebView 74 always shows this screen)
+                    val dir = LocalLayoutDirection.current
+                    SideEffect {
+                        layoutRtl = dir == LayoutDirection.Rtl
+                        darkUi = dark
+                    }
+                    AccountGate(services, language) { content() }
+                }
             })
         ) return
 
