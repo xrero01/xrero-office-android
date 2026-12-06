@@ -33,17 +33,11 @@ jobs:
       - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
         run: python3 scripts/ui/gen_strings.py --verify
 
-      - name: Strings gate (feat/qa tools/release/check_strings.py, while that branch exists)
+      - name: Strings gate (tools/release/check_strings.py; the licence notices are exempt, as in build.yml)
         run: |
           set -euo pipefail
-          if git fetch --quiet --depth=1 origin feat/qa 2>/dev/null; then
-            mkdir -p /tmp/qa
-            for f in check_strings.py check_listing.py textfold.py; do git show FETCH_HEAD:tools/release/$f > /tmp/qa/$f; done
-            ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
-            python3 /tmp/qa/check_strings.py $ex ui/src/main/res app/src/main/res | tail -20
-          else
-            echo "feat/qa not found: strings gate skipped here (main's build runs it)"
-          fi
+          ex=""; for n in xr_legal_licence xr_legal_source xr_legal_engine xr_legal_engine_source xr_legal_trademarks; do ex="$ex --exempt $n"; done
+          python3 tools/release/check_strings.py $ex ui/src/main/res app/src/main/res | tail -20
 
       - name: Editors package pin (scripts/editors.lock)
         run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
