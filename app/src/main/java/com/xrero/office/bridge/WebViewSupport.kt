@@ -3,6 +3,7 @@ package com.xrero.office.bridge
 import android.content.Context
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.xrero.office.webview.WebViewGate
 
 /**
  * What the editor needs from Android System WebView (plan 2.3 "feature checks at start"), checked before an editor
@@ -23,6 +24,15 @@ data class WebViewSupport(
     /** The editor can run here. */
     val usable: Boolean get() = messageListener && documentStartScript && major >= MIN_MAJOR
 
+    /**
+     * What the gate's screen shows when the engine finds the WebView unusable after the gate passed (it changed in
+     * between): the same decision as [WebViewGate.evaluate], from what the engine saw.
+     */
+    fun gateStatus(): WebViewGate.Status =
+        WebViewGate.evaluate(packageName.ifEmpty { null }, versionName.ifEmpty { null }, enabled = true) {
+            messageListener && documentStartScript
+        }
+
     fun describe(): String =
         "WebView ${packageName.ifEmpty { "?" }} ${versionName.ifEmpty { "?" }} (major $major, minimum $MIN_MAJOR): " +
             "WEB_MESSAGE_LISTENER=$messageListener DOCUMENT_START_SCRIPT=$documentStartScript " +
@@ -30,14 +40,12 @@ data class WebViewSupport(
 
     companion object {
         /**
-         * The oldest Chromium the 21.0 editors run on, from what they use: CSS :has() in xr-host.js (Chromium 105),
-         * Object.hasOwn in web-apps (93), optional chaining in x2t.js (80). Seen in CI: the API 29 emulator image's
-         * WebView 74 fails on both of the last two. Only current WebView versions are tested (API 36 image).
+         * The oldest Chromium the 21.0 editors run on: ONE value, the gate's ([WebViewGate.MIN_MAJOR]), which CI measures
+         * on every run from what the shipped web layer uses (.github/workflows/webview-gate.yml,
+         * docs/webview/webview-minimum.json; CSS :has() in xr-host.js needs 105). The editor activity checks the
+         * WebView with [WebViewGate] before it creates the engine; [usable] is the engine's own second look.
          */
-        const val MIN_MAJOR = 105
-
-        /** The Play listing that updates Android System WebView (Android 10+ devices). */
-        const val PLAY_WEBVIEW = "com.google.android.webview"
+        const val MIN_MAJOR = WebViewGate.MIN_MAJOR
 
         fun check(context: Context): WebViewSupport {
             val pkg = WebViewCompat.getCurrentWebViewPackage(context)

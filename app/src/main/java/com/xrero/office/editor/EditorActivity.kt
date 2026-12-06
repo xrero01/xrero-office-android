@@ -37,8 +37,9 @@ import com.xrero.office.R
 import com.xrero.office.ShortcutRouter
 import com.xrero.office.account.AccountSheet
 import com.xrero.office.account.DeleteAccountDialog
-import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.design.XreroTheme
+import com.xrero.office.webview.WebViewGate
+import com.xrero.office.webview.WebViewUpdateScreen
 import com.xrero.office.editor.chrome.DocFileInfo
 import com.xrero.office.editor.chrome.DocKind
 import com.xrero.office.editor.chrome.EditorChrome
@@ -197,6 +198,17 @@ class EditorActivity : ComponentActivity() {
                 ?: currentFile(doc)?.let { longArrayOf(it.length(), it.lastModified()) }
         }
 
+        // Android System WebView first (plan 2.3, docs/webview/WEBVIEW-GATE.md): too old, turned off or missing -> the
+        // update screen behind the account wall, and no WebView is loaded; the screen reopens this activity by itself
+        // once the WebView passes. Checked after the intent and the saved state above, so the gated screen keeps the
+        // page language, the new-file stamp and the session for the editor that opens later, and its Back leaves as
+        // the editor's does (an untouched new blank goes, the session closes in onDestroy).
+        val language = AppLanguage.controller(this)
+        if (WebViewGate.holdEditor(this, onBack = { leave() }, frame = { content ->
+                XreroTheme { AccountGate(services, language) { content() } }
+            })
+        ) return
+
         val forceBase64 = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_FORCE_BASE64, false)
         val e = EditorEngine(this, doc, lang, forceBase64)
         e.pickImage = { done ->
@@ -221,7 +233,6 @@ class EditorActivity : ComponentActivity() {
                 remembered = if (wanted && fileId != null) ReadingMemory(this).reading(fileId) else null,
             )
         }
-        val language = AppLanguage.controller(this)
         val host = Host(doc)
         setContent {
             val dark = isSystemInDarkTheme()
@@ -240,7 +251,10 @@ class EditorActivity : ComponentActivity() {
                         if (editorStarted) {
                             EditorChrome(session, host, onBack = { back(e) }) { m -> EditorView(e, m) }
                         } else {
-                            UpdateWebViewScreen(e.support.versionName.ifEmpty { "?" }, onUpdate = { openPlay(e.support) }, onBack = { finish() })
+                            // the gate passed but the engine still cannot run here (the WebView changed in between):
+                            // the gate's own screen, from what the engine saw - one screen, one set of texts
+                            val status = e.support.gateStatus()
+                            WebViewUpdateScreen(status, onUpdate = { WebViewGate.openStore(this@EditorActivity, status) }, onBack = { leave() })
                         }
                         AccountAndAbout()
                     }
@@ -694,20 +708,6 @@ class EditorActivity : ComponentActivity() {
         top == Routes.ABOUT -> null
         top == Routes.NOTICES -> Routes.ABOUT
         else -> Routes.NOTICES
-    }
-
-    private fun openPlay(s: WebViewSupport) {
-        val pkg = if (s.packageName == "com.google.android.webview" || s.packageName == "com.android.chrome") s.packageName
-        else WebViewSupport.PLAY_WEBVIEW
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
-        } catch (e: ActivityNotFoundException) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
-            } catch (e2: ActivityNotFoundException) {
-                Toast.makeText(this, s.describe(), Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     companion object {

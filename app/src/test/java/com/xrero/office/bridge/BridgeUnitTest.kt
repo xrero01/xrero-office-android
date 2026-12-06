@@ -1,9 +1,12 @@
 package com.xrero.office.bridge
 
 import com.xrero.office.editor.OfficeKind
+import com.xrero.office.webview.WebViewGate
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The engine host's pure parts (M1): routes, MIME types, the binary message format, version and kind rules. */
@@ -62,6 +65,30 @@ class BridgeUnitTest {
         assertEquals(136, WebViewSupport.majorOf(" 136.0.7103.125 "))
         assertEquals(0, WebViewSupport.majorOf(""))
         assertEquals(0, WebViewSupport.majorOf("dev"))
+    }
+
+    /** One gate, one minimum: the engine's own check and its fallback screen follow the WebView gate exactly. */
+    @Test
+    fun theEngineFollowsTheWebViewGate() {
+        assertEquals(WebViewGate.MIN_MAJOR, WebViewSupport.MIN_MAJOR)
+        fun support(pkg: String, version: String, features: Boolean = true) = WebViewSupport(
+            pkg, version, WebViewSupport.majorOf(version), messageListener = features, documentStartScript = features, arrayBuffer = true,
+        )
+        val below = "${WebViewGate.MIN_MAJOR - 1}.0.5195.136"
+        val at = "${WebViewGate.MIN_MAJOR}.0.5195.136"
+        assertFalse(support(WebViewGate.PLAY_WEBVIEW, below).usable)
+        assertTrue(support(WebViewGate.PLAY_WEBVIEW, at).usable)
+        // what the gate's screen shows when the engine still refuses the WebView after the gate passed
+        val old = support(WebViewGate.PLAY_WEBVIEW, "74.0.3729.185", features = false).gateStatus()
+        assertEquals(WebViewGate.Verdict.TOO_OLD, old.verdict)
+        assertEquals("74.0.3729.185", old.versionName)
+        assertEquals(WebViewGate.PLAY_WEBVIEW, old.packageName)
+        assertEquals(WebViewGate.Verdict.UNAVAILABLE, support("", "").gateStatus().verdict)
+        assertEquals(WebViewGate.Verdict.TOO_OLD, support(WebViewGate.PLAY_WEBVIEW, at, features = false).gateStatus().verdict)
+        for (v in listOf(below, at, "74.0.3729.185", "136.0.7103.125")) {
+            val s = support(WebViewGate.PLAY_WEBVIEW, v)
+            assertEquals(v, s.usable, s.gateStatus().canOpenEditor)
+        }
     }
 
     @Test

@@ -58,9 +58,18 @@ Why this works with the rest of `EditorActivity`:
 
 `WebViewSupport.MIN_MAJOR` is 105 on feat/engine. Make it one value: `const val MIN_MAJOR = WebViewGate.MIN_MAJOR`
 (or drop its version test). After the gate, `EditorEngine.start()` returning false can only mean a missing bridge
-feature. The gate already checks `WEB_MESSAGE_LISTENER` + `DOCUMENT_START_SCRIPT`, so feat/engine's own
-`UpdateWebViewScreen` stays as a second line of defence. Its strings (`xr_editor_webview_*`) and these
-(`xr_webview_*`) do not clash.
+feature. The gate already checks `WEB_MESSAGE_LISTENER` + `DOCUMENT_START_SCRIPT`.
+
+**As integrated (integrate/rc1): one gate, one screen.** `EditorActivity.onCreate` calls
+`WebViewGate.holdEditor(this, onBack = { leave() }, frame = { c -> XreroTheme { AccountGate(services, language) { c() } } })`
+after it has read the intent and the saved state (language, new-file stamp, files session) and before it creates
+the `EditorEngine`, so the recreated editor keeps the page language and Back from the screen removes an untouched new
+blank and closes the session like the editor's Back. `WebViewSupport.MIN_MAJOR = WebViewGate.MIN_MAJOR`. feat/engine's
+`UpdateWebViewScreen` and its `xr_editor_webview_*` strings are gone: if the engine still refuses the WebView after the
+gate passed (it changed in between), the activity shows this `WebViewUpdateScreen` with
+`WebViewSupport.gateStatus()` (the same `evaluate`). Tests: `BridgeUnitTest.theEngineFollowsTheWebViewGate` (JVM) and
+the engine's `WebViewGateTest` through the real `EditorActivity` (API 29: no engine, the version and the minimum on the
+screen).
 
 ### feat/ui `EditorLauncher` / `MainActivity` - no change
 
