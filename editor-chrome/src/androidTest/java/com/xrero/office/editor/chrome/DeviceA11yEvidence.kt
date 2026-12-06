@@ -23,40 +23,64 @@ import androidx.test.platform.app.InstrumentationRegistry
 object DeviceA11yEvidence {
     private val RECT = Regex("""\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
 
+    /**
+     * A Compose node as an accessibility service (and ATF) reads it: its window, AccessibilityNodeInfo bounds and flags,
+     * and [root], the screen rectangle of the Compose view it lives in (its positionInRoot is relative to that).
+     */
+    class A11yNode(val window: Int, val root: Rect, val node: SemanticsNode, val bounds: Rect, val info: String)
+
+    /** Every Compose node of every window of the app, with the bounds its AccessibilityNodeInfo gives. */
+    fun nodes(rule: ComposeTestRule): List<A11yNode> {
+        val all = rule.onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes()
+        val out = mutableListOf<A11yNode>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for ((w, root) in WindowInspector.getGlobalWindowViews().withIndex()) walkNodes(root, w, all, out)
+        }
+        return out
+    }
+
+    private fun walkNodes(v: View, w: Int, all: List<SemanticsNode>, out: MutableList<A11yNode>) {
+        v.accessibilityNodeProvider?.let { p ->
+            val at = IntArray(2).also { v.getLocationOnScreen(it) }
+            val root = Rect(at[0], at[1], at[0] + v.width, at[1] + v.height)
+            for (n in all) {
+                val info = p.createAccessibilityNodeInfo(n.id) ?: continue
+                val b = Rect().also { info.getBoundsInScreen(it) }
+                out += A11yNode(w, root, n, b, "${info.className}${flags(info)}")
+            }
+        }
+        if (v is ViewGroup) for (i in 0 until v.childCount) walkNodes(v.getChildAt(i), w, all, out)
+    }
+
     fun atfView(rule: ComposeTestRule, atfMessage: String?): String {
         val wanted = RECT.findAll(atfMessage.orEmpty()).map { m ->
             val (l, t, r, b) = m.destructured
             Rect(l.toInt(), t.toInt(), r.toInt(), b.toInt())
         }.toSet()
-        val nodes = rule.onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes()
         val out = mutableListOf<String>()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             for ((w, root) in WindowInspector.getGlobalWindowViews().withIndex()) {
                 val at = IntArray(2).also { root.getLocationOnScreen(it) }
                 out += "window $w ${root.javaClass.simpleName} at ${at[0]},${at[1]} ${root.width}x${root.height}"
-                walk(root, w, nodes, wanted, out)
+                walkViews(root, w, wanted, out)
+            }
+        }
+        for (a in nodes(rule)) {
+            if (" click" in a.info || " long" in a.info || a.bounds in wanted) {
+                out += "w${a.window} node #${a.node.id} '${a.node.gateName()}' ${a.info} ${a.bounds} layout ${a.node.tapBox()}${if (a.bounds in wanted) " <- ATF" else ""}"
             }
         }
         return out.joinToString("; ")
     }
 
-    private fun walk(v: View, w: Int, nodes: List<SemanticsNode>, wanted: Set<Rect>, out: MutableList<String>) {
+    private fun walkViews(v: View, w: Int, wanted: Set<Rect>, out: MutableList<String>) {
         val b = Rect()
         val vi = v.createAccessibilityNodeInfo()
         vi.getBoundsInScreen(b)
         if (vi.isClickable || vi.isLongClickable || b in wanted) {
             out += "w$w view ${v.javaClass.name} ${idName(v)} $b${flags(vi)}${if (b in wanted) " <- ATF" else ""}"
         }
-        v.accessibilityNodeProvider?.let { p ->
-            for (n in nodes) {
-                val info = p.createAccessibilityNodeInfo(n.id) ?: continue
-                info.getBoundsInScreen(b)
-                if (info.isClickable || info.isLongClickable || b in wanted) {
-                    out += "w$w node #${n.id} '${n.gateName()}' ${info.className} $b${flags(info)} layout ${n.tapBox()}${if (b in wanted) " <- ATF" else ""}"
-                }
-            }
-        }
-        if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), w, nodes, wanted, out)
+        if (v is ViewGroup) for (i in 0 until v.childCount) walkViews(v.getChildAt(i), w, wanted, out)
     }
 
     private fun flags(i: AccessibilityNodeInfo): String = buildString {

@@ -98,12 +98,13 @@ internal fun ChromePill(
 /**
  * The drag handle of every bottom sheet: Material's own 32 x 4 dp pill, in a whole 48 x 48 dp box. Material makes the
  * handle a button (a tap expands or dismisses the sheet) but lays it out 32 dp wide: Google's Accessibility Test
- * Framework reported "This item's width is 32dp" on the format and Sum sheets (CI run 47580756814, emulator).
+ * Framework reported "This item's width is 32dp" on the format and Sum sheets (CI run 47580756814, emulator). Tagged
+ * xr-sheet-handle: its top is the sheet's top edge (the device suite measures the dimmed area above an open sheet).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChromeDragHandle() {
-    BottomSheetDefaults.DragHandle(Modifier.minimumInteractiveComponentSize())
+    BottomSheetDefaults.DragHandle(Modifier.minimumInteractiveComponentSize().testTag("xr-sheet-handle"))
 }
 
 /** A colour circle (null = Automatic / none: a slashed circle), 48 dp target. */
