@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -655,7 +656,12 @@ class EditorActivity : ComponentActivity() {
         }
 
         override fun fileInfo(): DocFileInfo? = facts
+
+        /** Typed Arabic signatures in Amiri, the editors' own file (loaded once, when the Sign sheet first asks). */
+        override fun arabicSignatureTypeface(): Typeface? = signatureFace
     }
+
+    private val signatureFace: Typeface? by lazy { SignatureFont.load(assets) }
 
     /** The account sheet and About & Licences over the editor (iOS: the same sheets from the editor's menu). */
     @androidx.compose.runtime.Composable
