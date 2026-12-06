@@ -236,6 +236,8 @@ jobs:
           ( cd app/build/outputs/apk/debug && sha256sum app-debug.apk | tee app-debug.apk.sha256 ) >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
+      # 3 days: artifacts of this public repository can be downloaded by any signed-in GitHub user, and a debug APK
+      # carries the CI test session (XR_TEST_SESSION). Debug applicationId suffix: deferred to integration. (F-027)
       - name: Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -245,7 +247,7 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk.sha256
             size-report.md
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
       - name: Test APK artifact
         uses: actions/upload-artifact@v7
@@ -253,7 +255,7 @@ jobs:
           name: xrero-office-test-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
       - name: ciRelease - bundle (release R8, debug key, test session) + its test APK + bundletool --local-testing APK set
         # CI only: never uploaded to Play, never shipped (the release above has no test session: G-testsession). The
@@ -297,7 +299,8 @@ jobs:
             bundletool.jar
             app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk
           if-no-files-found: error
-          retention-days: 7
+          # 3 days, like every APK artifact of this public repository (the ciRelease set carries the test session)
+          retention-days: 3
 
       - name: Test APKs - both instrumentations, and every class the ciRelease tests use is in the R8 app
         # 1. The test APK carries two instrumentations: AndroidJUnitRunner (engine + UI + wiring suites) and

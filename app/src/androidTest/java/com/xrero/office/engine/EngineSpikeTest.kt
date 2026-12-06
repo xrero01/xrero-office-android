@@ -211,7 +211,7 @@ class EngineSpikeTest {
                 Kit.waitFor("editor input focused + keyboard connected", 15_000, 300) {
                     val p = d.jsJson(Doc.WORD_PROBE)
                     val ime = Ime.ping()
-                    p.optBoolean("focus") && ime.optBoolean("connection") && ime.optString("package") == "com.xrero.office" &&
+                    p.optBoolean("focus") && ime.optBoolean("connection") && ime.optString("package") == Kit.app.packageName &&
                         ime.optInt("inputType", 0) != 0
                 }
                 ok = true

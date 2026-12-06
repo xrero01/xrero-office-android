@@ -47,7 +47,12 @@ public final class ScriptIme extends InputMethodService {
     static final String ACTION_RUN = "com.xrero.office.engine.ime.RUN";
     static final String ACTION_PING = "com.xrero.office.engine.ime.PING";
     static final String ACTION_DONE = "com.xrero.office.engine.ime.DONE";
-    static final String APP = "com.xrero.office";
+
+    /** the app under test: this test APK's package without ".test" (com.xrero.office, or com.xrero.office.ci) */
+    private String appPackage() {
+        String p = getPackageName();
+        return p.endsWith(".test") ? p.substring(0, p.length() - ".test".length()) : p;
+    }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private EditorInfo info;
@@ -280,7 +285,7 @@ public final class ScriptIme extends InputMethodService {
     }
 
     private void done(String token, JSONObject result) {
-        Intent i = new Intent(ACTION_DONE).setPackage(APP).putExtra("token", token).putExtra("result", result.toString());
+        Intent i = new Intent(ACTION_DONE).setPackage(appPackage()).putExtra("token", token).putExtra("result", result.toString());
         sendBroadcast(i);
     }
 }

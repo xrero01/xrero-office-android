@@ -8,7 +8,8 @@
 set -uo pipefail
 APKS="$1"; TEST="$2"; BT="$3"; OUT="$4"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PKG=com.xrero.office
+# the ciRelease build type's own application id (applicationIdSuffix ".ci"); its test APK is $PKG.test
+PKG=com.xrero.office.ci
 RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
 IME=$PKG.test/com.xrero.office.engine.ScriptIme
 mkdir -p "$OUT"

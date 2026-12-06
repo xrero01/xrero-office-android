@@ -34,7 +34,7 @@ object Kit {
     val inst get() = InstrumentationRegistry.getInstrumentation()
     val app: Context get() = inst.targetContext
 
-    /** /sdcard/Android/data/com.xrero.office/files/engine-out (adb pull, scripts/engine/run-engine-tests.sh) */
+    /** /sdcard/Android/data/<app package>/files/engine-out (adb pull, scripts/engine/run-engine-tests.sh) */
     val out: File get() = File(app.getExternalFilesDir(null), "engine-out").apply { mkdirs() }
 
     fun shell(cmd: String): String = shellBytes(cmd).toString(Charsets.UTF_8)
@@ -146,7 +146,7 @@ object Kit {
         for (m in re.findAll(section)) {
             val kb = m.groupValues[1].replace(",", "").toLongOrNull() ?: continue
             val proc = m.groupValues[2]
-            if (proc == "com.xrero.office") app += kb
+            if (proc == this.app.packageName) app += kb
             if (proc.contains("sandboxed_process")) renderer += kb
         }
         return JSONObject().put("appPssKb", app).put("rendererPssKb", renderer).put("totalPssKb", app + renderer)
@@ -307,10 +307,14 @@ class Doc(val activity: EditorActivity, val file: File) : AutoCloseable {
     }
 }
 
-/** The test keyboard (ScriptIme, in the test APK's own process), driven by broadcasts. */
+/**
+ * The test keyboard (ScriptIme, in the test APK's own process), driven by broadcasts. The test APK's package is
+ * com.xrero.office.test for the debug build and com.xrero.office.ci.test for ciRelease (applicationIdSuffix ".ci"),
+ * so it is read from the instrumentation, never written out.
+ */
 object Ime {
-    const val ID = "com.xrero.office.test/com.xrero.office.engine.ScriptIme"
-    private const val TEST_PACKAGE = "com.xrero.office.test"
+    private val TEST_PACKAGE: String get() = Kit.inst.context.packageName
+    val ID: String get() = "$TEST_PACKAGE/${ScriptIme::class.java.name}"
 
     /** makes ScriptIme the system's keyboard (shell: ime enable + ime set) */
     fun select() {

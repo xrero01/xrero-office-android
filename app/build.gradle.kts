@@ -1,7 +1,19 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose) // Kotlin itself is built into AGP 9
 }
+
+// App version: ONE place = version.properties at the repo root (also read by .github/workflows/release.yml).
+// A CI release run may raise versionCode for one build with -Pxrero.versionCode=<n> (release.yml refuses to lower it).
+val xrVersion = Properties().apply {
+    load(StringReader(providers.fileContents(rootProject.layout.projectDirectory.file("version.properties")).asText.get()))
+}
+val xrVersionName: String = xrVersion.getProperty("versionName").trim()
+val xrVersionCode: Int =
+    (providers.gradleProperty("xrero.versionCode").orNull ?: xrVersion.getProperty("versionCode")).trim().toInt()
 
 android {
     namespace = "com.xrero.office"
@@ -12,8 +24,9 @@ android {
         minSdk = 29                         // Android 10
         targetSdk = 36
         // plan section 1: versionName = the engine family; versionCode scheme 2100001, 2100002, ...
-        versionCode = 2100001
-        versionName = "21.0"
+        // (values: version.properties, see the top of this file)
+        versionCode = xrVersionCode
+        versionName = xrVersionName
         // instrumented tests (app/src/androidTest): engine (M1) and UI (M2/M3), run on CI emulators by build.yml on
         // main (and by engine.yml / ui.yml on their feature branches)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -28,25 +41,49 @@ android {
             buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
         }
         release {
-            // the test session is compiled out: src/release/ holds the no-op TestSession
-            buildConfigField("boolean", "TEST_SESSION_ENABLED", "false")
-            isMinifyEnabled = true
+            isMinifyEnabled = true   // R8 (full mode = AGP default)
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isDebuggable = false
+            // UNSIGNED on purpose: the owner signs the .aab on his PC with his upload key (scripts/android/sign-aab.ps1,
+            // docs/play/UPLOAD-TODAY-AR.md). No key or password ever reaches this repo or CI.
+            signingConfig = null
+            // the test session is compiled out: src/release/ holds the no-op TestSession; release.yml's G-testsession
+            // gate fails the run if the marker string is in the release dex
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "false")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+                "proguard-release.pro", // WebView bridge keep rules (release track)
+            )
         }
-        // CI ONLY, never uploaded or shipped: the release build (R8 code + resource shrinking, the editors asset pack
-        // in the bundle) signed with the debug key and WITH the test session (src/ciRelease/), so the instrumented
-        // engine tests can run on what R8 makes of the app (build.yml: bundletool --local-testing on an emulator).
-        // The shipped release keeps the no-op session (src/release/; gate G-testsession checks its dex).
+        // CI ONLY, never uploaded or shipped: the release build exactly (R8 full mode, resource shrinking, the same keep
+        // rules, not debuggable, the editors asset pack in the bundle) with the test session compiled IN
+        // (src/ciRelease/: the same code as src/debug/, plus the CI smoke entry). Two users:
+        //  - release.yml "smoke": an emulator gets past the account wall and opens the editor through the R8-processed
+        //    bridge (AGP signs the bundle with the debug key; release.yml re-signs the smoke APK with a throw-away key);
+        //  - build.yml "ciRelease": the instrumented engine tests run on what R8 makes of the app (-Pxr.testBuildType=
+        //    ciRelease, bundletool --local-testing on an emulator, scripts/ci/ci-release-suite.sh).
+        // Its own application id (.ci) installs next to the real app and can never replace it. The Play bundle stays
+        // :app:bundleRelease (no-op session in src/release/; gate G-testsession checks its dex).
         create("ciRelease") {
             initWith(getByName("release"))
-            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
             matchingFallbacks += listOf("release")
             // the classes and members the instrumented tests call (R8 would remove what only the tests use)
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-ci.pro")
             // its test APK goes through R8 as well: missing compile-only annotations, the tests kept whole
             testProguardFiles("proguard-ci-test.pro")
+        }
+    }
+
+    // Arabic and English strings stay in the base APK: the in-app language switch (per-app language, plan 9.6) must
+    // never need a language split that Play did not install. Two languages: a few KB.
+    bundle {
+        language {
+            enableSplit = false
         }
     }
 
@@ -76,11 +113,18 @@ android {
 
 // Debug APKs (installed with adb, no Play delivery) carry the same assets/web folder directly, so the AssetManager
 // paths are identical in both cases. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// A debug BUNDLE must not get it in base as well: the editors pack already holds it, and bundletool rejects one asset
+// in two modules ("Both modules 'base' and 'editors' contain asset entry", release.yml run 47569344575). Build a debug
+// bundle with -Pxrero.noDebugWebAssets=true (release.yml, job controls).
+val debugWebAssetsInBase: Boolean =
+    providers.gradleProperty("xrero.noDebugWebAssets").orNull.let { it == null || it.trim() == "false" }
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.sources.assets?.addStaticSourceDirectory(
-            rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
-        )
+        if (debugWebAssetsInBase) {
+            variant.sources.assets?.addStaticSourceDirectory(
+                rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
+            )
+        }
     }
 }
 

@@ -4,15 +4,19 @@ import android.content.Intent
 import com.xrero.office.BuildConfig
 
 /**
- * DEBUG AND CI-RELEASE BUILDS ONLY (`src/debug/`, `src/ciRelease/` - a copy): the CI test session. A test launches the app with
+ * CI RELEASE BUILDS ONLY (`src/ciRelease/`, application id com.xrero.office.ci, never uploaded): the CI test session,
+ * the SAME code as `src/debug/.../TestSession.kt` (the release pipeline's self-test compares the two below the object
+ * line). Two users:
  *
- *     adb shell am start -n com.xrero.office/.MainActivity --ez XR_TEST_SESSION true
+ *  - release.yml's emulator smoke launches
  *
- * and the account layer treats the app as signed in with a local test account. That account is never validated
- * against xrero.com and never created there, so tests touch no production account.
+ *        adb shell am start -n com.xrero.office.ci/com.xrero.office.MainActivity --ez XR_TEST_SESSION true
  *
- * Release builds compile `src/release/.../TestSession.kt` instead (always off). The string "XR_TEST_SESSION" must
- * never appear in a release dex (gate G-testsession, .github/workflows/release.yml).
+ *  - build.yml's ciRelease job (scripts/ci/ci-release-suite.sh) runs the R8 engine suite against this build
+ *    (-Pxr.testBuildType=ciRelease, instrumentation com.xrero.office.ci.test)
+ *
+ * so the R8-shrunk release code gets past the account wall with a local account that is never sent to xrero.com.
+ * The Play bundle (:app:bundleRelease) compiles `src/release/` instead and must never contain "XR_TEST_SESSION".
  */
 object TestSession {
     val ENABLED: Boolean = BuildConfig.TEST_SESSION_ENABLED
