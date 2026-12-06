@@ -45,6 +45,8 @@ android {
             matchingFallbacks += listOf("release")
             // the classes and members the instrumented tests call (R8 would remove what only the tests use)
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-ci.pro")
+            // its test APK goes through R8 as well: missing compile-only annotations, the tests kept whole
+            testProguardFiles("proguard-ci-test.pro")
         }
     }
 

@@ -1,12 +1,8 @@
 package com.xrero.office.editor.chrome
 
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.xrero.office.editor.chrome.bridge.CallResult
@@ -15,7 +11,6 @@ import com.xrero.office.editor.chrome.bridge.EditorState
 import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import com.xrero.office.editor.chrome.bridge.SelectionMath
 import com.xrero.office.editor.chrome.testing.FakeEditorBridge
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,24 +113,18 @@ abstract class ChromeScreenshots(private val lang: String, private val dark: Boo
 
     /**
      * Tablet: the PDF bar's two segments show their whole words on one line - «تعبئة وتوقيع» used to wrap inside the
-     * segment and lose its second line (only «تعبئة» was visible). Every label: one line, not ellipsized, no overflow.
+     * segment and lose its second line (only «تعبئة» was visible). Every label: one line, not ellipsized, no overflow,
+     * laid out at its whole width and inside its segment (segmentLabelProblems).
      */
     private fun pdfModeLabelsFit() {
-        rule.waitForIdle()
         val res = RuntimeEnvironment.getApplication()
-        for (label in listOf(res.getString(R.string.xrc_pdf_annotate), res.getString(R.string.xrc_pdf_fill))) {
-            val nodes = rule.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
-            assertTrue("'$label' is on the PDF bar", nodes.isNotEmpty())
-            for (n in nodes) {
-                val layouts = mutableListOf<TextLayoutResult>()
-                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-                val r = layouts.firstOrNull() ?: continue
-                assertFalse(
-                    "'$label' does not fit its segment: lines=${r.lineCount}, ellipsized=${r.isLineEllipsized(0)}, overflow=${r.hasVisualOverflow}",
-                    r.lineCount != 1 || r.isLineEllipsized(0) || r.hasVisualOverflow,
-                )
-            }
-        }
+        val problems = rule.segmentLabelProblems(
+            listOf(
+                "xr-pdf-mode-annotate" to res.getString(R.string.xrc_pdf_annotate),
+                "xr-pdf-mode-fill" to res.getString(R.string.xrc_pdf_fill),
+            ),
+        )
+        assertTrue(problems.joinToString("; "), problems.isEmpty())
     }
 
     // ---- leaving the editor: the save problem dialog (failed / still saving) and the copy notice (review findings)

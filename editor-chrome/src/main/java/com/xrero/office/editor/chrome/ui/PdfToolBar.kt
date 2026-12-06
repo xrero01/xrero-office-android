@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -114,9 +115,10 @@ internal fun PdfToolBar(session: EditorChromeSession, host: EditorChromeHost, wi
                     ) { Text(stringResource(R.string.xrc_done), fontWeight = FontWeight.SemiBold) }
                 } else {
                     val setLabel = stringResource(R.string.xrc_pdf_tool_set)
-                    // tablet: at least the iOS segment width (176), and every label on ONE line - the row sizes to its
-                    // children's MIN intrinsic width, which for a wrapping label is its widest word («تعبئة» of
-                    // «تعبئة وتوقيع»: the second line was clipped); with softWrap off that is the whole label
+                    // tablet: at least the iOS segment width (176), and every label whole on ONE line. The row sizes
+                    // its segments from their MIN intrinsic width, and a Text reports its widest WORD there whatever
+                    // softWrap says («تعبئة» of «تعبئة وتوقيع»: wrapped, then clipped). width(IntrinsicSize.Max) on the
+                    // label reports (and lays it out at) the whole label's width, so both segments fit the longer one.
                     SingleChoiceSegmentedButtonRow(
                         Modifier.then(if (compact) Modifier else Modifier.widthIn(min = 176.dp))
                             .semantics { contentDescription = setLabel }.testTag("xr-pdf-mode"),
@@ -138,7 +140,13 @@ internal fun PdfToolBar(session: EditorChromeSession, host: EditorChromeHost, wi
                                     if (compact) {
                                         Icon(icon, null, Modifier.size(20.dp))
                                     } else {
-                                        Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text,
+                                            Modifier.width(IntrinsicSize.Max),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 },
                             )
