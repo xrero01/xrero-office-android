@@ -378,18 +378,35 @@ async function editorFrameTests() {
   FakeApi.prototype.GenerateStyles = function (a) { calls.push(['styles', this, a]); t.clock.t += 400; return 'r'; };
   FakeApi.prototype._openDocumentEndCallback = function () { t.clock.t += 100; return this.GenerateStyles(7); };
   t.window.Asc = { asc_docs_api: FakeApi };
+  // the document (AscWord.CDocument), the API object's own sendEvent (xr-host.js's wrapper) and its editor control
+  function FakeDoc() {}
+  FakeDoc.prototype.RecalculateFromStart = function (u) { calls.push(['recalc', this, u]); t.clock.t += 700; return 'd'; };
+  FakeDoc.prototype.End_SilentMode = function () { t.clock.t += 50; };
+  t.window.AscWord = { CDocument: FakeDoc };
+  const xa = t.window.__xrApi;
+  xa.sendEvent = function (name, v) { calls.push(['event', this, name, v]); t.clock.t += name === 'asc_onUpdateChartStyles' ? 250 : 5; return v; };
+  xa.WordControl = { InitControl() { calls.push(['init', this]); t.clock.t += 300; } };
   await t.H.openFile();
-  const api = new FakeApi();
+  const api = new FakeApi(), doc = new FakeDoc();
   ok(api._openDocumentEndCallback() === 'r' && calls.length === 1 && calls[0][1] === api && calls[0][2] === 7,
      'steps: the wrapped methods behave as before');
+  ok(doc.RecalculateFromStart(true) === 'd' && calls[1][1] === doc && calls[1][2] === true && (doc.End_SilentMode(), true) &&
+     xa.sendEvent('asc_onUpdateChartStyles', 3) === 3 && calls[2][1] === xa && calls[2][3] === 3 && xa.sendEvent('asc_onFocusObject') === undefined &&
+     (xa.WordControl.InitControl(), calls[4][0] === 'init' && calls[4][1] === xa.WordControl),
+     'steps: the document methods, the API object sendEvent and InitControl behave as before');
   t.H.command('ready', '');
   t.dom.skeleton = false; t.dom.pages = 1;
   await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
   const ps = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
   ok(ps && ps.steps && ps.steps._openDocumentEndCallback === 500 && ps.steps.GenerateStyles === 400,
      'steps: the profile line has the open-end steps ' + JSON.stringify(ps && ps.steps));
-  api._openDocumentEndCallback();
-  ok(calls.length === 2, 'steps: after ready the methods run untimed');
+  ok(ps && ps.steps && ps.steps['doc.RecalculateFromStart'] === 700 && ps.steps['doc.End_SilentMode'] === 50 &&
+     ps.steps['ev.asc_onUpdateChartStyles'] === 250 && !('ev.asc_onFocusObject' in ps.steps) && ps.steps.InitControl === 300,
+     'steps: ... the document steps, the engine events over 20 ms and InitControl too');
+  api._openDocumentEndCallback(); doc.RecalculateFromStart(); xa.sendEvent('asc_onUpdateChartStyles'); xa.WordControl.InitControl();
+  ok(calls.length === 9, 'steps: after ready the methods run untimed');
+  const after = t.logs().filter((m) => m.indexOf('perf ') === 0).length;
+  ok(after === 1, 'steps: one profile line');
 
   // the mask never goes: 'ready' anyway after 20 s, and says so
   t = loadEditor(cfg);

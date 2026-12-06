@@ -145,6 +145,11 @@ ROWS = (
     ("step._openDocumentEndCallback", "engine: the open-end task (_openDocumentEndCallback, incl. below)"),
     ("step.onDocumentContentReady", "engine:   content-ready event (web-apps' handlers)"),
     ("step.GenerateStyles", "engine:   style gallery (GenerateStyles)"),
+    ("step.sendColorThemes", "engine:   theme colours (sendColorThemes)"),
+    ("step.doc.RecalculateFromStart", "engine:   lay-out from the start (CDocument.RecalculateFromStart)"),
+    ("step.doc.End_SilentMode", "engine:   end of the silent mode (CDocument.End_SilentMode)"),
+    ("step.doc.Document_UpdateInterfaceState", "engine:   toolbar state (CDocument.Document_UpdateInterfaceState)"),
+    ("step.InitControl", "engine:   editor control start (CEditorPage.InitControl)"),
     ("step.sendMathToMenu", "engine:   math menu (sendMathToMenu)"),
     ("step.sendStandartTextures", "engine:   texture menu (sendStandartTextures)"),
     ("sdkAllFetchMs", "page: sdk-all.js fetch (29 MB through the asset route)"),
@@ -173,7 +178,9 @@ def main():
         ta, tb = da.get(test, {}), db.get(test, {})
         md += ["#### %s" % what, "", "| Measurement | %s | %s | change |" % (a.a, a.b), "|---|---|---|---|"]
         rows = {}
-        for key, label in ROWS:
+        fixed = set(k for k, _ in ROWS)
+        extra = sorted(k for k in set(ta) | set(tb) if k.startswith("step.") and k not in fixed)
+        for key, label in list(ROWS) + [(k, "engine:   " + k[5:]) for k in extra]:
             x, y = med(ta.get(key, [])), med(tb.get(key, []))
             if not x and not y:
                 continue

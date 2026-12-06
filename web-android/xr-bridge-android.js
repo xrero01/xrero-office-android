@@ -459,7 +459,7 @@
         net: busy(iv, a, b), cpu: busy(lti, a, b) };
     };
     o.nres = iv.length;
-    o.steps = openSteps;
+    o.steps = stepsOut();
     o.boot = span(marks.frame, marks.open != null ? marks.open : marks.loaded);
     o.opening = marks.open != null ? span(marks.open, marks.loaded) : null;
     try {
@@ -516,24 +516,44 @@
   // Where the open's last task goes (profile line 'steps', ms): CI run 47629064300 showed one main-thread task of
   // 2.9-3.5 s starting at 'loaded' even for a blank document. Writer's open-end steps are timed (sdkjs's own methods,
   // wrapped once when sdkjs asks for the document; behaviour unchanged): the whole open-end task, the content-ready
-  // event (web-apps' handlers run inside it), the style gallery, the math and texture menus, the font wait.
-  var openSteps = null;
-  var STEPS = ['_openDocumentEndCallback', 'onDocumentContentReady', 'GenerateStyles', 'sendMathToMenu',
+  // event (web-apps' handlers run inside it), the style gallery, the theme colours, the math and texture menus, the
+  // font wait; the document's own steps in it (doc.*: lay-out from the start, the end of the silent mode, the
+  // toolbar / selection state updates), the editor control's start (InitControl) and every engine event web-apps
+  // handles meanwhile (ev.<name>, the ones over EV_MIN_MS). Nested calls of one method count once per call.
+  var openSteps = null, EV_MIN_MS = 20;
+  var STEPS = ['_openDocumentEndCallback', 'onDocumentContentReady', 'GenerateStyles', 'sendColorThemes', 'sendMathToMenu',
                'sendStandartTextures', 'asyncFontsDocumentEndLoaded', 'OpenDocumentFromBin'];
+  var DOC_STEPS = ['RecalculateFromStart', 'End_SilentMode', 'Document_UpdateInterfaceState', 'Document_UpdateSelectionState',
+                   'MoveCursorToStartOfDocument'];
+  function timed(o, k, key) {
+    var f = o && o[k];
+    if (typeof f !== 'function' || f.__xrTimed) return;
+    var g = function () {
+      if (readyStage === 2) return f.apply(this, arguments);
+      var t = clock(), n = typeof key === 'function' ? key(arguments) : key;
+      try { return f.apply(this, arguments); } finally { openSteps[n] = Math.round((openSteps[n] || 0) + clock() - t); }
+    };
+    g.__xrTimed = true;
+    o[k] = g;
+  }
   function timeOpenSteps() {
     var A = window.Asc && window.Asc.asc_docs_api, P = A && A.prototype;
     if (!P || P.__xrTimed || !/\/documenteditor\//.test(String(location.pathname || ''))) return;
     P.__xrTimed = true;
     openSteps = {};
-    STEPS.forEach(function (k) {
-      var f = P[k];
-      if (typeof f !== 'function') return;
-      P[k] = function () {
-        if (readyStage === 2) return f.apply(this, arguments);
-        var t = clock();
-        try { return f.apply(this, arguments); } finally { openSteps[k] = Math.round((openSteps[k] || 0) + clock() - t); }
-      };
-    });
+    STEPS.forEach(function (k) { timed(P, k, k); });
+    var W = window.AscWord && window.AscWord.CDocument, DP = W && W.prototype;
+    DOC_STEPS.forEach(function (k) { timed(DP, k, 'doc.' + k); });
+    // the API object (xr-host.js's CreateEditorApi): its own sendEvent (xr-host.js's, over sdkjs's) and its control
+    var api = window.__xrApi || window.editor;
+    timed(api, 'sendEvent', function (a) { return 'ev.' + a[0]; });
+    timed(api && api.WordControl, 'InitControl', 'InitControl');
+  }
+  function stepsOut() {
+    if (!openSteps) return null;
+    var o = {};
+    Object.keys(openSteps).forEach(function (k) { if (k.indexOf('ev.') !== 0 || openSteps[k] >= EV_MIN_MS) o[k] = openSteps[k]; });
+    return o;
   }
 
   window.XreroHost = {
