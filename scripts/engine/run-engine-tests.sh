@@ -98,11 +98,11 @@ run() {
 }
 
 run gate -e class com.xrero.office.engine.WebViewGateTest
-# BEFORE evidence (fix/lifecycle-r2-before, round-1 code, never merged): only (i) / (i2) with a leave's save kept
+# BEFORE evidence (fix/lifecycle-r2-before, round-1 code, never merged): (a) / (a2) as rewritten in 1a31fe1, and (i) / (i2) with a leave's save kept
 # running while the user types - expected to FAIL here (round 1 saves at top-resumed lost) and PASS on fix/lifecycle
 L=com.xrero.office.engine.LifecycleTest
 adb shell am force-stop $PKG
-run lifecycle-return -e class "$L#i_backFromOverviewAt300msTypingAndPasteKept,$L#i2_backFromOverviewAt300msTypingAndPasteKeptArabic"
+run lifecycle-return -e class "$L#a_homeSnapshotBeforeOnStopThenTheStopSave,$L#a2_homeSnapshotBeforeOnStopArabic,$L#i_backFromOverviewAt300msTypingAndPasteKept,$L#i2_backFromOverviewAt300msTypingAndPasteKeptArabic"
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out
 adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || true
 adb logcat -d -v time > "$OUT/logcat.txt" 2>/dev/null || true
