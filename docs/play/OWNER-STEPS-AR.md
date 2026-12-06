@@ -109,21 +109,21 @@
 
 النماذج اللي في القسم هـ إقرارات رسمية منك لجوجل. لازم تكون صح قانونيًا، وصح عن الموقع، وعن النسخة اللي المراجعين والمختبرين هيستخدموها.
 
-46. **بوابات النشر:** بعد `git pull` افتح [privacy/privacy-xrero-office-EN-AR.md](privacy/privacy-xrero-office-EN-AR.md) وانزل لآخره. ← القسم 4 **Gates before publishing (owner)** (جدول من P1 لحد P8)، وبعده القسم 5 **Fact check** بتاريخ 6 ديسمبر 2026 أو أحدث.
+46. **بوابات النشر:** بعد `git pull` افتح [privacy/privacy-xrero-office-EN-AR.md](privacy/privacy-xrero-office-EN-AR.md) وانزل لآخره. ← القسم 4 **Gates before publishing** (جدول من P1 لحد P8، فيه عمود **Who**: Owner يعني إنت، Engineering يعني Claude)، وبعده القسم 5 **Fact check** بتاريخ 6 ديسمبر 2026 أو أحدث، والقسمين 6 و7 (أدلة P4 وP5).
     (لو القسم 5 مش موجود: النسخة اللي عندك قديمة، وفيها جمل اتصحّحت بعدها. ما توافقش عليها؛ وقّف واسأل Claude.)
     - P1 هي موافقتك في الخطوة 48. وP7 وP8 (صفحة الحذف تتنشر مع قسم الخصوصية في نفس المرة) Claude بيعملهم في نفس الخطوة.
-    - P4 (Mac) وP5 (جمل Android متقارنة بنسخة الاختبار الداخلي بتاعة القسم ج) فحوصات تقنية: ما تكمّلش لحد ما Claude يبعتلك إنهم اتقفلوا ومعاهم الدليل.
+    - P4 (Mac) وP5 (جمل Android متقارنة بالتطبيق الحقيقي على main) بوابة هندسية، مش شغلك: اتقفلوا 6 ديسمبر 2026 ومعاهم الدليل في القسمين 6 و7. سكربت النشر نفسه بيرفض يشتغل لو أي واحدة فيهم مش مكتوب قدامها Closed.
     - P2 وP3 شغلك إنت، ومحدش يقدر يقفلهم غيرك: الخطوة 47.
 47. **(P2 وP3) الشروط القانونية، قبل ما تقول «موافق»:**
     - **P2، بوابات نص ويندوز:** افتح ملفك FINAL بتاريخ 17 نوفمبر (`privacy-xrero-office-windows-FINAL-EN-AR.md` في مجلد `Desktop\Xrero\v20\msix\growth-2026-11-17\drafts` على جهازك) ← جدول **GATES (owner)** في أوله (G1 لحد G8). كل بوابة حالتها Open: اقفلها، أو قرّر بنفسك إنها مبقتش لازمة وقول ليه. منها مثلًا G2 (السيرفر القديم على DigitalOcean ونسخه الاحتياطية اتمسحوا) وG4 (حماية الإيميلات الجماعية على السيرفر).
-    - **P3، السن 13+:** قرارك 13+ (5 ديسمبر)، والتسجيل في التطبيق مفيهوش موافقة ولي الأمر. راجع نص قانون الإمارات لسلامة الطفل الرقمية (مرسوم بقانون اتحادي رقم 26 لسنة 2025، Child Digital Safety) بخصوص حسابات اللي عندهم 13 لحد 17 سنة من غير موافقة ولي الأمر، وأي واجبات تانية فيه على المنصّات (زي التحقق من السن).
+    - **P3، السن:** قرارك **18 سنة فأكتر** (6 ديسمبر، بدل 13+ بتاع 5 ديسمبر). ← الجدول مكتوب فيه Decided. صفحة الخصوصية وإجابات Target audience بقوا 18 سنة فأكتر بس، ومفيش أي سن أقل من 18 في الصفحة؛ فمراجعة حسابات اللي عندهم 13 لحد 17 سنة مبقتش مطلوبة للنص ده.
     - **ومع P3:** كام ولاية أمريكية عندها قوانين بتلزم متاجر التطبيقات تتحقق من سن المستخدمين، وممكن تطلب موافقة ولي الأمر. جوجل مش بتلزمك تستخدم أداتها (Play Age Signals)، لكنها بتقول إن لازم تراجع القوانين دي وتعرف التزاماتك.
     - لو مش متأكد: ما توافقش، واسأل Claude أو محامي.
-    - لما تخلص: ابعت لـClaude «P2 خلصت» (ومعاها البوابات اللي قفلتها) و«P3 خلصت: 13+». ← Claude يكتب في جدول القسم 4 إن P2 وP3 = Done بتاريخ النهارده.
-    (لو المراجعة القانونية قالت سن تاني: قول لـClaude قبل الخطوة 48. هو يعدّل جملة السن في مسودة الخصوصية وإجابات Target audience، وإنت تقرا التعديل قبل ما توافق.)
-48. **الموقع:** اقرا مسودات Claude: [privacy/privacy-xrero-office-EN-AR.md](privacy/privacy-xrero-office-EN-AR.md) (القسم 2A إنجليزي، و2B عربي، و3 التعديلات الصغيرة)، و[delete-account/DELETE-ACCOUNT-PAGE.md](delete-account/DELETE-ACCOUNT-PAGE.md). لو موافق على النص، والخطوة 47 خلصت، وClaude قالك إن P4 وP5 اتقفلوا: ابعت في الشات: «موافق، انشر قسم الخصوصية وصفحة حذف الحساب». ← Claude ينشرهم بنسخة احتياطية وطريقة رجوع، ويقولك إن الصفحتين بيردّوا 200.
+    - لما تخلص: ابعت لـClaude «P2 خلصت» (ومعاها البوابات اللي قفلتها). ← Claude يكتب في جدول القسم 4 إن P2 = Done بتاريخ النهارده.
+    (لو غيّرت رأيك في السن تاني: قول لـClaude قبل الخطوة 48. هو يعدّل جملة السن في مسودة الخصوصية وإجابات Target audience، وإنت تقرا التعديل قبل ما توافق.)
+48. **الموقع:** اقرا مسودات Claude: [privacy/privacy-xrero-office-EN-AR.md](privacy/privacy-xrero-office-EN-AR.md) (القسم 2A إنجليزي، و2B عربي، و3 التعديلات الصغيرة)، و[delete-account/DELETE-ACCOUNT-PAGE.md](delete-account/DELETE-ACCOUNT-PAGE.md). لو موافق على النص، والخطوة 47 خلصت، وP4 وP5 مكتوب قدامهم Closed في جدول القسم 4: ابعت في الشات: «موافق، انشر قسم الخصوصية وصفحة حذف الحساب». ← Claude ينشرهم بنسخة احتياطية وطريقة رجوع، ويقولك إن الصفحتين بيردّوا 200.
 49. افتح https://xrero.com/office/delete-account وافتح https://xrero.com/ar/office/delete-account. ← الصفحتين ظاهرين وبيتكلموا عن حذف حساب Xrero Office (مش صفحة خطأ 404).
-50. افتح https://xrero.com/privacy#office. ← قسم «Xrero Office» ظاهر، وفيه جملة `Xrero Office accounts are for people aged 13 and over` (أو السن اللي اتفقت عليه في الخطوة 47)، والجملة القديمة `not directed at anyone under 18` اتعدّلت. ونفس القسم بالعربي في https://xrero.com/ar/privacy#office.
+50. افتح https://xrero.com/privacy#office. ← قسم «Xrero Office» ظاهر، وفيه جملة `Xrero Office accounts are for people aged 18 and over`، وبند Children (رقم 13) فيه الجملة القديمة `not directed at anyone under 18` ومعاها `Xrero Office accounts are also only for people aged 18 and over`. ونفس القسم بالعربي في https://xrero.com/ar/privacy#office.
 51. **النسخة:** على موبايلك، من نسخة الاختبار الداخلي اللي Claude قالك إنها هي اللي هتروح للاختبار المغلق: أول شاشة تسجيل دخول / إنشاء حساب ومفيش طريقة تتخطاها ← رابط **Privacy Policy / سياسة الخصوصية** على نفس الشاشة بيفتح xrero.com/privacy ← بعد الدخول، من صورة الحساب أو من الإعدادات ← **Account / الحساب** ← فيه **Delete account / حذف الحساب**. ← كل ده ظاهر. (ما تضغطش **Delete permanently / حذف نهائي** بحسابك الحقيقي.)
 52. **تأكيد Claude:** رسالة من Claude فيها نفس التاج + «Account tests PASS» (شاشة الدخول، ورابط الخصوصية، وحذف الحساب) + «Scan OFF» (المسح إلى PDF مقفول في النسخة دي) + رابط الـ CI. ← الرسالة عندك.
 
@@ -151,8 +151,8 @@
 60. خانة **Any other information**: انسخ النص الإنجليزي اللي في المربع في [app-content/app-access.md](app-content/app-access.md) (القسم 2). لو قال إنه طويل: امسح آخر فقرة بس. ← مكتوب.
 61. علّم على **Allow Android to use the credentials you provide for performance and app compatibility testing** ← **Save**. ← Completed.
 62. **Content ratings** ← **Start questionnaire** ← Email: `info@xrero.com` ← Category: النوع بتاع Utility / Productivity (ممكن اسمه All other app types؛ عمره ما يكون Game ولا Social) ← كل الأسئلة **No** زي [app-content/content-rating.md](app-content/content-rating.md) ← **Save** ← **Submit**. ← Everyone / PEGI 3 / 3+. (لو النتيجة غير كده: ما تطبّقهاش، وابعت الملخص لـClaude.)
-63. **Target audience and content**: علّم **13-15** و**16-17** و**18 and over** بس ← **Next** ← سؤال «ممكن صفحة المتجر تجذب الأطفال؟»: **No** ← مش هننضم لبرنامج Families ← **Save**. ← Completed. (التفاصيل في [app-content/target-audience.md](app-content/target-audience.md).)
-    (ده نفس السن اللي أكدته في الخطوة 47 قبل نشر صفحة الخصوصية. لو اتفقت مع Claude هناك على سن تاني، علّم الفئات اللي في ملف الإجابات بعد تعديله، مش اللي هنا.)
+63. **Target audience and content**: علّم **18 and over** بس (سيب 13-15 و16-17 وكل الأعمار الأصغر من غير علامة) ← **Next** ← لو ظهر سؤال «ممكن صفحة المتجر تجذب الأطفال؟»: **No** ← مش هننضم لبرنامج Families ← **Save**. ← Completed. (التفاصيل في [app-content/target-audience.md](app-content/target-audience.md).)
+    (ده نفس السن اللي في صفحة الخصوصية، 18 سنة فأكتر، قرارك يوم 6 ديسمبر. لو غيّرته بعد كده مع Claude، علّم الفئات اللي في ملف الإجابات بعد تعديله، مش اللي هنا.)
 64. **News apps**: **No** ← **Save**. ← Completed.
 65. **Data safety**: امشي على [app-content/data-safety.md](app-content/data-safety.md) **القسم A بس** (لأن المسح إلى PDF مقفول). الملخص:
     - بيجمع أو بيشارك بيانات؟ **Yes**.
@@ -265,7 +265,7 @@
    - *Summary of the feedback and how you collected it:*
      `Feedback came through Google Play private feedback, email to info@xrero.com and the tester group. Main points: [1] [2] [3].`
 2. **About your app**
-   - *Intended audience:* `People aged [13] and over in the UAE and the region who work with documents in Arabic and English: students, employees and small businesses.`
+   - *Intended audience:* `People aged 18 and over in the UAE and the region who work with documents in Arabic and English: students, employees and small businesses.`
    - *How does your app provide value?* `Xrero Office lets people open, edit and save documents, spreadsheets, presentations and PDF forms on their phone, made Arabic-first: right-to-left Arabic, an Arabic and English interface, and UAE templates. Documents stay on the device. It is free and has no ads; a free Xrero account is required.`
    - *Expected installs in the first year:* اختار مدى واقعي. ما تبالغش.
 3. **About your production readiness**
