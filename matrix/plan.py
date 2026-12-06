@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """plan.py - the emulator jobs of one matrix run, written to $GITHUB_OUTPUT.
 
-Inputs (environment): APIS, PROFILES, EXTRA, SUBCELLS, KINDS, KEYBOARD, SUBJECT_REF. Empty values (a push run) fall back to
-matrix/scope.env, so a push to test/matrix runs the scope committed there and a workflow_dispatch runs what it asks.
+Inputs (environment): APIS, PROFILES, EXTRA, SUBCELLS, KINDS, KEYBOARD, SUBJECT_REF (the workflow_dispatch inputs).
+An empty value takes the default below; an empty SUBJECT_REF means the commit under test, i.e. the commit the run was
+started on (GITHUB_SHA: main's head for a run on main).
 One job = one API level x one device profile; the job runs every sub-cell (language x theme x font size) on that
 emulator in turn (matrix/run-device.sh).
 """
 import json
 import os
-import pathlib
 
 PROFILES = {
     # name: (AVD device id, what it stands for)
@@ -20,19 +20,21 @@ PROFILES = {
 }
 
 
-def scope():
-    out = {}
-    p = pathlib.Path(__file__).with_name("scope.env")
-    for line in p.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip()
-    return out
+# the same values as the workflow_dispatch defaults in .github/workflows/matrix.yml
+DEFAULTS = {
+    "APIS": "29,31,33,34,35,36",
+    "PROFILES": "phone,tablet,foldable",
+    "EXTRA": "",
+    "SUBCELLS": "en-light-1.0,ar-dark-1.0,en-dark-2.0,ar-light-2.0",
+    "KINDS": "word,cell,slide",
+    "KEYBOARD": "true",
+}
 
 
 def main():
-    s = scope()
+    s = dict(DEFAULTS)
+    # the app under test defaults to the commit under test (the run's own commit), never to a branch name
+    s["SUBJECT_REF"] = (os.environ.get("GITHUB_SHA") or "").strip()
 
     def get(name):
         v = (os.environ.get(name) or "").strip()
@@ -57,6 +59,8 @@ def main():
     # newest API levels first: their editors open (API 29 / 31 images ship a WebView below the editors' minimum), so
     # with max-parallel the informative jobs report first
     include.sort(key=lambda j: (-j["api"], list(PROFILES).index(j["profile"])))
+    if not get("SUBJECT_REF"):
+        raise SystemExit("no app to test: SUBJECT_REF and GITHUB_SHA are both empty")
     plan = {
         "matrix": json.dumps({"include": include}),
         "subcells": get("SUBCELLS"),

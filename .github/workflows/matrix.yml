@@ -1,6 +1,6 @@
 name: matrix
 # Device + keyboard matrix (track test-matrix, docs: matrix/README.md).
-# The app under test (debug APK of SUBJECT_REF, default integration/dryrun-1; main once integrated) on Google Play
+# The app under test (debug APK of SUBJECT_REF, default = the commit this run was started on, e.g. main's head) on Google Play
 # emulator images (google_apis_playstore x86_64: Gboard and Play services as on a phone) across
 #   API 29, 31, 33, 34, 35, 36  x  phone / 10-inch tablet / foldable  x  Arabic / English phone language
 #   x light / dark  x  font size 1.0 / 2.0
@@ -12,16 +12,15 @@ name: matrix
 # The real-Gboard keyboard cases (composition, autocorrect, suggestion, backspace across lam-alef, switching AR/EN in
 # a word, Enter + caret) run in the font-1.0 cells. Verdicts: job summaries + the matrix-report artifact.
 # No secrets, no account on xrero.com (debug-only local test session), nothing is published.
+# Heavy (18 emulators, about an hour): on demand only, never on a push -
+#   gh workflow run matrix.yml --ref main                                  (all of it, main's head)
+#   gh workflow run matrix.yml --ref main -f apis=34,36 -f profiles=phone  (a part of it)
 on:
-  # pushes to test/matrix run the scope in matrix/scope.env (a workflow_dispatch-only file cannot be started from a
-  # branch other than the default one); once on main, re-run with workflow_dispatch
-  push:
-    branches: [test/matrix]
   workflow_dispatch:
     inputs:
       subject_ref:
-        description: "app to test: branch, tag or SHA of this repo"
-        default: "main"
+        description: "app to test: branch, tag or SHA of this repo (empty = the commit this run was started on)"
+        default: ""
       apis:
         description: "API levels, comma separated"
         default: "29,31,33,34,35,36"
@@ -49,7 +48,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Maven Central answers 429 when many builds start at once: longer download back-off (as integration-dryrun.yml)
+  # Maven Central answers 429 when many builds start at once: longer download back-off (as build.yml)
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 jobs:
@@ -237,7 +236,9 @@ jobs:
           find out -depth -name '*[?:*<>|"]*' | while read -r f; do
             mv "$f" "$(dirname "$f")/$(basename "$f" | tr '?:*<>|"' '_______')"
           done
-          python3 matrix/summarize.py out --title "${{ matrix.id }} (${{ matrix.device }})" --json "out/${{ matrix.id }}-summary.json" >> "$GITHUB_STEP_SUMMARY" || true
+          # a cell that crashed or failed fails this job (F-029: run 47590027980 had 13 crashed cells in green jobs);
+          # the artifact below is still uploaded (always())
+          python3 matrix/summarize.py out --title "${{ matrix.id }} (${{ matrix.device }})" --json "out/${{ matrix.id }}-summary.json" --fail-on CRASH,FAIL >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""summarize.py <results dir> [--md FILE] [--json FILE] [--title TEXT]
+"""summarize.py <results dir> [--md FILE] [--json FILE] [--title TEXT] [--fail-on CRASH,FAIL]
 
 Reads every matrix cell under <results dir> (folders holding setup.json / cell.json / kb.json, written by the
 instrumentation, plus instrument-*.txt from matrix/run-device.sh) and prints the PASS / FAIL tables in Markdown:
@@ -9,6 +9,8 @@ instrumentation, plus instrument-*.txt from matrix/run-device.sh) and prints the
   3. the real-Gboard keyboard cases, one column per cell that ran them.
 A cell is FAIL if any step FAILed or its instrumentation crashed, BLOCKED if a step was blocked (e.g. the emulator's
 WebView is too old for the editors) and nothing failed, PASS otherwise. INFO steps never decide a verdict.
+--fail-on: exit 1 (after printing everything) when a cell's verdict is one of these, or when no cell wrote anything -
+the per-emulator step uses it so a crashed cell fails its job (F-029); the report over every job does not.
 """
 import argparse
 import json
@@ -110,6 +112,7 @@ def main():
     ap.add_argument("--md")
     ap.add_argument("--json")
     ap.add_argument("--title", default="Device + keyboard matrix")
+    ap.add_argument("--fail-on", default="", help="comma separated verdicts that fail the run, e.g. CRASH,FAIL")
     a = ap.parse_args()
     root = pathlib.Path(a.root)
     cs = cells(root)
@@ -261,6 +264,15 @@ def main():
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     sys.stdout.write(text)
+    fail_on = {v.strip().upper() for v in a.fail_on.split(",") if v.strip()}
+    if fail_on:
+        if not summary["cells"]:
+            sys.stderr.write(f"matrix verdict: no matrix results under {root}\n")
+            sys.exit(1)
+        bad = [f"{cid} {s['verdict']}" for cid, s in sorted(summary["cells"].items()) if s["verdict"] in fail_on]
+        if bad:
+            sys.stderr.write("matrix verdict: " + ", ".join(bad) + "\n")
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -93,6 +93,9 @@ jobs:
       - name: Keyboard corpus checkers (scripts/ime docx_check.py, summarize.py gate)
         run: python3 -m unittest discover -s scripts/ime -p "test_*.py" -v
 
+      - name: Matrix verdict step - a crashed / failed cell fails its emulator job (matrix/test_summarize.py, F-029)
+        run: python3 -m unittest discover -s matrix -p "test_*.py" -v
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

@@ -4,15 +4,17 @@ The real app on real Android system images, typed on with the real system keyboa
 
 | Piece | Path |
 |---|---|
-| Workflow | `.github/workflows/matrix.yml` (push to `test/matrix` = `matrix/scope.env`; `workflow_dispatch` once on main) |
+| Workflow | `.github/workflows/matrix.yml` (`workflow_dispatch` only: heavy, no push starts it) |
 | Test module (overlay) | `matrix/module` -> copied into the app under test as `:xr-matrix` by `matrix/apply-overlay.sh` |
 | Device driver | `matrix/run-device.sh` (inside `reactivecircus/android-emulator-runner`), `matrix/avd-config.sh` |
 | Plan / report | `matrix/plan.py`, `matrix/summarize.py` |
 
 ## What is under test
 
-- **The app:** the debug APK of `subject_ref` (default `main`; push runs use `SUBJECT_REF` in `scope.env`, now
-  `integrate/review-fixes` pinned at `d71c852`). The build job prints the exact commit in its summary and in `subject.txt`.
+- **The app:** the debug APK of `subject_ref` (default: the commit the run was started on, so a run on main tests
+  main's head; any branch, tag or SHA otherwise). The build job prints the exact commit in its summary and in `subject.txt`.
+  Earlier runs (history in [RESULTS.md](RESULTS.md)) used integration/dryrun-1 c5a7ed2, main d93e4c4 and
+  integrate/review-fixes d71c852.
 - The web editors come from the app's own `scripts/editors.lock` package (SHA-256 checked) and its own
   `scripts/assemble_web.sh`, the same way the app's CI builds it.
 - **The harness changes nothing in the app.**
@@ -198,6 +200,8 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   - It is **BLOCKED** if a step could not run for an environment reason (for example the emulator image's WebView is below the editors' minimum) and nothing failed.
   - Otherwise it is **PASS**.
   - INFO steps are evidence only.
+  - An emulator job fails when any of its cells is FAIL or CRASH, or when its cells wrote no results
+    (`summarize.py --fail-on CRASH,FAIL`, F-029); its artifact is uploaded either way.
 
 - **Write-up:** [RESULTS.md](RESULTS.md) (integrate/review-fixes d71c852 and main d93e4c4, with the defects, the IME
   comparison and the screenshots looked at) and [RESULTS-dryrun1.md](RESULTS-dryrun1.md) (the integration/dryrun-1
@@ -205,11 +209,11 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
 
 ## Re-run
 
-- **From test/matrix:** edit `matrix/scope.env` and push.
-- **From main (once merged):** Actions › matrix › Run workflow (`subject_ref`, `apis`, `profiles`, `extra`, `subcells`, `kinds`, `keyboard`), or:
+- Actions › matrix › Run workflow (`subject_ref`, `apis`, `profiles`, `extra`, `subcells`, `kinds`, `keyboard`), or:
 
 ```
-gh workflow run matrix.yml -R xrero01/xrero-office-android -f subject_ref=main -f apis=34,36 -f profiles=phone
+gh workflow run matrix.yml -R xrero01/xrero-office-android --ref main                                   # everything, main's head
+gh workflow run matrix.yml -R xrero01/xrero-office-android --ref main -f apis=34,36 -f profiles=phone  # a part of it
 ```
 
 ## Limits (stated)
