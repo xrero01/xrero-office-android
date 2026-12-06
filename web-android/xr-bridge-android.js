@@ -435,6 +435,7 @@
         net: busy(iv, a, b), cpu: busy(lti, a, b) };
     };
     o.nres = iv.length;
+    o.steps = openSteps;
     o.boot = span(marks.frame, marks.open != null ? marks.open : marks.loaded);
     o.opening = marks.open != null ? span(marks.open, marks.loaded) : null;
     try {
@@ -487,6 +488,29 @@
       fontLoader: fl ? (fl.__xr ? 'xr-host' : 'sdkjs') : 'none', patched: enginePatched() }));
   }
 
+  // Where the open's last task goes (profile line 'steps', ms): CI run 47629064300 showed one main-thread task of
+  // 2.9-3.5 s starting at 'loaded' even for a blank document. Writer's open-end steps are timed (sdkjs's own methods,
+  // wrapped once when sdkjs asks for the document; behaviour unchanged): the whole open-end task, the content-ready
+  // event (web-apps' handlers run inside it), the style gallery, the math and texture menus, the font wait.
+  var openSteps = null;
+  var STEPS = ['_openDocumentEndCallback', 'onDocumentContentReady', 'GenerateStyles', 'sendMathToMenu',
+               'sendStandartTextures', 'asyncFontsDocumentEndLoaded', 'OpenDocumentFromBin'];
+  function timeOpenSteps() {
+    var A = window.Asc && window.Asc.asc_docs_api, P = A && A.prototype;
+    if (!P || P.__xrTimed || !/\/documenteditor\//.test(String(location.pathname || ''))) return;
+    P.__xrTimed = true;
+    openSteps = {};
+    STEPS.forEach(function (k) {
+      var f = P[k];
+      if (typeof f !== 'function') return;
+      P[k] = function () {
+        if (readyStage === 2) return f.apply(this, arguments);
+        var t = clock();
+        try { return f.apply(this, arguments); } finally { openSteps[k] = Math.round((openSteps[k] || 0) + clock() - t); }
+      };
+    });
+  }
+
   window.XreroHost = {
     platform: 'android',
     lang: cfg.lang === 'ar' ? 'ar' : 'en',
@@ -496,6 +520,7 @@
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
       mark('open');
+      try { timeOpenSteps(); } catch (e) {}
       if (EDITOR && readyStage === 0) timer(stalled, STALL_MS);
       var p = openP;                                     // fetched early (F-014): handed over once
       openP = null;

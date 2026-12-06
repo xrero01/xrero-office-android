@@ -328,6 +328,26 @@ async function editorFrameTests() {
   ok(pb && pb.nres === 3 && pb.boot && pb.boot.ms === 1000 && pb.boot.n === 1 && pb.boot.net === 600 && pb.boot.cpu === 0 &&
      pb.opening === null, 'ready: the profile line has the boot stretch ' + JSON.stringify(pb && { nres: pb.nres, boot: pb.boot }));
 
+  // the open-end steps of Writer's engine are timed for the profile line; behaviour (this, arguments, result) unchanged
+  t = loadEditor(cfg);
+  const calls = [];
+  function FakeApi() {}
+  FakeApi.prototype.GenerateStyles = function (a) { calls.push(['styles', this, a]); t.clock.t += 400; return 'r'; };
+  FakeApi.prototype._openDocumentEndCallback = function () { t.clock.t += 100; return this.GenerateStyles(7); };
+  t.window.Asc = { asc_docs_api: FakeApi };
+  await t.H.openFile();
+  const api = new FakeApi();
+  ok(api._openDocumentEndCallback() === 'r' && calls.length === 1 && calls[0][1] === api && calls[0][2] === 7,
+     'steps: the wrapped methods behave as before');
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
+  const ps = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(ps && ps.steps && ps.steps._openDocumentEndCallback === 500 && ps.steps.GenerateStyles === 400,
+     'steps: the profile line has the open-end steps ' + JSON.stringify(ps && ps.steps));
+  api._openDocumentEndCallback();
+  ok(calls.length === 2, 'steps: after ready the methods run untimed');
+
   // the mask never goes: 'ready' anyway after 20 s, and says so
   t = loadEditor(cfg);
   t.H.command('ready', '');

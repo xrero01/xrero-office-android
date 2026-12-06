@@ -97,6 +97,9 @@ def collect(out, label):
                         for f in ("ms", "n", "net", "cpu"):
                             if isinstance(st.get(f), (int, float)):
                                 d.setdefault("%s.%s" % (k, f), []).append(st[f])
+                    for k, v in (prof.get("steps") or {}).items():
+                        if isinstance(v, (int, float)):
+                            d.setdefault("step." + k, []).append(v)
                     if isinstance(prof.get("sdkFetches"), (int, float)):
                         d.setdefault("sdkFetches", []).append(prof["sdkFetches"])
                     if isinstance(mk.get("preload"), (int, float)):
@@ -137,6 +140,13 @@ ROWS = (
     ("mark.loaded", "page: engine content-ready ('loaded')"),
     ("loadedToShownMs", "page: 'loaded' -> on screen (F-017 gap)"),
     ("mark.shown", "page: on screen ('ready')"),
+    ("step.OpenDocumentFromBin", "engine: reading Editor.bin (OpenDocumentFromBin)"),
+    ("step.asyncFontsDocumentEndLoaded", "engine: fonts loaded -> open-end (asyncFontsDocumentEndLoaded, incl. below)"),
+    ("step._openDocumentEndCallback", "engine: the open-end task (_openDocumentEndCallback, incl. below)"),
+    ("step.onDocumentContentReady", "engine:   content-ready event (web-apps' handlers)"),
+    ("step.GenerateStyles", "engine:   style gallery (GenerateStyles)"),
+    ("step.sendMathToMenu", "engine:   math menu (sendMathToMenu)"),
+    ("step.sendStandartTextures", "engine:   texture menu (sendStandartTextures)"),
     ("sdkAllFetchMs", "page: sdk-all.js fetch (29 MB through the asset route)"),
     ("sdkFetches", "page: sdk-all.js fetches (count; 2 = the preload was not used)"),
     ("longTasksBeforeShownMs", "page: main-thread long tasks before on screen (sum)"),
