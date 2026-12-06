@@ -266,8 +266,25 @@ jobs:
             "https://github.com/google/bundletool/releases/download/$BUNDLETOOL/bundletool-all-$BUNDLETOOL.jar"
           sha256sum bundletool.jar
           AAB=$(find app/build/outputs/bundle/ciRelease -name '*.aab' | head -1)
+          TESTAPK=app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk
+          # the debug keystore AGP signed with: Android's tools keep it under $ANDROID_USER_HOME, else
+          # $XDG_CONFIG_HOME/.android (set on these runners), else ~/.android
+          KS=""
+          for k in "${ANDROID_USER_HOME:-/none}/debug.keystore" "${XDG_CONFIG_HOME:-/none}/.android/debug.keystore" \
+                   "$HOME/.config/.android/debug.keystore" "$HOME/.android/debug.keystore"; do
+            if [ -f "$k" ]; then KS="$k"; break; fi
+          done
+          [ -n "$KS" ] || KS=$(find "$HOME" -name debug.keystore -type f 2>/dev/null | awk 'NR == 1' || true)
+          [ -n "$KS" ] || { echo "::error::no debug keystore found"; exit 1; }
+          # the APK set must carry the test APK's certificate, or the instrumentation may not run against it
+          KL=$(keytool -list -v -keystore "$KS" -alias androiddebugkey -storepass android)
+          KEY=$(echo "$KL" | awk '/SHA256:/ && !k { sub(/.*SHA256: */, ""); gsub(/:/, ""); k = tolower($0) } END { print k }')
+          AL=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$TESTAPK")
+          TST=$(echo "$AL" | awk '/certificate SHA-256 digest/ && !k { sub(/.*digest: */, ""); k = $0 } END { print k }')
+          echo "debug keystore $KS: $KEY; test APK certificate: $TST"
+          [ -n "$KEY" ] && [ "$KEY" = "$TST" ] || { echo "::error::the debug keystore is not the test APK's key"; exit 1; }
           java -jar bundletool.jar build-apks --local-testing --bundle="$AAB" --output=ci-release.apks \
-            --ks="$HOME/.android/debug.keystore" --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
+            --ks="$KS" --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
           ls -la "$AAB" ci-release.apks
 
       - name: ciRelease artifact
