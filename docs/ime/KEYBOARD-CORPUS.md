@@ -111,7 +111,7 @@ does the player):
 | `swipe` | A glide-typed word. |
 | `bs` / `enter` | n × Backspace / Enter. |
 | `emoji` | Committed text (surrogate pairs, modifiers). |
-| `ic` | Raw InputConnection calls, e.g. `[["setComposingText","ab",1],["finishComposingText"],["deleteSurroundingText",1,0],["setComposingRegionRel",5,0],["setSelectionRel",-2],["sendKeyEvent","DEL"]]`. |
+| `ic` | Raw InputConnection calls, e.g. `[["setComposingText","ab",1],["finishComposingText"],["deleteSurroundingText",1,0],["setComposingRegionRel",5,0],["setSelectionRel",-2],["setSelectionRelRange",-2,0],["sendKeyEvent","DEL"]]` (`setSelectionRelRange a b` selects from the caret + a to the caret + b). |
 | `host` | A user action outside the keyboard, done by the test in the field being typed into while the keyboard waits: `undo` (`n` times; editor: xr-host `__xrUndo`, the top bar's Undo; control: the EditText's Undo), `paste` (`text`; editor: `__xrPaste`; control: the text replaces the selection), `selectAll`, `bold` (editor only), `shot` (a screenshot). Any of them can carry `"shot": "<name>"`. The keyboard first finishes its word, as a tap does, and the test waits until the editor has closed that composition (a person cannot tap a menu item in the same millisecond). |
 | `hw` / `hwKey` | Hardware keyboard (sequences with `"device": "hardware"`): `hw` = text as key events of the virtual keyboard map; `hwKey` = one key (`DEL`, `ENTER`, `DPAD_LEFT` ...) with optional `"meta": "ctrl" \| "shift"` held, `n` times. |
 | `wait` / `delay` | Pause / change the time between keys (default 90 ms; `keyDelayMs` per sequence, 0 = burst). |
@@ -122,6 +122,10 @@ cross-checks the keyboard model; the editor is judged against the control, not a
 the field's EditorInfo, section 3). `modelDependent` marks a result that depends on the model's rule (the emoji
 backspace). `oracle` (`{"dropLast": n, "append": "..."}`) replaces the control for host-step sequences: the reference
 is the editor's own text right after the host step (caret at its end), minus `n` characters, plus `append`.
+`layerMin` (`{"refused": 1}`) names the path of `xr-android-input.js` a sequence was written for: in every mode with
+the layer on, the row FAILS unless that counter of the layer reached the number in that run (`ImeInstrumentation`),
+and `summarize.py --gate` checks it again from the row's counters. A sequence that stops reaching its path cannot keep
+passing unnoticed.
 
 ## 3. Keyboard models (the rules, with sources)
 
@@ -222,7 +226,7 @@ a space, Arabic with lam-alef, emoji.
 
 ## 4. Sequences
 
-There are 44 sequences, giving 93 sequence × keyboard runs per mode (90 with a soft-keyboard model, 3 with the
+There are 47 sequences, giving 100 sequence × keyboard runs per mode (97 with a soft-keyboard model, 3 with the
 hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Groups:
 
 - **English:**
@@ -268,7 +272,18 @@ hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Gro
   - `caret-setselection-backspace`: the keyboard moves the caret into the word with `setSelection` (a cursor swipe on
     the space bar), Backspace, a letter;
   - `select-all-replace`, `select-all-backspace`: Select All, then a letter / Backspace and a word (the Backspace
-    is a forced backspace that deletes the selection).
+    is a forced backspace that deletes the selection);
+  - the **REFUSED** path (`layerMin` `refused` 1): a removal the field cannot place that is not a single backspace.
+    The field still holds text from before a Paste or an Undo, so the characters the keyboard removes are not the
+    ones before the caret in the document; the layer then deletes nothing and types the keyboard's new text, as sdkjs
+    itself does. Raw calls, because the models never send these across a host step (section 5):
+    - `paste-delete-two`: Paste `abc` after `hello `, `deleteSurroundingText(2,0)` (a word delete, or an
+      autocorrection undo the keyboard still holds), then a letter. Reference: the text after the Paste + `x`;
+    - `undo-delete-two-commit`: Undo ×2, `deleteSurroundingText(2,0)` + `commitText("ok")` in one batch (the shape of
+      an autocorrection undo), then a letter. Reference: the text after the Undo + `okx`;
+    - `paste-replace-two`: Paste, `setSelection` over the two characters before the keyboard's caret +
+      `commitText("X")` (one input event that removes and adds), then a letter. Reference: the text after the Paste
+      + `Xy`.
 - **Hardware keyboard:** letters with Shift, Backspace, Enter; Ctrl+Backspace; Shift+Left ×5 then typing over the
   selection.
 
@@ -285,6 +300,22 @@ hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Gro
     switch to it (feat/engine was not available when this was written).
 - **Host steps use the app's xr-host.js hooks** (`__xrUndo`, `__xrPaste`, `__xrEditMenu`, `__xrToggle`) as the app's
   buttons call them; the app's own buttons are not tapped.
+- **The models forget their state at every host step.** `KeyboardPlayer.host()` drops the space state, the pending
+  autocorrection and the autocorrection that Backspace could undo before every Undo / Paste / Select All. A real
+  keyboard drops them only when the field reports a change, and the editor's field does not change on those actions
+  (it keeps the text from before them). Whether tapping the app's toolbar restarts the keyboard's input (which would
+  reset it like the model) is not measured. So a real keyboard may send, as its first action after a host step, an
+  autocorrection undo (`deleteSurroundingText(n,0)` + `commitText`), a word delete or a smart-punctuation swap
+  against text the document no longer has. The models never do; the three REFUSED sequences (section 4) send such
+  calls at a fixed point instead. The M1 recording shows what real keyboards do there.
+- **A removal the field cannot place is lost, never forced (except one Backspace).** After a Paste / Undo / Select All
+  the field is stale until the next space or punctuation mark refills it from the document. Until then a single
+  `deleteSurroundingText(1,0)` still deletes the character before the caret (forced backspace: that is what a
+  Backspace means, but a keyboard that sends it for its own feature, e.g. a smart-punctuation swap, would delete a
+  pasted character), and any other removal is REFUSED: nothing is deleted and the keyboard's new text is typed. An
+  autocorrection undo right after a Paste therefore adds the typed word after the pasted text instead of replacing the
+  corrected word: no character is doubled or garbled, but that deletion does not happen. Making the field follow the
+  document after host steps, so that such removals can be placed, is not done.
 - **Cells and slides** are covered for "no regression with the layer on" only: the layer stays off there by design.
 - **Emulators** run x86_64 `google_apis` images with the WebView they ship. Below WebView 105 the app shows Update
   Android System WebView (feat/engine WebViewGateTest); typing is tested on WebView 109 and 133 only. On the API 29
@@ -293,7 +324,7 @@ hardware keyboard), plus the typing-safety test and 11 cell + 11 slide runs. Gro
 
 ## 6. Results
 
-GitHub Actions run 47588521021 (workflow `ime`, commit 26b4f93, 6 Dec 2026). **Every number here is against MODELLED
+GitHub Actions run 47598850972 (workflow `ime`, commit 01bc8a3, 6 Dec 2026). **Every number here is against MODELLED
 keyboards** (section 3): it says the editor types what a native field types for the same modelled calls, not what a
 real Gboard / Samsung Keyboard / SwiftKey sends. The real-keyboard recording (M1) is still owner work and still blocks
 the keyboard sign-off. Full per-sequence tables: the job summaries; everything else (report JSON with every
@@ -302,8 +333,8 @@ artifacts `ime-report-api36`, `ime-report-api33`, `ime-report-api29`.
 
 | Emulator | System WebView | Editor | baseline (layer off) | fix (layer on) | Undo + Redo (fix) | typing-safety `.docx` | cells + slides, layer on vs off |
 |---|---|---|---|---|---|---|---|
-| API 36, x86_64 google_apis | Chrome 133.0.6943.137 | ran | 69 / 93 PASS (5 PASS*) | **93 / 93 PASS** (7 PASS*) | 93 / 93 | PASS (both modes) | 22 / 22 the same, layer idle 22 / 22 |
-| API 33, x86_64 google_apis | Chrome 109.0.5414.123 | ran | 69 / 93 PASS (5 PASS*) | **93 / 93 PASS** (7 PASS*) | 93 / 93 | PASS (both modes) | 22 / 22 the same, layer idle 22 / 22 |
+| API 36, x86_64 google_apis | Chrome 133.0.6943.137 | ran | 76 / 100 PASS (5 PASS*) | **100 / 100 PASS** (7 PASS*) | 100 / 100 | PASS (both modes) | 22 / 22 the same, layer idle 22 / 22 |
+| API 33, x86_64 google_apis | Chrome 109.0.5414.123 | ran | 76 / 100 PASS (5 PASS*) | **100 / 100 PASS** (7 PASS*) | 100 / 100 | PASS (both modes) | 22 / 22 the same, layer idle 22 / 22 |
 | API 29, x86_64 google_apis | Chrome 74.0.3729.185 | **NOT RUN** (below the app's minimum WebView 105) | - | - | - | - | - |
 
 - PASS = the editor holds exactly what the native field made of the same keyboard calls (for the Undo sequences: the
@@ -312,8 +343,9 @@ artifacts `ime-report-api36`, `ime-report-api33`, `ime-report-api29`.
   the first word of a sentence (Word does this for typed text on every platform; the native field has no
   AutoCorrect). In fix mode: `en-backspace-composing`, `en-backspace-after-space`, `caret-setselection-backspace`
   (samsung-nopredict), `en-revert-autocorrect` (swiftkey) and the 3 hardware-keyboard rows.
-- 93 runs per mode: 90 with a soft-keyboard model, 3 with the hardware keyboard. The gate (`summarize.py --gate fix`)
-  passes only with every fix row PASS, Undo ok, no layer error, the typing-safety `.docx` checks green, cells and
+- 100 runs per mode: 97 with a soft-keyboard model, 3 with the hardware keyboard. The gate (`summarize.py --gate fix`)
+  passes only with every fix row PASS, Undo ok, no layer error, every `layerMin` met (the three REFUSED sequences:
+  `refused` 1 in each of their 7 rows), the typing-safety `.docx` checks green, cells and
   slides unchanged by the layer, and the editor and control fields alike to a keyboard (`editorInfoParity`: the same
   inputType 0x200a1; the editor's imeOptions 0x12000001 = Enter types a new line, the control's `NO_ENTER_ACTION`
   gives the keyboard the same Enter).
@@ -358,6 +390,9 @@ where the new letter is lost and the last one doubled (`wrldd`).
 | caret-setselection-backspace | gboard, samsung-nopredict | PASS `hello wXrld` (samsung-nopredict PASS*) | corrections accepted by the engine; 1 recomposition (gboard) |
 | select-all-replace | gboard, samsung-nopredict | PASS `x` | nothing |
 | select-all-backspace | gboard, samsung | PASS `ok` | 1 forced backspace each (deletes the selection) |
+| paste-delete-two | gboard, samsung, samsung-nopredict | PASS `hello abcx` (`Hello abcx`) | 1 refused each (nothing deleted) |
+| undo-delete-two-commit | gboard, samsung-nopredict | PASS `hellookx` / `hello okx` | 1 refused each (nothing deleted) |
+| paste-replace-two | gboard, samsung-nopredict | PASS `hello abcXy` (`Hello abcXy`) | 1 refused each (nothing deleted, `X` typed) |
 | hw-typing, hw-ctrl-backspace, hw-shift-select | hardware | PASS* (sentence capital) in both modes | context refills only |
 
 These sequences found a bug in the layer: run 47573262848 (commit 591b0fe) had `paste-backspace` (`hello abd ab`) and
@@ -366,10 +401,31 @@ refilled the input field from inside sdkjs `onInput`, which then stored the keyb
 the keyboard's next word was typed after stale text. Commit 12d3640 leaves the field as the keyboard has it; both
 sequences PASS since run 47577795516.
 
+The REFUSED branch had the same bug, and no sequence reached it until the three REFUSED sequences were added (refused
+was 0 in every row of runs 47588521021 and 47591470543). They were committed first (e00b370) without a fix: run
+47596142775 has all **7 of their rows FAIL with the layer on, on both emulators**, while they PASS without it, and the
+layer's `refused` counter is 1-2 in each row, so the branch was reached:
+
+| Sequence | Keyboard | Reference | Layer on, before the fix (e00b370) |
+|---|---|---|---|
+| paste-delete-two | gboard, samsung | `hello abcx` | `hello abcxo abc` |
+| paste-delete-two | samsung-nopredict | `Hello abcx` | `Hello abcxo abc` |
+| undo-delete-two-commit | gboard | `hellookx` | `hellox` |
+| undo-delete-two-commit | samsung-nopredict | `hello okx` | `hello hello x` |
+| paste-replace-two | gboard | `hello abcXy` | `hello abco abcy` |
+| paste-replace-two | samsung-nopredict | `Hello abcXy` | `Hello abco abcy` |
+
+The event trace shows the mechanism, e.g. `paste-delete-two` (Gboard model): the keyboard's
+`deleteSurroundingText(2,0)` leaves `hell` in the field; the layer refused it and refilled the field with
+`hello abc` inside sdkjs `onInput`, which then kept `hell` as its own copy; the next letter's composition was read as
+`xo abc` and typed after the pasted text. Commit 01bc8a3 leaves the field as the keyboard has it in that branch too;
+run 47598850972 has the 7 rows PASS on both emulators (the field ends as `hellx`, stale, the document as
+`hello abcx`). What the user then sees is in section 5: the two-character deletion is not done.
+
 ### Undo
 
-Undo until nothing is left gives the empty document and Redo gives the run's text back in **93 / 93 fix runs** on both
-emulators, with no undo step holding a character that was never typed. Without the layer, 92 / 93: in
+Undo until nothing is left gives the empty document and Redo gives the run's text back in **100 / 100 fix runs** on
+both emulators, with no undo step holding a character that was never typed. Without the layer, 99 / 100: in
 `undo-then-backspace` (samsung-nopredict) the keyboard's backspace after Undo is lost, so the redo stack is still
 there and Redo brings back `Hello world` (the run's text is `hello `). Not gated (baseline), and it is the lost edit the
 layer fixes.
@@ -422,7 +478,7 @@ None involves the layer (its counters were 0 in the affected runs); the first tw
   textarea events as in the passing runs. The model ends its word and the test ran Select All in the same millisecond,
   which a person cannot do (on Android the touch itself ends the editor's composition first). Commit ade565b makes
   every host step wait until the editor has closed the composition; the report records the wait
-  (`waitedForCompositionEnd`: 0-31 ms on API 36, 0-72 ms on API 33 in run 47588521021). The likely cause, read from the sdkjs code and not proven: a
+  (`waitedForCompositionEnd`: 0-62 ms on API 36, 0-60 ms on API 33 in run 47598850972). The likely cause, read from the sdkjs code and not proven: a
   composition end that arrives after Select All makes sdkjs re-type the composed word, which shrinks the selection to
   the paragraph mark. If a real keyboard can produce that order, it is an engine issue in both modes; the M1 recording
   is where it would show.
@@ -443,11 +499,13 @@ control runs match the corpus expectation (run 47573262848 had 87 / 88: `ar-auto
 ### What the layer did (fix mode, totals of the per-run counters)
 
 Each run starts its counters at 0 (`RESET`), and the summary adds them up. API 36: 30 corrections accepted by the
-engine itself, 22 deletions, 22 recompositions, 7 forced backspaces, 27 context refills, 130 kept field values,
-**0 refused, 0 errors**; API 33 the same. The earlier report (run 47563811934) said 911 / 561 / 494 / 585 / 5697: those
-were the running totals of the whole session added once per run, not what the layer did.
+engine itself, 22 deletions, 22 recompositions, 7 forced backspaces, 30 context refills, 134 kept field values,
+**7 refused** (one in each row of the three REFUSED sequences, nowhere else), 0 refused recompositions
+(`recomposeRefused`, fix 2's own refusal, counted apart since commit e00b370), **0 errors**; API 33 the same. The
+earlier report (run 47563811934) said 911 / 561 / 494 / 585 / 5697: those were the running totals of the whole session
+added once per run, not what the layer did.
 
-Unexpected caret moves seen by the keyboard model (each one makes a real keyboard restart its word): API 36 152
-without the layer, 15 with it; API 33 149 / 13. The ones left are at Enter (the field then shows the paragraph break),
+Unexpected caret moves seen by the keyboard model (each one makes a real keyboard restart its word): API 36 159
+without the layer, 13 with it; API 33 150 / 15. The ones left are at Enter (the field then shows the paragraph break),
 in the 136-character word (sdkjs empties its field every 100 characters), after an Undo (`undo-then-type`) and in
 three raw sequences. They cost no characters.
