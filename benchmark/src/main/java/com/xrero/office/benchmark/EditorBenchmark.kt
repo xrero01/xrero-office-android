@@ -52,6 +52,58 @@ class EditorBenchmark {
     @Test
     fun editorReadyArabic50Pages() = editorReady("editorReadyArabic50Pages", Target.AR_50P)
 
+    /**
+     * The user's way in (fix/perf F-014, round 2): the app starts cold on Home, the user looks at it for
+     * [HOME_MS] (`-e xr.homeMs N`), then opens the document (EditorActivity, as Home's tap does, in the app language:
+     * English on the CI image). The clock is the same XR.editor.ready (the editor screen's onCreate -> on screen); a
+     * build with the pre-warmed editor has loaded the editor page behind Home meanwhile, one without has not. The
+     * app + renderer memory on Home just before the tap goes to launch-<test>.json (homeMemory).
+     */
+    @Test
+    fun editorReadyFromHomeNewDocument() = editorReadyFromHome("editorReadyFromHomeNewDocument", Target.NEW_DOC)
+
+    @Test
+    fun editorReadyFromHomeArabic50Pages() = editorReadyFromHome("editorReadyFromHomeArabic50Pages", Target.AR_50P)
+
+    private fun editorReadyFromHome(test: String, fixture: String) {
+        Env.requireEditor(test)
+        val home = args.getString("xr.homeMs")?.toLongOrNull() ?: HOME_MS
+        var iteration = 0
+        var path = ""
+        val launches = JSONArray()
+        rule.measureRepeated(
+            packageName = Target.PACKAGE,
+            metrics = listOf(
+                TraceSectionMetric(Target.EDITOR_READY, TraceSectionMetric.Mode.First, "editorReady"),
+                TraceSectionMetric(Target.EDITOR_LOAD, TraceSectionMetric.Mode.First, "editorLoad"),
+                TraceSectionMetric(Target.EDITOR_LOADED, TraceSectionMetric.Mode.First, "editorLoaded"),
+            ),
+            compilationMode = CompilationMode.Partial(
+                if (args.getString("xr.profile") == "optional") BaselineProfileMode.UseIfAvailable else BaselineProfileMode.Require
+            ),
+            startupMode = StartupMode.COLD,
+            iterations = 5,
+            setupBlock = {
+                path = Env.stage(fixture, "perf-${iteration++}-$fixture")
+            },
+        ) {
+            Env.launchHome()
+            Thread.sleep(home)
+            val memory = Env.memoryNow()
+            Env.launchEditor(path, "en")
+            checkNotNull(Env.waitFullyDrawn(READY_TIMEOUT_MS)) {
+                "$test: the editor did not report ready (reportFullyDrawn) within $READY_TIMEOUT_MS ms on $path"
+            }
+            val settle = args.getString("xr.settleMs")?.toLongOrNull() ?: 0L
+            if (settle > 0) Thread.sleep(settle)
+            launches.put(
+                Env.systemLaunchTimes().put("document", path).put("homeMs", home).put("homeMemory", memory)
+                    .put("editorLog", JSONArray(Env.editorLog().take(120)))
+            )
+        }
+        Env.write("launch-$test.json", JSONObject().put("test", test).put("runs", launches))
+    }
+
     private fun editorReady(test: String, fixture: String) {
         Env.requireEditor(test)
         var iteration = 0
@@ -81,7 +133,7 @@ class EditorBenchmark {
             val settle = args.getString("xr.settleMs")?.toLongOrNull() ?: 0L
             if (settle > 0) Thread.sleep(settle)
             launches.put(
-                Env.systemLaunchTimes().put("document", path).put("editorLog", JSONArray(Env.editorLog().take(60)))
+                Env.systemLaunchTimes().put("document", path).put("editorLog", JSONArray(Env.editorLog().take(120)))
             )
         }
         Env.write("launch-$test.json", JSONObject().put("test", test).put("runs", launches))
@@ -92,5 +144,7 @@ class EditorBenchmark {
     companion object {
         /** the editor's own watchdog reloads after 40 s and gives up after 2 reloads */
         const val READY_TIMEOUT_MS = 130_000L
+        /** how long Home is on screen before the document is opened (editorReadyFromHome*) */
+        const val HOME_MS = 8_000L
     }
 }

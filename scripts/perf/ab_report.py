@@ -21,7 +21,11 @@ import statistics
 
 TARGET = 5000.0
 TESTS = (("editorReadyNewDocument", "New document (Arabic blank)"),
-         ("editorReadyArabic50Pages", "50-page Arabic docx"))
+         ("editorReadyArabic50Pages", "50-page Arabic docx"),
+         # fix/perf F-014 round 2: the user's way in - cold start on Home, Home on screen 8 s, then the document (in the
+         # app language: English on the CI image); a build with the pre-warmed editor loaded the page behind Home
+         ("editorReadyFromHomeNewDocument", "From Home: new document (Arabic blank), Home on screen 8 s first"),
+         ("editorReadyFromHomeArabic50Pages", "From Home: 50-page Arabic docx, Home on screen 8 s first"))
 
 
 def load(p):
@@ -80,11 +84,22 @@ def collect(out, label):
                     m = re.match(r"shown: NOT confirmed", line)
                     if m:
                         d.setdefault("shownNotConfirmed", []).append(1)
+                    # the pre-warmed editor (F-014 round 2): taken over (1) or not (0), booted before the tap or not
+                    if re.match(r"load #1: ", line):
+                        warm = "the pre-warmed page" in line
+                        d.setdefault("warmAdopted", []).append(1 if warm else 0)
+                        if warm:
+                            d.setdefault("warmBootedBeforeTap", []).append(1 if "waiting for its document" in line else 0)
+                    m = re.match(r"no pre-warmed page \((.*)\)$", line)
+                    if m:
+                        d.setdefault("warmNone", []).append(m.group(1))
                 if prof:
                     mk = prof.get("marks", {})
                     for k in ("frame", "open", "handed", "loaded", "shown"):
                         if isinstance(mk.get(k), (int, float)):
                             d.setdefault("mark." + k, []).append(mk[k])
+                    if isinstance(mk.get("adopted"), (int, float)) and isinstance(mk.get("shown"), (int, float)):
+                        d.setdefault("adoptedToShownMs", []).append(mk["shown"] - mk["adopted"])
                     if isinstance(mk.get("shown"), (int, float)) and isinstance(mk.get("loaded"), (int, float)):
                         d.setdefault("loadedToShownMs", []).append(mk["shown"] - mk["loaded"])
                     if isinstance(mk.get("open"), (int, float)) and isinstance(mk.get("frame"), (int, float)):
@@ -111,6 +126,15 @@ def collect(out, label):
                         d.setdefault("longTasksBeforeShownMs", []).append(lt["ms"])
                 if after and isinstance((after.get("lt") or {}).get("ms"), (int, float)):
                     d.setdefault("longTasksAfterShownMs", []).append(after["lt"]["ms"])
+                st = (after or {}).get("styles") or {}
+                if isinstance(st.get("ms"), (int, float)):
+                    d.setdefault("stylesAfterMs", []).append(st["ms"])
+                    if isinstance(st.get("at"), (int, float)) and isinstance(after.get("shown"), (int, float)):
+                        d.setdefault("stylesAtMs", []).append(st["at"] - after["shown"])
+                hm = r.get("homeMemory") or {}
+                for k in ("appPssKb", "rendererPssKb"):
+                    if isinstance(hm.get(k), (int, float)):
+                        d.setdefault("home." + k, []).append(hm[k] / 1024.0)
     mem = []
     for p in glob.glob(os.path.join(out, "device-out", "%s-r*-memory" % label, "**", "memory-ar50p.json"), recursive=True):
         mem.append(load(p))
@@ -156,6 +180,13 @@ ROWS = (
     ("sdkFetches", "page: sdk-all.js fetches (count; 2 = the preload was not used)"),
     ("longTasksBeforeShownMs", "page: main-thread long tasks before on screen (sum)"),
     ("longTasksAfterShownMs", "page: main-thread long tasks in the 3 s after on screen (sum)"),
+    ("stylesAfterMs", "page: style gallery built after on screen (GenerateStyles, deferred; ms of main thread)"),
+    ("stylesAtMs", "page: ... built this long after on screen"),
+    ("warmAdopted", "pre-warmed page taken over (1 = yes, 0 = no)"),
+    ("warmBootedBeforeTap", "pre-warmed page had booted (sdkjs waiting) before the tap (1/0)"),
+    ("adoptedToShownMs", "page: document handed over -> on screen (pre-warmed page)"),
+    ("home.appPssKb", "Home before the tap: app PSS (MB)"),
+    ("home.rendererPssKb", "Home before the tap: WebView renderer PSS (MB; none = no renderer)"),
 )
 
 
@@ -187,6 +218,9 @@ def main():
             md.append("| %s | %s | %s | %s |" % (label, cell(x), cell(y), delta(x, y)))
             rows[key] = {"a": x, "b": y}
         for lbl, t in ((a.a, ta), (a.b, tb)):
+            if t.get("warmNone"):
+                reasons = sorted(set(t["warmNone"]))
+                md.append("| no pre-warmed page, why (log) | %s: %s | | |" % (lbl, "; ".join(x.replace("|", "/") for x in reasons)[:300]))
             if t.get("shownNotConfirmed"):
                 md.append("| on screen NOT confirmed (ready after 20 s anyway) | %s: %d times | | |" % (lbl, len(t["shownNotConfirmed"])))
         r = med(tb.get("editorReadyFirstMs", []))

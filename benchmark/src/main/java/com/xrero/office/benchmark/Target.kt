@@ -8,6 +8,9 @@ package com.xrero.office.benchmark
 object Target {
     const val PACKAGE = "com.xrero.office"
 
+    /** the launcher activity: the account wall or Home (where the editor page is pre-warmed, fix/perf F-014) */
+    const val MAIN_ACTIVITY = "com.xrero.office.MainActivity"
+
     // the editor screen (feat/engine: app/.../editor/EditorActivity.kt) - not exported, started as root on the CI image
     const val EDITOR_ACTIVITY = "com.xrero.office.editor.EditorActivity"
     const val EXTRA_FILE = "com.xrero.office.extra.FILE"

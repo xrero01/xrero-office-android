@@ -5,9 +5,12 @@ name: perf-fix
 #   ready-signal  ReadySignalTest (F-017) on debug builds of PRE-FIX (the commit before "fix(F-017)": the test is there,
 #                 the fix is not - expected to FAIL) and of HEAD (must PASS): at the moment the app gets "ready", the
 #                 page must show the document and answer at once (50- and 200-page Arabic documents).
-#   ab            EditorBenchmark + MemoryOpenTest (trace contract v2) on benchmarkRelease builds of BASE ("fix(F-017)":
-#                 the honest "ready", none of the speed changes) and HEAD, alternately, 2 rounds, on the normal (4 GB)
-#                 and the 2 GB low-RAM emulator (scripts/perf/run-ab.sh, scripts/perf/ab_report.py).
+#   ab            EditorBenchmark + MemoryOpenTest (trace contract v2) on benchmarkRelease builds of BASE and HEAD,
+#                 alternately, 2 rounds, on the normal (4 GB) and the 2 GB low-RAM emulator (scripts/perf/run-ab.sh,
+#                 scripts/perf/ab_report.py). BASE = round 1's head ("fix(ready): the bridge's screen check never
+#                 throws", measured in run 47643695452: 5590 / 5985 ms normal, 8436 / 8976 ms 2 GB), so round 2 (the
+#                 pre-warmed editor behind Home, the style gallery after the first paint) is measured against it. The
+#                 benchmark APK (HEAD's) has the cold opens and the opens from Home for both builds.
 #
 # Both builds of a pair get the runner-only CI test session + editor-log diagnostic of scripts/perf/engine_trace_preview.py
 # (never committed). No baseline profile is generated here (both builds equal: -e xr.profile optional); the profile
@@ -32,6 +35,7 @@ jobs:
     outputs:
       fix: ${{ steps.commits.outputs.fix }}
       pre: ${{ steps.commits.outputs.pre }}
+      base: ${{ steps.commits.outputs.base }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,16 +51,19 @@ jobs:
           python3 -m py_compile scripts/perf/*.py
           for s in scripts/perf/*.sh; do bash -n "$s"; done
 
-      - name: The commits compared (fix(F-017) and the one before it)
+      - name: The commits compared (before fix(F-017) / head for the ready signal, round 1's head / head for the A/B)
         id: commits
         run: |
           set -euo pipefail
           FIX=$(git log --format=%H --grep='^fix(F-017)' -1 HEAD)
           [ -n "$FIX" ] || { echo "no fix(F-017) commit on this branch"; exit 1; }
           PRE=$(git rev-parse "$FIX^")
+          BASE=$(git log --format=%H --grep="^fix(ready): the bridge's screen check never throws" -1 HEAD)
+          [ -n "$BASE" ] || { echo "no round-1 head (fix(ready): the bridge's screen check never throws) on this branch"; exit 1; }
           echo "fix=$FIX" >> "$GITHUB_OUTPUT"
           echo "pre=$PRE" >> "$GITHUB_OUTPUT"
-          { echo "### Commits compared"; echo '```'; git log --oneline -1 "$PRE"; git log --oneline -1 "$FIX"; git log --oneline -1 HEAD; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          { echo "### Commits compared"; echo '```'; echo "ready signal: pre-fix $(git log --oneline -1 "$PRE")"; echo "A/B base:     $(git log --oneline -1 "$BASE")"; echo "head:         $(git log --oneline -1 HEAD)"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build ${{ matrix.what }}
@@ -68,7 +75,7 @@ jobs:
       matrix:
         include:
           - { what: debug, other: pre }
-          - { what: bench, other: fix }
+          - { what: bench, other: base }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,7 +111,7 @@ jobs:
       - name: Both trees (HEAD here, the other one as a worktree) with the editors
         run: |
           set -euo pipefail
-          OTHER=${{ matrix.other == 'pre' && needs.checks.outputs.pre || needs.checks.outputs.fix }}
+          OTHER=${{ matrix.other == 'pre' && needs.checks.outputs.pre || needs.checks.outputs.base }}
           git worktree add -q "$RUNNER_TEMP/other" "$OTHER"
           for T in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/other"; do
             (cd "$T" && bash scripts/assemble_web.sh "$GITHUB_WORKSPACE/dl/$EDITORS_ASSET" editors/src/main/assets/web)
@@ -124,7 +131,7 @@ jobs:
           done
           ls -l apks
 
-      - name: benchmarkRelease APKs (HEAD and BASE = fix(F-017)) + the benchmark APK, CI test session + log diagnostic
+      - name: benchmarkRelease APKs (HEAD and BASE = round 1's head) + the benchmark APK, CI test session + log diagnostic
         if: matrix.what == 'bench'
         run: |
           set -uo pipefail
@@ -222,7 +229,7 @@ jobs:
           retention-days: 14
 
   ab:
-    name: Before/after ${{ matrix.profile }} (base = fix(F-017), head)
+    name: Before/after ${{ matrix.profile }} (base = round 1's head, head)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 150

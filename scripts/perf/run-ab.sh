@@ -3,7 +3,9 @@
 # Before/after on ONE emulator (.github/workflows/perf-fix.yml): two benchmarkRelease builds of the app (e.g. "base" =
 # fix(F-017) only, "head" = the branch) measured alternately - round 1: A then B, round 2: B then A, ... - each run from
 # a fresh install of that build: EditorBenchmark (new document + 50-page Arabic document, 5 cold opens each, trace
-# contract v2) and, in the first round, MemoryOpenTest (PSS after opening the 50-page document, renderer / LMK kills).
+# contract v2; and the same two documents opened from Home after 8 s on it - the pre-warmed editor, F-014 round 2),
+# then what Chromium's code cache holds (scripts/perf/codecache.sh -> codecache-<label>-r<round>.txt) and, in the first
+# round, MemoryOpenTest (PSS after opening the 50-page document, renderer / LMK kills).
 # XR_LOW_RAM=1: a 2 GB low-RAM device (as scripts/perf/run-perf.sh). Results: <out>/device-out/<label>-r<round>-<test>/,
 # instrument-*.txt, logcat-*.txt, device.txt; scripts/perf/ab_report.py compares them.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all.
@@ -48,6 +50,8 @@ adb shell svc power stayon true || true
 } | tee "$OUT/device.txt"
 
 adb install -r -t "$TEST" || { echo "benchmark APK install failed"; exit 1; }
+adb push "$ROOT/scripts/perf/codecache.sh" /data/local/tmp/xr-codecache.sh >/dev/null
+adb shell chmod 755 /data/local/tmp/xr-codecache.sh
 adb shell rm -rf $FIX
 adb shell mkdir -p $FIX
 adb push "$ROOT/web/templates/ar/new.docx" $FIX/new_ar.docx >/dev/null
@@ -87,7 +91,10 @@ for r in $(seq 1 "$ROUNDS"); do
     echo "######## round $r: $L ($(basename "$A"))"
     install_app "$A" || continue
     run "$L-r$r-editor" -e androidx.benchmark.enabledRules Macrobenchmark -e class $TPKG.EditorBenchmark \
-      -e xr.profile optional -e xr.settleMs 3500
+      -e xr.profile optional -e xr.settleMs 3500 -e xr.homeMs 8000
+    # F-014 lever 2: did Chromium keep a code cache for the editors' scripts / x2t.wasm (served by the app)?
+    adb shell su root sh /data/local/tmp/xr-codecache.sh $PKG > "$OUT/codecache-$L-r$r.txt" 2>&1 || true
+    head -8 "$OUT/codecache-$L-r$r.txt"
     if [ "$r" = 1 ]; then
       adb shell am force-stop $PKG
       run "$L-r$r-memory" -e class $TPKG.MemoryOpenTest

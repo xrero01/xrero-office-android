@@ -112,6 +112,20 @@ object Env {
         )
     }
 
+    /** Starts the app the user's way: its launcher activity (the account wall / Home), signed in with the test session. */
+    fun launchHome(): String =
+        su("am start -W -n ${Target.PACKAGE}/${Target.MAIN_ACTIVITY} --ez ${Target.EXTRA_TEST_SESSION} true")
+
+    /** app + WebView renderer PSS in kB now (null = that process is not running): what the app holds on Home */
+    fun memoryNow(): JSONObject {
+        val app = pidOf(Target.PACKAGE)?.let { pssKb(it) }
+        val renderers = rendererPids().mapNotNull { pssKb(it) }
+        return JSONObject()
+            .put("appPssKb", app ?: JSONObject.NULL)
+            .put("rendererPssKb", if (renderers.isEmpty()) JSONObject.NULL else renderers.sum())
+            .put("renderers", renderers.size)
+    }
+
     /**
      * Waits for Android's "Fully drawn com.xrero.office/..." log line (PerfTrace.editorReady -> reportFullyDrawn):
      * ms waited, or null after [timeoutMs]. system_server writes that line with Log.i (tag ActivityTaskManager) to the
