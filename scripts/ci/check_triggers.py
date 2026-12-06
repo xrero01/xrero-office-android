@@ -16,7 +16,10 @@ Every workflow file must be in one class:
 ERRORS (exit 1): a class rule broken; build.yml's call jobs, its modules ALL list and the set of workflow_call files
 differ; a call job with a name: or an id that is not the file stem; pull_request_target anywhere; a pull_request trigger
 outside PR_PATHS_ALLOW (paths required); a push that can fire on main or integrate/** outside build.yml (store-graphics
-excepted); a workflow in no class; two jobs of one build run uploading the same artifact name.
+excepted); a workflow in no class; two jobs of one build run uploading the same artifact name; a workflow with an
+`expect` dispatch input (expect=fail proofs) without the step GUARD_STEP, or with a continue-on-error / expect-verdict
+condition on inputs.expect that does not exclude main and integrate/** (a proof there would be a green run with failed
+tests on a commit integrators check).
 WARNINGS (exit 0): a push limited to other named branches (e.g. fix/* while the branch is not merged), schedule,
 workflow_run.
 """
@@ -38,6 +41,7 @@ DISPATCH_ONLY = {
     'perf.yml': 'macrobenchmarks + baseline profile (four emulator rows)',
     'web-roundtrip.yml': 'golden corpus round trip in Chromium',
     'release.yml': 'builds and (pre-)releases the bundle; started by hand from main only',
+    'perf-fix.yml': "fix/perf's own before/after proof (PRE-FIX vs HEAD of that branch); runs on pushes to fix/perf only",
 }
 PR_PATHS_ALLOW = {'store-graphics.yml', 'rtl-tables.yml'}
 BUILD_PUSH = {'branches': ['main', 'integrate/**']}
@@ -48,6 +52,9 @@ BUILD_INPUTS = {
     'expect_reason': {'type': 'string', 'default': ''},
 }
 PROBE = ('main', 'integrate/x')
+# expect=fail proofs (scripts/ci/expect_fail.py) are refused on main and integrate/**
+GUARD_STEP = 'Refuse expect=fail on main and integrate/**'
+REF_CONDITIONS = ("github.ref != 'refs/heads/main'", "!startsWith(github.ref, 'refs/heads/integrate/')")
 RECIPE = """  How to fix (docs/qa/CI-NOTIFICATIONS.md, "Adding or changing a workflow"):
     1. a workflow that should run on every push to main / integrate/**: replace its `push:` with `workflow_call:`
        (keep workflow_dispatch and its inputs as they are);
@@ -57,7 +64,9 @@ RECIPE = """  How to fix (docs/qa/CI-NOTIFICATIONS.md, "Adding or changing a wor
        `<stem>: {needs: modules, if: contains(needs.modules.outputs.list, ' <stem> '), uses: ./.github/workflows/<stem>.yml}`
        (no name:, id = file stem);
     4. a `pull_request: paths:` trigger may stay only when the file is listed in PR_PATHS_ALLOW (scripts/ci/check_triggers.py);
-    5. a heavy harness started by hand goes into DISPATCH_ONLY (scripts/ci/check_triggers.py) with the reason."""
+    5. a heavy harness started by hand goes into DISPATCH_ONLY (scripts/ci/check_triggers.py) with the reason.
+    scripts/ci/tests need no edits for steps 1-5: they read ALL, the job names and the matrix legs from the workflow
+    files. Then run: python3 scripts/ci/check_triggers.py && python3 -m unittest discover -s scripts/ci/tests"""
 
 
 class Report:
@@ -130,6 +139,8 @@ def check(wf_dir):
                     rep.error(f, f'pull_request trigger: only {sorted(PR_PATHS_ALLOW)} may run on pull requests besides build.yml\n{RECIPE}')
                 elif not cfg.get('paths'):
                     rep.error(f, 'pull_request trigger without paths: PR_PATHS_ALLOW allows it only with a paths filter')
+        if 'expect' in ((trig.get('workflow_dispatch') or {}).get('inputs') or {}):
+            check_proof_guard(f, wf, rep)
         if cls is None:
             rep.error(f, f"in no class (not build.yml, no workflow_call, not in DISPATCH_ONLY, not store-graphics): a push trigger deleted without converting would silently drop its tests\n{RECIPE}")
         elif cls == 'dispatch-only':
@@ -178,6 +189,30 @@ def check_module(f, wf, trig, rep):
     group = conc.get('group') if isinstance(conc, dict) else conc
     if not group or 'github.run_id' not in str(group):
         rep.error(f, f"module concurrency group must contain github.run_id when called (found {group!r}): otherwise the called copy shares a group with build-<ref> (deadlock) or with a dispatch (cross-cancel)\n{RECIPE}")
+
+
+def check_proof_guard(f, wf, rep):
+    """A workflow that offers expect=fail: GUARD_STEP refuses it on main / integrate/**, and no continue-on-error or
+    expect-verdict condition on inputs.expect can be true there (the guard's own job must still fail the run)."""
+    guards = []
+    for jid, job in (wf.get('jobs') or {}).items():
+        if wflib.is_call(job):
+            continue
+        for st in job.get('steps') or []:
+            if st.get('name') == GUARD_STEP:
+                guards.append((jid, str(st.get('run') or '')))
+        coe = str(job.get('continue-on-error', ''))
+        if 'inputs.expect' in coe and not all(c in coe for c in REF_CONDITIONS):
+            rep.error(f, f"job {jid}: continue-on-error on inputs.expect must also hold {' && '.join(REF_CONDITIONS)} "
+                         f"(found {coe!r}): an expect=fail run on main / integrate/** must fail on a failed test")
+        if jid == 'expect-verdict' and not all(c in str(job.get('if', '')) for c in REF_CONDITIONS):
+            rep.error(f, f"job expect-verdict: its if must hold {' && '.join(REF_CONDITIONS)} (found {job.get('if')!r})")
+    if not guards:
+        rep.error(f, f"has an expect input but no step '{GUARD_STEP}': expect=fail must be refused on main and integrate/**")
+    for jid, run in guards:
+        if not all(x in run for x in ('refs/heads/main', 'refs/heads/integrate/', 'EXPECT', 'exit 1')):
+            rep.error(f, f"job {jid}: step '{GUARD_STEP}' must exit 1 for EXPECT=fail on refs/heads/main and "
+                         f"refs/heads/integrate/* (found {run!r})")
 
 
 def check_wiring(build, modules, rep):

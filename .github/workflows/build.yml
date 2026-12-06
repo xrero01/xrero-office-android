@@ -25,8 +25,9 @@ run-name: ${{ inputs.expect == 'fail' && format('build EXPECTED-FAIL proof - {0}
 # module workflow (job "modules" -> engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest; their
 # jobs show as "<module> / <job>"), so one push = one run = at most one notification. A pull request runs build only.
 # A dispatch runs build only unless -f modules=all|m1,m2; -f expect=fail turns it into a proof that must fail as
-# announced. scripts/ci/check_triggers.py (job ci-hygiene) keeps this layout; scripts/ci/green.py answers "is commit X
-# green". The triggers below must stay as they are (check_triggers.py fails the build when they change).
+# announced (refused on main and integrate/**). scripts/ci/check_triggers.py (job ci-hygiene) keeps this layout;
+# scripts/ci/green.py answers "is commit X green". The triggers below must stay as they are (check_triggers.py fails
+# the build when they change).
 on:
   workflow_dispatch:
     inputs:
@@ -70,8 +71,9 @@ jobs:
     name: Provenance, templates, strings, unit + UI tests, screenshots, lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # expect=fail proofs only: a failing test must not fail the run; job expect-verdict decides (always false otherwise)
-    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' }}
+    # expect=fail proofs only, never on main / integrate/** (job modules refuses them there): a failing test must not
+    # fail the run; job expect-verdict decides (always false otherwise)
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -135,10 +137,15 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit + UI tests and screenshots (every module)
+        env:
+          # an expect=fail proof keeps Gradle's output: the verdict checks which task of which module failed
+          GRADLE_RETRY_KEEP_LOG: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && 'gradle-proof.log' || '' }}
         run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY testDebugUnitTest
 
       - name: Lint (every module)
         if: ${{ always() }}
+        env:
+          GRADLE_RETRY_KEEP_LOG: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && 'gradle-proof.log' || '' }}
         run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY lint
 
       - name: Test summary
@@ -190,6 +197,7 @@ jobs:
             files/build/test-results/
             scan/build/reports/
             scan/build/test-results/
+            gradle-proof.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -366,8 +374,8 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    # expect=fail proofs only (see checks); never on a push, a pull request or a normal dispatch
-    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' }}
+    # expect=fail proofs only (see checks); never on a push, a pull request, a normal dispatch, main or integrate/**
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -491,6 +499,19 @@ jobs:
       WANT: ${{ inputs.modules }}
       EXPECT: ${{ inputs.expect }}
     steps:
+      # expect=fail turns failing tests into a green run, so it is refused on main and integrate/**: a reader asking "did
+      # this workflow conclude success on <sha>" would take such a run as evidence (scripts/ci/check_triggers.py keeps
+      # this step and the ref condition of every continue-on-error and expect-verdict)
+      - name: Refuse expect=fail on main and integrate/**
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/integrate/*)
+              if [ "$EXPECT" = "fail" ]; then
+                echo "::error::expect=fail is refused on $GITHUB_REF: a proof runs on its own branch (proof/*, fix/*, ci/*), never on main or integrate/**"
+                exit 1
+              fi ;;
+          esac
+
       - name: Which module workflows this run calls
         id: pick
         run: |
@@ -579,7 +600,7 @@ jobs:
   expect-verdict:
     name: Expected-fail verdict
     needs: [checks, apk, emulator]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

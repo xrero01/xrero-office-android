@@ -1,11 +1,15 @@
 """Self-tests of scripts/ci/green.py ("is this exact commit green?") against a fake GitHub API and this tree's
-workflow files: one umbrella push run, standalone dispatches, skipped calls, partial and expected-fail runs."""
+workflow files: one umbrella push run, standalone dispatches, skipped calls, partial and expected-fail runs.
+
+Layout-free: the modules come from build.yml's ALL and every leg from the workflow files, so converting a workflow,
+adding a module or an emulator leg (docs/qa/CI-NOTIFICATIONS.md, "Adding or changing a workflow") needs no edit here."""
 import pathlib
 import sys
 import unittest
 
 HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1]))
+import check_triggers  # noqa: E402
 import green  # noqa: E402
 import wflib  # noqa: E402
 
@@ -49,7 +53,8 @@ def run(rid, path, event='push', title='a commit', attempt=1, message='a commit'
             'head_commit': {'message': message}}
 
 
-MODULES = ['engine', 'ui', 'files', 'ime', 'editor-chrome', 'scan', 'webview-gate', 'qa-gates-selftest']
+# every module build.yml calls (job modules, env ALL) - read from the file, never listed here
+MODULES = check_triggers.module_list(wflib.load((ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')))
 
 
 def umbrella_jobs(skip=(), fail=None, start=1000):
@@ -76,7 +81,8 @@ class Green(unittest.TestCase):
         self.assertTrue(ok, rep)
         self.assertEqual(sorted(rep['targets']), sorted(['build'] + MODULES))
         self.assertEqual(gh.calls, 2)            # the runs of the commit + the jobs of one run
-        self.assertEqual(len(rep['targets']['webview-gate']['jobs']), 30)
+        for m in MODULES:
+            self.assertEqual(len(rep['targets'][m]['jobs']), len(legs(f'.github/workflows/{m}.yml', f'{m} / ')), m)
 
     def test_a_failed_leg_is_red_and_only_that_module(self):
         bad = 'engine / Engine spike API 29'
@@ -110,16 +116,20 @@ class Green(unittest.TestCase):
         self.assertNotEqual(rep['targets']['engine']['status'], 'GREEN')
 
     def test_missing_leg_is_red(self):
-        js = umbrella_jobs()
-        js = [j for j in js if j['name'] != 'Emulator API 33 keyboard corpus (layer on = gate)']
+        gone = [n for n in legs('.github/workflows/build.yml') if n.startswith('Emulator ')][-1]
+        js = [j for j in umbrella_jobs() if j['name'] != gone]
         ok, rep = green.check(FakeGitHub([run(1, '.github/workflows/build.yml')], {1: js}), SHA)
         self.assertFalse(ok)
         self.assertIn('missing legs', rep['targets']['build']['detail'])
 
     def test_gate_only_is_partial(self):
+        # the jobs of webview-gate.yml that a [gate-only] push skips (their `if` names [gate-only]), read from the file
+        wv = wflib.load((ROOT / '.github/workflows/webview-gate.yml').read_text(encoding='utf-8'))
+        gate_only = {n for n, _jid, may_skip in green.expected_legs(wv, 'webview-gate / ', gate_only=True) if may_skip}
+        self.assertTrue(gate_only)
         js = umbrella_jobs()
         for j in js:
-            if j['name'].startswith('webview-gate / ') and ('Static scan' in j['name'] or 'Chromium' in j['name'] or 'verdict' in j['name']):
+            if j['name'] in gate_only:
                 j['conclusion'] = 'skipped'
         r = run(1, '.github/workflows/build.yml', message='android only [gate-only]')
         ok, rep = green.check(FakeGitHub([r], {1: js}), SHA)

@@ -1,6 +1,9 @@
 """Self-tests of scripts/ci/check_triggers.py and the glob / matrix helpers of scripts/ci/wflib.py.
 python3 -m unittest discover -s scripts/ci/tests -v   (build.yml job ci-hygiene)"""
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -31,8 +34,12 @@ BUILD = textwrap.dedent('''\
         steps: [{run: "true"}, {uses: actions/upload-artifact@v7, with: {name: checks-reports, path: x}}]
       modules:
         runs-on: ubuntu-24.04
-        env: {ALL: "alpha"}
-        steps: [{run: "true"}]
+        env: {ALL: "alpha", EXPECT: "${{ inputs.expect }}"}
+        steps:
+          - name: Refuse expect=fail on main and integrate/**
+            run: |
+              case "$GITHUB_REF" in refs/heads/main|refs/heads/integrate/*) [ "$EXPECT" = fail ] && exit 1 ;; esac
+              true
       alpha:
         needs: modules
         if: contains(needs.modules.outputs.list, ' alpha ')
@@ -150,6 +157,85 @@ class CheckTriggers(unittest.TestCase):
         self.assertEqual(run_check({'build.yml': BUILD, 'alpha.yml': ALPHA, 'store-graphics.yml': sg}).errors, [])
         wider = sg.replace('    paths: ["store/graphics/**", ".github/workflows/store-graphics.yml"]\n  pull', '    paths: ["store/**"]\n  pull')
         self.assertTrue(run_check({'build.yml': BUILD, 'alpha.yml': ALPHA, 'store-graphics.yml': wider}).errors)
+
+
+GUARD_NAME = check_triggers.GUARD_STEP
+PROOF = textwrap.dedent('''\
+    name: beta
+    on:
+      workflow_dispatch:
+        inputs:
+          expect: {type: choice, options: [pass, fail], default: pass}
+      workflow_call:
+    concurrency:
+      group: ${{ github.workflow == 'beta' && format('beta-{0}', github.ref) || format('beta-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
+    jobs:
+      t:
+        runs-on: ubuntu-24.04
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
+        steps:
+          - name: Refuse expect=fail on main and integrate/**
+            run: |
+              case "$GITHUB_REF" in refs/heads/main|refs/heads/integrate/*) [ "$EXPECT" = fail ] && exit 1 ;; esac
+          - {run: "true"}
+      expect-verdict:
+        needs: t
+        if: ${{ always() && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
+        runs-on: ubuntu-24.04
+        steps: [{run: "true"}]
+    ''')
+
+
+class ProofGuard(unittest.TestCase):
+    """expect=fail turns failed tests into a green run: refused on main and integrate/** (review finding 6)."""
+
+    def files(self, beta):
+        b = BUILD.replace('ALL: "alpha"', 'ALL: "alpha beta"') + (
+            "  beta:\n    needs: modules\n    if: contains(needs.modules.outputs.list, ' beta ')\n"
+            "    uses: ./.github/workflows/beta.yml\n")
+        return {'build.yml': b, 'alpha.yml': ALPHA, 'beta.yml': beta}
+
+    def test_guarded_proof_workflow_passes(self):
+        self.assertEqual(run_check(self.files(PROOF)).errors, [])
+
+    def test_expect_input_without_guard_step_fails(self):
+        rep = run_check(self.files(PROOF.replace(GUARD_NAME, 'Something else')))
+        self.assertTrue(any('beta.yml' in e and 'no step' in e for e in rep.errors), rep.errors)
+
+    def test_continue_on_error_without_ref_condition_fails(self):
+        bad = PROOF.replace(" && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}\n    steps:",
+                            " }}\n    steps:")
+        self.assertNotEqual(bad, PROOF)
+        rep = run_check(self.files(bad))
+        self.assertTrue(any('beta.yml' in e and 'continue-on-error' in e for e in rep.errors), rep.errors)
+
+    def test_verdict_without_ref_condition_fails(self):
+        bad = PROOF.replace("if: ${{ always() && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}",
+                            "if: ${{ always() && inputs.expect == 'fail' }}")
+        rep = run_check(self.files(bad))
+        self.assertTrue(any('beta.yml' in e and 'expect-verdict' in e for e in rep.errors), rep.errors)
+
+    @unittest.skipIf(shutil.which('bash') is None, 'bash not available')
+    def test_the_real_guard_steps_refuse_main_and_integrate(self):
+        # runs the guard step text of this tree's build.yml and engine.yml as GitHub would (bash -e)
+        found = 0
+        for wf_file in sorted(REPO_WF.glob('*.yml')):
+            wf = wflib.load(wf_file.read_text(encoding='utf-8'))
+            if 'expect' not in ((wflib.triggers(wf).get('workflow_dispatch') or {}).get('inputs') or {}):
+                continue
+            runs = [st['run'] for job in wf['jobs'].values() if not wflib.is_call(job)
+                    for st in job.get('steps') or [] if st.get('name') == GUARD_NAME]
+            self.assertTrue(runs, wf_file.name)
+            for run in runs:
+                found += 1
+                for ref, expect, rc in (('refs/heads/main', 'fail', 1), ('refs/heads/integrate/rc3', 'fail', 1),
+                                        ('refs/heads/integrate/repair-2', 'fail', 1), ('refs/heads/proof/x', 'fail', 0),
+                                        ('refs/heads/ci/quiet-notifications', 'fail', 0), ('refs/heads/main', 'pass', 0),
+                                        ('refs/heads/main', '', 0), ('refs/heads/integrate/rc3', 'pass', 0)):
+                    env = dict(os.environ, GITHUB_REF=ref, EXPECT=expect)
+                    out = subprocess.run([shutil.which('bash'), '-e', '-c', run], env=env, capture_output=True, text=True)
+                    self.assertEqual(out.returncode, rc, f'{wf_file.name} {ref} expect={expect}: {out.stdout}{out.stderr}')
+        self.assertGreaterEqual(found, 2)
 
 
 class Globs(unittest.TestCase):

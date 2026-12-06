@@ -28,17 +28,21 @@ esac
 
 @unittest.skipIf(BASH is None, 'bash not available')
 class GradleRetry(unittest.TestCase):
-    def run_plan(self, plan):
+    def run_plan(self, plan, keep=None):
         d = tempfile.mkdtemp()
         p = pathlib.Path(d)
         (p / 'gradlew').write_text(FAKE, encoding='utf-8', newline='\n')
         os.chmod(p / 'gradlew', 0o755)
         (p / 'fake-plan.txt').write_text('\n'.join(plan) + '\n', encoding='utf-8', newline='\n')
         env = dict(os.environ, GRADLE_RETRY_WAIT_SCALE='0', RUNNER_TEMP=d)
+        env.pop('GRADLE_RETRY_KEEP_LOG', None)
+        if keep:
+            env['GRADLE_RETRY_KEEP_LOG'] = keep
         out = subprocess.run([BASH, WRAPPER.as_posix(), '--no-daemon', 'assembleDebug'], cwd=d, env=env,
                              capture_output=True, text=True)
         calls = int((p / 'calls.txt').read_text().strip())
         args = (p / 'args.txt').read_text().splitlines()
+        self.kept = (p / keep).read_text(encoding='utf-8') if keep and (p / keep).exists() else None
         shutil.rmtree(d, ignore_errors=True)
         return out.returncode, calls, args, out.stdout
 
@@ -61,6 +65,19 @@ class GradleRetry(unittest.TestCase):
     def test_gives_up_after_four_network_failures(self):
         rc, calls, _a, _o = self.run_plan(['net', 'net', 'net', 'net', 'ok'])
         self.assertEqual((rc, calls), (1, 4))
+
+    def test_keep_log_holds_the_last_attempt_only_and_keeps_the_exit_code(self):
+        # expect=fail proofs (GRADLE_RETRY_KEEP_LOG): the verdict reads which tasks failed from this file; a network
+        # attempt that was retried must not be in it, and the exit code must stay the step's own
+        rc, calls, _a, _o = self.run_plan(['net', 'real'], keep='gradle-proof.log')
+        self.assertEqual((rc, calls), (1, 2))
+        self.assertIn('There were failing tests', self.kept)
+        self.assertNotIn('429', self.kept)
+        rc, _c, _a, _o = self.run_plan(['ok'], keep='gradle-proof.log')
+        self.assertEqual(rc, 0)
+        self.assertIn('BUILD SUCCESSFUL', self.kept)
+        self.run_plan(['ok'])
+        self.assertIsNone(self.kept)
 
 
 if __name__ == '__main__':

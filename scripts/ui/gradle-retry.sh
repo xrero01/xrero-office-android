@@ -17,6 +17,11 @@ PROPS="-Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repo
 NET='status code (429|403|50[0-9])|Too Many Requests|could not resolve plugin artifact|was not found in any of the following sources|Could not (GET|HEAD) .https://|Read timed out|connect timed out|Connection reset|Remote host terminated the handshake'
 REAL='There were failing tests|tests completed, [0-9]+ failed|Lint found [0-9]+ errors?|Lint found errors|^e: |: error: |Compilation failed'
 LOG="${RUNNER_TEMP:-/tmp}/gradle-retry.$$.log"
+# GRADLE_RETRY_KEEP_LOG=<file> (set by expect=fail proofs only): when this script ends, the output of its LAST attempt
+# is appended to <file>, so scripts/ci/expect_fail.py can see which Gradle tasks failed in every module (an earlier
+# attempt that failed on the network and was retried is left out: it is not a failure of the step)
+KEEP="${GRADLE_RETRY_KEEP_LOG:-}"
+[ -n "$KEEP" ] && trap 'cat "$LOG" >> "$KEEP" 2>/dev/null || true' EXIT
 SCALE="${GRADLE_RETRY_WAIT_SCALE:-1}"
 MIRROR="$(cd "$(dirname "$0")/../.." && pwd)/scripts/perf/central-mirror.gradle"
 EXTRA=()

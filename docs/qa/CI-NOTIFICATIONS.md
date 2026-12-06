@@ -1,10 +1,43 @@
-# CI notifications: one push = one run = at most one e-mail
+# CI notifications: where the owner's e-mails come from, and what stops them
 
 GitHub e-mails the person who started a workflow run when the run ends (with "Only notify for failed workflows":
-when it fails). Every push and every `gh workflow run` of this repository's agents uses the owner's account, so every
-red run was an e-mail to the owner. Between 5 Dec 18:29Z and 6 Dec 19:04Z there were 418 runs: 183 failed,
-70 were cancelled and 30 reached "Attempt #2" or more. This page says what changed, the rules agents follow, and
-how to tell whether a commit is green.
+when it fails; a re-run that fails again is one more "Attempt #N" e-mail). Every push and every `gh workflow run` of
+this repository's agents uses the owner's account, so every red run is an e-mail to the owner.
+
+**Plainly: only the owner's setting (section 1, Email off) brings the Actions e-mails to 0.** The CI change on this
+branch (section 2) removes only the e-mails that come from pushes to main / integrate/** and from Maven Central 429s:
+about **5-15 % of today's e-mails** (section 0). The rest come from agents' dispatches and from pushes to their own
+branches, which only the agents' own rules (section 3) or the owner's setting can stop.
+
+## 0. Where the e-mails came from (measured)
+
+Source: `gh run list -L 600` at 6 Dec 2026 about 20:40Z (every run of the repository: 424, from 5 Dec 18:29Z to
+6 Dec 19:49Z). "E-mails" = failed runs + earlier attempts of re-run runs (each earlier attempt is counted as a failure
+e-mail, which is an upper bound). Cancelled runs are listed apart: whether "Only notify for failed workflows" sends
+them is not documented.
+
+| Source | Runs | Failed | Cancelled | Earlier attempts | Failure e-mails (est.) | Stopped by this branch? |
+|---|---|---|---|---|---|---|
+| Agents' dispatches (`gh workflow run ...`, any ref) | 203 | 81 | 32 | 25 | 106 (48 %) | only the 429 part (in-job retry); the rest only if agents follow rules 1-4 |
+| Pushes to other branches (feat/*, test/*, fix/*, integration/*) | 172 | 91 | 30 | 2 | 93 (42 %) | no (those branches carry their own workflow copies); new branches cut from main after Land have no push trigger at all |
+| Pushes to integrate/** | 25 | 12 | 7 | 2 | 14 (6 %) | already 1 run per push before; now 1 run with every module |
+| Pushes to main | 24 | 6 | 1 | 3 | 9 (4 %) | yes: up to 10 runs per push become 1 |
+| **Total** | 424 | 190 | 70 | 32 | **222** | |
+
+Latest 7.5 hours (6 Dec 12:13Z-19:49Z, 134 runs, about 49 failure e-mails): dispatches 39, pushes to main 5,
+integrate pushes 3, a fix/perf push 2. What the CI change alone would have removed there:
+
+- one run per push: the main push a21af5e (18:51Z) started 10 runs of which 3 failed (build 47687764437 on the API 36
+  tablet, ime 47687764517, webview-gate 47687764489 with a 429): 3 e-mails become 1. About 3 of 49 (6 %). The two
+  integrate push failures (47674418582, 47654093883) were already single build runs: 0 saved there;
+- the in-job 429 retry: the failures of 47680809639, 47669537158 and 47649907155 match the retry's network pattern and
+  not its real-failure pattern (checked on their logs): at least 3-4 of 49 (8 %);
+- over the whole window the same two effects are about 4 (main pushes) + about 8 (429 losses named in
+  scripts/ui/gradle-retry.sh plus the three above) of 222: about 5 %.
+
+So the CI change alone takes roughly 5-15 % off at today's traffic; 85-95 % remain until the owner switches e-mail off
+(section 1) or the agents' prompts carry the rules of section 3 (one dispatch per round instead of about 10 by name,
+no `gh run rerun`, no push triggers on their own branches, planned failures as expect=fail proofs).
 
 ## 1. The owner's setting (the only switch that silences everything at once)
 
@@ -27,7 +60,7 @@ matter.
 | A push to integrate/** ran build only | build **and every module**, in the same one run (no path filter: nothing is skipped) |
 | Modules ran on main only when their paths changed | every module on every push to main / integrate/** (a superset) |
 | A dispatch of build on a ref cancelled the push run of that ref (same concurrency group) and the other way round | a dispatch has its own group per `modules` / `expect` input; pushes still supersede older pushes |
-| A planned "fails-before" proof was a red run (= an e-mail) | `-f expect=fail`: the run is **green** when exactly the announced tests failed, red otherwise |
+| A planned "fails-before" proof was a red run (= an e-mail) | `-f expect=fail`: the run is **green** when exactly the announced tests failed, red otherwise. Refused on main and integrate/** (there a failed test always makes the run red) |
 | A Maven Central 429 failed the job; the fix was "rerun" (= "Attempt #2" e-mail) | `scripts/ui/gradle-retry.sh` retries inside the job (4 attempts, 60/120/180 s, Google's Maven Central mirror from attempt 2) on every Gradle build step, and never on a real failure |
 | Nothing stopped a new workflow from adding a push trigger again | job `ci-hygiene` (every build run): `scripts/ci/check_triggers.py` + the self-tests of the CI tools |
 | "Is X green?" = reading run lists by hand | `python3 scripts/ci/green.py <sha>` |
@@ -39,15 +72,37 @@ pull requests run build only, as before. Heavy suites (matrix, stress, real-user
 dispatch-only. store-graphics stays its own push(main)+PR workflow for `store/graphics/**` only (its gate tests assert
 its own workflow path), so a push touching store graphics gives 2 runs.
 
-Not solved here, stated as limits: branches that are not merged yet keep their own workflow copies (fix/* and proof/*
-have no `modules` / `expect` inputs - `-f expect` there answers HTTP 422; the push triggers of crash.yml, perf-fix.yml,
-rtl-tables.yml fire on their own branches until they are merged and converted); every heavy-suite dispatch is its own
-run by design; a run superseded by a newer push to the same ref is cancelled (as before); the files API 29 hang still
-ends in a job timeout. store/graphics/check_graphics.py accepts as a capture / `verified_by` run only a run whose
-workflow file is ui.yml or qa-gates-selftest.yml: start those by name (`gh workflow run ui.yml`), a build run that
-called them does not qualify.
+What an expect=fail proof checks (scripts/ci/expect_fail.py): the announced tests failed for the announced reason, no
+other test failed, no announced test passed, and nothing failed differently. A Gradle step tests and lints every module
+of settings.gradle.kts, so a proof keeps Gradle's log (`GRADLE_RETRY_KEEP_LOG`) and uploads every module's test
+results and reports (engine.yml: artifact `engine-proof-reports`; build.yml: `checks-reports`): a failed lint,
+compile or resolve task in any module, a unit-test task that died without failing tests, or an unannounced failed
+test of any module makes the proof red. engine.yml's APK gate also runs in a proof after the failed test step.
+
+Not solved here, stated as limits:
+
+- the e-mails of section 0 that do not come from main / integrate pushes or from 429s;
+- branches that are not merged yet keep their own workflow copies (fix/* and proof/* have no `modules` / `expect`
+  inputs - `-f expect` there answers HTTP 422; the push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml
+  (fix/rtl-tables, integrate/**) fire on their own branches until they are merged and converted);
+- every heavy-suite dispatch is its own run by design;
+- **a run superseded by a newer push to the same ref ends "cancelled"** (`cancel-in-progress: true` kept for push).
+  GitHub's notification settings cover cancelled runs too, so with "Email" for all runs every superseded push is one
+  e-mail; with "Only notify for failed workflows" it is undocumented. It is now 1 cancelled run per superseded push
+  instead of up to 10. Ending a superseded run green instead would mean no push concurrency group (every push runs to
+  the end: twice the runner time per superseded push, while the RC suites already queue for runners); not done. Only
+  the owner's setting removes this one;
+- the files API 29 hang still ends in a job timeout.
+
+store/graphics/check_graphics.py accepts as a capture / `verified_by` run only a run whose workflow file is ui.yml or
+qa-gates-selftest.yml (CAPTURE_WORKFLOWS / CLAIM_WORKFLOWS): start those by name (`gh workflow run ui.yml`); a build
+run that called them does not qualify.
 
 ## 3. Rules for agents (integrators, fix agents, suite runners)
+
+**For integrators, first:** push the integration branch; its single `build` run includes every module as
+`<module> / <job>` jobs. Do not dispatch module workflows separately on integrate/**. Check a commit with
+`python3 scripts/ci/green.py <sha>` (section 4), not with `gh run list --workflow <module>.yml`.
 
 1. **One push = one run.** Push to main / integrate/** only when the step needs CI; batch commits into one push.
    Never push a branch just to start CI - dispatch instead.
@@ -58,8 +113,9 @@ called them does not qualify.
 4. **Planned failures are proofs, not red runs:**
    `gh workflow run engine.yml --ref <b> -f expect=fail -f expect_failing='EngineSpikeTest#g' -f expect_reason='rotation'`
    (also build.yml, without `modules`). Green = exactly those tests failed for that reason and nothing else failed or
-   failed differently (a build, lint, install or download failure is "failed differently" = red). The run title says
-   `EXPECTED-FAIL proof`; green.py never counts such a run as evidence of green.
+   failed differently (a build, lint, install or download failure in any module is "failed differently" = red). The
+   run title says `EXPECTED-FAIL proof`; green.py never counts such a run as evidence of green. Refused (red) on main
+   and integrate/**: run a proof on its own branch (proof/*, fix/*, ci/*).
 5. Never cancel or rerun runs you did not start; no `gh run watch`; poll at most every 10 minutes; download only the
    logs you need (`gh run view --log-failed`, the jobs API).
 6. **"Is commit X green?"** = `python3 scripts/ci/green.py X` (below), not a hand-read `gh run list`.
@@ -73,8 +129,12 @@ called them does not qualify.
       (no `name:`, id = file stem; a module that needs more than `contents: read` gets `permissions:` on its call job);
    4. a `pull_request: paths:` trigger may stay only for files in `PR_PATHS_ALLOW` (scripts/ci/check_triggers.py);
    5. a heavy harness started by hand goes into `DISPATCH_ONLY` (scripts/ci/check_triggers.py) with its reason.
-   When crash.yml (integrate/rc3) or rtl-tables.yml reach main with a push trigger on main / integrate/**, ci-hygiene
-   turns build red until they are converted this way.
+
+   **scripts/ci/tests need no edits for steps 1-5**: they read `ALL`, the job names and the matrix legs from the
+   workflow files (checked: integrate/rc3 merged + crash.yml converted, and rtl-tables.yml converted, pass every
+   self-test with no test edit). Then run `python3 scripts/ci/check_triggers.py && python3 -m unittest discover -s
+   scripts/ci/tests`. When crash.yml (integrate/rc3) or rtl-tables.yml reach a branch that has this layout with a push
+   trigger on main / integrate/**, ci-hygiene turns build red until they are converted this way (section 6).
 
 ## 4. Is commit X green?
 
@@ -95,13 +155,34 @@ that commit; `--modules` names others.
 Release checks are unchanged: `scripts/android/sign-aab.ps1` (`Assert-FromMain`: GitHub's compare `main...<sha>` must
 be identical or behind) and the self-test in release.yml (`-CiCheckCommit`) read no workflow runs.
 
-## 5. E-mails per push (how it was counted)
+## 5. E-mails per push to main / integrate/** (how it was counted)
 
-Counting: GitHub sends at most one Actions e-mail per completed run to the person who started it (with "Only notify
-for failed workflows": only for a failed run), so e-mails per push <= runs started by that push
-(`gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=<sha>"`, event push).
+Counting: GitHub sends at most one Actions e-mail per completed run attempt to the person who started it (with "Only
+notify for failed workflows": only for a failed one), so e-mails per push <= runs started by that push
+(`gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=<sha>"`, event push). This table is about pushes to
+main / integrate/** only; section 0 has every source.
 
-| | runs per push to main | runs per push to integrate/** | worst case e-mails per push ("Email" + only failed) | with section 1 |
+| | runs per push to main | runs per push to integrate/** | worst case e-mails per such push ("Email" + only failed) | with section 1 |
 |---|---|---|---|---|
 | before (a21af5e, 6 Dec 18:51Z) | 10 (11 once crash.yml lands) | 1 + about 10 dispatches per integration round | 10-11 | 0 |
 | now | 1 (2 when store/graphics/** changes) | 1 (all modules inside) | 1 | 0 |
+
+## 6. Landing this branch on main (checklist)
+
+Every push to main and to integrate/** then runs all modules (62 jobs in run 47693177460, 47 minutes), and module
+results live in the build run instead of runs named after the module. So:
+
+1. **Land only after the release-candidate workflow has ended**, or after its integrator and suite-runner prompts carry
+   section 3. Its integrators check "every module workflow green on the exact commit" by workflow name and dispatch
+   about 10 module workflows per round: during the RC, Land would double the runner demand per round and e-mail one
+   module failure twice (once in build, once in the dispatch).
+2. In the **same Land commit**, convert every workflow that reached main with a push trigger on main / integrate/**
+   (recipe, section 3.7): crash.yml (integrate/rc3: push [main] + paths) and rtl-tables.yml (fix/rtl-tables: push
+   [fix/rtl-tables, integrate/**]) become modules; perf-fix.yml is already classed dispatch-only (push on fix/perf
+   only). Then `python3 scripts/ci/check_triggers.py` = 0 errors and `python3 -m unittest discover -s scripts/ci/tests`
+   = all pass, on the merged tree.
+3. Merge with `git merge --squash` (one commit), so `git revert <land sha>` undoes it in one commit; keep that command
+   ready.
+4. After the first real push of main: `gh api "repos/xrero01/xrero-office-android/actions/runs?head_sha=<sha>&event=push"`
+   must show 1 run (2 when store/graphics/** changed), and `python3 scripts/ci/green.py <sha>` must answer GREEN (or
+   name the failed leg). Then update docs/qa/INTEGRATION-GUIDE.md section 2 if anything differs.

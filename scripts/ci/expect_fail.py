@@ -20,7 +20,13 @@ PASS only if all of these hold:
     continue-on-error are ignored); a failure anywhere else - checkout, provenance, lint, assemble, download,
     upload, a job that did not run or was cancelled / timed out - means "failed differently": FAIL;
  6. an allowed test step that failed has at least one parsed test failure in its leg (otherwise it was an install
-    failure, a crash outside a test or a timeout): FAIL.
+    failure, a crash outside a test or a timeout): FAIL;
+ 7. a failed Gradle step (kinds gradle-test, engine-combined) must have its Gradle log in the leg's artifacts
+    (GRADLE_LOG, written by scripts/ui/gradle-retry.sh with GRADLE_RETRY_KEEP_LOG in a proof) and EVERY failure in
+    it must be "Execution failed for task ':<module>:test<Variant>UnitTest'" with "There were failing tests", for a
+    module whose parsed test results hold a failed test. A failed lint, compile, assemble, bundle or resolve task in
+    ANY module, or a unit-test task that died without failing tests, means "failed differently": FAIL. (A Gradle step
+    covers every module of settings.gradle.kts: the proof uploads every module's test results and reports.)
 Parsed: JUnit XML (**/test-results/**/*.xml), `am instrument -r` output (instrument*.txt; *.system-crash.txt is
 ignored - the repeat is authoritative; "Process crashed" is a failure of the test that was running), plain
 `am instrument` output ("N) method(fq.Class)").
@@ -38,11 +44,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import wflib  # noqa: E402
 
 VERDICT_JOB = 'expect-verdict'
-# step name -> kind. test: a test run; engine-combined: engine.yml's one Gradle step (tests + lint + APKs), allowed
-# only when its lint report has no Error / Fatal and both APKs exist; leg-expected: a checker of a leg's outputs,
-# allowed only in a leg that has an expected failure
+# the Gradle log a proof keeps (scripts/ui/gradle-retry.sh, GRADLE_RETRY_KEEP_LOG) and uploads with its reports
+GRADLE_LOG = 'gradle-proof.log'
+UNIT_TASK = re.compile(r'^:(?P<mod>.+):test[A-Za-z0-9]*UnitTest$')
+GRADLE_TASK_FAILED = re.compile(r'^> Task (\S+) FAILED\s*$')
+GRADLE_EXEC_FAILED = re.compile(r"^Execution failed for task '([^']+)'\.?\s*$")
+# step name -> kind. test: a test run on an emulator; gradle-test: a Gradle test step over every module (rule 7);
+# engine-combined: engine.yml's one Gradle step (tests + lint + APKs of every module), allowed only under rule 7 and
+# when no lint report has an Error / Fatal and both APKs exist; leg-expected: a checker of a leg's outputs, allowed
+# only in a leg that has an expected failure
 ALLOWED = [
-    (re.compile(r'^Unit \+ UI tests and screenshots \(every module\)$'), 'test'),
+    (re.compile(r'^Unit \+ UI tests and screenshots \(every module\)$'), 'gradle-test'),
     (re.compile(r'^\S.* suite on the emulator$'), 'test'),
     (re.compile(r'^Engine spike on the emulator$'), 'test'),
     (re.compile(r'^Unit tests, lint, debug APK, androidTest APK, release bundle \(unsigned, R8\)$'), 'engine-combined'),
@@ -56,13 +68,14 @@ class Leg:
         self.job_id, self.job, self.name, self.combo, self.test_job = job_id, job, name, combo, test_job
         self.api = None
         self.failed = {}      # test id -> reason text
+        self.failed_mod = {}  # test id -> Gradle module dir (JUnit XML under <module>/build/test-results/), if any
         self.passed = set()
         self.skipped = set()
         self.notes = []       # leg-level parse notes (crash without a running test, ...)
         self.dirs = []
 
 
-def parse_junit(path, leg):
+def parse_junit(path, leg, module=None):
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as e:
@@ -75,6 +88,8 @@ def parse_junit(path, leg):
             bad = tc.find('error')
         if bad is not None:
             leg.failed[tid] = ((bad.get('message') or '') + '\n' + (bad.text or '')).strip()
+            if module:
+                leg.failed_mod[tid] = module
         elif tc.find('skipped') is not None:
             leg.skipped.add(tid)
         else:
@@ -157,7 +172,8 @@ def parse_instrument_plain(text, leg, src):
 
 def parse_leg_dir(d, leg):
     for p in sorted(glob.glob(os.path.join(d, '**', 'test-results', '**', '*.xml'), recursive=True)):
-        parse_junit(p, leg)
+        rel = os.path.relpath(p, d).replace(os.sep, '/')
+        parse_junit(p, leg, rel.split('/build/test-results/')[0] if '/build/test-results/' in rel else None)
     for p in sorted(glob.glob(os.path.join(d, '**', 'instrument*.txt'), recursive=True)):
         if p.endswith('.system-crash.txt'):
             continue
@@ -166,6 +182,63 @@ def parse_leg_dir(d, leg):
             parse_instrument_r(text, leg, p)
         else:
             parse_instrument_plain(text, leg, p)
+
+
+def gradle_failures(dirs):
+    """None when the leg's artifacts hold no Gradle log (GRADLE_LOG); else [(headline, detail, task or None)]: every
+    "* What went wrong:" block of every Gradle invocation in the log, every "> Task :x FAILED" line that has no block,
+    and a BUILD FAILED with neither."""
+    logs = []
+    for d in dirs:
+        logs += glob.glob(os.path.join(d, '**', GRADLE_LOG), recursive=True)
+    if not logs:
+        return None
+    out = []
+    for p in sorted(set(logs)):
+        lines = pathlib.Path(p).read_text(encoding='utf-8', errors='replace').splitlines()
+        failed_tasks, blocks = set(), []
+        for i, line in enumerate(lines):
+            mo = GRADLE_TASK_FAILED.match(line)
+            if mo:
+                failed_tasks.add(mo.group(1))
+            if line.strip() == '* What went wrong:':
+                head = lines[i + 1].strip() if i + 1 < len(lines) else ''
+                detail, k = [], i + 2
+                while k < len(lines) and not lines[k].startswith('* ') and not lines[k].startswith('====='):
+                    detail.append(lines[k])
+                    k += 1
+                mt = GRADLE_EXEC_FAILED.match(head)
+                blocks.append((head, '\n'.join(detail).strip(), mt.group(1) if mt else None))
+        named = {b[2] for b in blocks if b[2]}
+        for t in sorted(failed_tasks - named):
+            blocks.append((f'> Task {t} FAILED (no failure summary in the log)', '', None))
+        if not blocks and any(ln.startswith('BUILD FAILED') for ln in lines):
+            blocks.append(('BUILD FAILED without a parsed reason', '', None))
+        out += blocks
+    return out
+
+
+def gradle_problems(leg, step):
+    """Rule 7 for a failed Gradle step of this leg: [] when every Gradle failure is a unit-test task of a module with a
+    parsed failed test (rule 3 then decides whether those failures were announced)."""
+    gf = gradle_failures(leg.dirs)
+    if gf is None:
+        return [f"{leg.name}: step '{step}' failed and its Gradle log ({GRADLE_LOG}) is not in the artifacts: which "
+                f"tasks of which modules failed is unknown"]
+    out = []
+    for head, detail, task in gf:
+        mo = UNIT_TASK.match(task or '')
+        if not mo:
+            out.append(f"{leg.name}: Gradle: {head} {detail[:160]!r} - not a unit-test task: failed differently")
+        elif 'There were failing tests' not in detail:
+            out.append(f"{leg.name}: Gradle: {head} {detail[:160]!r} - the test task failed without failing tests "
+                       f"(test JVM crash, timeout): failed differently")
+        else:
+            mod = mo.group('mod').replace(':', '/')
+            if mod not in set(leg.failed_mod.values()):
+                out.append(f"{leg.name}: Gradle: {task} failed, but no failed test of module '{mod}' was parsed from "
+                           f"its test results (not uploaded or unreadable)")
+    return out
 
 
 def lint_clean(dirs):
@@ -299,6 +372,8 @@ def verdict(wf, jobs_api, art_root, expect_failing, expect_reason):
                 if not leg.expected:
                     problems.append(f"{leg.name}: step '{name}' failed in a leg with no expected failure")
                 continue
+            if kind in ('gradle-test', 'engine-combined'):
+                problems += gradle_problems(leg, name)
             if kind == 'engine-combined':
                 ok, why = lint_clean(leg.dirs)
                 ok2, why2 = apks_present(leg.dirs)
