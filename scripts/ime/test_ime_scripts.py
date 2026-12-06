@@ -168,6 +168,16 @@ class SummarizeGateTest(unittest.TestCase):
         code, md = self.run_gate(r, "--allow-unavailable-below", "105")
         self.assertEqual(code, 1, md)
 
+    def test_layer_not_installed_in_the_editor_fails(self):
+        # the gate of the keyboard layer itself: EditorEngine must LOAD web/xr-android-input.js into the editor. A run
+        # whose page reports the layer absent or not installed fails, even when every row would pass on its own
+        for ready in ({"ok": True, "ua": "Mozilla/5.0 Chrome/133.0.0.0", "fixInstalled": False,
+                       "log": ["xr-android-input: not installed"]},
+                      {"ok": True, "ua": "Mozilla/5.0 Chrome/133.0.0.0"}):
+            code, md = self.run_gate(self.good(editorReady=ready, androidInputLayerPresent=False))
+            self.assertEqual(code, 1, md)
+            self.assertIn("The Android input layer did not install in the editor", md)
+
     def test_zero_editor_rows_fail(self):
         code, md = self.run_gate(self.good(results=[]))
         self.assertEqual(code, 1, md)
