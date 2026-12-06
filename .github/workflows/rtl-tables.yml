@@ -8,6 +8,12 @@ name: rtl-tables
 #   CONTROL - the same folder with word/sdk-all.js put back to the pinned package's own (patch_field_ap_ios.py
 #             re-applied, so the RTL fix is the only difference): rtl_table.docx and rw_template_minutes_ar.docx must
 #             still FAIL on tables-kept / hook:tables-kept and on nothing else - the suite can see the defect.
+#   DIRECTIONS (round 2) - the FIX corpus also holds rtl_table_direction_mix.docx (scripts/engine/
+#             make_rtl_direction_corpus.py: minutes.docx with table 1 right-to-left only through the default table
+#             style and table 2 <w:bidiVisual w:val="0"/>); in BOTH saves of EVERY .docx every table must keep the
+#             direction Word gives it (scripts/engine/table_direction.py --kept: own flag, else the table style chain).
+#             validate.py's tables-kept counts direct w:bidiVisual only and cannot see a table that turns right-to-left
+#             through its style.
 # No secrets, no signing, nothing published.
 on:
   workflow_dispatch:
@@ -26,6 +32,9 @@ on:
       - scripts/assemble_web.sh
       - scripts/editors.lock
       - scripts/engine/rtl_tables_sdk_test.js
+      - scripts/engine/rtl_tables_direction_test.js
+      - scripts/engine/table_direction.py
+      - scripts/engine/make_rtl_direction_corpus.py
       - .github/workflows/rtl-tables.yml
 
 permissions:
@@ -105,10 +114,11 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps chromium > /dev/null
           "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE 'playwright|docx|openpyxl|pptx|pypdf|reportlab'
 
-      - name: Golden corpus (+ the control's two right-to-left table files)
+      - name: Golden corpus (+ the F-005 direction file; + the control's two right-to-left table files)
         run: |
           set -euo pipefail
           python scripts/roundtrip/make_corpus.py out/roundtrip/corpus
+          python scripts/engine/make_rtl_direction_corpus.py out/roundtrip/corpus
           python - <<'PY'
           import json, os, shutil
           src, dst = "out/roundtrip/corpus", "out/roundtrip/corpus-control"
@@ -159,12 +169,52 @@ jobs:
         continue-on-error: true
         run: python scripts/roundtrip/validate.py out/roundtrip/corpus out/roundtrip/run
 
+      - name: FIX - every table keeps the direction Word gives it, in both saves of every .docx (table_direction.py)
+        id: directions
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          python3 - <<'PY' | tee out/roundtrip/run/directions.txt
+          import json, os, subprocess, sys
+          corpus, run = "out/roundtrip/corpus", "out/roundtrip/run"
+          m = json.load(open(os.path.join(corpus, "manifest.json"), encoding="utf-8"))
+          bad = n = 0
+          for e in m["files"]:
+              if not e["name"].endswith(".docx"):
+                  continue
+              orig = os.path.join(corpus, e["name"])
+              for sub in ("saved-hook", "saved"):
+                  f = os.path.join(run, sub, e["name"])
+                  if not os.path.exists(f):
+                      print("FAIL  %s/%s: no saved file" % (sub, e["name"]))
+                      bad += 1
+                      continue
+                  r = subprocess.run([sys.executable, "scripts/engine/table_direction.py", "--kept", orig, f],
+                                     capture_output=True, text=True)
+                  print((r.stdout + r.stderr).strip())
+                  n += 1
+                  bad += r.returncode != 0
+          mix = os.path.join(corpus, "rtl_table_direction_mix.docx")
+          for sub in ("saved-hook", "saved"):
+              f = os.path.join(run, sub, "rtl_table_direction_mix.docx")
+              if os.path.exists(f):
+                  print("info  %s/rtl_table_direction_mix.docx:" % sub)
+                  print(subprocess.run([sys.executable, "scripts/engine/table_direction.py", f], capture_output=True,
+                                       text=True).stdout.strip())
+          print("table directions: %d saved .docx checked, %d with a table whose direction changed or not saved" % (n, bad))
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Report
         if: ${{ always() }}
         run: |
           {
             echo "## FIX (shipped web folder, scripts/patch_rtl_tables.py applied)"
             [ -f out/roundtrip/run/report.md ] && sed -n '1,40p' out/roundtrip/run/report.md || echo "no report"
+            echo
+            echo "## FIX - table directions (scripts/engine/table_direction.py --kept)"
+            [ -f out/roundtrip/run/directions.txt ] && sed -n '1,80p' out/roundtrip/run/directions.txt || echo "not run"
             echo
             echo "## CONTROL (word/sdk-all.js of the pinned package, no fix)"
             [ -f out/roundtrip/control/report.md ] && sed -n '1,30p' out/roundtrip/control/report.md || echo "no report"
@@ -180,11 +230,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Gate (FIX every file PASS; CONTROL shows F-005 and nothing else)
+      - name: Gate (FIX every file PASS and every table keeps its direction; CONTROL shows F-005 and nothing else)
         if: ${{ always() }}
         run: |
           set -euo pipefail
           test "${{ steps.validate.outcome }}" = "success" || { echo "::error::FIX run: not every file PASS"; exit 1; }
+          test "${{ steps.directions.outcome }}" = "success" || { echo "::error::FIX run: a table changed direction in a save (out/roundtrip/run/directions.txt)"; exit 1; }
           python3 - <<'PY'
           import json, os, sys
           rep = json.load(open("out/roundtrip/control/report.json", encoding="utf-8"))

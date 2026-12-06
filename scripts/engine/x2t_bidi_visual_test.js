@@ -83,6 +83,23 @@ x2t.onRuntimeInitialized = function () {
     const back = convert(bin, 'Editor.bin', 'back.docx'), m = bidiTables(docXml(back));
     check(m === n, name + ': Editor.bin -> docx (x2t only) keeps every w:bidiVisual', n + ' -> ' + m);
   }
+  // 3. the limit scripts/patch_rtl_tables.py is built around (pinned, so a converter update that lifts it is noticed):
+  //    a table's <w:bidiVisual w:val="0"/> reaches the bin as item 22 = false, but x2t writes item 22 = false back as
+  //    NOTHING (core BinaryReaderD.cpp: <w:bidiVisual/> for true only). A saved file therefore cannot switch a
+  //    right-to-left table style off for one table: the engine writes each table's effective direction and keeps no
+  //    table-style flag. If this check fails, x2t now writes w:val="0" - the engine could keep style flags again.
+  {
+    const src = fs.readFileSync(docs[0]); let k = 0;
+    const ltr = zip(unzip(src).map((e) => e.name === 'word/document.xml'
+      ? { name: e.name, data: Buffer.from(e.data.toString('utf8').replace(/<w:bidiVisual\/>/g, (t) => (++k === 1 ? '<w:bidiVisual w:val="0"/>' : t)), 'utf8') } : e));
+    const bin = convert(ltr, 'in.docx', 'Editor.bin');
+    const off = bin.indexOf(Buffer.from([0x16, 1, 0, 0, 0, 0])) >= 0;
+    const tbl = (docXml(convert(bin, 'Editor.bin', 'back.docx')).match(/<w:tblPr\b[^>]*>.*?<\/w:tblPr>/gs) || [])[0] || '';
+    const back = (tbl.match(/<w:bidiVisual\b[^>]*>/) || ['(none)'])[0];
+    check(k >= 1 && off && back === '(none)', path.basename(docs[0]) + ': x2t limit - <w:bidiVisual w:val="0"/> -> item 22 = false -> '
+      + 'no w:bidiVisual on the way back (why the engine writes each table\'s effective direction)',
+      'item 22 = false in the bin: ' + off + ', table 1 after the round trip: ' + back);
+  }
   console.log(bad ? 'RESULT: FAIL (' + bad + ')' : 'RESULT: PASS - x2t carries w:bidiVisual both ways; the engine (sdkjs) must too');
   process.exit(bad ? 1 : 0);
 };

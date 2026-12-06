@@ -3,7 +3,7 @@
 // table's properties in Editor.bin, taken from the given sdk-all.js and run in a sandbox, keeps w:bidiVisual.
 //   1. Binary_tblPrReader.Read_tblPr: x2t's tblPr item 22 (c_oSerProp_tblPrType::bidiVisual, a 1-byte bool) ->
 //      CTablePr.BidiVisual, for a table and for a table style (no table);
-//   2. Binary_tblPrWriter.WriteTblPr: CTablePr.BidiVisual -> item 22 with exactly the bytes x2t reads back
+//   2. Binary_tblPrWriter.WriteTblPr, for a table: CTablePr.BidiVisual -> item 22 with exactly the bytes x2t reads back
 //      (16 01000000 01, the same bytes x2t writes for <w:bidiVisual/>, see x2t_bidi_visual_test.js), and nothing
 //      for a table without it; writer -> reader round trip;
 //   3. CTablePr keeps it: Copy, Merge, Is_Equal, Set_FromObject, Write_ToBinary -> Read_FromBinary.
@@ -109,8 +109,14 @@ check('read: item 22 in a table style (no table) -> BidiVisual true', r.res === 
 r = readItem(22, [0], tableStub);
 check('read: item 22 = false -> BidiVisual false', r.res === 0 && r.pr.BidiVisual === false, 'res=' + r.res + ', BidiVisual=' + r.pr.BidiVisual);
 
-// 2. writer
-function write(pr) { const m = new Memory(); const w = new E.Writer(m, {}, {}); w.WriteTblPr(pr, null); return m.bytes(); }
+// 2. writer, for a table (WriteTblPr(table.Pr, table) as WriteTbl calls it; the table stand-in has no table style,
+//    so its compiled properties are its own; how styles and inherited directions are written:
+//    rtl_tables_direction_test.js)
+function tableOf(pr) {
+  return { Pr: pr, Inline: true, Get_AllowOverlap: () => true,
+    Get_CompiledPr: () => { const c = new E.CTablePr(); c.Merge(pr); return { TablePr: c }; } };
+}
+function write(pr) { const m = new Memory(); const w = new E.Writer(m, {}, {}); w.WriteTblPr(pr, tableOf(pr)); return m.bytes(); }
 const rtl = new E.CTablePr(); rtl.BidiVisual = true;
 const out = write(rtl);
 check('write: BidiVisual true -> item 22 bytes ' + hex(ITEM_TRUE), hex(out).includes(hex(ITEM_TRUE)), 'written: ' + (hex(out) || '(nothing)'));

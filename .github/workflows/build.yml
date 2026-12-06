@@ -10,8 +10,10 @@ name: build
 #              through the test keyboard, renderer loss, ON_STOP save, the Arabic templates' right-to-left tables
 #              through save -> reopen -> save) and the UI + wiring suite (the account wall in front of Home, Open with
 #              and the Home screen shortcuts; Home -> the real editor)
-#   F-005    - checks: scripts/patch_rtl_tables.py's unit tests, x2t carries w:bidiVisual; apk: the fix is in the
-#              packaged word/sdk-all.js and its table reader / writer keep the flag (the unpatched file must not)
+#   F-005    - checks: scripts/patch_rtl_tables.py's unit tests, x2t carries w:bidiVisual (and cannot write w:val="0"),
+#              the direction tools; apk: the fix is in the packaged word/sdk-all.js, its table reader / writer keep the
+#              flag (the unpatched file must not), and each table is saved with its effective direction, table styles
+#              without it, new tables with the owner decision's (rtl_tables_direction_test.js)
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 on:
   workflow_dispatch:
@@ -84,6 +86,8 @@ jobs:
           set -euo pipefail
           python3 scripts/test_patch_rtl_tables.py
           node scripts/engine/x2t_bidi_visual_test.js vendor/x2t-wasm/x2t.js web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/cv.docx
+          python3 scripts/engine/make_rtl_direction_corpus.py "$RUNNER_TEMP/f005-direction-corpus"
+          python3 scripts/engine/table_direction.py --kept web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/minutes.docx
 
       - uses: actions/setup-java@v6
         with:
@@ -203,6 +207,14 @@ jobs:
           node scripts/engine/rtl_tables_sdk_test.js "$SDK"
           unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/word/sdk-all.js > "$RUNNER_TEMP/sdk-all.unpatched.js"
           node scripts/engine/rtl_tables_sdk_test.js "$RUNNER_TEMP/sdk-all.unpatched.js" --expect-defect
+
+      - name: F-005 part 1 - each table saved with its effective direction; table styles without it; new tables
+        # x2t cannot write w:val="0": the packaged writer must give each table its effective direction (own flag, else
+        # its table style chain) as its own flag and never write it for a table style; Insert table / Convert text to
+        # table give a new table the owner decision's direction (scripts/engine/rtl_tables_direction_test.js)
+        id: f005direction
+        continue-on-error: true   # tests-before-the-fix commit only: shows the round-1 defect; blocking with the fix
+        run: node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
 
       - uses: actions/setup-java@v6
         with:
