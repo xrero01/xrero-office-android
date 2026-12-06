@@ -75,6 +75,29 @@ function load(cfg) {
     btn.focus();
     ok(t.document.activeElement === btn, 'focus guard: other elements focus normally');
   }
+  // title:button: web-apps reports its header buttons on every dialog close ({"disabled":{"home":...}}); xr-host.js's
+  // execCommand (shared with iOS) closes the editor on any title:button that mentions "home" - modelled here
+  {
+    const calls = [];
+    let closed = 0;
+    t.window.AscDesktopEditor = {
+      execCommand(c, p) { calls.push([c, p]); if (c === 'title:button' && /"home"/.test(p || '')) closed++; },
+    };
+    const A = t.window.AscDesktopEditor;
+    const before = t.sent.length;
+    A.execCommand('title:button', JSON.stringify({ disabled: { print: false, undo: true, home: false } }));
+    const m = t.sent.length > before ? JSON.parse(t.sent[t.sent.length - 1]) : {};
+    ok(closed === 0 && calls.length === 0 && t.sent.length === before + 1 && m.cmd === 'ui' && m.c === 'title:button',
+       'title:button after a dialog closed does not reach xr-host.js (its "home" test left the editor): ' + JSON.stringify(m));
+    A.execCommand('title:button', '{"click":"home"}');
+    ok(closed === 1 && calls.length === 1, 'the Home button click still goes through xr-host.js');
+    A.execCommand('editor:event', '{"action":"file:close"}');
+    ok(calls.length === 2 && calls[1][0] === 'editor:event', 'other commands go through xr-host.js unchanged');
+    t.window.AscDesktopEditor = undefined;           // xr-host.js around a clipboard call, then back
+    t.window.AscDesktopEditor = A;
+    A.execCommand('title:button', '{"disabled":{"all":true}}');
+    ok(calls.length === 2 && closed === 1 && t.window.AscDesktopEditor === A, 'set again: still guarded, wrapped once');
+  }
   for (const k of ['openFile', 'saveFile', 'exportFile', 'putMedia', 'mediaUrl', 'fontUrl', 'fontsSprite', 'pickFile', 'command', 'log'])
     ok(typeof H[k] === 'function', 'XreroHost.' + k + ' is a function');
   ok(H.lang === 'ar' && H.theme === 'dark' && H.title === 'تقرير.docx' && H.platform === 'android', 'lang / theme / title / platform');

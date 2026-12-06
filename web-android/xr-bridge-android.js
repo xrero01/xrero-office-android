@@ -74,6 +74,40 @@
     }
   } catch (e) {}
 
+  // Android: web-apps' desktop controller reports its header buttons on every modal dialog close
+  // (execCommand('title:button', '{"disabled":{"home":false,...}}')), and xr-host.js (shared with iOS) takes any
+  // title:button that mentions "home" for a click on the Home button and closes the editor: closing ANY dialog of the
+  // page (OK, Cancel, Back) saved and left the editor (engine CI run 47626111711, EngineSpikeTest#i: Back closed the
+  // window and the editor). Only {"click":"home"} is that click and still goes through xr-host.js; every other
+  // title:button reaches the app as the plain command xr-host.js would send for it. xr-host.js assigns
+  // window.AscDesktopEditor once it loads (and again around a clipboard call); the setter wraps its execCommand.
+  // Never per keystroke.
+  try {
+    if (!Object.getOwnPropertyDescriptor(window, 'AscDesktopEditor')) {
+      var shell;
+      var homeClick = function (param) {
+        try { var o = JSON.parse(param || ''); return !!o && o.click === 'home'; } catch (e) { return false; }
+      };
+      Object.defineProperty(window, 'AscDesktopEditor', { configurable: true, enumerable: true,
+        get: function () { return shell; },
+        set: function (v) {
+          var exec = v && v.execCommand;
+          if (typeof exec === 'function' && !exec.__xrTitle) {
+            var guarded = function (cmd, param) {
+              if (cmd === 'title:button' && !homeClick(param)) {
+                post({ cmd: 'ui', c: 'title:button', p: String(param || '') });
+                return;
+              }
+              return exec.apply(this, arguments);
+            };
+            guarded.__xrTitle = true;
+            try { v.execCommand = guarded; } catch (e) {}
+          }
+          shell = v;
+        } });
+    }
+  } catch (e) {}
+
   // Android Back (plan 2.3, M4 done-test 6): the app asks the editor frame first; an open menu / dropdown of the page
   // closes (Common.UI.Menu.Manager.hideAll answers whether one was open), else the top visible window of the page
   // (.asc-window: its own ESC handling, bound to document keydown) - and only when nothing was open does Back save and
