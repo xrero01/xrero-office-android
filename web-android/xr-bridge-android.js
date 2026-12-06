@@ -453,10 +453,12 @@
     var c = window.getComputedStyle(e);
     return !!c && c.display !== 'none' && c.visibility !== 'hidden' && e.getClientRects().length > 0;
   }
+  // never throws: a frame whose document cannot be asked (a test page's stand-in) counts as showing nothing that blocks
   function screenState() {
     var D = window.document, a = window.__xrApi, n = -1;
+    var q = function (f, s) { try { return D && typeof D[f] === 'function' ? D[f](s) : null; } catch (e) { return null; } };
     try { if (a && typeof a.getCountPages === 'function') n = a.getCountPages() | 0; } catch (e) {}
-    return { skeleton: seen(D.getElementById('loading-mask')), mask: seen(D.querySelector('.asc-loadmask-body')), pages: n };
+    return { skeleton: seen(q('getElementById', 'loading-mask')), mask: seen(q('querySelector', '.asc-loadmask-body')), pages: n };
   }
   function afterPaint(fn) {
     var done = false, go = function () { if (!done) { done = true; fn(); } };

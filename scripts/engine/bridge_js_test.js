@@ -623,7 +623,7 @@ async function editorFrameTests() {
     const PORT = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'androidTest', 'assets', 'xrtest', 'port.js'), 'utf8');
     for (const binary of [true, false]) {
       const loc = { origin: 'https://appassets.androidplatform.net', search: '?doctype=word&title=ime-test.docx&lang=ar&theme=light' };
-      const w = { location: loc, navigator: {} };
+      const w = { location: loc, navigator: {}, setTimeout };
       function El(id) { this.id = id; }
       El.prototype.focus = function () {};
       w.HTMLElement = El;
@@ -649,8 +649,13 @@ async function editorFrameTests() {
       const s = w.__xrSaved;
       ok(r === true && s && s.size === doc.length && Buffer.from(s.b64, 'base64').equals(Buffer.from(doc)),
         'harness port: a save arrives whole in top.__xrSaved and is answered (' + (binary ? 'XRB1 envelope' : '4 MB base64 chunks') + ')');
+      // F-017: 'loaded' at once, 'ready' once the bridge has looked at the page (this stand-in document has no
+      // getElementById / querySelector: the screen check must not throw, and 'ready' still comes)
       HH.command('ready', '');
-      ok((w.__xrCmds || []).some((x) => x[0] === 'ready'), 'harness port: ui commands reach top.__xrCmds');
+      const has = (c) => (w.__xrCmds || []).some((x) => x[0] === c);
+      ok(has('loaded') && !has('ready'), 'harness port: ui commands reach top.__xrCmds (loaded at once, ready not yet)');
+      for (let i = 0; i < 60 && !has('ready'); i++) await new Promise((res) => setTimeout(res, 50));
+      ok(has('ready'), 'harness port: ready reaches top.__xrCmds after the screen check (document without getElementById)');
       ok((await HH.pickFile('image')) === null, 'harness port: pick answers null');
     }
   }
