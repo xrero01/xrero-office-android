@@ -766,7 +766,7 @@ class EditorEngine(
         if (!ready || web == null || tooLarge.value || destroyed) return
         if (saving) {
             if (saveQueue.none { it.done == null }) {
-                saveQueue += Queued(onlyIfModified = true, done = null, flush = true)
+                saveQueue += Queued(onlyIfModified = true, done = null, flush = false)   // PROBE: no flush
                 log("background save ($why): after the save in progress")
             } else {
                 log("background save ($why): already queued after the save in progress")
@@ -774,7 +774,7 @@ class EditorEngine(
             return
         }
         log("background save ($why)")
-        startSave(onlyIfModified = true, done = null, flush = true)
+        startSave(onlyIfModified = true, done = null, flush = false)   // PROBE: no flush
     }
 
     /** ON_STOP (plan 2.2): the document is saved when the app leaves the screen, if it changed. */
