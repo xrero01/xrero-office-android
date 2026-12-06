@@ -40,3 +40,6 @@ include(":editor-chrome")
 //        -PxrFilesFixtures=true); never part of the product build.
 include(":files")
 if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":files-fixtures")
+
+// qa-tests: the control-matrix instrumented tests (docs/qa/CONTROL-MATRIX.md), a com.android.test module targeting :app
+include(":qa-tests")
