@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files layer (feat/files). Own file so it never conflicts with strings.xml. Arabic: values-ar/strings_files.xml.
+     Brand in Arabic is «إكسريرو أوفيس» (owner rule), also as the Files root, so the copy notice's
+     "Files › <root>" names the place the user sees. -->
+<resources>
+    <!-- The root of the app's folder in the system Files app and in every picker (the brand, per language). -->
+    <string name="files_root_title">Xrero Office</string>
+    <string name="files_root_summary">On this device</string>
+
+    <!-- One-time notice when a read-only file is first edited (iOS S11 wording, adapted). -->
+    <string name="files_copy_notice_title">Editing a copy saved in Xrero Office</string>
+    <string name="files_copy_notice_detail">The original was not changed. Files › Xrero Office</string>
+    <!-- When writing the original failed and the edits were saved as a copy instead. -->
+    <string name="files_save_fallback_title">Couldn\'t save to the original</string>
+    <string name="files_save_fallback_detail">Your changes are saved in a copy in Xrero Office.</string>
+    <string name="files_show_in_files">Show in Files</string>
+    <string name="files_close">Close</string>
+
+    <string name="files_cannot_open">Couldn\'t open the file</string>
+    <string name="files_cannot_save">Couldn\'t save the file</string>
+    <string name="files_saved_copy">Saved a copy: %1$s</string>
+    <string name="files_share">Share</string>
+    <string name="files_place_device">On this device</string>
+
+    <!-- Names for files that arrive without one (iOS L.name). -->
+    <string name="files_default_name_word">Document</string>
+    <string name="files_default_name_cell">Spreadsheet</string>
+    <string name="files_default_name_slide">Presentation</string>
+    <string name="files_default_name_pdf" translatable="false">PDF</string>
+
+    <!-- Save As / Export format names (iOS SaveAsCopy.label): plain names, the extension always shown. -->
+    <string name="files_format_label">%1$s (.%2$s)</string>
+    <string name="files_format_docx">Document</string>
+    <string name="files_format_dotx">Document template</string>
+    <string name="files_format_odt">OpenDocument text</string>
+    <string name="files_format_ott">OpenDocument text template</string>
+    <string name="files_format_rtf">Rich text</string>
+    <string name="files_format_xlsx">Spreadsheet</string>
+    <string name="files_format_xltx">Spreadsheet template</string>
+    <string name="files_format_pptx">Presentation</string>
+    <string name="files_format_potx">Presentation template</string>
+    <string name="files_format_ppsx">Slide show</string>
+    <string name="files_format_odp">OpenDocument presentation</string>
+    <string name="files_format_otp">OpenDocument presentation template</string>
+    <string name="files_format_pdf" translatable="false">PDF</string>
+</resources>

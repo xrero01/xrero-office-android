@@ -1,0 +1,137 @@
+--- live https://xrero.com/privacy
++++ draft (date 2026-12-06)
+@@ -21,3 +21,3 @@
+ How Xrero collects, uses and protects your information, in plain language.
+-Last updated: 13 October 2026Applies to xrero.com, the Xrero service and the Xrero app
++Last updated: 6 December 2026Applies to xrero.com, the Xrero service, the Xrero app and the Xrero Office apps
+ The short version
+@@ -31,3 +31,3 @@
+ On this page
+-14 sections
++15 sections
+ Who we are
+@@ -35,2 +35,3 @@
+ The Xrero app
++Xrero Office
+ How we use your data
+@@ -46,6 +47,6 @@
+ Contact us
+-On this pageWho we areInformation we collectThe Xrero appHow we use your dataLegal basesCookies and analyticsSharing your dataStorage and securityData retentionInternational transfersYour rightsChildrenChanges to this policyContact us
+-Last updated: 13 October 2026 Print or save as PDF
++On this pageWho we areInformation we collectThe Xrero appXrero OfficeHow we use your dataLegal basesCookies and analyticsSharing your dataStorage and securityData retentionInternational transfersYour rightsChildrenChanges to this policyContact us
++Last updated: 6 December 2026 Print or save as PDF
+ 01Who we are
+-Xrero ("Xrero", "we", "us") provides cloud business-management (ERP) software at xrero.com to customers in the UAE and the wider region. This Privacy Policy explains what personal data we collect, how we use it, and your rights. Xrero is operated from Dubai, United Arab Emirates.
++Xrero ("Xrero", "we", "us") provides cloud business-management (ERP) software at xrero.com to customers in the UAE and the wider region. It also provides the free Xrero Office apps (section 4). This Privacy Policy explains what personal data we collect, how we use it, and your rights. Xrero is operated from Dubai, United Arab Emirates.
+ 02Information we collect
+@@ -77,3 +78,61 @@
+ Deleting your account: in the app, tap the menu button at the top right (on a computer: your picture; if the options are not shown, tap your name at the top of the menu), then tap "Delete my account". On the staff page, "Delete my account" is in the row of links just above the bottom tabs. If your company's workspace does not show "Delete my account", or if you prefer, use the form at xrero.com/delete-account/request. We complete the request within 30 days and, if you give us an email address, confirm by email. Requests for the shared demo accounts are recorded, but those accounts are not deleted. Records that a company must keep by law, such as invoices, accounting and payroll records, stay with that company for the period the law requires.
+-04How we use your data
++04Xrero Office
++Xrero Office is our free office suite for documents, spreadsheets, presentations and PDF files. It is available for Windows (from the Microsoft Store or from xrero.com), for Mac (from the Mac App Store or from xrero.com), for iPhone and iPad (from the App Store) and for Android phones and tablets (from Google Play, where our developer name is Xrero Technologies). This section describes how these apps handle your data. The rest of this policy also applies. Where the apps differ, the text says which app it means.
++The free account. You need a free Xrero Office account to use Xrero Office on Windows and Android, on Mac from version 20.2, and on iPhone and iPad from version 21.0.1; earlier Mac, iPhone and iPad versions can also be used without one. The same account works in all of these apps. There is no charge for the account or for the apps. For each account we keep:
++your name and email address;
++your password, stored only as a one-way hash, so we cannot read it;
++the date the account was created, the time it was last used (your last sign-in or the app's last account check), its status (active or disabled) and its plan, which is Free for everyone.
++The Xrero Office account is separate from Xrero business workspaces. It is kept in its own records and is not linked to any company workspace.
++To stop automated sign-ups, each time someone creates an account or tries to, we record the IP address, the name and email address entered, and the result of the check in a security log. We use this log to protect the sign-up page. It is not deleted automatically at present.
++Xrero Office accounts are for people aged 13 and over. If we learn that an account belongs to a child under 13, we delete it.
++Signing in.
++Windows: the first time you start Xrero Office, it shows a sign-in screen. "Sign in with xrero.com" opens xrero.com/office/signin in your web browser. There you create the account or sign in with your email address and password. The app never sees your password, and the sign-in page loads no analytics or advertising tags. After you sign in, the website passes a sign-in key to the app through an xrero-office:// link.
++Mac, iPhone, iPad and Android: you create the account or sign in on the app's own sign-in screen. The app sends what you enter (your name when you create an account, your email address and your password) to xrero.com over an encrypted connection (HTTPS), and receives a sign-in key. The app does not keep your password.
++The sign-in key contains your account number and email address with our signature, but not your password. It is valid for 10 years. Signing out removes it from your device (on Windows, see the exception below), and our server rejects it if the account is disabled or deleted.
++What the app keeps on your device. The app keeps your name, email address and sign-in key on your device so that you stay signed in:
++Windows: in your Windows user profile, with your plan and the time of the last successful account check. One exception: if Xrero Office version 19 or earlier was used on the same Windows account, it may have left its own copy of the sign-in in the folder %APPDATA%\Xrero Office (file account.json). "Sign out" does not delete that copy. If its sign-in key is still valid, the app uses it to sign you in again the next time it starts. To remove it, delete that file.
++Mac: in the app's own storage on your Mac.
++iPhone and iPad: the sign-in key in the iOS Keychain, on this device only, and your name and email address in the app's settings.
++Android: the sign-in key encrypted with a key that the Android Keystore holds on your device, and your name and email address in the app's own storage. The app excludes them from Android backups and from transfers to a new device.
++"Sign out" in the account menu deletes them from the device (on Windows, except the copy described above).
++The account check. Each time Xrero Office starts, it checks with xrero.com that your account is still active, over an encrypted connection (HTTPS). For this, the app sends its sign-in key. Our server answers with your name, email address and plan, and updates the account's "last used" time. As with any web request, our server also sees your device's IP address and the technical details sent with every request, such as the app's version label or the version of the operating system and, on Android, the model of the device. Our servers record these requests, with the IP address, in their logs. Our web server deletes its logs after 90 days. The log of the software that runs our accounts is not deleted on a fixed schedule at present. The check does not include your documents, your file names or what you do in the app.
++If the check shows that the account has been disabled or deleted, the app removes the stored sign-in from the device and asks you to sign in again. Your documents are not affected.
++The templates list (Windows and Mac). Each time Xrero Office for Windows or Mac starts, and when you switch the interface language, its start screen asks xrero.com for a list of online templates and sends your interface language with the request. Our web server logs this request with your IP address, as described above. We do not publish online templates at the moment, so the app shows only the templates stored on your computer. The templates in the iPhone, iPad and Android apps are part of the app.
++What stays on your device.
++Your documents. Xrero Office opens and saves files on your device or wherever you choose to save them. We do not receive your documents or their names. On iPhone, iPad and Android, new documents and documents made from templates are kept in the app's own Xrero Office folder on the device; uninstalling the app deletes that folder.
++Opening, editing, saving and converting files run on your device, in the document engine and converter that are part of the app. Your files are not uploaded to open, convert or save them. On Windows this includes converting a PDF into a .docx document, with text recognition (OCR) for scanned Arabic pages.
++Recovery copies of unsaved work, your recent-files list, your settings, spelling dictionaries, templates, presentation designs and the signature you draw for PDF forms stay on your device.
++Scan to PDF on iPhone and iPad uses Apple's document camera on the device; the scanned pages are saved as a PDF in the Xrero Office folder.
++No ads and no analytics. The apps themselves contain no advertising or analytics service. Content that an optional tool loads from another company, such as a YouTube video, comes under that company's own terms (see below).
++App stores. If you install from the Microsoft Store, Microsoft handles the download and installation under its own terms. Microsoft gives us totals, such as the number of installs per country. It also gives us crash and usage counts, and technical details about some crashes, from devices whose Windows diagnostic data settings allow it. Apple (App Store and Mac App Store) and Google (Google Play) handle the download and installation of their versions under their own terms. They give us totals, such as the number of installs per country, and crash reports from devices whose owners have agreed to share diagnostic data with app developers. These reports do not tell us who you are. A rating or review you write in a store is public, with the name the store shows, and we may reply to it publicly.
++Links that open other apps. The help, support, feature-suggestion, privacy and account links in the apps open xrero.com pages in your web browser (on Android, possibly in a browser tab shown inside the app). The rest of this policy applies there, including section 7 (cookies and analytics) for pages of our public website. "Share" passes the document to the app you choose (on Windows it opens your email app with a new message, and the "Send" plugin attaches the open document to one), and "Send feedback" opens your email app with a new message to us; we do not see these messages until you send one to us.
++Optional tools that use other services (Windows and Mac). The AI tab and the Plugins tab of the Windows and Mac apps include tools that work with services run by other companies. The iPhone, iPad and Android apps do not include these tools. The tools send nothing until you open or use them. When you do, the service receives what is listed below, together with your IP address, under its own privacy terms. We do not receive this data.
++AI (the AI tab, "AI" in the right-click menu, the AI button in the Macros window, Ctrl+/ and the AI function in spreadsheets): does not contact any AI service until you set up an AI provider in its "Settings". We do not supply a provider or a key: you choose the provider and, for an online provider, enter a key from your own account with it. While you set it up, the app asks the selected provider for its list of models and sends your key with that request if you have entered it. After that, each AI command you use sends its request from your computer to that provider (or to the web address you enter for it), not to us. What a request contains depends on the command:
++the text you select or type (or the word at the cursor), and a picture you select (for example with "Image to Text"). In the PDF editor, "OCR" in the AI tab sends a picture of the current page;
++in a spreadsheet, a formula that uses the AI function (=AI(…)) sends its prompt, including the values of any cells the formula uses, each time the cell is calculated; the AI button in the Macros window ("Create from description", "Convert from VBA") sends the description or the macro code you enter there;
++some commands send more than a selection: "Check all" in "Grammar & Spelling" sends every paragraph of the document; "Generate Document", shown while you fill in a form, sends the form's text with your entries; an AI assistant that you create sends, when you switch it on, the paragraphs you have selected or, if nothing is selected, every paragraph of the document, and then each paragraph you change, for as long as it is switched on;
++the Chatbot sends your messages and any text you attach (Ctrl+/ opens a small box, and what you type there is sent to the Chatbot). It can also have the app read the open document, spreadsheet or presentation, for example by running a macro, and the app sends what it reads to the provider. The app does this without asking you first, so any content of the open file can reach the provider while you use the Chatbot.
++With a provider that runs on your own computer (Ollama, LM Studio or GPT4All), the requests stay on your computer. With Together AI, requests whose answer appears word by word as it is written (such as the Chatbot's), including the text and your Together AI key, pass through a relay server run by Ascensio System SIA, the developer of the document engine that Xrero Office is built on. Your provider settings and key, the AI assistants you create and the open Chatbot conversation are stored on your computer, in your user profile; the app does not encrypt them separately. The conversation is deleted when you close the Chatbot, or otherwise the next time you open a file. We do not receive or store any of this. "Show hyperlink content" in the AI right-click menu does not use the provider: it opens the linked web page inside the app, and that website receives the request as it would in your browser.
++Translator: loads Google's translation script and the jQuery library from code.jquery.com when you open it, and sends the text you select to Google's translation service.
++Thesaurus: sends the word you look up to Big Huge Thesaurus (words.bighugelabs.com).
++YouTube: loads YouTube's player script when you open it, and the video's preview picture from YouTube when you add a video. To show a video, it opens a player page that Ascensio System SIA publishes on onlyoffice.github.io (GitHub Pages); that page receives the video link and plays the video from YouTube.
++OCR (text in pictures): downloads its recognition program and language data from the jsDelivr network (cdn.jsdelivr.net) when you open it. Your picture is recognised on your computer.
++Photo Editor: loads its logo picture from uicdn.toast.com when you open it. Your picture is edited on your computer.
++Thesaurus and Highlight code also load an icon font from Google Fonts when you open them.
++Deleting your data.
++"Sign out" removes the stored sign-in from your device (on Windows, except a copy left by version 19 or earlier, see above). Your documents stay where they are.
++In the app: in Xrero Office for Mac, iPhone, iPad and Android, open your account, choose "Delete account" and confirm with your password. The account is deleted at once.
++On the web, without the app: on xrero.com/office/delete-account, sign in with the account's email address and password and confirm. The account is deleted at once. This works for every Xrero Office account, including one you use only on Windows.
++By email: if you cannot sign in, email info@xrero.com from the account's email address with the subject "Delete my Xrero Office account". We contact you to confirm the request, delete the account within 30 days and reply when it is done.
++We delete the account record: your name, email address, password hash, last-used time and status. If the record cannot be removed completely for technical reasons, we remove your name, email address and password from it and disable it.
++After the deletion, Xrero Office on your other devices asks you to sign in again the next time it checks the account. Your documents are not affected. Uninstalling an app does not delete your account.
++Kept after the deletion:
++our web server's logs for up to 90 days, and the log of the software that runs our accounts, which is not deleted on a fixed schedule at present;
++the sign-up security log, which is not deleted automatically at present;
++backups. Newer backups replace them automatically, so the account normally leaves them within about a week. A copy made by hand before maintenance work is not deleted automatically at present;
++if you asked us not to email you, your email address on our do-not-email list, so that we do not email you again;
++copies of emails between you and us, such as your deletion request.
++Email. We use your email address to identify your account when you sign in, and to reply when you write to us, for example about deleting your account. Having a Xrero Office account does not put your address on any mailing list, and we do not use account addresses to send newsletters, offers or requests for ratings. On 17 October 2026, before this section was published, we sent account holders one email asking them to rate the app in the Microsoft Store; we have stopped sending such emails. If you get an email from us that you do not want, write to info@xrero.com and we will stop sending it.
++Where the data is kept. Account data is stored on our servers in the United Arab Emirates. Encrypted backup copies are also kept on Google Drive, which may store them outside the UAE, and on a company computer. The backups are encrypted on our server before they are copied, and the encryption key is not stored on Google Drive.
++05How we use your data
+ To create and operate your account.
+@@ -85,7 +144,7 @@
+ Data that the Xrero app collects (section 3) is used only to provide the service: to operate your account, give support, and keep the service secure and free of fraud. It is not used for marketing, advertising or analytics. The chat assistant of our public website is not offered inside the app.
+-05Legal bases
++06Legal bases
+ We process personal data to perform our contract with you, with your consent, for our legitimate business interests (security and improvement), and to meet legal obligations.
+-06Cookies and analytics
+-We use essential cookies to operate the site and the workspaces, for example to keep you signed in. On our public website xrero.com, when you open it in a normal web browser, we also use analytics and advertising-measurement cookies and tags (from Google, LinkedIn and OpenAI) to understand visits and measure our ads. They are switched off on the Xrero pages that the Xrero app shows inside it (the company sign-in page and the workspaces), and the app itself sets no analytics or advertising cookies. Other pages of our public website open from the app in your phone's web browser, where they work as on any other visit. You can control cookies through your browser settings.
+-07Sharing your data
++07Cookies and analytics
++We use essential cookies to operate the site and the workspaces, for example to keep you signed in. On our public website xrero.com, when you open it in a normal web browser, we also use analytics and advertising-measurement cookies and tags (from Google, LinkedIn and OpenAI) to understand visits and measure our ads. They are switched off on the Xrero pages that the Xrero app shows inside it (the company sign-in page and the workspaces), and the app itself sets no analytics or advertising cookies. They are also not used on the Xrero Office sign-in page and account deletion page (xrero.com/office/signin and xrero.com/office/delete-account, see section 4). Other pages of our public website open from the app in your phone's web browser, where they work as on any other visit. You can control cookies through your browser settings.
++08Sharing your data
+ We share data only with:
+@@ -96,3 +155,4 @@
+ Google, when you choose "Sign in with Google" on a workspace's sign-in page;
+-the analytics and advertising services named in section 6, on our public website in a normal web browser only;
++the analytics and advertising services named in section 7, on our public website in a normal web browser only;
++the services used by the optional tools of Xrero Office for Windows and Mac, and the AI provider you choose there, as described in section 4;
+ authorities, where required by law;
+@@ -103,17 +163,17 @@
+ The chat assistant on our public website, which is offered only in a web browser and not inside the Xrero app, sends the messages and images you type or attach in it to an AI service provider, only to write its replies; please do not enter personal data you do not want to share. Some companies also turn on Xrero Copilot, an optional AI assistant inside their workspace (in a web browser and in the app). When you ask it something, your question, any screenshot you attach, your name and company, and the workspace records needed to answer it (for example invoices, sales, stock or staff figures) are sent through OpenRouter, an AI routing service, to an AI service provider, only to write the answer.
+-We require the providers that host our servers, send our email, process payments, deliver the app's push notifications and provide AI services for us to protect personal data with the same or equal protection as this Privacy Policy, and to use it only to provide their service to us. The content delivery networks, map services, public STUN services, Apple's and Google's notification services, the browsers' push services, Google sign-in and the website analytics and advertising services named above are independent services: they receive only what is described in this section (and, on our public website, what the cookies and tags of section 6 collect about your visit) under their own privacy terms.
++We require the providers that host our servers, send our email, process payments, deliver the app's push notifications and provide AI services for us to protect personal data with the same or equal protection as this Privacy Policy, and to use it only to provide their service to us. The content delivery networks, map services, public STUN services, Apple's and Google's notification services, the browsers' push services, Google sign-in, the services used by the optional tools of Xrero Office for Windows and Mac (including the relay server used for Together AI), the AI provider you choose there and the website analytics and advertising services named above are independent services: they receive only what is described in this section and in section 4 (and, on our public website, what the cookies and tags of section 7 collect about your visit) under their own privacy terms.
+ We do not sell your personal data.
+-08Storage and security
+-Data is stored on secured servers and protected with encryption in transit (HTTPS), access controls, and regular backups. No method is 100% secure, but we take reasonable measures to protect your data.
+-09Data retention
+-We keep account data for as long as your account is active and as needed for legal, tax, and accounting requirements, after which it is deleted or anonymised.
+-10International transfers
++09Storage and security
++Data is stored on secured servers and protected with encryption in transit (HTTPS), access controls, and regular backups. Our databases are backed up on our server twice a day. Encrypted copies of these backups are also kept on Google Drive, which may store them outside the UAE, and on a company computer. The backups are encrypted on our server before they are copied, and the encryption key is not stored on Google Drive. No method is 100% secure, but we take reasonable measures to protect your data.
++10Data retention
++We keep account data for as long as your account is active and as needed for legal, tax, and accounting requirements, after which it is deleted or anonymised. For Xrero Office, the periods in section 4 apply.
++11International transfers
+ Where data is processed outside the UAE, we ensure appropriate safeguards are in place.
+-11Your rights
+-You may request access to, correction of, or deletion of your personal data, and may object to or restrict certain processing. You can withdraw your consent at any time: turn off Location, Camera, Microphone or Notifications for Xrero in your phone's Settings (the feature that needs it then stops working), or tell us at info@xrero.com that you no longer want marketing messages. Contact us at info@xrero.com. To delete an account, see section 3 or Delete your account.
+-12Children
+-Xrero is intended for businesses and is not directed at anyone under 18.
+-13Changes to this policy
++12Your rights
++You may request access to, correction of, or deletion of your personal data, and may object to or restrict certain processing. You can withdraw your consent at any time: turn off Location, Camera, Microphone or Notifications for Xrero in your phone's Settings (the feature that needs it then stops working), or tell us at info@xrero.com that you no longer want marketing messages. Contact us at info@xrero.com. To delete an account, see section 3, section 4 (Xrero Office), Delete your account, or Delete your Xrero Office account.
++13Children
++The Xrero business service is intended for businesses and is not directed at anyone under 18. Xrero Office accounts are for people aged 13 and over (section 4).
++14Changes to this policy
+ We may update this policy and will post the revised version here with a new date.
+-14Contact us
++15Contact us
+ Xrero, Dubai, United Arab Emirates. info@xrero.com

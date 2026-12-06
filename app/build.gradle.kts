@@ -17,10 +17,19 @@ android {
         // plan section 1: versionName = the engine family; versionCode scheme 2100001, 2100002, ...
         versionCode = 2100001
         versionName = "21.0"
+        // instrumented tests (app/src/androidTest): engine (M1) and UI (M2/M3), run on CI emulators by build.yml on
+        // main (and by engine.yml / ui.yml on their feature branches)
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            // the CI test session (past the account wall without any xrero.com account): debug builds only
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+        }
         release {
+            // the test session is compiled out: src/release/ holds the no-op TestSession
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -39,6 +48,12 @@ android {
 
     // Release bundles carry the web editors in the install-time asset pack (../editors).
     assetPacks.add(":editors")
+
+    // English + Arabic in the system's per-app language settings (Android 13+): res/xml locale list generated from
+    // the resource folders (values, values-ar) and res/resources.properties (unqualifiedResLocale=en-US)
+    androidResources {
+        generateLocaleConfig = true
+    }
 
     lint {
         abortOnError = true
@@ -81,6 +96,19 @@ dependencies {
     // installs the baseline profile on non-Play installs (adb, CI); Play installs apply it from the bundle
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":benchmark"))
+    // the native screens and the design system (M2 + M3): account wall, Home, templates, Settings, About
+    implementation(project(":ui"))
+    // the native editor chrome around the engine's page (M4): top bar, ⋮ menu, Aa sheet, the kind's bars
+    implementation(project(":editor-chrome"))
+    implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses
+    // framework APIs only) and the account wall / Home on real emulators (M2/M3, Compose test)
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

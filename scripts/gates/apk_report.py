@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""apk_report.py <apk> <assembled web dir> [--limit-mb 190] [--out report.md] - the M0 APK gate and size report.
+"""apk_report.py <apk> <assembled web dir> [--limit-mb 190] [--aab release.aab] [--out report.md] - the APK gate
+and size report.
 
 Fails (exit 1) when:
-  - the APK is larger than the plan's download budget (section 5: 190 MB, counted in decimal MB = 1,000,000 bytes,
-    the stricter reading). At M0 the debug APK is the measured proxy: one APK with everything in it and unminified
-    code. From M2 the G-size gate measures the release bundle with bundletool (arm64 phone download size);
+  - the download is larger than the plan's budget (section 5: 190 MB, counted in decimal MB = 1,000,000 bytes, the
+    stricter reading). Without --aab the debug APK itself is the measured proxy (M0: one APK with everything in it
+    and unminified code). With --aab (the integrated app, M2+) the budget applies to the RELEASE bundle (R8): its
+    base module + the install-time editors asset pack as compressed in the .aab (BUNDLE-METADATA is never
+    downloaded) - an estimate of the Play download; the exact figure is `bundletool get-size total` (G-size, release
+    pipeline). The debug APK's size is then reported for information only: its code is unminified (Compose's
+    material-icons-extended alone is tens of MB of debug dex that R8 removes);
   - any file of the assembled web folder is missing from the APK's assets/web/ or has another size, or the APK has
     files under assets/web/ that the folder does not have (nothing dropped by aapt's ignore rules or by Gradle);
   - native code (plan G-native): Xrero ships none of its own, so any lib/**.so must come from a dependency
@@ -75,6 +80,7 @@ def main():
     ap.add_argument("apk")
     ap.add_argument("web")
     ap.add_argument("--limit-mb", type=float, default=190.0)
+    ap.add_argument("--aab", help="release bundle (R8): the budget applies to its download estimate")
     ap.add_argument("--out")
     a = ap.parse_args()
 
@@ -142,18 +148,55 @@ def main():
         errors.append("com.xrero.office.MainActivity is not in the APK's code")
 
     limit = int(a.limit_mb * MB)
-    if apk_size > limit:
-        errors.append("APK is %.1f MB, above the %.0f MB budget (plan section 5)" % (apk_size / MB, a.limit_mb))
+    aab_rows = []
+    if a.aab:
+        mods = {}
+        with zipfile.ZipFile(a.aab) as b:
+            for i in b.infolist():
+                m = i.filename.split("/", 1)[0] if "/" in i.filename else "(root)"
+                c, u, n = mods.get(m, (0, 0, 0))
+                mods[m] = (c + i.compress_size, u + i.file_size, n + 1)
+        for need in ("base", "editors"):
+            if need not in mods:
+                errors.append("the release bundle has no '%s' module" % need)
+        measured = sum(c for m, (c, u, n) in mods.items() if m != "BUNDLE-METADATA")
+        measured_what = "release bundle `%s` (base + editors asset pack, compressed; estimate of the Play download)"             % os.path.basename(a.aab)
+        for m, (c, u, n) in sorted(mods.items(), key=lambda kv: -kv[1][0]):
+            aab_rows.append("| %s | %d | %.1f | %.1f | %s |" % (m, n, c / MB, u / MB, "not downloaded" if m == "BUNDLE-METADATA" else ""))
+    else:
+        measured = apk_size
+        measured_what = "`%s`" % os.path.basename(a.apk)
+    if measured > limit:
+        errors.append("%s is %.1f MB, above the %.0f MB budget (plan section 5)"
+                      % ("the release bundle download estimate" if a.aab else "APK", measured / MB, a.limit_mb))
 
     unpacked = sum(i.file_size for i in infos)
     lines = [
         "## APK size report",
         "",
-        "`%s`: **%.1f MB** (%d bytes) against the **%.0f MB** download budget of plan section 5 -> %s"
-        % (os.path.basename(a.apk), apk_size / MB, apk_size, a.limit_mb, "PASS" if apk_size <= limit else "FAIL"),
+        "%s: **%.1f MB** (%d bytes) against the **%.0f MB** download budget of plan section 5 -> %s"
+        % (measured_what, measured / MB, measured, a.limit_mb, "PASS" if measured <= limit else "FAIL"),
         "",
-        "Debug APK = one file with every asset and unminified code (the M0 proxy). The Play download size of the",
-        "release bundle is measured with bundletool from M2 (G-size gate). MB = 1,000,000 bytes.",
+    ]
+    if a.aab:
+        lines += [
+            "| Bundle module | Files | In the .aab MB | Unpacked MB | |",
+            "|---|---:|---:|---:|---|",
+        ] + aab_rows + [
+            "",
+            "Debug APK `%s`: %.1f MB (%d bytes), for information: every asset in one file and unminified code (R8 "
+            "shrinks the release code). The exact Play download is `bundletool get-size total` (G-size, release "
+            "pipeline). MB = 1,000,000 bytes." % (os.path.basename(a.apk), apk_size / MB, apk_size),
+            "",
+        ]
+    else:
+        lines += [
+            "Debug APK = one file with every asset and unminified code (the M0 proxy). The Play download size of the",
+            "release bundle is measured with bundletool from M2 (G-size gate). MB = 1,000,000 bytes.",
+            "",
+        ]
+    lines += [
+        "Debug APK by part:",
         "",
         "| Part | Files | Unpacked MB | In the APK MB |",
         "|---|---:|---:|---:|",

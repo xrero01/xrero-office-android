@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the app's own documents folder ("Xrero Office" = files/Documents) can be shared out by Home. -->
+<paths>
+    <files-path name="documents" path="Documents/" />
+</paths>

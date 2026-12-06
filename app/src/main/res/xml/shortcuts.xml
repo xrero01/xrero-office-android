@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen shortcuts (touch and hold the app icon): the iOS 21.0.1 quick actions New Document / New Spreadsheet /
+     New Presentation (Scan to PDF is not in this build). Each one starts ShortcutActivity, which has a task of its
+     own (a launcher starts static shortcuts with CLEAR_TASK) and hands the kind to ShortcutRouter: the new file is made
+     by Home once an account is signed in - behind the account wall it waits for the sign-in, as on iOS. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new-document"
+        android:enabled="true"
+        android:icon="@drawable/xr_kind_word"
+        android:shortcutShortLabel="@string/xr_shortcut_document_short"
+        android:shortcutLongLabel="@string/xr_shortcut_document_long">
+        <intent
+            android:action="com.xrero.office.action.NEW"
+            android:targetPackage="com.xrero.office"
+            android:targetClass="com.xrero.office.ShortcutActivity">
+            <extra android:name="com.xrero.office.extra.SHORTCUT_KIND" android:value="word" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new-spreadsheet"
+        android:enabled="true"
+        android:icon="@drawable/xr_kind_cell"
+        android:shortcutShortLabel="@string/xr_shortcut_spreadsheet_short"
+        android:shortcutLongLabel="@string/xr_shortcut_spreadsheet_long">
+        <intent
+            android:action="com.xrero.office.action.NEW"
+            android:targetPackage="com.xrero.office"
+            android:targetClass="com.xrero.office.ShortcutActivity">
+            <extra android:name="com.xrero.office.extra.SHORTCUT_KIND" android:value="cell" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new-presentation"
+        android:enabled="true"
+        android:icon="@drawable/xr_kind_slide"
+        android:shortcutShortLabel="@string/xr_shortcut_presentation_short"
+        android:shortcutLongLabel="@string/xr_shortcut_presentation_long">
+        <intent
+            android:action="com.xrero.office.action.NEW"
+            android:targetPackage="com.xrero.office"
+            android:targetClass="com.xrero.office.ShortcutActivity">
+            <extra android:name="com.xrero.office.extra.SHORTCUT_KIND" android:value="slide" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,662 @@
+package com.xrero.office.editor
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.KeyCharacterMap
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.xrero.office.BuildConfig
+import com.xrero.office.bridge.AssetRoutes
+import com.xrero.office.bridge.HostBridge
+import com.xrero.office.bridge.WebViewSupport
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.security.SecureRandom
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/** One command or log line from the editor page (iOS `parent.onCommand(cmd, param)`). */
+data class EngineEvent(val cmd: String, val param: String = "")
+
+/** "the last saved version is back on screen" (iOS RecoveryNotice): shown once, after a renderer loss. */
+data class RecoveryNotice(val edited: Boolean, val at: Long = SystemClock.elapsedRealtime())
+
+/**
+ * One open document in the ONLYOFFICE 21.0 web editors: the WebView, its routes ([AssetRoutes]), the bridge
+ * ([HostBridge] + web-android/xr-bridge-android.js) and the editor's life (load, save, renderer loss). The Android form
+ * of iOS EditorWebView.Coordinator + EditorController (app/XreroOffice/Editor/EditorWebView.swift).
+ *
+ * Main thread only, except where noted. Native code reaches the editor only through [call] (on a tap, never per
+ * keystroke); the editor reaches the app only through the bridge.
+ */
+class EditorEngine(
+    private val activity: ComponentActivity,
+    val document: EditorDocument,
+    val lang: String,
+    private val forceBase64: Boolean = false,
+) : HostBridge.Host {
+
+    /** The screen shows this; after a renderer loss the engine swaps a new WebView in (the old one is dead). */
+    val container = FrameLayout(activity)
+    var web: WebView? = null
+        private set
+
+    val support: WebViewSupport = WebViewSupport.check(activity)
+
+    // ---- what the screen and the native controls read
+    private val _state = MutableStateFlow<Map<String, Any?>>(emptyMap())
+    /** xr-host.js's coalesced state ("hub" diffs merged): canUndo, modified, saved, bold, direction, title, ... */
+    val state: StateFlow<Map<String, Any?>> = _state
+    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 512)
+    /** every ui command except "state", and every log line as EngineEvent("log", line) */
+    val events: SharedFlow<EngineEvent> = _events
+    /** the document ended the renderer twice within a minute: the screen offers Share / Back instead */
+    val tooLarge = mutableStateOf(false)
+    /** the last saved version was reopened after a renderer loss (the screen shows it for a moment) */
+    val notice = mutableStateOf<RecoveryNotice?>(null)
+
+    /**
+     * The native editor chrome's feed (EngineEditorBridge), main thread: every "state" diff exactly as the page sent
+     * it (O(changed keys) to apply), and null when a new page starts loading (the state starts again).
+     */
+    var stateDiffs: ((String?) -> Unit)? = null
+    /** The native editor chrome's feed: every event of [events], as it is emitted (main thread). */
+    var eventSink: ((EngineEvent) -> Unit)? = null
+
+    /** "ready" arrived for the current page */
+    var ready = false
+        private set
+    /** ms from loadUrl to the first "ready" of the current page; -1 while loading */
+    var openMs = -1L
+        private set
+    /** pages loaded since the engine started (1 = the first open; recoveries and watchdog reloads add one) */
+    var loads = 0
+        private set
+    /** the bridge transport the page uses: "arraybuffer" or "base64" */
+    val transport: String get() = if (binary) "arraybuffer" else "base64"
+    /** the activity is started (renderer losses in the background are not the document's fault, as on iOS) */
+    var visible = false
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    private val routes = AssetRoutes(activity.assets) { kind, token -> ioOpen(kind, token) }
+    private val bridge = HostBridge(this)
+    private val binary = !forceBase64 && support.arrayBuffer
+    private val scripts = ArrayList<ScriptHandler>()
+    private val logLines = ArrayList<String>()
+
+    @Volatile private var openToken = ""
+    private val picks = java.util.concurrent.ConcurrentHashMap<String, Pair<String, ByteArray>>()
+    private var staged: Triple<String, ByteArray, Long>? = null
+
+    private var loadStarted = 0L
+    private var reloads = 0
+    private var edited = false
+    private var terminations = listOf<Long>()
+    private var pendingRecovery: RecoveryNotice? = null
+    private var onSaved: (() -> Unit)? = null
+    private var loadedTheme = ""
+    private var themeInFlight = ""
+    private val watchdog = Runnable {
+        if (!ready && reloads < 2 && web != null) {
+            reloads++
+            log("editor not ready after 40 s - reloading ($reloads)")
+            load(keepReloadCount = true)
+        }
+    }
+
+    /** Opens the document (call once, when the screen is set up). False when this WebView cannot run the editor. */
+    fun start(): Boolean {
+        log(support.describe())
+        if (!support.usable) return false
+        createWebView()
+        load()
+        return true
+    }
+
+    // ------------------------------------------------------------------------------------------------ the WebView
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(): WebView {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        val w = WebView(activity)
+        w.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true             // xr-host.js and the editors keep their settings in localStorage
+            allowFileAccess = false              // never file:// (plan 2.2)
+            allowContentAccess = false
+            textZoom = 100                       // the editors scale their own page; system font size is for the chrome
+            mediaPlaybackRequiresUserGesture = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+        }
+        // the editor's status-bar colour (xr-editor.html), so opening shows no white flash
+        w.setBackgroundColor(if (theme() == "dark") 0xFF1C1C1E.toInt() else 0xFFF9F9F9.toInt())
+        // plan 2.3 / risk 2: the renderer stays important while the editor is on screen
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        w.webViewClient = client
+        w.webChromeClient = chrome
+        if (!bridge.install(w)) log("bridge: WEB_MESSAGE_LISTENER missing")
+        container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        web = w
+        return w
+    }
+
+    private fun destroyWebView(w: WebView) {
+        container.removeView(w)
+        w.destroy()
+        if (web === w) web = null
+    }
+
+    private val client = object : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            routes.intercept(request.url)
+
+        // the page never leaves the app's own host (a document's links are M4: opened outside, after a question)
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val u = request.url
+            val s = u.scheme?.lowercase()
+            if (s == "about" || s == "data" || s == "blob" || s == "javascript") return false
+            if (s == "https" && u.host == AssetRoutes.HOST) return false
+            log("navigation refused: ${u.scheme}://${u.host}")
+            return true
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            rendererGone(view, detail.didCrash())
+            return true                          // handled: the app goes on (never the system's "app has stopped")
+        }
+    }
+
+    private val chrome = object : WebChromeClient() {
+        override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+            if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                val where = (m.sourceId() ?: "").substringAfterLast('/')
+                log("console: " + (m.message() ?: "").take(400) + " @ " + where + ":" + m.lineNumber())
+            }
+            return true
+        }
+    }
+
+    /**
+     * Loads the editor page for [document]: the bridge config + xr-bridge-android.js and xr-host.js at document start
+     * in every frame of the app's origin, then xr-editor.html with doctype / title / lang / theme / layout. The layout
+     * (plan S6 / 9.8) is chosen here from the WINDOW width and kept for the page's life: a later resize never reloads.
+     */
+    fun load(keepReloadCount: Boolean = false) {
+        val w = web ?: return
+        if (!keepReloadCount) reloads = 0
+        ready = false
+        edited = false
+        openMs = -1
+        loads++
+        _state.value = emptyMap()
+        stateDiffs?.invoke(null)
+        routes.media.clear()
+        picks.clear()
+        openToken = token()
+        loadedTheme = theme()
+        themeInFlight = ""
+        removeScripts()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val rules = setOf(AssetRoutes.ORIGIN)
+            scripts += WebViewCompat.addDocumentStartJavaScript(w, bridgeScript(), rules)
+            scripts += WebViewCompat.addDocumentStartJavaScript(w, hostScript, rules)
+        }
+        val layout = if (activity.resources.configuration.screenWidthDp < 600) "compact" else "regular"
+        val url = Uri.parse("${AssetRoutes.ORIGIN}/app/editors/web-apps/apps/api/documents/xr-editor.html").buildUpon()
+            .appendQueryParameter("doctype", document.kind.doctype)
+            .appendQueryParameter("title", document.name)
+            .appendQueryParameter("lang", lang)
+            .appendQueryParameter("theme", loadedTheme)
+            .appendQueryParameter("layout", layout)
+            .appendQueryParameter("platform", "android")
+            .build()
+        log("load #$loads: ${document.kind.doctype} '${document.name}' lang=$lang theme=$loadedTheme layout=$layout " +
+            "(window ${activity.resources.configuration.screenWidthDp} dp) bridge=$transport")
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, WATCHDOG_MS)
+        loadStarted = SystemClock.elapsedRealtime()
+        w.loadUrl(url.toString())
+    }
+
+    private fun removeScripts() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            for (s in scripts) s.remove()
+        }
+        scripts.clear()
+    }
+
+    private val hostScript: String by lazy { asset("web/xr-host.js") }
+    private val bridgeSource: String by lazy { asset("web/xr-bridge-android.js") }
+
+    private fun asset(path: String) = activity.assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }
+
+    /** window.XreroHost for every frame: the config line + web-android/xr-bridge-android.js */
+    private fun bridgeScript(): String {
+        val cfg = JSONObject()
+            .put("lang", lang)
+            .put("title", document.name)
+            .put("theme", loadedTheme)
+            .put("editMenu", "0")                // the native selection toolbar waits for its real-device touch gate
+            .put("read", "0")
+            .put("origin", AssetRoutes.ORIGIN)
+            .put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
+            .put("binary", binary)
+        return "window.__xrHostConfig=$cfg;\n$bridgeSource"
+    }
+
+    private fun theme() =
+        if ((activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+
+    private fun token(): String {
+        val b = ByteArray(16)
+        SecureRandom().nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
+    }
+
+    // ------------------------------------------------------------------------------------------- bytes to the page
+
+    /** /xr-io/<kind>/<token> (WebView IO thread): the open document, streamed; a picked picture (once). */
+    private fun ioOpen(kind: String, token: String): Pair<String, InputStream>? = when (kind) {
+        "open" -> if (token == openToken) document.kind.mime to document.open(activity.contentResolver) else null
+        "pick" -> picks.remove(token)?.let { it.first to ByteArrayInputStream(it.second) }
+        else -> null
+    }
+
+    // ------------------------------------------------------------------------------------------- bridge commands
+
+    override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) {
+        val t0 = SystemClock.elapsedRealtime()
+        io.execute {
+            val err = try {
+                document.write(activity.contentResolver, bytes)
+                null
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            main.post {
+                done(err)
+                val ms = SystemClock.elapsedRealtime() - t0
+                if (err == null) {
+                    log("saved to the document: ${bytes.size} bytes, written and read back in $ms ms")
+                    emit("saved", bytes.size.toString())
+                } else {
+                    log("save failed: $err")
+                    emit("save-failed", err)
+                }
+                onSaved?.let { onSaved = null; it() }
+            }
+        }
+    }
+
+    override fun export(name: String, bytes: ByteArray, done: (String?) -> Unit) {
+        io.execute {
+            val dir = File(activity.cacheDir, "xr-export").apply { mkdirs() }
+            val out = File(dir, name.substringAfterLast('/').ifEmpty { "export" })
+            val err = try {
+                out.writeBytes(bytes)
+                null
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            main.post {
+                done(err)
+                if (err == null) emit("export", out.path) else emit("export-failed", err)
+            }
+        }
+    }
+
+    override fun media(name: String, bytes: ByteArray) {
+        routes.media[name] = bytes
+    }
+
+    /** Set by the screen: shows the system photo picker and calls back with the chosen picture (null = cancelled). */
+    var pickImage: ((done: (Uri?) -> Unit) -> Unit)? = null
+
+    override fun pick(filter: String, done: (JSONObject?) -> Unit) {
+        val s = staged
+        staged = null
+        if (s != null && SystemClock.elapsedRealtime() - s.third < 10_000) {   // the PDF bar's picture (iOS PDFStagedPick)
+            done(pickAnswer(s.first, mimeOf(s.first), s.second))
+            return
+        }
+        val picker = pickImage
+        if (picker == null) {
+            done(null)
+            return
+        }
+        picker.invoke { uri ->
+            if (uri == null) {
+                done(null)
+            } else {
+                io.execute {
+                    val got = try { readPicture(uri) } catch (e: Exception) { null }
+                    main.post { done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
+                }
+            }
+        }
+    }
+
+    private fun pickAnswer(name: String, mime: String, bytes: ByteArray): JSONObject {
+        val t = token()
+        picks[t] = mime to bytes
+        return JSONObject().put("name", name).put("url", "${AssetRoutes.ORIGIN}/xr-io/pick/$t")
+    }
+
+    /** a picture the document can hold: PNG / JPEG / GIF / WebP as they are, anything else (HEIC ...) as JPEG */
+    private fun readPicture(uri: Uri): Pair<String, ByteArray> {
+        val cr = activity.contentResolver
+        val type = cr.getType(uri).orEmpty()
+        val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("cannot read")
+        val ext = when (type) { "image/png" -> "png"; "image/jpeg" -> "jpg"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "" }
+        if (ext.isNotEmpty()) return "image.$ext" to bytes
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("not a picture")
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        return "image.jpg" to out.toByteArray()
+    }
+
+    private fun mimeOf(name: String) = when (name.substringAfterLast('.').lowercase()) {
+        "png" -> "image/png"; "gif" -> "image/gif"; "webp" -> "image/webp"; else -> "image/jpeg"
+    }
+
+    override fun ui(c: String, p: String) {
+        when (c) {
+            "state" -> {                         // at most one diff per frame while typing: O(changed keys)
+                applyState(p)
+                stateDiffs?.invoke(p)
+                return
+            }
+            "modified" -> edited = p == "1"
+            "ready" -> {
+                ready = true
+                main.removeCallbacks(watchdog)
+                if (openMs < 0) {
+                    openMs = SystemClock.elapsedRealtime() - loadStarted
+                    log("ready in $openMs ms (load #$loads)")
+                }
+                syncTheme()
+            }
+            "copied" -> {
+                copied(p)
+                return
+            }
+            "paste" -> {
+                paste()
+                return
+            }
+            // "saveas": the native chrome shows the format list and answers __xrSaveAs(ext) ('' = cancelled)
+        }
+        emit(c, p)
+        val r = pendingRecovery
+        if (c == "ready" && r != null) {        // the reopened document is on screen again
+            pendingRecovery = null
+            val ms = SystemClock.elapsedRealtime() - r.at
+            log("recovered: last saved version back on screen in $ms ms")
+            notice.value = RecoveryNotice(r.edited)
+            emit("recovered", if (r.edited) "edited" else "")
+        }
+    }
+
+    override fun log(m: String) {
+        if (logLines.size >= MAX_LOG) logLines.subList(0, MAX_LOG / 10).clear()
+        logLines += m
+        if (BuildConfig.DEBUG) Log.i(TAG, m)
+        val e = EngineEvent("log", m)
+        _events.tryEmit(e)
+        eventSink?.invoke(e)
+    }
+
+    /** the editor log so far (main thread) */
+    fun logSnapshot(): List<String> = ArrayList(logLines)
+
+    private fun emit(c: String, p: String) {
+        val e = EngineEvent(c, p)
+        _events.tryEmit(e)
+        eventSink?.invoke(e)
+    }
+
+    private fun applyState(json: String) {
+        val o = try { JSONObject(json) } catch (e: JSONException) { return }
+        val m = HashMap(_state.value)
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = o.opt(k)
+            m[k] = if (v == JSONObject.NULL) null else v
+        }
+        _state.value = m
+    }
+
+    // ------------------------------------------------------------------------------------------- calls into the page
+
+    /**
+     * Runs [body] - the body of a JavaScript function, ending in `return <value>` when a result is wanted - inside the
+     * editor's IFRAME realm (window.__xrApi, Asc.editor and the __xr* hooks of xr-host.js live there), exactly like iOS
+     * Coordinator.call. [done] gets the value (String, Number, Boolean, JSONObject / JSONArray, or null) or an error:
+     * "no editor", "no editor frame", "error: <JS exception>". On a tap, never per keystroke.
+     */
+    fun call(body: String, done: ((Any?, String?) -> Unit)? = null) {
+        val w = web
+        if (w == null || tooLarge.value) {
+            done?.invoke(null, "no editor")
+            return
+        }
+        val src = JSONArray().put(body).toString()
+        val js = "(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;" +
+            "if(!w||!w.Function)return {e:'no editor frame'};" +
+            "try{var v=(new w.Function($src[0])).call(w);return {v:(v===undefined?null:v)};}" +
+            "catch(e){return {e:'error: '+(e&&e.message||e)};}})()"
+        w.evaluateJavascript(js) { result ->
+            if (done == null) return@evaluateJavascript
+            val o = try { JSONObject(result ?: "null") } catch (e: JSONException) { null }
+            when {
+                o == null -> done(null, "js error: ${result?.take(200)}")
+                o.has("e") -> done(null, o.optString("e"))
+                else -> done(o.opt("v").let { if (it == JSONObject.NULL) null else it }, null)
+            }
+        }
+    }
+
+    /**
+     * The shell's save entry point (iOS requestSave): engine -> x2t -> the "save" message -> the document. [done]
+     * runs once the file is written and read back, or at once when there was nothing to save or no editor.
+     */
+    fun requestSave(onlyIfModified: Boolean = false, done: (() -> Unit)? = null) {
+        onSaved = done
+        val check = if (onlyIfModified) {
+            "try{var a=w.Asc&&w.Asc.editor||w.editor;if(a){var m=a.isDocumentModified?a.isDocumentModified():" +
+                "(a.asc_isDocumentModified?a.asc_isDocumentModified():true);if(!m)return 'unmodified';}}catch(e){}"
+        } else ""
+        val js = "var w=window;$check" +
+            "if(w.DesktopOfflineAppDocumentStartSave){w.DesktopOfflineAppDocumentStartSave(false);return 'ok';}" +
+            "if(w.AscDesktopEditor_Save){w.AscDesktopEditor_Save();return 'ok';}return 'no save entry';"
+        call(js) { r, e ->
+            val res = (r as? String) ?: e ?: "?"
+            log("native save request: $res")
+            if (res != "ok") onSaved?.let { onSaved = null; it() }
+        }
+    }
+
+    /** ON_STOP (plan 2.2): the document is saved when the app leaves the screen, if it changed. */
+    fun saveOnStop() {
+        if (ready && web != null && !tooLarge.value) requestSave(onlyIfModified = true)
+    }
+
+    /** The PDF bar's picture: the answer to the editor's NEXT image request, within 10 s (iOS PDFStagedPick). */
+    fun stagePick(name: String, bytes: ByteArray) {
+        staged = Triple(name, bytes, SystemClock.elapsedRealtime())
+    }
+
+    fun clearStagedPick() {
+        staged = null
+    }
+
+    /** Takes the keyboard down; the editor keeps its caret. */
+    fun hideKeyboard() {
+        val w = web ?: return
+        activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(w.windowToken, 0)
+    }
+
+    /** Gives the focus (and the keyboard) back to the editor's own input. */
+    fun focusEditor() {
+        val w = web ?: return
+        w.requestFocus()
+        call("var c=window.AscCommon&&AscCommon.g_inputContext;if(c&&c.HtmlArea){c.HtmlArea.focus();return 'ok';}return 'no input';") { _, _ ->
+            activity.getSystemService(InputMethodManager::class.java)?.showSoftInput(w, 0)
+        }
+    }
+
+    /** Types [text] as key presses into the focused editor (the formula key row with no cell open). */
+    fun typeText(text: String) {
+        val w = web ?: return
+        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray()) ?: return
+        for (e in events) w.dispatchKeyEvent(e)
+    }
+
+    // ------------------------------------------------------------------------------------------- clipboard
+
+    /** After Copy / Cut: when the page could not write the clipboard itself, the plain text goes there from here. */
+    private fun copied(json: String) {
+        val o = try { JSONObject(json) } catch (e: JSONException) { return }
+        val ok = o.optBoolean("ok")
+        val text = o.optString("text")
+        if (!ok && text.isNotEmpty()) {
+            activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Xrero Office", text))
+        }
+        log("copy: " + if (ok) "clipboard written by the editor" else if (text.isEmpty()) "nothing selected" else "plain text written by the app")
+    }
+
+    /** Paste: the clipboard is read only on the user's own Paste (never on start), then handed to __xrPaste. */
+    fun paste() {
+        val cm = activity.getSystemService(ClipboardManager::class.java)
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(activity)?.toString().orEmpty()
+        if (text.isEmpty()) {
+            log("paste: empty")
+            emit("paste-failed", "empty")
+            return
+        }
+        val arg = JSONArray().put(text).toString()
+        call("return window.__xrPaste ? __xrPaste($arg[0]) : 'no editor';") { r, e ->
+            val res = (r as? String) ?: e ?: "?"
+            log("paste: $res")
+            if (res != "internal" && res != "text") emit("paste-failed", res)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- light / dark
+
+    /** The system switched light / dark (configChanges: no reload): tell the editor frame the way the desktop does. */
+    fun onConfigurationChanged() {
+        syncTheme()
+    }
+
+    private fun syncTheme() {
+        val w = web ?: return
+        if (!ready) return
+        val t = theme()
+        if (t == loadedTheme || t == themeInFlight) return
+        themeInFlight = t
+        val js = "(function(){var f=document.querySelector('iframe');var w=f&&f.contentWindow;" +
+            "if(!w||!w.on_native_message)return 'no editor frame';" +
+            "w.on_native_message('renderervars:changed',JSON.stringify({theme:{system:'$t'}}));return 'ok';})()"
+        w.evaluateJavascript(js) { result ->
+            val r = result?.trim('"') ?: "?"
+            if (themeInFlight == t) themeInFlight = ""
+            if (r == "ok") loadedTheme = t
+            log("appearance $t: $r")
+            if (r == "ok") syncTheme()
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- renderer loss
+
+    /**
+     * The renderer ended (Android reclaimed its memory, or it crashed): the WebView is dead and the page with it.
+     * Reopen the editor in a NEW WebView with the last saved version (the document's file - what /xr-io/open serves)
+     * and let the screen say so once it is back. A second loss within 60 s while the app is on screen means the
+     * document itself takes the renderer down: stop and offer Share / Back ([tooLarge]) instead of looping. iOS
+     * EditorWebView.recoverFromTermination, same rules.
+     */
+    private fun rendererGone(view: WebView, crashed: Boolean) {
+        if (view !== web) {
+            destroyWebView(view)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val lostEdits = edited || (pendingRecovery?.edited ?: false)
+        main.removeCallbacks(watchdog)
+        destroyWebView(view)
+        ready = false
+        // a save that was running in the dead page can never finish: whoever waits for it goes on
+        onSaved?.let { onSaved = null; it() }
+        if (visible) terminations = terminations.filter { now - it < 60_000 } + now
+        if (terminations.size >= 2) {
+            pendingRecovery = null
+            log("web renderer ended ${terminations.size}x within 60 s (crash=$crashed) - not reopening (too large)")
+            tooLarge.value = true
+            emit("too-large", "")
+            return
+        }
+        log("web renderer ended (crash=$crashed, app visible=$visible, unsaved edits=$lostEdits) - reopening the last saved version")
+        pendingRecovery = RecoveryNotice(lostEdits, pendingRecovery?.at ?: now)
+        createWebView()
+        load()
+    }
+
+    /** Debug builds only (CI): ends the renderer the way Android does when it needs the memory. */
+    fun debugKillRenderer(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val w = web ?: return false
+        w.loadUrl("chrome://kill")
+        return true
+    }
+
+    fun destroy() {
+        main.removeCallbacks(watchdog)
+        removeScripts()
+        web?.let { destroyWebView(it) }
+        io.shutdown()
+    }
+
+    companion object {
+        const val TAG = "XrEditor"
+        const val WATCHDOG_MS = 40_000L
+        private const val MAX_LOG = 20_000
+    }
+}

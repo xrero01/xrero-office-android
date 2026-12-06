@@ -1,0 +1,56 @@
+{
+ "_comment": "DRAFT Google Play store listing for Xrero Office (com.xrero.office), EN default (en-US) + Arabic (ar). Nothing was entered in Play Console. Source of truth for listing-en.md / listing-ar.md (made by check_listing_lengths.py --write-md). Format = tools/release/check_listing.py (branch feat/qa).",
+ "app": {
+  "package": "com.xrero.office",
+  "price": "free",
+  "contains_ads": false,
+  "in_app_purchases": false,
+  "target_audience_min_age": 13,
+  "privacy_policy_min_age": 13,
+  "families_program": false,
+  "content_rating": "Everyone",
+  "category": "Productivity",
+  "privacy_policy_url": "https://xrero.com/privacy",
+  "website": "https://xrero.com/office",
+  "email": "info@xrero.com",
+  "account_deletion_url": "https://xrero.com/office/delete-account",
+  "default_language": "en-US"
+ },
+ "locales": {
+  "en-US": {
+   "title": "Xrero Office",
+   "short_description": "Arabic-first documents, spreadsheets, presentations and PDF forms on your phone.",
+   "full_description": "A free Xrero account is required. Sign in or create your account on the first screen. The account is only your name and email address on xrero.com, and you can delete it in the app at any time.\n\nXrero Office is a free office app for documents, spreadsheets, presentations and PDF files, made Arabic-first. It has no ads.\n\nOPEN AND EDIT THE FILES YOU ALREADY HAVE\n• Documents (.docx), spreadsheets (.xlsx) and presentations (.pptx) open in a full editor.\n• Open files from your phone's storage, from attachments and from other apps with \"Open with\" or \"Share\".\n• Save your changes to the same file, or save a copy as .odt, .rtf, .odp or a template.\n• Spreadsheets: formulas with a formula bar, the sum of the selected cells, and several sheets in one file.\n• Presentations: add and arrange slides, then present them full screen.\n• PDF files: highlight, underline, draw, add notes, fill in forms and sign them.\n\nARABIC-FIRST\n• The whole app is available in Arabic and English.\n• New documents you create in the Arabic interface are written right to left.\n• Write Arabic and English in the same document.\n\nUAE TEMPLATES\n• An official letter, a tax invoice, a CV, meeting minutes and a monthly budget, in Arabic and English.\n\nMADE FOR PHONES AND TABLETS\n• On a phone, format text from a bottom sheet, and read documents in a reading view with page numbers.\n• On a tablet or an unfolded phone, use the full toolbar.\n\nYOUR FILES STAY ON YOUR DEVICE\n• Documents are opened and saved on your device; the app does not upload them.\n• New documents are kept in the app's Xrero Office folder, which you also see in the system file picker. Uninstalling the app deletes that folder, so move the files you want to keep first.\n\nQuestions or problems: info@xrero.com",
+   "whats_new": "First release of Xrero Office for Android: open, edit and save documents, spreadsheets, presentations and PDF forms, in Arabic and English. A free Xrero account is required."
+  },
+  "ar": {
+   "title": "إكسريرو أوفيس",
+   "short_description": "مستندات وجداول وعروض تقديمية ونماذج PDF على هاتفك، مصمَّمة للعربية أولًا.",
+   "full_description": "يلزم حساب إكسريرو مجاني. سجّل الدخول أو أنشئ حسابك في الشاشة الأولى. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com، ويمكنك حذفه من داخل التطبيق في أي وقت.\n\nإكسريرو أوفيس تطبيق مكتبي مجاني للمستندات وجداول البيانات والعروض التقديمية وملفات PDF، مصمَّم للعربية أولًا، وبلا إعلانات.\n\nافتح ملفاتك الحالية وعدّلها\n• تُفتح المستندات (‎.docx) وجداول البيانات (‎.xlsx) والعروض التقديمية (‎.pptx) في محرر كامل.\n• افتح الملفات من ذاكرة هاتفك، ومن المرفقات، ومن التطبيقات الأخرى عبر «فتح باستخدام» أو «مشاركة».\n• احفظ تعديلاتك في الملف نفسه، أو احفظ نسخة بصيغة odt أو rtf أو odp، أو احفظها قالبًا.\n• جداول البيانات: صيغ مع شريط الصيغة، ومجموع الخلايا المحددة، وعدة أوراق في ملف واحد.\n• العروض التقديمية: أضف الشرائح ورتّبها، ثم اعرضها بملء الشاشة.\n• ملفات PDF: التمييز والتسطير والرسم وإضافة الملاحظات وتعبئة النماذج وتوقيعها.\n\nالعربية أولًا\n• التطبيق كله متاح بالعربية والإنجليزية.\n• تُكتب المستندات الجديدة التي تنشئها في الواجهة العربية من اليمين إلى اليسار.\n• اكتب بالعربية والإنجليزية في المستند نفسه.\n\nقوالب إماراتية\n• خطاب رسمي وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية شهرية، بالعربية والإنجليزية.\n\nللهواتف والأجهزة اللوحية\n• على الهاتف: نسّق النص من لوحة سفلية، واقرأ المستندات في وضع القراءة مع أرقام الصفحات.\n• على الجهاز اللوحي أو الهاتف القابل للطي وهو مفتوح: شريط الأدوات الكامل.\n\nملفاتك تبقى على جهازك\n• تُفتح المستندات وتُحفظ على جهازك، ولا يرفعها التطبيق إلى أي خادم.\n• تُحفظ المستندات الجديدة في مجلد إكسريرو أوفيس الخاص بالتطبيق، الذي تراه أيضًا في منتقي الملفات في النظام. وحذف التطبيق يحذف هذا المجلد، فانقل الملفات التي تريد الاحتفاظ بها أولًا.\n\nللأسئلة أو المشكلات: info@xrero.com",
+   "whats_new": "الإصدار الأول من إكسريرو أوفيس لنظام Android: افتح المستندات وجداول البيانات والعروض التقديمية ونماذج PDF وعدّلها واحفظها، بالعربية والإنجليزية. يلزم حساب إكسريرو مجاني."
+  }
+ },
+ "optional_scan_bullet": {
+  "_comment": "Only if Scan to PDF ships in Android 1.0 (plan M7; OFF by default, docs/scan/DATA-SAFETY-SCAN.md). Insert as the last bullet of 'OPEN AND EDIT…' / «افتح ملفاتك…», run the gate with --scan-ships, and update Data safety (app-content/data-safety.md section C).",
+  "en-US": "• Scan paper pages into a PDF with your phone's camera.",
+  "ar": "• امسح الصفحات الورقية إلى ملف PDF بكاميرا هاتفك.",
+  "tests": ["scan.home_row", "shortcuts.scan"]
+ },
+ "claims": [
+  {"locale": "*", "text": "A free Xrero account is required. Sign in or create your account on the first screen.", "tests": ["account_wall.tab_sign_in", "account_wall.tab_create", "account_wall.submit"]},
+  {"locale": "*", "text": "you can delete it in the app at any time", "tests": ["account_sheet.delete", "account_delete.confirm"]},
+  {"locale": "*", "text": "Documents (.docx), spreadsheets (.xlsx) and presentations (.pptx) open in a full editor.", "tests": ["home.new_word", "home.new_cell", "home.new_slide", "home.browse"]},
+  {"locale": "*", "text": "Open files from your phone's storage, from attachments and from other apps with \"Open with\" or \"Share\".", "tests": ["home.browse", "files.open_with", "files.share_target"]},
+  {"locale": "*", "text": "Save your changes to the same file, or save a copy as .odt, .rtf, .odp or a template.", "tests": ["editor_menu.save", "editor_export.odt", "editor_export.rtf", "editor_export.odp", "editor_export.dotx", "editor_export.xltx", "editor_export.potx"]},
+  {"locale": "*", "text": "Spreadsheets: formulas with a formula bar, the sum of the selected cells, and several sheets in one file.", "tests": ["sheet_bar.formula_bar", "sheet_bar.sum", "sheet_bar.add"]},
+  {"locale": "*", "text": "Presentations: add and arrange slides, then present them full screen.", "tests": ["slide_bar.add", "slide_bar.earlier", "slide_bar.later", "editor_bar.present", "present.advance"]},
+  {"locale": "*", "text": "PDF files: highlight, underline, draw, add notes, fill in forms and sign them.", "tests": ["pdf_bar.highlight", "pdf_bar.underline", "pdf_bar.pen", "pdf_bar.note", "pdf_bar.text", "pdf_bar.signature", "pdf_signature.insert"]},
+  {"locale": "*", "text": "The whole app is available in Arabic and English.", "tests": ["account_wall.lang", "settings.lang_ar", "settings.lang_en"]},
+  {"locale": "*", "text": "New documents you create in the Arabic interface are written right to left.", "tests": ["home.new_word", "word_format.rtl"]},
+  {"locale": "*", "text": "An official letter, a tax invoice, a CV, meeting minutes and a monthly budget, in Arabic and English.", "tests": ["templates.tpl_official_letter", "templates.tpl_tax_invoice", "templates.tpl_cv", "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget", "templates.lang_ar", "templates.lang_en"]},
+  {"locale": "*", "text": "On a phone, format text from a bottom sheet, and read documents in a reading view with page numbers.", "tests": ["editor_bar.format", "word_format.bold", "editor_menu.reading", "reading_view.page_capsule"]},
+  {"locale": "*", "text": "On a tablet or an unfolded phone, use the full toolbar.", "tests": ["web_ribbon.word", "home_wide.two_pane"]},
+  {"locale": "*", "text": "New documents are kept in the app's Xrero Office folder, which you also see in the system file picker.", "tests": ["files.provider_root"]},
+  {"locale": "*", "text": "Arabic-first documents, spreadsheets, presentations and PDF forms on your phone.", "tests": ["home.new_word", "home.new_cell", "home.new_slide", "pdf_bar.mode_fill"]}
+ ]
+}

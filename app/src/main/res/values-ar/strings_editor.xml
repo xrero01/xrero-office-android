@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xr_editor_cannot_open">تعذّر فتح هذا الملف.</string>
+    <string name="xr_editor_back">العودة إلى المستندات</string>
+    <string name="xr_editor_webview_title">حدِّث Android System WebView</string>
+    <string name="xr_editor_webview_body">يعرض إكسريرو أوفيس المستندات عبر Android System WebView. الإصدار المثبّت على هذا الجهاز (%1$s) أقدم من أن يعمل عليه المحرّر. حدِّثه من Google Play، ثم افتح المستند مرة أخرى.</string>
+    <string name="xr_editor_webview_update">تحديث</string>
+</resources>

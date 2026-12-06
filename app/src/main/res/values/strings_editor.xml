@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The editor activity's own texts (the native chrome around the page has its own, in :editor-chrome). -->
+<resources>
+    <string name="xr_editor_cannot_open">This file cannot be opened.</string>
+    <string name="xr_editor_back">Back to Documents</string>
+    <!-- Android System WebView is the product name of the system component, shown as on Google Play -->
+    <string name="xr_editor_webview_title">Update Android System WebView</string>
+    <!-- %1$s = the WebView version on the device, e.g. 74.0.3729.185 -->
+    <string name="xr_editor_webview_body">Xrero Office shows documents with Android System WebView. The version on this device (%1$s) is too old for the editor. Update it from Google Play, then open the document again.</string>
+    <string name="xr_editor_webview_update">Update</string>
+</resources>

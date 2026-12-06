@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_title">إكسريرو أوفيس</string>
-    <string name="home_placeholder">الشاشة الرئيسية قيد الإنشاء. ستُفتح مستنداتك هنا في إصدار لاحق.</string>
-    <string name="version_label">الإصدار %1$s (%2$s)</string>
+    <string name="xr_shortcut_document_short">مستند</string>
+    <string name="xr_shortcut_document_long">مستند جديد</string>
+    <string name="xr_shortcut_spreadsheet_short">جدول بيانات</string>
+    <string name="xr_shortcut_spreadsheet_long">جدول بيانات جديد</string>
+    <string name="xr_shortcut_presentation_short">عرض تقديمي</string>
+    <string name="xr_shortcut_presentation_long">عرض تقديمي جديد</string>
 </resources>

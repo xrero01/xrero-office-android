@@ -30,3 +30,17 @@ include(":app", ":editors")
 // benchmark: Macrobenchmark tests + the Baseline Profile generator for :app (docs/perf/PERF.md); a com.android.test
 //            module targeting :app, never part of a release bundle
 include(":benchmark")
+
+// ui: the design system (Material 3 tokens) and the native screens - account wall, account sheet, Home, template
+//     gallery, Settings, About & Licences (plan sections 8 and 9, milestones M2 + M3). A library of its own so it
+//     builds and tests (Robolectric + Roborazzi) without the engine; the editor is reached through EditorLauncher.
+include(":ui")
+
+// editor-chrome: the native editor chrome (Compose top bar, menus, sheets, bars), driven through EditorBridge
+include(":editor-chrome")
+
+// files: the files layer (open-in, "Xrero Office" in the system Files app, Recent, Save As / Export, share), merged
+//        into :app. files-fixtures: a TEST-ONLY second app that hands documents over (feat/files CI passes
+//        -PxrFilesFixtures=true); never part of the product build.
+include(":files")
+if (providers.gradleProperty("xrFilesFixtures").orNull == "true") include(":files-fixtures")
