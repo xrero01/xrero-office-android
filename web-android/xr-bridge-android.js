@@ -228,10 +228,95 @@
   }
   if (EDITOR) mark('frame');
 
-  // the document's bytes (H.openFile), from the app's route
+  // the document's bytes (H.openFile): fetched from the app's route; [openP] = fetched ahead of the ask (F-014 below)
+  var openP = null;
   function fetchOpen() {
     return fetchBytes(cfg.open).then(function (b) { mark('fetched'); return { name: String(cfg.title || ''), data: b }; });
   }
+
+  // F-014: the document conversion starts with the editor frame. xr-host.js converts the document (x2t WebAssembly in
+  // a worker: x2t.js + a 39 MB x2t.wasm to compile, then the conversion) only when sdkjs asks for it
+  // (AscDesktopEditor.LocalStartOpen), about 4 s after the frame starts, and its first x2t() creates the worker - so
+  // the worker's start-up (~2 s on the CI emulator) sat on the critical path every time (perf run 47588084802:
+  // "open -> converted" 2.5 s median vs 0.2-0.55 s for the conversion itself). Here the same worker is started and the
+  // same request (the document's bytes -> Editor.bin) is sent at the frame's document start, in parallel with the
+  // editors' own start-up. xr-host.js then gets exactly what it would have got:
+  //  - H.openFile() hands it the bytes already fetched (the same ArrayBuffer, once; any later call fetches again);
+  //  - its `new Worker(<x2t-worker.js URL>)` gets that worker (the first time only; window.Worker is the browser's
+  //    again right after), and its first request - the same bytes to Editor.bin, nothing else - is answered with the
+  //    early result under its own id (or, when the early conversion failed, sent to the worker as it was: the normal
+  //    path, with its normal error). Every other request goes to the worker untouched.
+  // PDFs are not converted (the PDF editor reads the file itself): nothing starts early for them.
+  var X2T_BASE = ORIGIN + '/app/x2t/';
+  var X2T_URL = X2T_BASE + 'x2t-worker.js?base=' + encodeURIComponent(X2T_BASE);
+  var EARLY_ID = 'xr-early-open';
+  function deliver(w, data) {
+    var ME = window.MessageEvent;
+    if (typeof ME === 'function' && typeof w.dispatchEvent === 'function') w.dispatchEvent(new ME('message', { data: data }));
+    else if (typeof w.onmessage === 'function') w.onmessage({ data: data });
+  }
+  function startEarly() {
+    var NW = window.Worker;
+    var ext = (/\.([a-z0-9]+)$/i.exec(String(cfg.title || '')) || [0, ''])[1].toLowerCase();
+    if (!EDITOR || typeof NW !== 'function' || !cfg.open || !ext || ext === 'pdf') return;
+    var w;
+    try { w = new NW(X2T_URL); } catch (e) { return; }
+    mark('x2tWorker');
+    var send = w.postMessage;                            // the browser's own (Worker.prototype.postMessage)
+    var st = { name: String(cfg.title || ''), data: null, reply: null, q: null, used: false, claimed: false };
+    function hand() {
+      var q = st.q, d = st.reply;
+      if (!q || !d) return;
+      st.q = null; st.reply = null;
+      if (d.ok) {
+        mark('handed');
+        var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms };
+        timer(function () { deliver(w, out); }, 0);
+      } else {
+        log('x2t: the early conversion failed (' + d.error + '): converting again');
+        send.call(w, q);
+      }
+    }
+    w.addEventListener('message', function (e) {      // registered first: runs before xr-host.js's onmessage
+      var d = e && e.data;
+      if (!d || d.id !== EARLY_ID) return;
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();   // not xr-host.js's answer
+      mark('x2tDone');
+      st.reply = d;
+      hand();
+    });
+    w.postMessage = function (q) {
+      if (!st.used && st.data && q && q.id !== EARLY_ID && q.data === st.data && q.to === 'Editor.bin' &&
+          q.name === st.name && !(q.media && q.media.length) && !(q.changes && q.changes.length) && !q.fromChanges &&
+          !q.fonts && !q.formatTo) {
+        st.used = true;
+        st.q = q;
+        mark('asked');
+        hand();
+        return;
+      }
+      return send.apply(w, arguments);
+    };
+    openP = fetchOpen();
+    openP.then(function (f) {
+      st.data = f.data;
+      mark('x2tPost');
+      send.call(w, { id: EARLY_ID, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [],
+                     fromChanges: false, fonts: null, formatTo: 0 });
+    }, function () {});
+    var XW = function Worker(url, opts) {
+      if (!st.claimed && String(url) === X2T_URL) {
+        st.claimed = true;
+        if (window.Worker === XW) window.Worker = NW;
+        mark('claimed');
+        return w;
+      }
+      return opts === undefined ? new NW(url) : new NW(url, opts);
+    };
+    XW.prototype = NW.prototype;
+    window.Worker = XW;
+  }
+  try { startEarly(); } catch (e) { log('x2t: early start failed: ' + (e && e.message || e)); }
 
   // F-017: "ready" = the document is on screen and can be typed in. xr-host.js says 'ready' from the engine's
   // asc_onDocumentContentReady, which sdkjs fires in the middle of its open task (word/api.js _openDocumentEndCallback:
@@ -323,7 +408,9 @@
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
       mark('open');
-      return fetchOpen();
+      var p = openP;                                     // fetched early (F-014): handed over once
+      openP = null;
+      return p || fetchOpen();
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
     exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },

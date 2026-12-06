@@ -121,12 +121,89 @@ function loadEditor(cfg, o) {
   return { H: window.XreroHost, window, sent, ui, logs, fetched, workers, FakeWorker, dom, clock };
 }
 
+// what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
+function xrHostOpen(H, window) {
+  return H.openFile().then((f) => {
+    const w = new window.Worker(H.x2tBase + 'x2t-worker.js?base=' + encodeURIComponent(H.x2tBase));
+    const answers = [];
+    w.onmessage = (e) => answers.push(e.data);
+    w.postMessage({ id: 1, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+    return { f, w, answers };
+  });
+}
+
 async function editorFrameTests() {
   const cfg = { lang: 'ar', theme: 'light', title: 'تقرير.docx', editMenu: '0', read: '0', origin: ORIGIN,
                 open: ORIGIN + '/xr-io/open/tok', binary: true };
 
-  // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
+  // ---- F-014: the x2t worker and the document's conversion start with the editor frame
   let t = loadEditor(cfg);
+  ok(t.workers.length === 1 && t.workers[0].url === X2T_URL, 'early: the editor frame starts the x2t worker at document start');
+  ok(t.fetched.length === 1 && t.fetched[0] === cfg.open, 'early: the document is fetched at document start');
+  await tick(5);
+  const early = t.workers[0].got[0];
+  ok(early && early.id === 'xr-early-open' && early.name === 'تقرير.docx' && early.to === 'Editor.bin' &&
+     early.media.length === 0 && early.changes.length === 0 && !early.fromChanges && !early.fonts && !early.formatTo,
+     'early: the same request xr-host.js makes (bytes -> Editor.bin) is sent');
+  ok(t.window.Worker !== t.FakeWorker, 'early: window.Worker is wrapped until xr-host.js takes its worker');
+  let r = await xrHostOpen(t.H, t.window);
+  ok(t.fetched.length === 1, "early: xr-host.js's openFile gets the bytes already fetched (no second fetch)");
+  ok(r.w === t.workers[0] && t.workers.length === 1, "early: xr-host.js's new Worker(x2t-worker.js) is the early worker");
+  ok(t.window.Worker === t.FakeWorker, 'early: window.Worker is the browser one again after that');
+  await tick(5);
+  ok(t.workers[0].got.length === 1, 'early: the conversion is not run twice');
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && new Uint8Array(r.answers[0].data)[0] === 10 &&
+     r.answers[0].media.length === 1 && r.answers[0].ms === 42, "early: xr-host.js gets the early result under its own id");
+  // later requests (save) go to the worker untouched, answers by their ids
+  r.w.postMessage({ id: 2, name: 'Editor.bin', data: new ArrayBuffer(3), to: 'out.docx', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+  await tick(5);
+  ok(t.workers[0].got.length === 2 && t.workers[0].got[1].id === 2 && r.answers.length === 2 && r.answers[1].id === 2,
+     'early: every other request goes to the worker as it is');
+  ok(t.H.openFile !== undefined && (await t.H.openFile()) && t.fetched.length === 2, 'early: a second openFile fetches again');
+  const w2 = new t.window.Worker(X2T_URL);
+  ok(w2 !== r.w && t.workers.length === 2, 'early: a second x2t worker is a new one');
+  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed') === 0) === false, 'early: no failure logged');
+
+  // xr-host.js asks before the early conversion is done: answered when it is
+  t = loadEditor(cfg, { earlyMs: 60 });
+  r = await xrHostOpen(t.H, t.window);
+  await tick(10);
+  ok(r.answers.length === 0, 'early, still converting: no answer yet');
+  await tick(80);
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
+     'early, still converting: answered once the conversion is done ' + JSON.stringify({ n: r.answers.length, got: t.workers[0].got.map((q) => q.id) }));
+
+  // the early conversion failed: xr-host.js's request goes to the worker (the normal path, its normal answer)
+  t = loadEditor(cfg, { failEarly: true });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await tick(10);
+  ok(t.workers[0].got.length === 2 && t.workers[0].got[1].id === 1 && r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok,
+     'early failed: the request is converted again the normal way');
+  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed (x2t exit code 89)') === 0), 'early failed: logged');
+
+  // a request that is not the open conversion (other bytes) is not answered from the early result
+  t = loadEditor(cfg);
+  await tick(5);
+  {
+    await t.H.openFile();
+    const w = new t.window.Worker(X2T_URL), answers = [];
+    w.onmessage = (e) => answers.push(e.data);
+    w.postMessage({ id: 1, name: 'other.docx', data: new ArrayBuffer(5), to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+    await tick(10);
+    ok(t.workers[0].got.length === 2 && answers.length === 1 && answers[0].id === 1, 'early: other bytes are converted normally');
+  }
+
+  // PDFs (opened by the PDF editor itself) and frames that are not the editor: nothing early
+  t = loadEditor(Object.assign({}, cfg, { title: 'scan.pdf' }), { path: '/app/editors/web-apps/apps/pdfeditor/main/index.html' });
+  ok(t.workers.length === 0 && t.fetched.length === 0 && t.window.Worker === t.FakeWorker, 'early: nothing for a PDF');
+  await t.H.openFile();
+  ok(t.fetched.length === 1, 'PDF: openFile fetches when asked');
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(t.workers.length === 0 && t.fetched.length === 0 && t.window.Worker === t.FakeWorker, 'early: nothing in the top frame');
+
+  // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
+  t = loadEditor(cfg);
   t.H.command('ready', '');
   ok(t.ui().join() === 'loaded', "ready: 'loaded' goes at once, 'ready' waits");
   t.H.command('ready', '');                              // xr-host.js says it twice (content-ready + AscDesktopEditor)
