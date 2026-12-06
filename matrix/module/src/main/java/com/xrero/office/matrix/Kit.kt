@@ -194,6 +194,14 @@ object Kit {
     private var lastAnrCheck = 0L
 
     /**
+     * The system's "Process com.google.android.inputmethod.latin (pid N) has died" lines since the suite cleared the
+     * log. Run 47621133124: Play services updated itself on two fresh images while Word was being typed, and the
+     * system killed Gboard with the other Play services clients: the keyboard vanished mid-word (environment).
+     */
+    fun gboardDeaths(): List<String> = shell("logcat -d -s ActivityManager:I").lines()
+        .filter { it.contains("com.google.android.inputmethod.latin") && it.contains("has died") }
+
+    /**
      * At most once a second while a wait has not been met: another app's "isn't responding" dialog pressed away. Run
      * 47602505034: "Pixel Launcher isn't responding" came back four times in the first sub-cell of both foldables and
      * sat over the account wall and the editor, so Gboard never came up for the taps (keyboard-up FAIL, not the app).
@@ -321,11 +329,12 @@ class Recorder(val cell: String, val suite: String) {
     private val root = JSONObject()
     private val steps = JSONArray()
     private val info = JSONObject()
+    private val retired = JSONArray()
     private var shots = 0
     private val t0 = SystemClock.elapsedRealtime()
 
     init {
-        root.put("cell", cell).put("suite", suite).put("info", info).put("steps", steps)
+        root.put("cell", cell).put("suite", suite).put("info", info).put("steps", steps).put("retired", retired)
         save()
     }
 
@@ -371,6 +380,25 @@ class Recorder(val cell: String, val suite: String) {
         Log.i(TAG, "[$cell/$suite] $editor/$name: $status - ${detail.take(300)}")
         save()
         return status == PASS
+    }
+
+    /**
+     * The steps of [editor] recorded so far are set aside, kept in the result file under "retired" with [why]: an
+     * environment failure (the system killed Gboard mid-typing) made them say nothing about the app, and the editor
+     * runs once more. The summary lists retired attempts; they never decide a verdict.
+     */
+    fun retire(editor: String, why: String) {
+        val keep = ArrayList<JSONObject>()
+        val gone = JSONArray()
+        for (i in 0 until steps.length()) {
+            val s = steps.getJSONObject(i)
+            if (s.optString("editor") == editor) gone.put(s) else keep.add(s)
+        }
+        while (steps.length() > 0) steps.remove(steps.length() - 1)
+        keep.forEach { steps.put(it) }
+        retired.put(JSONObject().put("editor", editor).put("why", why.take(1000)).put("steps", gone))
+        Log.i(TAG, "[$cell/$suite] $editor: ${gone.length()} steps retired - ${why.take(200)}")
+        save()
     }
 
     fun failures(): Int {

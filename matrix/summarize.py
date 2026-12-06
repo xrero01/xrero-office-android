@@ -239,6 +239,17 @@ def main():
     # ---------------------------------------------------------------------------------------- details
     if details:
         md += ["", "### FAIL / BLOCKED details", ""] + details
+    # editor attempts set aside by the harness (the system killed Gboard mid-typing) and run again: listed, never counted
+    retired = []
+    for cid, c in sorted(cs.items()):
+        for suite in c["suites"].values():
+            for r in (suite or {}).get("retired", []) or []:
+                bad = [f"{x.get('step')} {x.get('status')}" for x in r.get("steps", []) if x.get("status") in ("FAIL", "BLOCKED")]
+                retired.append(f"- {cell_label(cid)[0]} / {EDITOR_NAMES.get(r.get('editor'), r.get('editor'))}: "
+                               f"{short(r.get('why'), 300)} (set-aside steps: {len(r.get('steps', []))}"
+                               + (f"; {', '.join(bad)}" if bad else "") + ")")
+    if retired:
+        md += ["", "### Editor attempts run again (environment)", ""] + retired
     totals = {}
     for s in summary["cells"].values():
         totals[s["verdict"]] = totals.get(s["verdict"], 0) + 1

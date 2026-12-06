@@ -94,7 +94,20 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
 
     // ------------------------------------------------------------------------------------------------- one editor
 
-    fun editor(kind: String) {
+    /** the system killed Gboard's process during a keyboard step (see Kit.gboardDeaths): not the app */
+    class GboardDied(msg: String) : Exception(msg)
+
+    private var deathsAtStart = 0
+
+    /** throws [GboardDied] when Gboard's process died since this editor attempt started and [failed] says the step failed */
+    private fun checkGboard(failed: Boolean, step: String) {
+        if (!failed) return
+        val deaths = Kit.gboardDeaths()
+        if (deaths.size > deathsAtStart) throw GboardDied("$step: ${deaths.last().trim().takeLast(140)}")
+    }
+
+    fun editor(kind: String, attempt: Int = 1) {
+        deathsAtStart = Kit.gboardDeaths().size
         val ext = Names.EXT.getValue(kind)
         Kit.dismissForeignAnr()
         if (Kit.resumedName() != Names.MAIN || !d.hasObject(By.res("xr-home"))) home()
@@ -140,7 +153,23 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             return
         }
         if (!openAndCheck(kind, ed)) return
-        val expected = typeAndBold(kind, ed) ?: run { Editors.closeWithBack(ed); return }
+        val expected = try {
+            typeAndBold(kind, ed)
+        } catch (e: GboardDied) {
+            Editors.closeWithBack(ed)
+            if (attempt == 1) {
+                rec.retire(kind, "the system killed Gboard's process during $kind (${e.message}); Play services " +
+                    "restarts / updates on a fresh image take Gboard with them")
+                rec.step(kind, "environment-retry", INFO, "Gboard's process was killed by the system during the " +
+                    "keyboard steps (${e.message}): this editor's steps so far are set aside (cell.json 'retired') and " +
+                    "it runs once more with a new document", screenshot = false)
+                Kit.sleep(5000)  // Gboard's process comes back with the next focus
+                editor(kind, 2)
+            } else {
+                rec.step(kind, "type", BLOCKED, "the system killed Gboard's process again during the keyboard steps: ${e.message}")
+            }
+            return
+        } ?: run { Editors.closeWithBack(ed); return }
         if (fold && kind == "word") foldAndOpen(kind, ed, expected)
         save(kind, ed, file, expected)
         reopen(kind, file, expected)
@@ -286,6 +315,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
     /** types the two words (+ Enters and a last line in Word), bolds, returns the text the file must hold */
     private fun typeAndBold(kind: String, ed: EditorSession): String? {
         val how = focus(kind, ed)
+        checkGboard(how == null, "keyboard-up")
         val kbTop = Gboard.top()
         rec.step(kind, "keyboard-up", when {
             how == null -> FAIL
@@ -332,6 +362,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             expected = "$w1 $w2\n\n\n\n\n$last"
         }
         Kit.sleep(900)
+        checkGboard(problems.isNotEmpty(), "type")
         val live = if (kind == "word") ed.jsObj(Js.WORD_READ) else null
         val liveText = live?.optString("text")
         val v = if (live != null && liveText != null && !live.has("err")) Txt.verdict(liveText, expected) else null
@@ -352,6 +383,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         val why = StringBuilder()
         val caret = ed.caretOnScreen(why)
         val top = Gboard.top()
+        checkGboard(top == null, "caret")
         val ok = caret != null && top != null && caret.bottom <= top && caret.top >= 0
         rec.step(kind, "caret", when {
             caret == null && kind == "cell" -> INFO
