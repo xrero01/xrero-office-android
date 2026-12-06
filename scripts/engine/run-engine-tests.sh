@@ -12,7 +12,9 @@
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
 #   5. ClipboardTest              - Copy / Cut / Paste through the system clipboard (read back with ClipboardManager):
 #                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
-# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl clipboard"; "typing" = only the two
+#   6. RtlTablesTest              - F-005: the Arabic templates' right-to-left tables (w:bidiVisual) survive open ->
+#                                   save -> reopen -> save (scripts/patch_rtl_tables.py in the packaged editors)
+# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl rtl-tables clipboard"; "typing" = only the two
 # typing-safety tests of EngineSpikeTest (build.yml's API 33 / WebView 109 clipboard job runs "gate typing clipboard").
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
@@ -126,7 +128,7 @@ if [ -n "${ENGINE_ONLY:-}" ]; then
   adb shell am force-stop $PKG
   run only -e class "$ENGINE_ONLY"
 else
-  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl clipboard} "
+  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl rtl-tables clipboard} "
   echo "engine runs:$SUITES" | tee "$OUT/suites.txt"
   has() { case "$SUITES" in *" $1 "*) return 0;; esac; return 1; }
   if has gate; then run gate -e class com.xrero.office.engine.WebViewGateTest; fi
@@ -143,6 +145,10 @@ else
   if has rtl; then
     adb shell am force-stop $PKG
     run rtl -e class com.xrero.office.engine.EditorRtlTest
+  fi
+  if has rtl-tables; then
+    adb shell am force-stop $PKG
+    run rtl-tables -e class com.xrero.office.engine.RtlTablesTest
   fi
   if has typing; then
     adb shell am force-stop $PKG

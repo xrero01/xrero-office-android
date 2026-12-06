@@ -65,6 +65,12 @@ Release bundles deliver this folder in the install-time asset pack `editors`; An
 `app/build.gradle.kts`), so the paths are identical in both. The editors package itself (110 MB) is not committed:
 CI downloads the iOS release asset pinned in `scripts/editors.lock` and checks its size and full SHA-256.
 
+The unpacked copy (never the package) gets three build patches, each idempotent and failing loudly when its anchor is
+not found exactly once: `patch_amd_deps.py` (web-apps load order), `patch_field_ap_ios.py` (PDF form-field glyphs) and
+`patch_rtl_tables.py` (F-005: right-to-left Word tables keep `w:bidiVisual` through save; `--verify` is a build.yml
+gate, `rtl-tables.yml` proves it with the web round trip, `RtlTablesTest` on the emulator; note for iOS:
+`docs/ios/RTL-TABLES-FIX-FOR-IOS.md`).
+
 ## iOS to Android map
 
 iOS paths are relative to the iOS repo (`xrero01/xrero-office-ios`, pinned commit in `docs/PROVENANCE.md`).
@@ -131,7 +137,7 @@ behaviour and the same EN/AR copy.
 | `.github/workflows/store-shots.yml`, `appstore-ios.yml` | Emulator screenshot capture; upload stays a manual Play Console step | M8 |
 | `web/xr-host.js`, `web/xr-editor.html`, `web/xr-contract.json`, `web/x2t-worker.js`, `web/templates/**` | Shared (byte-identical; Android branches will be marked `/*XR-ANDROID*/` and recorded as adapted) | M0 |
 | `vendor/x2t-wasm/**`, `fonts-gen/**`, `licenses/**`, `LICENSE`, `harness/**`, `tests/**` | Shared | M0 |
-| `scripts/assemble_web.sh` | Adapted: output = the asset pack folder, `unzip`, `web-android/*.js` | M0 |
+| `scripts/assemble_web.sh` | Adapted: output = the asset pack folder, `unzip`, `web-android/*.js`, `patch_rtl_tables.py` (F-005) | M0 |
 | `scripts/check_contract.py`, `check_saved.py`, `patch_amd_deps.py`, `patch_field_ap_ios.py`, `make_*_templates.py`, `make_reading_fixtures.py`, `make_editors_zip.py` | Shared | M0 |
 | `scripts/pick_sim.py`, `make_settings_bundle.py`, `ExportOptions.plist` | Not needed (iOS simulator, Settings.bundle, App Store export) | - |
 

@@ -19,6 +19,11 @@ Checks (each line PASS / FAIL):
     hold the text that was copied, cut and pasted back, and the other app's text that was pasted. A step the test
     records as a known failure ("known": a ledger finding, KNOWN below) is reported as XFAIL, not as a pass; it fails
     this check when it is missing or when it passes (the finding no longer reproduces: close it, make it a normal step).
+  - F-005 (RtlTablesTest): each Arabic gallery template saved twice (open -> save -> reopen -> save) has as many
+    right-to-left tables (w:tblPr/w:bidiVisual) as the template itself, and every table keeps the direction Word
+    gives it (own flag, else its table style chain: table_direction.py); a table left-to-right by w:val="0" under a
+    right-to-left table style and one right-to-left only through that style keep theirs through 2 saves; a table
+    inserted in the Arabic blank has the owner decision's direction (f005_directions).
 --subset typing,clipboard (comma separated): only those sections (build.yml's API 33 clipboard job runs only the gate,
 typing safety and the clipboard test: --subset typing,clipboard); the engine-contract check of the editor logs always
 runs.
@@ -389,7 +394,67 @@ def main():
     line(rec.get("text") == "Saved text" and rec.get("fileText") == "Saved text",
          "renderer kill: the last saved version reopened (unsaved words gone)", "reopened in %s ms" % rec.get("ms"))
     line(rec.get("tooLarge") is True, "renderer killed twice within a minute: 'too large' screen")
+
+    # ---- F-005: right-to-left tables of the Arabic templates kept through two saves (RtlTablesTest)
+    for key in ("minutes", "cv"):
+        rtl_n = bidi_tables(os.path.join(ROOT, "web", "templates", "ar", "gallery", key + ".docx"))
+        for n in (1, 2):
+            f = os.path.join(eo, "rtl-tables-%s-save%d.docx" % (key, n))
+            got = bidi_tables(f) if os.path.exists(f) else None
+            line(got == rtl_n and rtl_n > 0, "right-to-left tables kept: %s.docx after save %d" % (key, n),
+                 "w:bidiVisual tables %s -> %s" % (rtl_n, "no saved file" if got is None else got))
+    f005_directions(eo)
     return finish(md, res)
+
+
+def f005_directions(eo):
+    """F-005 round 2 (RtlTablesTest): each table's direction as Word computes it (own w:bidiVisual, else the table
+    style chain - scripts/engine/table_direction.py), not only the count of direct w:bidiVisual:
+      - the gallery templates' saves: every table keeps its direction;
+      - the mix (minutes.docx with table 1 right-to-left only through the default table style and table 2
+        <w:bidiVisual w:val="0"/>, scripts/engine/make_rtl_direction_corpus.py): both directions after 2 saves;
+      - Insert table in the Arabic blank: the saved table has the owner decision's direction
+        (RtlTablesTest.NEW_TABLE_DIRECTION = scripts/patch_rtl_tables.py NEW_TABLES)."""
+    import tempfile
+    sys.path.insert(0, HERE)
+    import table_direction as TD
+    import make_rtl_direction_corpus as MIX
+    gallery = os.path.join(ROOT, "web", "templates", "ar", "gallery")
+    for key in ("minutes", "cv"):
+        for n in (1, 2):
+            f = os.path.join(eo, "rtl-tables-%s-save%d.docx" % (key, n))
+            ok, detail = TD.kept(os.path.join(gallery, key + ".docx"), f) if os.path.exists(f) else (False, "no saved file")
+            line(ok, "table directions kept: %s.docx after save %d" % (key, n), detail)
+    with tempfile.TemporaryDirectory() as tmp:
+        mix = os.path.join(tmp, MIX.NAME)
+        with open(mix, "wb") as fh:
+            fh.write(MIX.derive(open(os.path.join(gallery, "minutes.docx"), "rb").read()))
+        for n in (1, 2):
+            f = os.path.join(eo, "rtl-tables-mix-save%d.docx" % n)
+            ok, detail = TD.kept(mix, f) if os.path.exists(f) else (False, "no saved file")
+            if os.path.exists(f):
+                detail += "; table styles with w:bidiVisual: %s" % (TD.rtl_table_styles(f) or "none")
+            line(ok, "table directions kept: a left-to-right table (w:val=\"0\") under a right-to-left table style, "
+                     "and a table right-to-left through that style, after save %d" % n, detail)
+    kt = open(os.path.join(ROOT, "app", "src", "androidTest", "java", "com", "xrero", "office", "engine",
+                           "RtlTablesTest.kt"), encoding="utf-8").read()
+    m = re.search(r'const val NEW_TABLE_DIRECTION = "(\w+)"', kt)
+    decision = m.group(1) if m else None
+    blank = os.path.join(ROOT, "web", "templates", "ar", "new.docx")
+    want = "ltr" if decision == "ltr" else TD.default_table_style_direction(blank)
+    f = os.path.join(eo, "rtl-tables-newtable-save1.docx")
+    got = [x["direction"] for x in TD.directions(f)] if os.path.exists(f) else None
+    line(got == [want], "Insert table in the Arabic blank: the saved table is %s (owner decision NEW_TABLE_DIRECTION=%s, "
+                        "pending)" % (want, decision),
+         "no saved file" if got is None else "directions %s, table styles with w:bidiVisual: %s"
+         % (got, TD.rtl_table_styles(f) or "none"))
+
+
+def bidi_tables(path):
+    """tables of word/document.xml whose w:tblPr holds w:bidiVisual (not switched off)"""
+    import xml.etree.ElementTree as ET
+    body = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml")).find(W + "body")
+    return sum(1 for t in body.iter(W + "tbl") if CS["on"](t.find(W + "tblPr/" + W + "bidiVisual")))
 
 
 def finish(md, res):
