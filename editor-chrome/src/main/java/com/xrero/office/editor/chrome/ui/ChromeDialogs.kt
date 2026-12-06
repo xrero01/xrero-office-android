@@ -48,6 +48,7 @@ import com.xrero.office.editor.chrome.DocFileInfo
 import com.xrero.office.editor.chrome.DocKind
 import com.xrero.office.editor.chrome.DocumentMenuModel
 import com.xrero.office.editor.chrome.R
+import com.xrero.office.editor.chrome.SaveProblem
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -183,6 +184,44 @@ internal fun SaveAsDialog(formats: List<String>, onPick: (String) -> Unit, onCan
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onCancel, modifier = Modifier.testTag("xr-saveas-cancel")) { Text(stringResource(R.string.xrc_cancel)) }
+        },
+    )
+}
+
+/**
+ * Leaving the editor could not save (EditorChromeSession.close): the editor and the edits stay. Try again / Share a
+ * copy (Word, spreadsheets, slides: Export in the document's own format) / Leave without saving.
+ */
+@Composable
+internal fun SaveProblemDialog(
+    problem: SaveProblem,
+    canShareCopy: Boolean,
+    onRetry: () -> Unit,
+    onShareCopy: () -> Unit,
+    onLeave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("xr-save-problem"),
+        title = { Text(stringResource(R.string.xrc_save_failed_title)) },
+        text = {
+            Text(stringResource(if (problem.failed != null) R.string.xrc_save_failed_body else R.string.xrc_save_slow_body))
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onRetry, modifier = Modifier.testTag("xr-save-retry")) {
+                    Text(stringResource(R.string.xrc_save_retry))
+                }
+                if (canShareCopy) {
+                    TextButton(onClick = onShareCopy, modifier = Modifier.testTag("xr-save-share-copy")) {
+                        Text(stringResource(R.string.xrc_save_share_copy))
+                    }
+                }
+                TextButton(onClick = onLeave, modifier = Modifier.testTag("xr-save-leave")) {
+                    Text(stringResource(R.string.xrc_save_leave), color = MaterialTheme.colorScheme.error)
+                }
+            }
         },
     )
 }

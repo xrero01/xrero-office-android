@@ -56,9 +56,11 @@ interface EditorBridge {
 
     /**
      * The shell's save entry point (iOS `requestSave`): engine -> x2t -> file. `onlyIfModified` skips an unchanged
-     * document. [done] runs when the file is written (or at once when there was nothing to save / it failed).
+     * document. [done] runs once, with how it ended: [SaveOutcome.Saved] when the file is written and read back,
+     * [SaveOutcome.Unmodified] at once when there was nothing to save, [SaveOutcome.Failed] when the converter or the
+     * write failed (the edits are still only in the editor), [SaveOutcome.NoEditor] when no editor page is up.
      */
-    fun requestSave(onlyIfModified: Boolean = false, done: (() -> Unit)? = null)
+    fun requestSave(onlyIfModified: Boolean = false, done: ((SaveOutcome) -> Unit)? = null)
 
     /** Types [text] through the keyboard path (the formula key row with no cell open: it starts an edit). */
     fun typeText(text: String)
@@ -74,6 +76,24 @@ data class CallResult(val value: Any?, val error: String? = null) {
         val OK = CallResult("ok")
         fun error(e: String) = CallResult(null, e)
     }
+}
+
+/** How one [EditorBridge.requestSave] ended. */
+sealed interface SaveOutcome {
+    /** Written to the document's file and read back. */
+    data object Saved : SaveOutcome
+
+    /** Nothing had changed since the last save: nothing was written. */
+    data object Unmodified : SaveOutcome
+
+    /** The converter or the write failed: the edits are only in the editor (it must stay open). */
+    data class Failed(val reason: String) : SaveOutcome
+
+    /** No editor page is up (it is still opening, or it ended): there is nothing that could be saved. */
+    data object NoEditor : SaveOutcome
+
+    /** The document on disk holds what the editor holds: leaving loses nothing. */
+    val safe: Boolean get() = this == Saved || this == Unmodified || this == NoEditor
 }
 
 /** One command or log line from the editor page. */

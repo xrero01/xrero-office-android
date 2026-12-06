@@ -5,10 +5,16 @@ name: build
 #              JVM unit + Compose UI tests of every module with the EN / AR x light / dark x phone / tablet screenshots
 #              (Robolectric + Roborazzi), lint of every module
 #   apk      - the pinned editors package, the engine contract, the debug APK + test APK, an unsigned R8 release
-#              APK whose dex must not contain the test session, the APK size gate
-#   emulator - API 36 (target) + API 29 (minSdk): the engine suite (open + save through x2t, typing safety EN / AR
-#              through the test keyboard, renderer loss, ON_STOP save) and the UI + wiring suite (the account wall
-#              in front of Home, Open with and the Home screen shortcuts; Home -> the real editor)
+#              APK whose dex must not contain the test session, the APK size gate; the ciRelease bundle (the
+#              release's R8, debug-signed, with the test session) as a bundletool --local-testing APK set
+#   emulator - API 36 (target) + API 29 (minSdk) phones and an API 36 tablet: the engine suite (open + save through
+#              x2t, typing safety EN / AR through the test keyboard with the Android keyboard layer, renderer loss,
+#              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12) and
+#              the UI + wiring suite (the account wall in front of Home, Open with and the Home screen shortcuts;
+#              Home -> the real editor); the keyboard corpus (75 runs: 15 sequences x Gboard / Samsung / Samsung
+#              without prediction / AOSP / SwiftKey models) on API 36 + 33, REQUIRED with the layer on (the run
+#              with the layer off is reported only); the ciRelease APK set on API 36 (WebView gate, cold Word + PDF
+#              open, one typing-safety round)
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 on:
   workflow_dispatch:
@@ -73,8 +79,12 @@ jobs:
         run: |
           set -euo pipefail
           node --check web-android/xr-bridge-android.js
+          node --check web-android/xr-android-input.js
           node scripts/engine/bridge_js_test.js
           python3 scripts/engine/make_typing_corpus.py --verify
+
+      - name: Keyboard corpus checkers (scripts/ime docx_check.py, summarize.py gate)
+        run: python3 -m unittest discover -s scripts/ime -p "test_*.py" -v
 
       - uses: actions/setup-java@v6
         with:
@@ -176,6 +186,7 @@ jobs:
           set -euo pipefail
           bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
           cmp web-android/xr-bridge-android.js editors/src/main/assets/web/xr-bridge-android.js
+          cmp web-android/xr-android-input.js editors/src/main/assets/web/xr-android-input.js
           cmp web/xr-host.js editors/src/main/assets/web/xr-host.js
           test -f editors/src/main/assets/web/x2t/x2t.wasm && test ! -f editors/src/main/assets/web/x2t/x2t.wasm.br
 
@@ -234,15 +245,50 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: ciRelease - bundle (release R8, debug key, test session) + its test APK + bundletool --local-testing APK set
+        # CI only: never uploaded to Play, never shipped (the release above has no test session: G-testsession). The
+        # APK set is signed with this runner's debug key, the same as the test APK, so the instrumentation may run.
+        env:
+          BUNDLETOOL: "1.18.3"
+        run: |
+          set -euo pipefail
+          bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY -Pxr.testBuildType=ciRelease bundleCiRelease assembleCiReleaseAndroidTest
+          curl -fsSL --retry 5 --retry-all-errors -o bundletool.jar \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL/bundletool-all-$BUNDLETOOL.jar"
+          sha256sum bundletool.jar
+          AAB=$(find app/build/outputs/bundle/ciRelease -name '*.aab' | head -1)
+          java -jar bundletool.jar build-apks --local-testing --bundle="$AAB" --output=ci-release.apks \
+            --ks="$HOME/.android/debug.keystore" --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
+          ls -la "$AAB" ci-release.apks
+
+      - name: ciRelease artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xrero-office-ci-release
+          path: |
+            ci-release.apks
+            bundletool.jar
+            app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
   emulator:
-    name: Emulator API ${{ matrix.api }} (engine + UI + wiring)
+    name: Emulator ${{ matrix.name }}
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        api: [36, 29]
+        include:
+          - { api: 36, profile: pixel_6, suite: app, name: "API 36 phone (engine + UI + wiring)" }
+          - { api: 29, profile: pixel_6, suite: app, name: "API 29 phone (engine + UI + wiring)" }
+          - { api: 36, profile: pixel_tablet, suite: app, name: "API 36 tablet (engine + UI + wiring)" }
+          - { api: 36, profile: pixel_6, suite: keyboard, name: "API 36 keyboard corpus (layer on = gate)" }
+          - { api: 33, profile: pixel_6, suite: keyboard, name: "API 33 keyboard corpus (layer on = gate)" }
+          - { api: 36, profile: pixel_6, suite: ci-release, name: "API 36 ciRelease (R8 build)" }
+    env:
+      OUT: out/${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v7
 
@@ -256,6 +302,12 @@ jobs:
           name: xrero-office-test-apk
           path: apks
 
+      - uses: actions/download-artifact@v7
+        if: ${{ matrix.suite == 'ci-release' }}
+        with:
+          name: xrero-office-ci-release
+          path: apks
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -267,33 +319,45 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
           df -h /
 
-      - name: Engine + UI + wiring suites on the emulator
+      - name: ${{ matrix.suite }} suite on the emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
           ram-size: 4096M
           heap-size: 512M
           disk-size: 8000M
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           disable-animations: true
-          script: bash scripts/ci/emulator-suite.sh "$(find apks -name app-debug.apk | head -1)" "$(find apks -name app-debug-androidTest.apk | head -1)" out/api${{ matrix.api }}
+          script: bash scripts/ci/emulator-run.sh ${{ matrix.suite }} apks ${{ env.OUT }}
 
       - name: Independent check of the saved files (scripts/engine/check_engine.py)
-        if: ${{ always() }}
+        if: ${{ always() && matrix.suite == 'app' }}
         run: |
           set +e
           pip install --quiet pypdf
-          python3 scripts/engine/check_engine.py out/api${{ matrix.api }}/engine --md out/api${{ matrix.api }}/check.md; RC=$?
-          [ -f out/api${{ matrix.api }}/check.md ] && cat out/api${{ matrix.api }}/check.md >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/engine/check_engine.py "$OUT/engine" --md "$OUT/check.md"; RC=$?
+          [ -f "$OUT/check.md" ] && cat "$OUT/check.md" >> "$GITHUB_STEP_SUMMARY"
           exit $RC
+
+      - name: Keyboard corpus - per sequence and keyboard model, layer off (baseline, reported) and on (fix)
+        if: ${{ always() && matrix.suite == 'keyboard' }}
+        run: |
+          python3 scripts/ime/summarize.py "$OUT"/ime-report/report-api*.json --md "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 40 "$OUT/instrument.txt" || true
+
+      - name: Keyboard corpus gate - every run passes with the Android input layer on
+        if: ${{ matrix.suite == 'keyboard' }}
+        run: |
+          set -o pipefail
+          python3 scripts/ime/summarize.py "$OUT"/ime-report/report-api*.json --gate fix | tail -n 3
 
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: emulator-out-api${{ matrix.api }}
-          path: out/api${{ matrix.api }}
+          name: emulator-out-${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
+          path: ${{ env.OUT }}
           retention-days: 14

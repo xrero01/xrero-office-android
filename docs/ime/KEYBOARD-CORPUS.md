@@ -11,7 +11,8 @@ first into the editor and then into a native field. The two results are compared
 | Keyboard rules | `.../ime/KeyboardPlayer.java` |
 | Harness | `.../ime/ImeInstrumentation.java`, `EditorHarness.java`, `DocxText.java`, `assets/xrtest/{bridge,trace}.js` |
 | Fix under test | `web-android/xr-android-input.js` (see `docs/ime/ANDROID-INPUT-PATHS.md`) |
-| CI | `.github/workflows/ime.yml`: API 36, API 33 and API 29 emulators; `scripts/ime/run-ime-replay.sh`, `scripts/ime/summarize.py` |
+| CI | main's `.github/workflows/build.yml` (emulator job, suite `keyboard`): API 36 and API 33, `summarize.py --gate fix` REQUIRED (layer on), the layer-off run reported only; `.github/workflows/ime.yml` on demand (other modes / ids, API 29 control replay); `scripts/ime/run-ime-replay.sh`, `scripts/ime/summarize.py` |
+| App | `EditorEngine.load()` injects `xr-android-input.js` into the real editor (third document-start script, after `xr-host.js`); EngineSpikeTest asserts it is installed before the typing-safety rounds |
 
 ## 1. How a run works
 

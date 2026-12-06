@@ -67,13 +67,20 @@ object AppLanguage {
         }
     }
 
-    /** For an activity's attachBaseContext: the stored language on Android 10-12 (13+ applies it by itself). */
+    /**
+     * For an activity's attachBaseContext: the stored language on Android 10-12 (13+ applies it by itself).
+     *
+     * The override holds the language and its direction ONLY (an otherwise empty Configuration: "the values to
+     * modify"). A full copy of the configuration at attach time would also pin that moment's orientation, screen size
+     * and night mode over every later change the activity handles itself (the editor declares rotation, resizing and
+     * dark mode): the system lays each change over the base configuration and then applies the override again.
+     */
     fun wrap(base: Context): Context {
         if (Build.VERSION.SDK_INT >= 33) return base
         val choice = current(base)
         if (choice == LanguageChoice.SYSTEM) return base
         val locale = Locale.forLanguageTag(choice.tag)
-        val config = Configuration(base.resources.configuration)
+        val config = Configuration()
         config.setLocales(LocaleList(locale))
         config.setLayoutDirection(locale)
         return base.createConfigurationContext(config)

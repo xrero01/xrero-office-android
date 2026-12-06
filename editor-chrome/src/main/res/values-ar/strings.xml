@@ -203,4 +203,11 @@
     <string name="xrc_copy">نسخ</string>
     <string name="xrc_paste">لصق</string>
     <string name="xrc_select_all">تحديد الكل</string>
+    <!-- leaving the editor could not save (EditorChromeSession.close, SaveProblemDialog) -->
+    <string name="xrc_save_failed_title">تعذّر الحفظ</string>
+    <string name="xrc_save_failed_body">تعديلاتك ما زالت هنا، لكن تعذّر حفظها في هذا الملف.</string>
+    <string name="xrc_save_slow_body">الحفظ يستغرق وقتًا أطول من المعتاد. تعديلاتك ما زالت هنا.</string>
+    <string name="xrc_save_retry">إعادة المحاولة</string>
+    <string name="xrc_save_share_copy">مشاركة نسخة</string>
+    <string name="xrc_save_leave">الخروج دون حفظ</string>
 </resources>

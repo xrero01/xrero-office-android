@@ -10,7 +10,8 @@ import java.io.File
  */
 interface EditorChromeHost {
     /**
-     * Back to the documents (the chrome has already saved, or waited 10 s for a stuck save). Also the page's own
+     * Back to the documents (the chrome has already saved - or the user chose "Leave without saving" after a failed or
+     * stuck save; the editor never leaves on its own with unsaved edits). Also the page's own
      * File ▸ Close / folder button ('close').
      */
     fun leave() {}

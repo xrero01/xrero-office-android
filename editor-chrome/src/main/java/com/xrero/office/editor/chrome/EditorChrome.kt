@@ -60,6 +60,7 @@ import com.xrero.office.editor.chrome.ui.PdfToolBar
 import com.xrero.office.editor.chrome.ui.PresentOverlay
 import com.xrero.office.editor.chrome.ui.RenameDialog
 import com.xrero.office.editor.chrome.ui.SaveAsDialog
+import com.xrero.office.editor.chrome.ui.SaveProblemDialog
 import com.xrero.office.editor.chrome.ui.SelectionToolbar
 import com.xrero.office.editor.chrome.ui.SheetKeyBar
 import com.xrero.office.editor.chrome.ui.SlideStrip
@@ -79,8 +80,9 @@ import com.xrero.office.editor.chrome.ui.TooLargeScreen
  * per keystroke, every control sends one bridge call on its tap.
  *
  * Back (predictive back): Present ends the show; sheets and dialogs close themselves; otherwise [onBack] runs - by
- * default "save if changed, then leave" (EditorChromeSession.close). A host that first closes an open web menu passes
- * its own [onBack] and calls `session.close { host.leave() }` itself.
+ * default "save if changed, then leave" (EditorChromeSession.close: it leaves only once the save really ended well,
+ * else the save problem dialog keeps the editor open). A host that first closes an open web menu passes its own
+ * [onBack] and calls `session.close { host.leave() }` itself.
  *
  * The page's own commands (iOS EditorScreen.handle) reach [host] through [EditorChromeSession.hostCommand] while this
  * screen is up: 'close' saves if changed, then leaves (whatever [onBack] does); 'xrero:share' saves, then shares;
@@ -248,6 +250,16 @@ fun EditorChrome(
             )
         }
         session.alert?.let { text -> ChromeAlert(text) { session.alert = null } }
+        session.saveProblem?.let { problem ->
+            SaveProblemDialog(
+                problem,
+                canShareCopy = session.copyFormat != null,
+                onRetry = { session.retryClose() },
+                onShareCopy = { session.shareCopyAfterFailedSave() },
+                onLeave = { session.leaveWithoutSaving() },
+                onDismiss = { session.dismissSaveProblem() },
+            )
+        }
     }
 }
 

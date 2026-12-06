@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The open documents' files-layer sessions ([DocumentSession]: where the bytes come from, where every save goes,
  * copy-on-first-edit), handed to [EditorActivity] by a token in its intent. A session lives from the hand-over until
- * the editor finishes (a language switch re-creates the activity and finds it again by the same token).
+ * the editor finishes (a language switch re-creates the activity and finds it again by the same token). When Android
+ * ended the process meanwhile, the editor rebuilds it from its SessionMemory record and puts it back here.
  */
 internal object EditorSessions {
     private val open = ConcurrentHashMap<String, DocumentSession>()
@@ -38,6 +39,11 @@ internal object EditorSessions {
     fun get(token: String): DocumentSession? = open[token]
 
     fun remove(token: String): DocumentSession? = open.remove(token)
+
+    /** After the process was ended: the session rebuilt by the editor (SessionMemory), again under its token. */
+    fun restore(token: String, session: DocumentSession) {
+        open[token] = session
+    }
 }
 
 /**

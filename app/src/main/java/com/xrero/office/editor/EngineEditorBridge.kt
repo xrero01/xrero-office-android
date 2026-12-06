@@ -4,6 +4,7 @@ import com.xrero.office.editor.chrome.bridge.CallResult
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
 import com.xrero.office.editor.chrome.bridge.EditorState
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,7 +49,7 @@ internal class EngineEditorBridge(private val engine: EditorEngine) : EditorBrid
 
     override fun focusEditor() = engine.focusEditor()
 
-    override fun requestSave(onlyIfModified: Boolean, done: (() -> Unit)?) = engine.requestSave(onlyIfModified, done)
+    override fun requestSave(onlyIfModified: Boolean, done: ((SaveOutcome) -> Unit)?) = engine.requestSave(onlyIfModified, done)
 
     override fun typeText(text: String) = engine.typeText(text)
 

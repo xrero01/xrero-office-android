@@ -19,6 +19,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // the build type the instrumented tests run against: debug, or ciRelease (-Pxr.testBuildType=ciRelease, build.yml)
+    testBuildType = providers.gradleProperty("xr.testBuildType").getOrElse("debug")
+
     buildTypes {
         debug {
             // the CI test session (past the account wall without any xrero.com account): debug builds only
@@ -30,6 +33,18 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // CI ONLY, never uploaded or shipped: the release build (R8 code + resource shrinking, the editors asset pack
+        // in the bundle) signed with the debug key and WITH the test session (src/ciRelease/), so the instrumented
+        // engine tests can run on what R8 makes of the app (build.yml: bundletool --local-testing on an emulator).
+        // The shipped release keeps the no-op session (src/release/; gate G-testsession checks its dex).
+        create("ciRelease") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            // the classes and members the instrumented tests call (R8 would remove what only the tests use)
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-ci.pro")
         }
     }
 

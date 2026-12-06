@@ -4,7 +4,10 @@
 #   1. WebViewGateTest            - the editor runs, or (old WebView) the "Update Android System WebView" screen shows
 #   2. ColdOpenTest#word|cell|slide|pdf - each in its OWN `am instrument` call: a cold app process + renderer each
 #   3. EngineSpikeTest            - fixtures + blanks open/save, typing-safety EN/AR through the test keyboard,
-#                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save
+#                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save,
+#                                   rotation / dark / resize keep the page, a failed save keeps the editor open with
+#                                   its dialog, Back closes the page's window first, process death -> the copy back
+#   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
 # system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
@@ -97,6 +100,8 @@ for k in word cell slide pdf; do
 done
 adb shell am force-stop $PKG
 run spike -e class com.xrero.office.engine.EngineSpikeTest
+adb shell am force-stop $PKG
+run rtl -e class com.xrero.office.engine.EditorRtlTest
 
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out
 adb pull "$REMOTE" "$OUT/" >/dev/null 2>&1 || \

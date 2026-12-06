@@ -1,10 +1,21 @@
 package com.xrero.office.engine
 
+import android.content.Intent
+import android.content.res.Configuration
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.xrero.office.bridge.WebViewSupport
+import com.xrero.office.editor.EditorActivity
 import com.xrero.office.editor.EditorDocument
+import com.xrero.office.editor.EditorSessions
 import com.xrero.office.editor.OfficeKind
+import com.xrero.office.files.DocumentSession
+import com.xrero.office.files.FileRef
+import com.xrero.office.files.OfficeFormats
+import com.xrero.office.files.Origin
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -26,7 +37,11 @@ import java.io.File
  *      characters; saved and kept for scripts/engine/check_engine.py;
  *  (3) ArrayBuffer vs base64 save transport (both measured);
  *  (4) renderer killed -> the last saved version reopens; a second kill within a minute -> the "too large" screen;
- *  (5) ON_STOP saves a changed document.
+ *  (5) ON_STOP saves a changed document;
+ *  (6) the editor's lifecycle (review findings): rotation + dark mode + a new window size keep the page (no reload,
+ *      same WebView, Undo still has the typing); a save that fails keeps the editor open with the "Couldn't save"
+ *      dialog; Back closes the page's own window first; after the process was ended the session comes back with the
+ *      copy the edits went to, and the next save goes there.
  * Numbers (open time, PSS, save time) go to engine-out/engine-results-spike.json.
  */
 @RunWith(AndroidJUnit4::class)
@@ -104,7 +119,9 @@ class EngineSpikeTest {
      */
     private fun typingSafety(lang: String) {
         val failures = ArrayList<String>()
-        for (round in 1..ROUNDS) {
+        // -e rounds N (build.yml's ciRelease run: one round on the R8 build)
+        val rounds = InstrumentationRegistry.getArguments().getString("rounds")?.toIntOrNull() ?: ROUNDS
+        for (round in 1..rounds) {
             try {
                 typingRound(lang, round)
             } catch (e: AssertionError) {
@@ -112,7 +129,7 @@ class EngineSpikeTest {
             }
         }
         Results.put("typing.$lang.failedRounds", JSONArray(failures))
-        assertTrue("typing-safety ($lang) failed in ${failures.size} of $ROUNDS rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
+        assertTrue("typing-safety ($lang) failed in ${failures.size} of $rounds rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
     private fun typingRound(lang: String, round: Int) {
@@ -124,6 +141,11 @@ class EngineSpikeTest {
         Ime.select()
         Kit.open(f, lang).use { d ->
             d.waitReady()
+            // the Android keyboard layer (web-android/xr-android-input.js) is loaded by EditorEngine into the editor
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            Results.put("typing.$tag.inputLayer", layer)
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
             focusEditor(d)
             // what the editor's input does while the keyboard types (focus, composition, clear, read-only, actions)
             Results.put("typing.$tag.trace", d.js(TRACE_JS))
@@ -347,6 +369,179 @@ class EngineSpikeTest {
         assertEquals("Saved text", docxText(f))
     }
 
+
+    // ---------------------------------------------------------------------------------------- (6) lifecycle
+
+    /** what the keyboard typed in the "saved" sequence: "Saved text" in the first paragraph */
+    private fun typeSavedText(d: Doc, tag: String) {
+        val c = corpus().getJSONObject("sequences")
+        focusEditor(d)
+        imeRun(tag, c.getJSONObject("saved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
+        waitFirstParagraph(d, "Saved text")
+    }
+
+    @Test
+    fun g_rotationDarkModeAndANewWindowSizeKeepThePage() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-config")
+        Ime.select()
+        try {
+            Kit.open(f, "en").use { d ->
+                d.waitReady()
+                typeSavedText(d, "config")
+                val loads = d.main { it.engine!!.loads }
+                val web = d.main { System.identityHashCode(it.engine!!.web) }
+                val from = d.log().size
+                val width = d.main { it.resources.configuration.screenWidthDp }
+                Kit.shell("settings put system accelerometer_rotation 0")
+                Kit.shell("settings put system user_rotation 1")
+                Kit.waitFor("landscape", 20_000, 200) {
+                    d.main { it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                }
+                Kit.shell("cmd uimode night yes")
+                val dark = d.waitLog(Regex("^appearance dark: ok"), from, 30_000)
+                Kit.shell("wm size 1800x2400")
+                Kit.waitFor("the new window size reached the editor", 20_000, 200) {
+                    d.main { it.resources.configuration.screenWidthDp } != width
+                }
+                Thread.sleep(1500)
+                Kit.screenshot("config-changed")
+                Results.put("config.appearance", dark)
+                Results.put("config.loads", d.main { it.engine!!.loads })
+                assertEquals("no reload after rotation / dark mode / resize", loads, d.main { it.engine!!.loads })
+                assertEquals("the same WebView", web, d.main { System.identityHashCode(it.engine!!.web) })
+                assertEquals("the typing is still there", "Saved text", paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull())
+                // the undo history survived: Undo takes the typing back
+                assertEquals("ok", d.js("return window.__xrUndo ? __xrUndo(false) : 'no undo';"))
+                var after: String? = null
+                Kit.waitFor("Undo removed typed text", 10_000, 300) {
+                    after = paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull().orEmpty()
+                    after != "Saved text"
+                }
+                Results.put("config.afterUndo", after)
+                assertTrue("Undo took back typed text: '$after'", "Saved text".startsWith(after!!))
+            }
+        } finally {
+            Kit.shell("wm size reset")
+            Kit.shell("cmd uimode night no")
+            Kit.shell("settings put system user_rotation 0")
+        }
+    }
+
+    @Test
+    fun h_aSaveThatFailsKeepsTheEditorOpenWithTheDialog() {
+        val dir = java.io.File(Kit.app.filesDir, "xr-readonly").apply { setWritable(true, false); mkdirs() }
+        val f = java.io.File(dir, "xr-save-fails.docx")
+        Kit.blank(OfficeKind.WORD, "en", "xr-save-fails").copyTo(f, overwrite = true)
+        Ime.select()
+        try {
+            Kit.open(f, "en").use { d ->
+                d.waitReady()
+                typeSavedText(d, "save-fails")
+                d.main { it.engine!!.hideKeyboard() }
+                // the save cannot write: the folder takes no new file (the save writes a temporary file, then renames)
+                assertTrue("folder made read-only", dir.setWritable(false, false))
+                val from = d.log().size
+                d.main { it.onBackPressedDispatcher.onBackPressed() }
+                Kit.waitFor("the save problem dialog", 120_000, 300) { d.main { it.chromeSession?.saveProblem != null } }
+                val problem = d.main { it.chromeSession?.saveProblem }
+                Kit.waitFor("'Couldn't save' on screen", 10_000, 300) { Kit.onScreen("Couldn't save") }
+                Kit.screenshot("save-failed-dialog")
+                Results.put("saveFails.problem", problem.toString())
+                Results.put("saveFails.log", org.json.JSONArray(d.log().drop(from).takeLast(12)))
+                assertTrue("the reason is known (not a timeout): $problem", problem?.failed != null)
+                assertFalse("the editor stays open", d.main { it.isFinishing })
+                assertTrue("the WebView is still there", d.main { it.engine!!.web != null })
+                // Try again once the folder can be written: saved, then the editor leaves
+                assertTrue(dir.setWritable(true, false))
+                d.main { it.chromeSession!!.retryClose() }
+                Kit.waitFor("the editor left after the retry", 120_000, 300) { d.main { it.isFinishing } }
+            }
+        } finally {
+            dir.setWritable(true, false)
+        }
+        assertEquals("the retry saved the typing", "Saved text", docxText(f))
+    }
+
+    @Test
+    fun i_backClosesThePagesOwnWindowFirst() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-back")
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            val open = d.js(OPEN_WINDOW_JS)
+            Results.put("back.windowOpen", open)
+            assertTrue("a window of the page is open: $open", (open as? String)?.toIntOrNull()?.let { it > 0 } == true)
+            Kit.screenshot("back-window-open")
+            d.main { it.onBackPressedDispatcher.onBackPressed() }
+            Kit.waitFor("the page's window closed", 10_000, 300) { d.js(VISIBLE_WINDOWS_JS) == "0" }
+            Thread.sleep(1000)
+            assertFalse("the first Back only closed the window", d.main { it.isFinishing })
+            // nothing open now: Back saves if changed (nothing changed) and leaves
+            d.main { it.onBackPressedDispatcher.onBackPressed() }
+            Kit.waitFor("the editor left on the second Back", 60_000, 300) { d.main { it.isFinishing } }
+            Results.put("back.ok", true)
+        }
+    }
+
+    @Test
+    fun j_afterTheProcessEndedTheSessionComesBackWithTheCopy() {
+        // a read-only source (another app's file, read grant only): the first edit copies it into "Xrero Office"
+        val share = java.io.File(Kit.app.cacheDir, "xr-share").apply { mkdirs() }
+        val src = java.io.File(share, "xr-restore.docx")
+        Kit.blank(OfficeKind.WORD, "en", "xr-restore-src").copyTo(src, overwrite = true)
+        val srcSha = EditorDocument.sha256(src.readBytes())
+        val uri = FileProvider.getUriForFile(Kit.app, Kit.app.packageName + ".fileprovider", src)
+        val ref = FileRef(
+            key = uri.toString(), name = src.name, format = OfficeFormats.detect(src.name, null)!!,
+            origin = Origin.READ_ONLY, uri = uri, place = uri.authority.orEmpty(),
+        )
+        val session = DocumentSession(Kit.app, ref)
+        val token = EditorSessions.put(session)
+        val i = Intent(Kit.app, EditorActivity::class.java)
+            .putExtra(EditorActivity.EXTRA_SESSION, token).putExtra(EditorActivity.EXTRA_TITLE, src.name)
+            .putExtra(EditorActivity.EXTRA_LANG, "en").putExtra("XR_TEST_SESSION", true)
+            .setData(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Ime.select()
+        val first = Kit.inst.startActivitySync(i) as EditorActivity
+        var copy: java.io.File? = null
+        Doc(first, src).let { d ->
+            d.waitReady()
+            typeSavedText(d, "restore")
+            Kit.waitFor("the copy in Xrero Office", 30_000, 300) { session.ref.origin == Origin.OWN }
+            copy = session.ref.file
+            d.save()
+            d.keepLog("xr-restore-before.docx")
+        }
+        val copyFile = copy!!
+        assertEquals("the copy holds the typing", "Saved text", docxText(copyFile))
+        // Android ends the process: the in-memory session is gone; the activity comes back from its saved state
+        assertTrue(EditorSessions.remove(token) != null)
+        Kit.inst.runOnMainSync { first.recreate() }
+        var again: EditorActivity? = null
+        Kit.waitFor("the re-created editor", 60_000, 300) {
+            Kit.inst.runOnMainSync {
+                again = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<EditorActivity>().firstOrNull { it !== first }
+            }
+            again != null
+        }
+        Doc(again!!, copyFile).use { d ->
+            d.waitReady()
+            val restored = EditorSessions.get(token)
+            Results.put("restore.ref", restored?.ref?.toString())
+            assertEquals("the session is back under its token, on the copy", copyFile.canonicalPath, restored?.ref?.file?.canonicalPath)
+            assertEquals("the copy's text is on screen", "Saved text", paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull())
+            Kit.screenshot("restore-reopened")
+            // the next save goes to the copy
+            val c = corpus().getJSONObject("sequences")
+            focusEditor(d)
+            imeRun("restore-more", c.getJSONObject("unsaved").getJSONArray("parts").getJSONObject(0).getJSONArray("steps"), corpus().optInt("keyDelayMs", 60))
+            waitFirstParagraph(d, "Saved text plus unsaved")
+            d.save()
+        }
+        assertEquals("the next save went to the copy", "Saved text plus unsaved", docxText(copyFile))
+        assertTrue("the read-only source was never written", srcSha.contentEquals(EditorDocument.sha256(src.readBytes())))
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -359,6 +554,17 @@ class EngineSpikeTest {
     companion object {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
+
+        /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
+        const val LAYER_JS = "var X=window.__xrAndroidInput;return X?(X.installed?'installed':'present'):'missing';"
+
+        /** a window of the page itself (what a dialog of the editor is), opened over the document */
+        const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +
+            "try{w=new C.UI.Window({title:'xr-back-test',width:260,height:140,modal:true,closable:true});w.show();}catch(e){w=null;}" +
+            "if(!w&&C.UI.info){C.UI.info({msg:'xr-back-test'});}" +
+            "return String(window.jQuery('.asc-window:visible').length);"
+
+        const val VISIBLE_WINDOWS_JS = "return String(window.jQuery('.asc-window:visible').length);"
 
         /**
          * Records into window.__xrTrace (ms since install, event, value) what sdkjs's hidden input does while the

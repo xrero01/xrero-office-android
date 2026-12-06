@@ -125,13 +125,22 @@ class HostBridge(private val host: Host) {
 
     private fun answer(reply: JavaScriptReplyProxy, id: Int, value: Any) {
         if (id <= 0) return
-        reply.postMessage(JSONObject().put("id", id).put("ok", true).put("value", value).toString())
+        post(reply, JSONObject().put("id", id).put("ok", true).put("value", value).toString())
     }
 
     private fun fail(reply: JavaScriptReplyProxy, id: Int, error: String) {
         host.log("bridge: command $id failed: $error")
         if (id <= 0) return
-        reply.postMessage(JSONObject().put("id", id).put("ok", false).put("error", error).toString())
+        post(reply, JSONObject().put("id", id).put("ok", false).put("error", error).toString())
+    }
+
+    /** An answer to a page that may be gone (the editor closed while a save or a pick ran): dropped, never a crash. */
+    private fun post(reply: JavaScriptReplyProxy, message: String) {
+        try {
+            reply.postMessage(message)
+        } catch (e: RuntimeException) {
+            host.log("bridge: answer dropped, the page is gone ($e)")
+        }
     }
 
     companion object {

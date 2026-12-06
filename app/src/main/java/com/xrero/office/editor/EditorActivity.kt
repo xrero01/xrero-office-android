@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,8 +18,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +29,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.xrero.office.BuildConfig
 import com.xrero.office.MainActivity
 import com.xrero.office.R
@@ -46,6 +51,7 @@ import com.xrero.office.files.CopyNotice
 import com.xrero.office.files.DocumentSession
 import com.xrero.office.files.FileRef
 import com.xrero.office.files.OfficeFormats
+import com.xrero.office.files.Origin
 import com.xrero.office.files.RecentFiles
 import com.xrero.office.files.SaveResult
 import com.xrero.office.files.ShareOut
@@ -70,7 +76,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -81,8 +86,11 @@ import java.util.concurrent.Executors
  *
  * Opened by [AppEditorLauncher] with a files-layer session ([EXTRA_SESSION]: where the bytes come from and where every
  * save goes - in place, or into a copy in "Xrero Office" for a read-only source), or directly with an app file
- * ([EXTRA_FILE], files/Documents/...) or a content:// document (intent data) - the engine tests' way in, and the way
- * back after the process was ended. The manifest declares configChanges for everything that would recreate the
+ * ([EXTRA_FILE], files/Documents/...) or a content:// document (intent data) - the engine tests' way in. When Android
+ * ended the process while the editor was in the background, the session is rebuilt from its record ([SessionMemory]:
+ * the document it writes to now, i.e. the copy once one was made), put back under the same token; only when no record
+ * can be read does the intent's own file / URI open, and a content:// one then only as read-only (edits go to a copy,
+ * a notice says so). The manifest declares configChanges for everything that would recreate the
  * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
  * reload loses undo and the selection; plan 2.3). The document is saved when the screen goes to the background
  * (ON_STOP), on Back and before the page reopens in the other language.
@@ -99,13 +107,34 @@ class EditorActivity : ComponentActivity() {
 
     private lateinit var services: AppServices
     private val main = Handler(Looper.getMainLooper())
-    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    /** this screen's background work, safe after onDestroy (a save may end after the activity is gone) */
+    private val work = ActivityWork(Executors.newSingleThreadExecutor(), { main.post(it) }, { !isDestroyed }) { Log.i(TAG, it) }
+    private val memory by lazy { SessionMemory(applicationContext) }
     private var scope: CoroutineScope? = null
+
+    /** the editor finishes: its session record is gone, a late copy must not write it again */
+    @Volatile
+    private var leaving = false
+
+    /** a notice for the first screen (the document came back read-only after the process was ended) */
+    private var pendingNotice: String? = null
 
     /** the files layer's session of this document (null on the direct ways in) and its token */
     private var docSession: DocumentSession? = null
     private var token: String? = null
     private var chrome: EditorChromeSession? = null
+
+    /** the chrome's session of this document (tests: the save problem dialog, the keyboard direction) */
+    val chromeSession: EditorChromeSession? get() = chrome
+
+    /** how the screen is drawn now: right-to-left, dark (tests: Arabic stays right-to-left after a rotation) */
+    @Volatile
+    var layoutRtl: Boolean? = null
+        private set
+
+    @Volatile
+    var darkUi: Boolean? = null
+        private set
 
     /** "en" | "ar": the editor page's language; [switchingTo] = the language the page reopens in */
     private var lang = "en"
@@ -144,11 +173,15 @@ class EditorActivity : ComponentActivity() {
             TestSession.fromIntent(intent)?.let { services.account.startLocalSession(it.name, it.email) }
         }
         token = intent.getStringExtra(EXTRA_SESSION)
-        docSession = token?.let { EditorSessions.get(it) }
+        docSession = token?.let { t -> EditorSessions.get(t) ?: restoreSession(t, savedInstanceState) }
+        token?.let { t -> docSession?.let { memory.remember(t, it.ref) } }
         val doc = documentOf(intent)
         if (doc == null) {
             Toast.makeText(this, R.string.xr_editor_cannot_open, Toast.LENGTH_LONG).show()
-            token?.let { EditorSessions.remove(it) }?.let { s -> io.execute { s.close() } }
+            token?.let { t ->
+                memory.forget(t)
+                EditorSessions.remove(t)?.let { s -> work.io("close the session") { s.close() } }
+            }
             finish()
             return
         }
@@ -189,14 +222,21 @@ class EditorActivity : ComponentActivity() {
         val language = AppLanguage.controller(this)
         val host = Host(doc)
         setContent {
-            XreroTheme {
+            val dark = isSystemInDarkTheme()
+            XreroTheme(darkTheme = dark) {
+                val dir = LocalLayoutDirection.current
+                SideEffect {
+                    layoutRtl = dir == LayoutDirection.Rtl
+                    darkUi = dark
+                }
                 // the chrome's session lives with the activity, also while the wall covers the editor
                 val session = rememberEditorChromeSession(bridge, kind, doc.name, lang, reading, fileId)
                 SideEffect { chrome = session }
+                LaunchedEffect(session) { pendingNotice?.let { session.notify(it); pendingNotice = null } }
                 AccountGate(services, language) {
                     Box(Modifier.fillMaxSize()) {
                         if (editorStarted) {
-                            EditorChrome(session, host) { m -> EditorView(e, m) }
+                            EditorChrome(session, host, onBack = { back(e) }) { m -> EditorView(e, m) }
                         } else {
                             UpdateWebViewScreen(e.support.versionName.ifEmpty { "?" }, onUpdate = { openPlay(e.support) }, onBack = { finish() })
                         }
@@ -238,6 +278,17 @@ class EditorActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        keyboardSeen = false
+        main.postDelayed(keyboardPoll, KEYBOARD_POLL_MS)
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(keyboardPoll)
+        super.onPause()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         engine?.onConfigurationChanged()     // light / dark without a reload
@@ -249,18 +300,117 @@ class EditorActivity : ComponentActivity() {
         outState.putBoolean(STATE_EDITED, edited)
         newFileStamp?.let { outState.putLongArray(STATE_STAMP, it) }
         chrome?.let { outState.putBoolean(STATE_READING, it.reading.reading) }
+        docSession?.let { outState.putString(STATE_REF, SessionRecord.of(it.ref).encode()) }
     }
 
     override fun onDestroy() {
         scope?.cancel()
-        engine?.destroy()
+        main.removeCallbacks(keyboardPoll)
+        engine?.destroy()                    // a save that still runs keeps the page until it ends (EditorEngine)
         if (isFinishing) {
+            leaving = true
             discardUntouchedNewFile()
-            val s = token?.let { EditorSessions.remove(it) }
-            if (s != null) io.execute { s.close() }
+            val t = token
+            val s = t?.let { EditorSessions.remove(it) }
+            if (s != null) work.io("close the session") { s.close() }
+            if (t != null) memory.forget(t)
         }
-        io.shutdown()
+        work.close()
         super.onDestroy()
+    }
+
+    /**
+     * Android ended the process while this editor was in the background: its session went with it. Rebuilt from the
+     * record (the preferences one is newest: a copy made while Android took the saved state is in it), else from
+     * the saved state; else the intent's own app file; else - last resort - the intent's content:// document, opened
+     * READ-ONLY (edits go to a copy in "Xrero Office"; the original is never written) with a notice.
+     */
+    private fun restoreSession(token: String, state: Bundle?): DocumentSession? {
+        val app = applicationContext
+        val records = listOfNotNull(memory.recall(token), SessionRecord.decode(state?.getString(STATE_REF)))
+        var ref = records.firstNotNullOfOrNull { SessionMemory.rebuild(app, it) }
+        if (ref == null) {
+            ref = intent.getStringExtra(EXTRA_FILE)?.let { path ->
+                File(path).takeIf { it.isFile }?.let { XreroFiles.ownRef(app, it) }
+            }
+        }
+        if (ref == null) {
+            ref = intent.data?.takeIf { it.scheme == "content" && UriAccess.canRead(app, it) }?.let { uri ->
+                val name = intent.getStringExtra(EXTRA_TITLE) ?: UriAccess.info(app, uri).name
+                val format = OfficeFormats.detect(name, null)
+                if (name == null || format == null) null
+                else FileRef(key = uri.toString(), name = name, format = format, origin = Origin.READ_ONLY, uri = uri, place = uri.authority.orEmpty())
+            }?.also { pendingNotice = getString(R.string.xr_editor_reopened_read_only) }
+        }
+        val r = ref ?: run {
+            Log.w(TAG, "session $token is gone and could not be rebuilt")
+            return null
+        }
+        Log.i(TAG, "session rebuilt after the process ended: ${r.origin} ${r.format.ext}")
+        return DocumentSession(app, r).also { EditorSessions.restore(token, it) }
+    }
+
+    /**
+     * Back (the system's, predictive): an open menu or dialog of the page closes first (window.__xrBack); otherwise
+     * the chrome saves if changed and leaves - only once the save really ended well, else the editor stays open with
+     * the save problem dialog.
+     */
+    private fun back(e: EditorEngine) {
+        val close = { chrome?.close { leave() } ?: leave() }
+        if (!e.ready) {
+            close()
+            return
+        }
+        e.call("return window.__xrBack ? __xrBack() : 'none';") { r, _ ->
+            if (r == "closed") Log.i(TAG, "back: closed the page's menu / dialog") else close()
+        }
+    }
+
+    // ---- keyboard language -> paragraph direction (plan C1, iOS currentInputModeDidChange) -------------------------
+
+    /** the keyboard's language when it was last looked at (while the keyboard is up) */
+    private var keyboardTag: String? = null
+    private var keyboardSeen = false
+
+    /**
+     * Android tells apps nothing when the keyboard's language changes (Gboard's globe key, Samsung's space-bar swipe):
+     * while the keyboard is up the current subtype is read every [KEYBOARD_POLL_MS] (one cheap system call, never per
+     * keystroke); a change reaches the chrome, which changes the direction of an EMPTY paragraph only.
+     */
+    private val keyboardPoll: Runnable = object : Runnable {
+        override fun run() {
+            try {
+                checkKeyboardLanguage()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "keyboard language: $e")
+            }
+            main.postDelayed(this, KEYBOARD_POLL_MS)
+        }
+    }
+
+    private fun checkKeyboardLanguage() {
+        val c = chrome ?: return
+        if (!c.imeVisible) {
+            keyboardSeen = false                 // the next keyboard starts a new observation
+            return
+        }
+        val tag = keyboardLanguage()
+        if (!keyboardSeen) {
+            // the language the keyboard came up in is not a change: the document's own direction stays
+            keyboardSeen = true
+            keyboardTag = tag
+            return
+        }
+        if (tag == keyboardTag) return
+        keyboardTag = tag
+        c.keyboardLanguageChanged(tag, composing = false)
+    }
+
+    /** The current keyboard's language ("ar", "en-US"); null when it names none (emoji, voice, a test keyboard). */
+    @Suppress("DEPRECATION")
+    private fun keyboardLanguage(): String? {
+        val sub = getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype ?: return null
+        return sub.languageTag.takeIf { it.isNotEmpty() } ?: sub.locale.takeIf { it.isNotEmpty() }?.replace('_', '-')
     }
 
     /**
@@ -296,7 +446,7 @@ class EditorActivity : ComponentActivity() {
             val key = docSession?.ref?.key
             if (key != null) {
                 val app = applicationContext
-                io.execute { RecentFiles.get(app).remove(key) }
+                work.io("forget the removed file") { RecentFiles.get(app).remove(key) }
             }
         }
     }
@@ -324,11 +474,20 @@ class EditorActivity : ComponentActivity() {
 
         override fun write(bytes: ByteArray) {
             when (val r = session.save(bytes)) {
-                is SaveResult.Saved -> main.post { refreshFacts() }
-                is SaveResult.SavedAsCopy -> main.post { copyMade(r.ref, r.notice) }
+                is SaveResult.Saved -> work.ui("file facts") { refreshFacts() }
+                is SaveResult.SavedAsCopy -> {
+                    rememberRef(r.ref)               // now, on this thread: the process may end before the main thread runs
+                    work.ui("copy made") { copyMade(r.ref, r.notice) }
+                }
                 is SaveResult.Failed -> throw IOException(r.error.message ?: r.error.toString())
             }
         }
+    }
+
+    /** The session's document moved (a copy): its record follows, unless the editor is finishing. Any thread. */
+    private fun rememberRef(ref: FileRef) {
+        val t = token ?: return
+        if (!leaving) memory.remember(t, ref)
     }
 
     /** The edits now live in a copy in "Xrero Office": the title follows, Home's Recent lists it, the notice once. */
@@ -345,7 +504,7 @@ class EditorActivity : ComponentActivity() {
         val app = applicationContext
         val doc = engine?.document ?: return
         val session = docSession
-        io.execute {
+        work.io("file facts") {
             facts = try {
                 val ref = session?.ref
                 val file = ref?.file ?: doc.file
@@ -388,7 +547,7 @@ class EditorActivity : ComponentActivity() {
             val app = applicationContext
             val session = docSession
             val title = chrome?.fileName ?: doc.name
-            io.execute {
+            val queued = work.io("share") {
                 val intent = try {
                     if (session != null) {
                         ShareOut.chooserForSession(app, session, title)
@@ -406,11 +565,12 @@ class EditorActivity : ComponentActivity() {
                     Log.w(TAG, "share: $e")
                     null
                 }
-                main.post {
+                work.ui("share") {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
                 }
             }
+            if (!queued) chrome?.notify(getString(com.xrero.office.ui.R.string.xr_file_share_failed))
         }
 
         override fun openAccount() {
@@ -448,9 +608,10 @@ class EditorActivity : ComponentActivity() {
         override fun onFirstEdit() {
             edited = true
             val session = docSession ?: return
-            io.execute {
-                val notice = session.noteEdited() ?: return@execute
-                main.post { copyMade(notice.copy, notice) }
+            work.io("copy on the first edit") {
+                val notice = session.noteEdited()
+                rememberRef(session.ref)
+                if (notice != null) work.ui("copy made") { copyMade(notice.copy, notice) }
             }
         }
 
@@ -458,9 +619,9 @@ class EditorActivity : ComponentActivity() {
         override fun shareExport(file: File) {
             val app = applicationContext
             val title = file.name
-            io.execute {
+            work.io("share a copy") {
                 val intent = ShareOut.chooserForExport(app, file.path, title)
-                main.post {
+                work.ui("share a copy") {
                     if (intent != null) startSafely(intent)
                     else chrome?.notify(getString(com.xrero.office.editor.chrome.R.string.xrc_export_failed))
                 }
@@ -559,6 +720,10 @@ class EditorActivity : ComponentActivity() {
         private const val STATE_EDITED = "xr.editor.edited"
         private const val STATE_STAMP = "xr.editor.stamp"
         private const val STATE_READING = "xr.editor.reading"
+        private const val STATE_REF = "xr.editor.ref"
+
+        /** how often the keyboard's language is looked at while the keyboard is up */
+        private const val KEYBOARD_POLL_MS = 700L
 
         fun intent(context: Context, file: File, lang: String? = null): Intent =
             Intent(context, EditorActivity::class.java).putExtra(EXTRA_FILE, file.absolutePath).apply {

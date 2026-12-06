@@ -1,5 +1,6 @@
 package com.xrero.office.design
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -10,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -19,15 +21,34 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xrero.office.settings.AppLanguage
+import com.xrero.office.settings.LanguageChoice
 
 /**
  * The interface language is Arabic: the per-app language (Settings › Language, the wall's switch) or the phone's own
  * language when the app follows the system. One source drives native layout, type and the editor launcher (plan 9.1,
  * principle 5).
+ *
+ * Android 10-12: the per-app language lives only in each activity's base context (AppLanguage.wrap). After a
+ * configuration change the activity handles itself (rotation, dark mode, a new window size - the editor declares
+ * them), Compose's LocalConfiguration is the SYSTEM's configuration again: read from there, an Arabic app on an
+ * English phone turned left-to-right after a rotation (review finding). So the stored choice decides there; the
+ * configuration only when the app follows the phone. (Android 13+: the system applies the per-app language to every
+ * configuration itself.) LocalConfiguration is read either way, so a change still recomposes.
  */
 @Composable
 @ReadOnlyComposable
-fun isArabicUi(): Boolean = LocalConfiguration.current.locales.let { !it.isEmpty && it[0].language == "ar" }
+fun isArabicUi(): Boolean {
+    val config = LocalConfiguration.current
+    if (Build.VERSION.SDK_INT < 33) {
+        when (AppLanguage.current(LocalContext.current)) {
+            LanguageChoice.ARABIC -> return true
+            LanguageChoice.ENGLISH -> return false
+            LanguageChoice.SYSTEM -> Unit
+        }
+    }
+    return config.locales.let { !it.isEmpty && it[0].language == "ar" }
+}
 
 /**
  * The type scale of plan section 9.3. System fonts (Roboto / the system Arabic UI font) so the user's font scale and

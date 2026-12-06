@@ -138,6 +138,43 @@ function load(cfg) {
   t.reply({ id: last.id, ok: true, value: true });
   ok((await p3) === true, 'base64 save resolves');
 
+  // ---- every save's end reaches the app: sdkjs assigns DesktopOfflineAppDocumentEndSave later, the bridge wraps it
+  {
+    t = load(cfg);
+    const calls = [];
+    t.window.DesktopOfflineAppDocumentEndSave = function (code, hash) { calls.push([code, hash]); return 'engine'; };
+    const r0 = t.window.DesktopOfflineAppDocumentEndSave(2, '');
+    const end = JSON.parse(t.sent[t.sent.length - 1]);
+    ok(end.cmd === 'ui' && end.c === 'save-end' && end.p === '2', 'EndSave(2) posts save-end 2 to the app');
+    ok(r0 === 'engine' && calls.length === 1 && calls[0][0] === 2, 'EndSave: the engine function still runs');
+    t.window.DesktopOfflineAppDocumentEndSave(0, '');
+    ok(JSON.parse(t.sent[t.sent.length - 1]).p === '0' && calls.length === 2, 'EndSave(0) posts save-end 0');
+  }
+
+  // ---- Back: an open web menu or window of the page closes first; 'none' when nothing is open
+  {
+    t = load(cfg);
+    ok(t.window.__xrBack() === 'none', '__xrBack with no editor UI -> none');
+    let active = 1, hidden = 0;
+    t.window.Common = { UI: { Menu: { Manager: { hideAll: () => { const was = active > 0; if (was) { active = 0; hidden++; } return was; } } } } };
+    ok(t.window.__xrBack() === 'closed' && hidden === 1, '__xrBack closes an open menu (Menu.Manager.hideAll)');
+    let esc = 0, visible = [{ id: 'w1' }];
+    const jq = function (sel) {
+      if (sel === '.asc-window:visible') {
+        const list = visible.slice();
+        const api = { not: () => api, last: () => ({ length: list.length ? 1 : 0, get: () => list[list.length - 1] }) };
+        return api;
+      }
+      return { trigger: (e) => { if (e.keyCode === 27) { esc++; } } };
+    };
+    jq.Event = (type, o) => Object.assign({ type }, o);
+    t.window.jQuery = jq;
+    ok(t.window.__xrBack() === 'closed' && esc === 1, '__xrBack sends ESC to the top window of the page');
+    ok(t.window.__xrBack() === 'none' && esc === 1, '__xrBack: a window that stays after ESC does not trap Back (none)');
+    visible = [];
+    ok(t.window.__xrBack() === 'none', '__xrBack with nothing open -> none (the app saves and leaves)');
+  }
+
   // ---- not an app frame: no port, no host
   const w2 = { __xrHostConfig: {}, location: { origin: 'https://example.com' } };
   const c2 = { window: w2, location: w2.location, JSON, Promise };

@@ -4,6 +4,7 @@ import com.xrero.office.editor.chrome.bridge.CallResult
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
 import com.xrero.office.editor.chrome.bridge.EditorState
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -49,9 +50,23 @@ class FakeEditorBridge(initial: EditorState = EditorState()) : EditorBridge {
     override fun clearStagedPick() { stagedCleared++ }
     override fun hideKeyboard() { keyboardHidden++ }
     override fun focusEditor() { editorFocused++ }
-    override fun requestSave(onlyIfModified: Boolean, done: (() -> Unit)?) {
+    /** What the next save requests answer (one by one; [SaveOutcome.Saved] when empty). */
+    val saveOutcomes = ArrayDeque<SaveOutcome>()
+    /** Saves that wait (the test answers them with [finishSave]); false = answered at once from [saveOutcomes]. */
+    var holdSaves = false
+    private val heldSaves = ArrayDeque<(SaveOutcome) -> Unit>()
+
+    override fun requestSave(onlyIfModified: Boolean, done: ((SaveOutcome) -> Unit)?) {
         saveRequests += onlyIfModified
-        done?.invoke()
+        if (holdSaves) { done?.let { heldSaves.addLast(it) }; return }
+        done?.invoke(saveOutcomes.removeFirstOrNull() ?: SaveOutcome.Saved)
+    }
+
+    /** Answers the oldest held save; false when none was waiting. */
+    fun finishSave(outcome: SaveOutcome): Boolean {
+        val d = heldSaves.removeFirstOrNull() ?: return false
+        d(outcome)
+        return true
     }
     override fun typeText(text: String) { typed += text }
 

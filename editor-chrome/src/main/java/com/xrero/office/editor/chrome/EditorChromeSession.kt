@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalResources
 import com.xrero.office.editor.chrome.bridge.EditorBridge
 import com.xrero.office.editor.chrome.bridge.EditorEvent
 import com.xrero.office.editor.chrome.bridge.MiniJson
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import com.xrero.office.editor.chrome.ui.AndroidChromeClipboard
 import com.xrero.office.editor.chrome.ui.ChromeClipboard
 import com.xrero.office.editor.chrome.ui.EditMenuRequest
@@ -140,9 +141,12 @@ class EditorChromeSession(
         }
     }
 
-    /** The page reopens in [target]: save, then the host sets the per-app language and reloads (iOS `xrero:lang:`). */
+    /**
+     * The page reopens in [target]: save, then the host sets the per-app language and reloads (iOS `xrero:lang:`).
+     * The reload drops the page, so it happens only once the save ended well (else the save problem dialog).
+     */
     fun switchLanguage(target: String, host: EditorChromeHost) {
-        bridge.requestSave {
+        saveThen(onlyIfModified = false) {
             barStatus.reopening()
             host.switchLanguage(target)
         }
@@ -219,14 +223,97 @@ class EditorChromeSession(
         formatHadKeyboard = false
     }
 
-    /** Back: save when something changed, then leave - after 10 s at the latest (a stuck save never traps the user). */
+    /**
+     * Back (and the page's File ▸ Close): save when something changed, then leave - ONLY when the document on disk
+     * holds what the editor holds ([SaveOutcome.safe]). A failed save, or one that has not answered after
+     * [CLOSE_WAIT_MS], keeps the editor (and the WebView with the edits) open and shows [saveProblem]: Try again /
+     * Share a copy / Leave without saving. A slow save that then succeeds still leaves, as the user asked.
+     */
     fun close(leave: () -> Unit) {
+        if (closing) return                                   // Back again while the save runs: one close at a time
         reading.remember(readingMemory, fileId)
-        var finished = false
-        val finish = { if (!finished) { finished = true; leave() } }
-        bridge.requestSave(onlyIfModified = true) { finish() }
-        main.postDelayed({ finish() }, 10_000)
+        if (tooLarge) { leave(); return }                    // the page is gone: nothing more can be saved
+        saveThen(onlyIfModified = true, leave)
     }
+
+    /** Saves, then runs [leave] - only when the save ended well; otherwise [saveProblem] keeps the editor open. */
+    private fun saveThen(onlyIfModified: Boolean, leave: () -> Unit) {
+        if (closing) return
+        closing = true
+        saveProblem = null
+        leaveAction = leave
+        lastOnlyIfModified = onlyIfModified
+        val attempt = ++closeAttempt
+        main.postDelayed({
+            if (closing && attempt == closeAttempt && saveProblem == null) {
+                controller.log("close: no answer from the save after ${CLOSE_WAIT_MS / 1000} s - the editor stays open")
+                saveProblem = SaveProblem(failed = null)
+            }
+        }, CLOSE_WAIT_MS)
+        bridge.requestSave(onlyIfModified) { outcome ->
+            if (attempt != closeAttempt) return@requestSave   // the user chose something else meanwhile
+            closing = false
+            if (outcome.safe) {
+                saveProblem = null
+                leaveAction = null
+                leave()
+            } else {
+                val why = (outcome as? SaveOutcome.Failed)?.reason ?: outcome.toString()
+                controller.log("close: the save failed ($why) - the editor stays open")
+                saveProblem = SaveProblem(failed = why)
+            }
+        }
+    }
+
+    /** The save problem dialog's Try again: the same close, saved again. */
+    fun retryClose() {
+        val leave = leaveAction ?: return
+        saveProblem = null
+        closing = false
+        closeAttempt++
+        saveThen(lastOnlyIfModified, leave)
+    }
+
+    /**
+     * The save problem dialog's Share a copy: the editor converts what is on screen into a copy in xr-export (Export ▸
+     * in the document's own format) and the share sheet offers it ('export' -> host.shareExport). Null for PDF: x2t
+     * writes no PDF copy (the dialog then shows no such button).
+     */
+    val copyFormat: String? get() = kind.exportFormats.firstOrNull()
+
+    fun shareCopyAfterFailedSave() {
+        val ext = copyFormat ?: return
+        saveProblem = null
+        closing = false
+        closeAttempt++
+        controller.export(ext)
+    }
+
+    /** The save problem dialog's Leave without saving (the user's own choice: the edits are dropped). */
+    fun leaveWithoutSaving() {
+        val leave = leaveAction
+        saveProblem = null
+        closing = false
+        closeAttempt++
+        leaveAction = null
+        controller.log("close: left without saving (the user's choice)")
+        leave?.invoke()
+    }
+
+    /** The dialog was dismissed: the editor stays open, nothing more happens until the next Back. */
+    fun dismissSaveProblem() {
+        saveProblem = null
+        closing = false
+        closeAttempt++
+    }
+
+    /** The close in progress, and the dialog's state (null = no dialog). */
+    private var closing = false
+    private var closeAttempt = 0
+    private var leaveAction: (() -> Unit)? = null
+    private var lastOnlyIfModified = true
+    var saveProblem by mutableStateOf<SaveProblem?>(null)
+        private set
 
     /** Edit / Done. */
     fun toggleReading() = reading.toggle(controller, readingMemory, fileId)
@@ -259,7 +346,15 @@ class EditorChromeSession(
         val request = menu.showInfo(controller)
         main.postDelayed({ menu.stopCounting(request) }, 15_000)
     }
+
+    companion object {
+        /** How long Back waits for the save before it says so (the editor stays open either way). */
+        const val CLOSE_WAIT_MS = 20_000L
+    }
 }
+
+/** Leaving the editor could not save: [failed] = the reason, or null when the save has not answered yet. */
+data class SaveProblem(val failed: String?)
 
 /**
  * The session for one open document, kept across recompositions and configuration changes of the composable

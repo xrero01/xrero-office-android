@@ -31,6 +31,7 @@ import com.xrero.office.BuildConfig
 import com.xrero.office.bridge.AssetRoutes
 import com.xrero.office.bridge.HostBridge
 import com.xrero.office.bridge.WebViewSupport
+import com.xrero.office.editor.chrome.bridge.SaveOutcome
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,6 +46,7 @@ import java.io.InputStream
 import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /** One command or log line from the editor page (iOS `parent.onCommand(cmd, param)`). */
 data class EngineEvent(val cmd: String, val param: String = "")
@@ -125,7 +127,12 @@ class EditorEngine(
     private var edited = false
     private var terminations = listOf<Long>()
     private var pendingRecovery: RecoveryNotice? = null
-    private var onSaved: (() -> Unit)? = null
+    /** whoever waits for the save in progress (requestSave): each gets its outcome once, when that save ends */
+    private val saveWaiters = ArrayList<(SaveOutcome) -> Unit>()
+    /** a save of the page is running ("save start" .. the page's 'save-end' / the app's write) */
+    private var saveRunning = false
+    /** when the app's own write last failed (the page then also ends that save with code 2: one notice, not two) */
+    private var writeFailedAt = 0L
     private var loadedTheme = ""
     private var themeInFlight = ""
     private val watchdog = Runnable {
@@ -236,6 +243,10 @@ class EditorEngine(
             val rules = setOf(AssetRoutes.ORIGIN)
             scripts += WebViewCompat.addDocumentStartJavaScript(w, bridgeScript(), rules)
             scripts += WebViewCompat.addDocumentStartJavaScript(w, hostScript, rules)
+            // the Android keyboard layer (web-android/xr-android-input.js, feat/ime): after xr-host.js, same origin
+            // rule; it installs itself in the editor frames only (Word) and does nothing in any other frame
+            inputScript?.let { scripts += WebViewCompat.addDocumentStartJavaScript(w, it, rules) }
+                ?: log("android input layer: web/xr-android-input.js missing - NOT loaded")
         }
         val layout = if (activity.resources.configuration.screenWidthDp < 600) "compact" else "regular"
         val url = Uri.parse("${AssetRoutes.ORIGIN}/app/editors/web-apps/apps/api/documents/xr-editor.html").buildUpon()
@@ -262,6 +273,7 @@ class EditorEngine(
     }
 
     private val hostScript: String by lazy { asset("web/xr-host.js") }
+    private val inputScript: String? by lazy { try { asset("web/xr-android-input.js") } catch (e: java.io.IOException) { null } }
     private val bridgeSource: String by lazy { asset("web/xr-bridge-android.js") }
 
     private fun asset(path: String) = activity.assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }
@@ -302,7 +314,7 @@ class EditorEngine(
 
     override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
-        io.execute {
+        val queued = background("save") {
             val err = try {
                 document.write(activity.contentResolver, bytes)
                 null
@@ -312,20 +324,24 @@ class EditorEngine(
             main.post {
                 done(err)
                 val ms = SystemClock.elapsedRealtime() - t0
+                saveRunning = false
                 if (err == null) {
                     log("saved to the document: ${bytes.size} bytes, written and read back in $ms ms")
                     emit("saved", bytes.size.toString())
+                    endSave(SaveOutcome.Saved)
                 } else {
                     log("save failed: $err")
+                    writeFailedAt = SystemClock.elapsedRealtime()
                     emit("save-failed", err)
+                    endSave(SaveOutcome.Failed(err))
                 }
-                onSaved?.let { onSaved = null; it() }
             }
         }
+        if (!queued) done(CLOSED)
     }
 
     override fun export(name: String, bytes: ByteArray, done: (String?) -> Unit) {
-        io.execute {
+        val queued = background("export") {
             val dir = File(activity.cacheDir, "xr-export").apply { mkdirs() }
             val out = File(dir, name.substringAfterLast('/').ifEmpty { "export" })
             val err = try {
@@ -339,6 +355,7 @@ class EditorEngine(
                 if (err == null) emit("export", out.path) else emit("export-failed", err)
             }
         }
+        if (!queued) done(CLOSED)
     }
 
     override fun media(name: String, bytes: ByteArray) {
@@ -364,10 +381,11 @@ class EditorEngine(
             if (uri == null) {
                 done(null)
             } else {
-                io.execute {
+                val queued = background("picture") {
                     val got = try { readPicture(uri) } catch (e: Exception) { null }
                     main.post { done(got?.let { pickAnswer(it.first, mimeOf(it.first), it.second) }) }
                 }
+                if (!queued) done(null)
             }
         }
     }
@@ -403,6 +421,10 @@ class EditorEngine(
                 return
             }
             "modified" -> edited = p == "1"
+            "save-end" -> {                      // the page ended a save (xr-bridge-android.js EndSave wrapper)
+                saveEnded(p)
+                return
+            }
             "ready" -> {
                 ready = true
                 main.removeCallbacks(watchdog)
@@ -434,6 +456,7 @@ class EditorEngine(
     }
 
     override fun log(m: String) {
+        if (m.startsWith("save start")) saveRunning = true      // xr-host.js LocalFileSave (also the user's own Save)
         if (logLines.size >= MAX_LOG) logLines.subList(0, MAX_LOG / 10).clear()
         logLines += m
         if (BuildConfig.DEBUG) Log.i(TAG, m)
@@ -495,10 +518,16 @@ class EditorEngine(
 
     /**
      * The shell's save entry point (iOS requestSave): engine -> x2t -> the "save" message -> the document. [done]
-     * runs once the file is written and read back, or at once when there was nothing to save or no editor.
+     * runs once: [SaveOutcome.Saved] when the file is written and read back; [SaveOutcome.Failed] when the write or
+     * the page's conversion failed (the page's 'save-end' 2, at once - never a timeout) or the page ended; at once
+     * [SaveOutcome.Unmodified] when there was nothing to save (or, while another save runs, when THAT save ends) and
+     * [SaveOutcome.NoEditor] when no editor page is up.
      */
-    fun requestSave(onlyIfModified: Boolean = false, done: (() -> Unit)? = null) {
-        onSaved = done
+    fun requestSave(onlyIfModified: Boolean = false, done: ((SaveOutcome) -> Unit)? = null) {
+        // the waiter is in the list before the page can answer, so a fast save cannot end unseen
+        var answered = false
+        val waiter: ((SaveOutcome) -> Unit)? = done?.let { d -> { o: SaveOutcome -> if (!answered) { answered = true; d(o) } } }
+        waiter?.let { saveWaiters += it }
         val check = if (onlyIfModified) {
             "try{var a=w.Asc&&w.Asc.editor||w.editor;if(a){var m=a.isDocumentModified?a.isDocumentModified():" +
                 "(a.asc_isDocumentModified?a.asc_isDocumentModified():true);if(!m)return 'unmodified';}}catch(e){}"
@@ -509,9 +538,51 @@ class EditorEngine(
         call(js) { r, e ->
             val res = (r as? String) ?: e ?: "?"
             log("native save request: $res")
-            if (res != "ok") onSaved?.let { onSaved = null; it() }
+            if (res == "ok") {
+                saveRunning = true
+                return@call                                  // the waiter ends with this save
+            }
+            // nothing changed - but a save that is still running (ON_STOP, the user's own Save) must end first:
+            // leaving now would drop the page under it
+            if (res == "unmodified" && saveRunning) return@call
+            if (waiter == null || !saveWaiters.remove(waiter)) return@call
+            waiter(
+                when {
+                    res == "unmodified" -> SaveOutcome.Unmodified
+                    e == "no editor" || e == "no editor frame" || res == "no save entry" -> SaveOutcome.NoEditor
+                    else -> SaveOutcome.Failed(res)
+                },
+            )
         }
     }
+
+    /** The page ended a save with [code] (0 = this file written, 1 = a Save As copy / cancelled, else failed). */
+    private fun saveEnded(code: String) {
+        saveRunning = false
+        when (code) {
+            "0" -> endSave(SaveOutcome.Saved)               // the write's own answer normally came first
+            "1" -> endSave(SaveOutcome.Unmodified)          // a copy, not this file: whoever waited on "unmodified"
+            else -> {
+                val reason = "the editor could not save the document (code $code)"
+                // the app's own write failure ends in code 2 too: that one was already said
+                if (SystemClock.elapsedRealtime() - writeFailedAt > 5_000) {
+                    log("save failed in the page: $reason")
+                    emit("save-failed", reason)
+                }
+                endSave(SaveOutcome.Failed(reason))
+            }
+        }
+    }
+
+    private fun endSave(outcome: SaveOutcome) {
+        if (saveWaiters.isEmpty()) return
+        val waiting = ArrayList(saveWaiters)
+        saveWaiters.clear()
+        for (w in waiting) w(outcome)
+    }
+
+    /** a save is running in the page (the activity keeps it alive; tests read it) */
+    val saving: Boolean get() = saveRunning
 
     /** ON_STOP (plan 2.2): the document is saved when the app leaves the screen, if it changed. */
     fun saveOnStop() {
@@ -623,8 +694,10 @@ class EditorEngine(
         main.removeCallbacks(watchdog)
         destroyWebView(view)
         ready = false
-        // a save that was running in the dead page can never finish: whoever waits for it goes on
-        onSaved?.let { onSaved = null; it() }
+        // a save that was running in the dead page can never finish: whoever waits for it hears that it failed (the
+        // edits since the last save are gone with the page; the recovery notice says so)
+        saveRunning = false
+        endSave(SaveOutcome.Failed("the editor page ended"))
         if (visible) terminations = terminations.filter { now - it < 60_000 } + now
         if (terminations.size >= 2) {
             pendingRecovery = null
@@ -647,16 +720,54 @@ class EditorEngine(
         return true
     }
 
+    /**
+     * The activity is going away. A save that is running keeps the page (and this engine's IO thread) until it ends -
+     * the finding of the review: never drop the WebView under a save in flight - at most [DESTROY_GRACE_MS]; the
+     * page is already out of the window then, its JavaScript and the write go on.
+     */
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
         main.removeCallbacks(watchdog)
+        saveWaiters.clear()
+        if (saveRunning && web != null) {
+            log("closing while a save runs: the page stays until it ends (at most ${DESTROY_GRACE_MS / 1000} s)")
+            val finish = Runnable { finishDestroy() }
+            saveWaiters += { _: SaveOutcome -> main.removeCallbacks(finish); finishDestroy() }
+            main.postDelayed(finish, DESTROY_GRACE_MS)
+            return
+        }
+        finishDestroy()
+    }
+
+    private var destroyed = false
+    private var torn = false
+
+    private fun finishDestroy() {
+        if (torn) return
+        torn = true
+        saveWaiters.clear()
         removeScripts()
         web?.let { destroyWebView(it) }
         io.shutdown()
     }
 
+    /** Runs [block] on the engine's IO thread; false once the engine was torn down (never throws). */
+    private fun background(what: String, block: () -> Unit): Boolean = try {
+        if (io.isShutdown) throw RejectedExecutionException("shut down")
+        io.execute(block)
+        true
+    } catch (e: RejectedExecutionException) {
+        log("$what: skipped, the editor has closed")
+        false
+    }
+
     companion object {
         const val TAG = "XrEditor"
         const val WATCHDOG_MS = 40_000L
+        /** how long a closing editor keeps the page for a save that is still running */
+        const val DESTROY_GRACE_MS = 30_000L
+        private const val CLOSED = "the editor has closed"
         private const val MAX_LOG = 20_000
     }
 }
