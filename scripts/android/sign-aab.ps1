@@ -297,6 +297,7 @@ Write-Host "   size   : $([math]::Round((Get-Item $signed).Length / 1MB, 1)) MB"
 Write-Host "   SHA-256: $signedHash"
 Write-Host "   source : $($script:sourceNote)"
 Write-Host "   upload certificate SHA-256: $fingerprint"
-Write-Host ' Drag this file into Play Console > Test and release > Closed testing > Create new release.'
+Write-Host ' Upload it in the track your guide step names (docs/play/OWNER-STEPS-AR.md):'
+Write-Host '   the FIRST upload goes to Play Console > Test and release > Internal testing > Create new release.'
 Write-Host '============================================================================' -ForegroundColor Green
 exit 0
