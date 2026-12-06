@@ -460,7 +460,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                 "${lang.uppercase()} word first)" +
                 (Regex("lineBreaks=([1-9][0-9]*)").find(saved.note)?.let { "; ${it.groupValues[1]} Enter(s) saved as a line break <w:br/> inside a paragraph, not a new paragraph" } ?: ""),
             screenshot = false)
-        val ours = saved.runs.filter { r -> expected.split(' ', '\n').any { w -> w.isNotBlank() && r.text.contains(w) } }
+        val ours = saved.runs.filter { r -> expected.split(' ', '\n').any { w -> w.isNotBlank() && r.text.contains(w, ignoreCase = true) } } // ignoreCase: 'Hello', the sentence capital
         val bold = ours.isNotEmpty() && ours.all { it.bold }
         val arabicCs = ours.filter { Kit.hasArabic(it.text) }
         rec.step(kind, "saved-bold", if (bold) PASS else FAIL,

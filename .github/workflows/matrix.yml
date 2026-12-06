@@ -233,6 +233,10 @@ jobs:
         if: ${{ always() }}
         run: |
           cp apks/subject.txt out/ 2>/dev/null || true
+          # upload-artifact refuses ? : * < > | " in a path: rename such files so one name cannot lose the artifact
+          find out -depth -name '*[?:*<>|"]*' | while read -r f; do
+            mv "$f" "$(dirname "$f")/$(basename "$f" | tr '?:*<>|"' '_______')"
+          done
           python3 matrix/summarize.py out --title "${{ matrix.id }} (${{ matrix.device }})" --json "out/${{ matrix.id }}-summary.json" >> "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v7

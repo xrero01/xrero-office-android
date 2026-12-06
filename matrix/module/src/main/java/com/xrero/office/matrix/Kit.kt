@@ -382,7 +382,9 @@ class Recorder(val cell: String, val suite: String) {
     /** a text file next to the results (keyboard dumps, logs) */
     fun attach(name: String, text: String) {
         try {
-            File(dir, "$suite-$name").writeText(text)
+            // only file-system-safe names: upload-artifact refuses ? : * < > | " (run 47590027980 lost api36-tablet's
+            // whole artifact to a 'setup-gboard-?.txt' written while Gboard's layout was unknown)
+            File(dir, "$suite-$name".replace(Regex("[^A-Za-z0-9._-]"), "_")).writeText(text)
         } catch (e: Exception) {
             Log.w(TAG, "attach $name", e)
         }
