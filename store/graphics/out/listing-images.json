@@ -78,7 +78,7 @@
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات .docx وعدّلها واحفظها",
+   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "e553038d251f06ba52092055547ee11caa146ae24b3211f923ea7bee34ab4678"
@@ -87,7 +87,7 @@
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات .xlsx",
+   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "e6a355b128f8edd127c967934a2435823dc62ec9ac7e61711b9d7aa498ca4ac1"
@@ -96,7 +96,7 @@
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات .pptx واعرضها بملء الشاشة",
+   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "9ac3fca582f7447dea7b7a520b51650104198bb1fdbe3c839991a7c79c1ef799"
@@ -186,7 +186,7 @@
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات .docx وعدّلها واحفظها",
+   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "e16e0b80071938cd3ddcd3ceb0173c3c501073cac263ad9da6e99db5803c2d93"
@@ -195,7 +195,7 @@
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات .xlsx",
+   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "4ab1e733b41226222c1305fda1e588b47406375344f988a7c90e6dcaebb811a6"
@@ -204,7 +204,7 @@
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات .pptx واعرضها بملء الشاشة",
+   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "0672bcd55a5049c9b885a350f1747a13c75eb512f7aca0e13ed0c56f292d1271"
@@ -294,7 +294,7 @@
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات .docx وعدّلها واحفظها",
+   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "61dda5dd1dbb2b8da9a99c996d90360384e46365d95463520e684f170892431e"
@@ -303,7 +303,7 @@
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات .xlsx",
+   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "e32515834232d3b916a28070149633de18bc7869a9c2221505ac764fb67e32da"
@@ -312,7 +312,7 @@
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات .pptx واعرضها بملء الشاشة",
+   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
    "raw_sha256": "87c277575bec82fda163f66ebdec2f658dbba5c52df8580456431f04c430a971"
@@ -356,7 +356,7 @@
   {
    "locale": "ar",
    "screen": "01-arabic-document",
-   "text": "اكتب بالعربية من اليمين إلى اليسار / افتح مستندات .docx وعدّلها واحفظها",
+   "text": "اكتب بالعربية من اليمين إلى اليسار / افتح مستندات ‎.docx وعدّلها واحفظها",
    "tests": [],
    "evidence": ""
   },
@@ -370,7 +370,7 @@
   {
    "locale": "ar",
    "screen": "02-spreadsheet",
-   "text": "جداول ومعادلات / عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx",
+   "text": "جداول ومعادلات / عدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "tests": [],
    "evidence": ""
   },
@@ -384,7 +384,7 @@
   {
    "locale": "ar",
    "screen": "03-presentation",
-   "text": "عدّل الشرائح ثم اعرضها / افتح ملفات .pptx واعرضها بملء الشاشة",
+   "text": "عدّل الشرائح ثم اعرضها / افتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "tests": [],
    "evidence": ""
   },
