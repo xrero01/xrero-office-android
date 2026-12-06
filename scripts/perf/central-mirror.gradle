@@ -1,0 +1,39 @@
+// central-mirror.gradle - Gradle init script for the perf CI only. scripts/perf/gradlew-retry.sh adds it (--init-script)
+// to the attempts that follow a Maven Central HTTP 429; the first attempt never uses it and nothing else in the build
+// does. Maven Central keeps answering some GitHub runners with 429: the "branch / 2gb" row lost its build to it in runs
+// 47578623920, 47580586928 and 47583326999 (each time org.jetbrains.kotlin:compose-group-mapping:2.4.21.pom), even after
+// four attempts over 12 minutes, so waiting alone is not enough.
+//
+// What it does: every Maven Central repository of the build (pluginManagement + dependencyResolutionManagement) is
+// pointed at Google's public mirror of Maven Central (same paths, same files), and Maven Central itself is added after
+// it as "MavenCentralDirect" for anything the mirror does not have (a 404 there falls through to the next repository).
+// google() and gradlePluginPortal() are left as they are.
+def CENTRAL = 'https://repo.maven.apache.org/maven2'
+def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def DIRECT = 'MavenCentralDirect'
+
+def redirect = { RepositoryHandler repos ->
+    repos.withType(MavenArtifactRepository).configureEach { MavenArtifactRepository r ->
+        if (r.name != DIRECT && r.url.toString().startsWith(CENTRAL)) {
+            r.setUrl(new URI(MIRROR))
+        }
+    }
+}
+def addDirect = { RepositoryHandler repos ->
+    if (repos.findByName(DIRECT) == null) {
+        repos.maven { MavenArtifactRepository r ->
+            r.name = DIRECT
+            r.setUrl(new URI(CENTRAL))
+        }
+    }
+}
+
+beforeSettings { settings ->
+    redirect(settings.pluginManagement.repositories)
+    redirect(settings.dependencyResolutionManagement.repositories)
+}
+settingsEvaluated { settings ->
+    addDirect(settings.pluginManagement.repositories)
+    addDirect(settings.dependencyResolutionManagement.repositories)
+    println "central-mirror.gradle: Maven Central -> $MIRROR (then $CENTRAL)"
+}

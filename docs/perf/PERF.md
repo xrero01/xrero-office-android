@@ -115,6 +115,12 @@ in the app for testing.
   took and where the WebView renderer ran.
 - **Renderer PSS** is attributed by "renderer processes that appeared with this open" (the CI emulator runs no other
   WebView). Every process's PSS and pid is in `memory-ar50p.json`.
+- **Maven Central HTTP 429.** Maven Central rate-limits some GitHub runners; a row whose build gets 429 has no numbers
+  (runs 47578623920, 47580586928, 47583326999 lost `branch / 2gb` to it, always on
+  `compose-group-mapping-2.4.21.pom`). Every Gradle call goes through `scripts/perf/gradlew-retry.sh`: Gradle's own
+  download retries, then on a 429 only, up to 3 more builds through `scripts/perf/central-mirror.gradle` (Google's
+  mirror of Maven Central first, Maven Central after it). The `checks` job proves the init script loads on the
+  wrapper's Gradle. A row lost to 429 anyway is a CI outage, not a result: rerun the failed jobs.
 
 ## Merging with the other feature branches
 
@@ -214,6 +220,8 @@ Later runs (same method) show how much a GitHub runner moves the numbers; the ve
 | [47572580579](https://github.com/xrero01/xrero-office-android/actions/runs/47572580579) (a66cd65) | 6955 / 8471 ms | 10665 / 11806 ms | 432 / 428 MB, no kill |
 | [47575792959](https://github.com/xrero01/xrero-office-android/actions/runs/47575792959) (dc133ba) | build lost to Maven Central | 6222 / 7804 ms | - / 445 MB, no kill |
 | [47578623920](https://github.com/xrero01/xrero-office-android/actions/runs/47578623920) (a1ab77e) | 10692 / 12208 ms | 8006 / 8158 ms | 456 / 444 MB, no kill |
+| [47580586928](https://github.com/xrero01/xrero-office-android/actions/runs/47580586928) (a1ab77e) | 6595 / 7446 ms | 9908 / 12792 ms | 437 / 442 MB, no kill |
+| [47583326999](https://github.com/xrero01/xrero-office-android/actions/runs/47583326999) (a1ab77e) | 9397 / 11681 ms | 9538 / 12791 ms | 423 / 456 MB, no kill |
 
 Editor ready is over 5000 ms in every measured row of every run (lowest median 6222 ms); x2t's start
 ("open -> converted" minus "convert alone") is 1.8-3.2 s of it in every row; cold start to Home stays under 2000 ms
