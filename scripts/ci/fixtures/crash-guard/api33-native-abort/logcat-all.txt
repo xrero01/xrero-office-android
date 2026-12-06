@@ -1,0 +1,60 @@
+12-05 20:28:39.135 13638 13638 D LifecycleMonitor: Lifecycle status change: com.xrero.office.editor.EditorActivity@ff60989 in: STOPPED
+12-05 20:28:39.198   473   539 D CoreBackPreview: Window{71871b6 u0 com.xrero.office/com.xrero.office.editor.EditorActivity}: Setting back callback null
+12-05 20:28:39.199   473   539 W UriGrantsManagerService: No permission grants found for com.xrero.office
+12-05 20:28:39.205 13638 13638 D LifecycleMonitor: Lifecycle status change: com.xrero.office.editor.EditorActivity@ff60989 in: DESTROYED
+12-05 20:28:39.209   473   539 W InputManager-JNI: Input channel object '71871b6 com.xrero.office/com.xrero.office.editor.EditorActivity (client)' was disposed without first being removed with the input manager!
+12-05 20:28:39.211 13638 13638 I XrEditor: save start جدول بيانات.xlsx
+12-05 20:28:39.212 13638 13638 W System.err: java.util.concurrent.RejectedExecutionException: Task com.xrero.office.editor.EditorEngine$$ExternalSyntheticLambda15@3948235 rejected from java.util.concurrent.ThreadPoolExecutor@fe5c6ca[Terminated, pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 1]
+12-05 20:28:39.212 13638 13638 W System.err: 	at java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2072)
+12-05 20:28:39.212 13638 13638 W System.err: 	at java.util.concurrent.ThreadPoolExecutor.reject(ThreadPoolExecutor.java:834)
+12-05 20:28:39.212 13638 13638 W System.err: 	at java.util.concurrent.ThreadPoolExecutor.execute(ThreadPoolExecutor.java:1364)
+12-05 20:28:39.213 13638 13638 W System.err: 	at java.util.concurrent.Executors$DelegatedExecutorService.execute(Executors.java:644)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.editor.EditorEngine.save(EditorEngine.kt:305)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.bridge.HostBridge.withBytes(HostBridge.kt:110)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.bridge.HostBridge.text(HostBridge.kt:96)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.bridge.HostBridge.onMessage(HostBridge.kt:54)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.bridge.HostBridge.install$lambda$0(HostBridge.kt:47)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.xrero.office.bridge.HostBridge$$ExternalSyntheticLambda1.onPostMessage(D8$$SyntheticClass:0)
+12-05 20:28:39.213 13638 13638 W System.err: 	at androidx.webkit.internal.WebMessageListenerAdapter.onPostMessage(WebMessageListenerAdapter.java:55)
+12-05 20:28:39.213 13638 13638 W System.err: 	at java.lang.reflect.Method.invoke(Native Method)
+12-05 20:28:39.213 13638 13638 W System.err: 	at org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil$InvocationHandlerWithDelegateGetter.invoke(BoundaryInterfaceReflectionUtil.java:168)
+12-05 20:28:39.213 13638 13638 W System.err: 	at java.lang.reflect.Proxy.invoke(Proxy.java:1006)
+12-05 20:28:39.213 13638 13638 W System.err: 	at $Proxy6.onPostMessage(Unknown Source)
+12-05 20:28:39.213 13638 13638 W System.err: 	at org.chromium.android_webview.WebMessageListenerHolder.onPostMessage(chromium-TrichromeWebViewGoogle6432.apk-stable-541412337:53)
+12-05 20:28:39.213 13638 13638 W System.err: 	at android.os.MessageQueue.nativePollOnce(Native Method)
+12-05 20:28:39.213 13638 13638 W System.err: 	at android.os.MessageQueue.next(MessageQueue.java:335)
+12-05 20:28:39.213 13638 13638 W System.err: 	at android.os.Looper.loopOnce(Looper.java:161)
+12-05 20:28:39.213 13638 13638 W System.err: 	at android.os.Looper.loop(Looper.java:288)
+12-05 20:28:39.213 13638 13638 W System.err: 	at android.app.ActivityThread.main(ActivityThread.java:7924)
+12-05 20:28:39.213 13638 13638 W System.err: 	at java.lang.reflect.Method.invoke(Native Method)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-05 20:28:39.213 13638 13638 W System.err: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:936)
+12-05 20:28:39.216 13638 13638 F chromium: [FATAL:jni_android.cc(315)] Please include Java exception stack in crash report
+12-05 20:28:39.458 13638 13638 F libc    : Fatal signal 5 (SIGTRAP), code 128 (SI_KERNEL), fault addr 0x0 in tid 13638 (om.xrero.office), pid 13638 (om.xrero.office)
+12-05 20:28:39.494 14638 14638 I crash_dump64: obtaining output fd from tombstoned, type: kDebuggerdTombstoneProto
+12-05 20:28:39.496   197   197 I tombstoned: received crash request for pid 13638
+12-05 20:28:39.497 14638 14638 I crash_dump64: performing dump of process 13638 (target tid = 13638)
+12-05 20:28:39.726 14638 14638 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-05 20:28:39.726 14638 14638 F DEBUG   : Build fingerprint: 'google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:user/release-keys'
+12-05 20:28:39.726 14638 14638 F DEBUG   : Revision: '0'
+12-05 20:28:39.726 14638 14638 F DEBUG   : ABI: 'x86_64'
+12-05 20:28:39.726 14638 14638 F DEBUG   : Timestamp: 2026-12-05 20:28:39.501530630-0500
+12-05 20:28:39.726 14638 14638 F DEBUG   : Process uptime: 105s
+12-05 20:28:39.726 14638 14638 F DEBUG   : Cmdline: com.xrero.office
+12-05 20:28:39.726 14638 14638 F DEBUG   : pid: 13638, tid: 13638, name: om.xrero.office  >>> com.xrero.office <<<
+12-05 20:28:39.726 14638 14638 F DEBUG   : uid: 10174
+12-05 20:28:39.726 14638 14638 F DEBUG   : signal 5 (SIGTRAP), code 128 (SI_KERNEL), fault addr 0x0000000000000000
+12-05 20:28:39.726 14638 14638 F DEBUG   : Abort message: '[FATAL:jni_android.cc(315)] Please include Java exception stack in crash report'
+12-05 20:28:39.726 14638 14638 F DEBUG   :     rax 0000000000000000  rbx 00007fff4329d028  rcx 0000000000000001  rdx 0000000000000002
+12-05 20:28:39.726 14638 14638 F DEBUG   :     r8  00007fff433130a8  r9  0000000000000000  r10 ffffffffffffffff  r11 0000000000000246
+12-05 20:28:39.726 14638 14638 F DEBUG   :     r12 000027e800f4c0e0  r13 00007fff4329d038  r14 00007fff4329cb80  r15 000027e800cd022c
+12-05 20:28:39.726 14638 14638 F DEBUG   :     rdi 00007f5dcf8932d0  rsi 00007f5dc87c192b
+12-05 20:28:39.726 14638 14638 F DEBUG   :     rbp 000000000000013b  rsp 00007fff4329c9a0  rip 00007f5dca674769
+12-05 20:28:39.726 14638 14638 F DEBUG   : backtrace:
+12-05 20:28:39.726 14638 14638 F DEBUG   :       #00 pc 0000000002229769  /data/app/~~dGdyhkj4JWPlUJgulTnePg==/com.google.android.trichromelibrary_541412337-LC090x9tmwC4RxnKG16gPg==/TrichromeLibrary.apk!libmonochrome_64.so (offset 0x882000) (BuildId: f1d4dbfe493e11c190bf218ac9032baaa9bd1370)
+12-05 20:28:39.726 14638 14638 F DEBUG   :       #01 pc 000000000296adb8  /data/app/~~dGdyhkj4JWPlUJgulTnePg==/com.google.android.trichromelibrary_541412337-LC090x9tmwC4RxnKG16gPg==/TrichromeLibrary.apk!libmonochrome_64.so (offset 0x882000) (BuildId: f1d4dbfe493e11c190bf218ac9032baaa9bd1370)
+12-05 20:28:39.726 14638 14638 F DEBUG   :       #02 pc 000000000296a882  /data/app/~~dGdyhkj4JWPlUJgulTnePg==/com.google.android.trichromelibrary_541412337-LC090x9tmwC4RxnKG16gPg==/TrichromeLibrary.apk!libmonochrome_64.so (offset 0x882000) (BuildId: f1d4dbfe493e11c190bf218ac9032baaa9bd1370)
+12-05 20:28:39.726 14638 14638 F DEBUG   :       #03 pc 0000000003ce6d46  /data/app/~~dGdyhkj4JWPlUJgulTnePg==/com.google.android.trichromelibrary_541412337-LC090x9tmwC4RxnKG16gPg==/TrichromeLibrary.apk!libmonochrome_64.so (offset 0x882000) (BuildId: f1d4dbfe493e11c190bf218ac9032baaa9bd1370)
+12-05 20:28:39.726 14638 14638 F DEBUG   :       #04 pc 000000000487a5f4  /data/app/~~dGdyhkj4JWPlUJgulTnePg==/com.google.android.trichromelibrary_541412337-LC090x9tmwC4RxnKG16gPg==/TrichromeLibrary.apk!libmonochrome_64.so (offset 0x882000) (BuildId: f1d4dbfe493e11c190bf218ac9032baaa9bd1370)
+12-05 20:28:39.786   473   539 I ActivityManager: Process com.xrero.office (pid 13638) has died: fg  TOP 
+12-05 20:28:39.794   296   296 I Zygote  : Process 13638 exited due to signal 5 (Trap)

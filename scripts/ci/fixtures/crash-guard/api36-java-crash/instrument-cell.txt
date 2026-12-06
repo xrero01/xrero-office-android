@@ -1,0 +1,45 @@
+	at org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil$InvocationHandlerWithDelegateGetter.invoke(BoundaryInterfaceReflectionUtil.java:168)
+	at java.lang.reflect.Proxy.invoke(Proxy.java:1006)
+	at $Proxy6.onPostMessage(Unknown Source)
+	at WV.ZY.run(chromium-TrichromeWebViewGoogle6432.aab-stable-694313738:98)
+	at android.os.Handler.handleCallback(Handler.java:995)
+	at android.os.Handler.dispatchMessage(Handler.java:103)
+	at android.os.Looper.loopOnce(Looper.java:248)
+	at android.os.Looper.loop(Looper.java:338)
+	at android.app.ActivityThread.main(ActivityThread.java:9067)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+
+INSTRUMENTATION_STATUS: stream=
+Process crashed while executing cell(com.xrero.office.matrix.MatrixCellTest):
+java.util.concurrent.RejectedExecutionException: Task com.xrero.office.editor.EditorEngine$$ExternalSyntheticLambda15@52bd471 rejected from java.util.concurrent.ThreadPoolExecutor@eca1256[Terminated, pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 1]
+	at java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2100)
+	at java.util.concurrent.ThreadPoolExecutor.reject(ThreadPoolExecutor.java:851)
+	at java.util.concurrent.ThreadPoolExecutor.execute(ThreadPoolExecutor.java:1389)
+	at java.util.concurrent.Executors$DelegatedExecutorService.execute(Executors.java:715)
+	at com.xrero.office.editor.EditorEngine.save(EditorEngine.kt:305)
+	at com.xrero.office.bridge.HostBridge.withBytes(HostBridge.kt:110)
+	at com.xrero.office.bridge.HostBridge.onMessage(HostBridge.kt:66)
+	at com.xrero.office.bridge.HostBridge.install$lambda$0(HostBridge.kt:47)
+	at com.xrero.office.bridge.HostBridge$$ExternalSyntheticLambda1.onPostMessage(D8$$SyntheticClass:0)
+	at androidx.webkit.internal.WebMessageListenerAdapter.onPostMessage(WebMessageListenerAdapter.java:55)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil$InvocationHandlerWithDelegateGetter.invoke(BoundaryInterfaceReflectionUtil.java:168)
+	at java.lang.reflect.Proxy.invoke(Proxy.java:1006)
+	at $Proxy6.onPostMessage(Unknown Source)
+	at WV.ZY.run(chromium-TrichromeWebViewGoogle6432.aab-stable-694313738:98)
+	at android.os.Handler.handleCallback(Handler.java:995)
+	at android.os.Handler.dispatchMessage(Handler.java:103)
+	at android.os.Looper.loopOnce(Looper.java:248)
+	at android.os.Looper.loop(Looper.java:338)
+	at android.app.ActivityThread.main(ActivityThread.java:9067)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+
+INSTRUMENTATION_STATUS: test=cell
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_RESULT: shortMsg=Process crashed.
+INSTRUMENTATION_CODE: 0
+exit=0

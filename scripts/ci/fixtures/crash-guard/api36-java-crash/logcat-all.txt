@@ -1,0 +1,51 @@
+12-06 01:07:41.815 10224 10224 D LifecycleMonitor: Lifecycle status change: com.xrero.office.editor.EditorActivity@f657463 in: DESTROYED
+12-06 01:07:41.819   570  1306 W UriGrantsManagerService: No permission grants found for com.xrero.office
+12-06 01:07:41.837 10224 10237 I XrMatrix: [api36-phone-ar-dark-1.0/cell] cell/save: PASS - Back x2 closed the editor; file جدول بيانات.xlsx rewritten (2171 -> 8322 B); screen com.xrero.office.MainActivity
+12-06 01:07:41.851 10224 10224 D ViewRootImpl: Skipping stats log for color mode
+12-06 01:07:41.853   570  1306 I ImeTracker: system_server:43874af3: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+12-06 01:07:41.854   570   671 I ImeTracker: system_server:43874af3: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-06 01:07:41.857   570   994 D BackgroundInstallControlService: Package event received: 0
+12-06 01:07:41.881   570   770 I ImeTracker: com.xrero.office:821ca96a: onRequestHide at ORIGIN_SERVER reason HIDE_UNSPECIFIED_WINDOW fromUser false
+12-06 01:07:41.894   570  1306 I ImeTracker: system_server:afa87090: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+12-06 01:07:41.895  6236  6236 I GoogleInputMethodService: GoogleInputMethodService.onFinishInput():2043 
+12-06 01:07:41.895  6236  6236 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatus():100 repeatCheckTimes = 0, locked = false
+12-06 01:07:41.896  6236  6236 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1293 onStartInput(EditorInfo{EditorInfo{packageName=com.xrero.office, inputType=0, inputTypeString=NULL, enableLearning=false, autoCorrection=false, autoComplete=false, imeOptions=0, privateImeOptions=null, actionName=UNSPECIFIED, actionLabel=null, initialSelStart=-1, initialSelEnd=-1, initialCapsMode=0, label=null, fieldId=0, fieldName=null, extras=null, hintText=null, hintLocales=[]}}, false)
+12-06 01:07:41.900 10224 10224 I XrEditor: save start جدول بيانات.xlsx
+12-06 01:07:41.900 10224 10224 I XrEditor: native save request: ok
+12-06 01:07:41.901 10224 10224 D AndroidRuntime: Shutting down VM
+--------- beginning of crash
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: FATAL EXCEPTION: main
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: Process: com.xrero.office, PID: 10224
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: java.util.concurrent.RejectedExecutionException: Task com.xrero.office.editor.EditorEngine$$ExternalSyntheticLambda15@52bd471 rejected from java.util.concurrent.ThreadPoolExecutor@eca1256[Terminated, pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 1]
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2100)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor.reject(ThreadPoolExecutor.java:851)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor.execute(ThreadPoolExecutor.java:1389)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.util.concurrent.Executors$DelegatedExecutorService.execute(Executors.java:715)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.xrero.office.editor.EditorEngine.save(EditorEngine.kt:305)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.xrero.office.bridge.HostBridge.withBytes(HostBridge.kt:110)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.xrero.office.bridge.HostBridge.onMessage(HostBridge.kt:66)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.xrero.office.bridge.HostBridge.install$lambda$0(HostBridge.kt:47)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.xrero.office.bridge.HostBridge$$ExternalSyntheticLambda1.onPostMessage(D8$$SyntheticClass:0)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at androidx.webkit.internal.WebMessageListenerAdapter.onPostMessage(WebMessageListenerAdapter.java:55)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.lang.reflect.Method.invoke(Native Method)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil$InvocationHandlerWithDelegateGetter.invoke(BoundaryInterfaceReflectionUtil.java:168)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.lang.reflect.Proxy.invoke(Proxy.java:1006)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at $Proxy6.onPostMessage(Unknown Source)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at WV.ZY.run(chromium-TrichromeWebViewGoogle6432.aab-stable-694313738:98)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at android.os.Handler.handleCallback(Handler.java:995)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:248)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:338)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at android.app.ActivityThread.main(ActivityThread.java:9067)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at java.lang.reflect.Method.invoke(Native Method)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+12-06 01:07:41.901 10224 10224 E AndroidRuntime: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+12-06 01:07:41.912  6236  6236 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatus():100 repeatCheckTimes = 1, locked = false
+12-06 01:07:41.912   570  1306 W PackageConfigPersister: App-specific configuration not found for packageName: com.xrero.office and userId: 0
+12-06 01:07:41.916   570   671 I ImeTracker: system_server:afa87090: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-06 01:07:41.984 10569 10569 W linker64: type=1400 audit(0.0:75): avc:  denied  { search } for  name="tests" dev="dm-55" ino=40644 scontext=u:r:untrusted_app:s0:c217,c256,c512,c768 tcontext=u:object_r:shell_test_data_file:s0 tclass=dir permissive=0 app=com.xrero.office
+12-06 01:07:41.984 10569 10569 W linker64: type=1400 audit(0.0:76): avc:  denied  { search } for  name="tests" dev="dm-55" ino=40644 scontext=u:r:untrusted_app:s0:c217,c256,c512,c768 tcontext=u:object_r:shell_test_data_file:s0 tclass=dir permissive=0 app=com.xrero.office
+12-06 01:07:41.984 10569 10569 W linker64: type=1400 audit(0.0:77): avc:  denied  { search } for  name="tests" dev="dm-55" ino=40644 scontext=u:r:untrusted_app:s0:c217,c256,c512,c768 tcontext=u:object_r:shell_test_data_file:s0 tclass=dir permissive=0 app=com.xrero.office
+12-06 01:07:41.984 10569 10569 W linker64: type=1400 audit(0.0:78): avc:  denied  { search } for  name="tests" dev="dm-55" ino=40644 scontext=u:r:untrusted_app:s0:c217,c256,c512,c768 tcontext=u:object_r:shell_test_data_file:s0 tclass=dir permissive=0 app=com.xrero.office
+12-06 01:07:42.058 10224 10229 I om.xrero.office: NativeAlloc concurrent mark compact GC freed 1390KB AllocSpace bytes, 10(288KB) LOS objects, 49% free, 8618KB/16MB, paused 824us,3.902ms total 254.260ms
+12-06 01:07:42.089 10569 10569 W libc    : Access denied finding property "ro.debuggable"
