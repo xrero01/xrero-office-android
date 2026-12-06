@@ -164,4 +164,4 @@ download; the numbers above come from the job logs.
 |---|---|---|
 | `https://xrero.com/office/delete-account` | 404 | needed for Play's account-deletion answer (F-006) |
 | `https://xrero.com/ar/office/delete-account` | 404 | same |
-| `https://xrero.com/privacy` | 200 | "Last updated: 13 October 2026"; says "not directed at anyone under 18" while the app declares 13+; no Xrero Office section |
+| `https://xrero.com/privacy` | 200 | "Last updated: 13 October 2026"; says "not directed at anyone under 18" while the app then declared 13+ (the owner changed the app to 18 and over on 6 Dec 2026); no Xrero Office section |

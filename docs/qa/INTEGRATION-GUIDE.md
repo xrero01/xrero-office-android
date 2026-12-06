@@ -156,6 +156,13 @@ Their defaults still point at the dry-run or the engine branch. Change each to `
 test/matrix also needs two harness fixes (F-029): the per-emulator "PASS / FAIL" step must fail the job when a cell
 crashes, and `setup-gboard-?.txt` needs a file name without `?` (the api36-tablet artifact upload failed on it).
 
+Done in integrate/rc2 (6 Dec 2026): every workflow above, plus stress, matrix and real-user, now tests the commit the
+run was started on unless an input names another ref (`perf` lost its `engine` row and `ENGINE_REF`, `web-roundtrip`
+lost `bridge_ref`: both pieces are in main). Heavy suites (perf, web-roundtrip, real-user, stress, matrix) run on
+demand only; the module gates (engine, ui, ime, webview-gate) run on demand and on a push to main that touches their
+paths. The file name was already fixed on test/matrix (`Kit.attach` + a rename in the workflow); the job now fails on
+a CRASH or FAIL cell (`summarize.py --fail-on`, tested by `matrix/test_summarize.py` in build.yml).
+
 ## 5. What the dry-run learned (integration/dryrun-1, 5 Dec 2026)
 
 The dry-run merged every feature branch into one throw-away branch and re-merged each one as it moved (commits

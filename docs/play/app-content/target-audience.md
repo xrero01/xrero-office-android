@@ -20,8 +20,7 @@ Must match:
   business service is intended for businesses and is not directed at anyone under 18. Xrero Office accounts are
   also only for people aged 18 and over (section 4)." The page states no age below 18.
 - `../listing.json`: `target_audience_min_age` 18, `privacy_policy_min_age` 18, `families_program` false (checked by
-  tools/release/check_listing.py, rule L-AUDIENCE, branch `feat/qa`; that checker still expects 13 until its own
-  fix lands, see the README).
+  tools/release/check_listing.py, rule L-AUDIENCE, which expects 18 and over everywhere: `EXPECTED_MIN_AGE = 18`).
 - The content rating (Everyone / 3+) is about content, not audience; it does not conflict with an 18-and-over
   audience.
 
