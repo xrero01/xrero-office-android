@@ -43,6 +43,9 @@ tests main's head). Runs 1-3 below were made on the branch `test/real-user` agai
   files in reading view", on by default, iOS parity). Before the first edit the test taps **Edit** in the top bar as a
   user does (rows B4.9 and C2.1; INFO when the bar offers no Edit). Without it the keys went to the reading view
   (run 47669708288 on integrate/rc2: B5.0 inputType 0, B5.2 / B6.2 / B7.2 / B11 / C3 / C4 FAIL).
+- **Find and Share.** On main they sit in the editor bar's ⋮ menu (More options), as on iOS. B4.0 and C6 look on
+  the screen first, then open that menu (Share is "Share…" there); run 47674764621 FAILED both rows only because the
+  harness did not open the menu.
 - **D / E.** The workbook (30 sheets; sheets 10, 20, 30 on screen; save) and the deck (60 slides; slides 30, 60; save).
 - **V1-V8 (python).** Page-50 typo fixed, page-75 phrase bold (w:b / w:bCs on every run), page-100 cell
   "REF-100-B approved", every other paragraph and cell unchanged and in order, structure kept (40 tables, 23 pictures

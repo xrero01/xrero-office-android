@@ -204,6 +204,18 @@ class RealUserFlowTest {
             Ui.dev.findObjects(androidx.test.uiautomator.By.text(Pattern.compile(p, Pattern.CASE_INSENSITIVE))).isNotEmpty()
 
     /**
+     * Opens the editor bar's ⋮ menu (description "More options" / "المزيد"): on main, Find and Share sit there, as on
+     * iOS (editor-chrome DocumentMenu). False when the bar has no such button. Close it again with Back.
+     */
+    private fun openMoreMenu(): Boolean {
+        val more = Ui.dev.findObject(androidx.test.uiautomator.By.desc(Pattern.compile("^(more options|المزيد)$", Pattern.CASE_INSENSITIVE)))
+            ?: return false
+        more.click()
+        sleep(800)
+        return true
+    }
+
+    /**
      * A Word document the user did not just create opens in the reading view (setting "Open files in reading view",
      * on by default, iOS ReadingModel): the user taps Edit in the top bar before typing. Taps it as a user does. Without
      * this the harness typed into the reading view (real-user run 47669708288: B5.0 inputType 0, B5.2 / B6.2 / B7.2 /
@@ -361,10 +373,20 @@ class RealUserFlowTest {
         memRow("B3.2", "memory after scrolling 200 pages")
 
         // B4: find a word (the editor's search; first match, then Find next twice)
-        val findControl = control("^(find|search|find and replace|بحث|البحث)$")
-        Report.step("B4.0", "a Find control is on the editor screen", if (findControl) "PASS" else "FAIL",
-            if (findControl) "found" else "no control labelled Find / Search / بحث on screen (text or description)",
-            shots = listOf(Report.shot("editor-controls")))
+        var findControl = control("^(find|search|find and replace|بحث|البحث)$")
+        val controlsShot = Report.shot("editor-controls")
+        var findWhere = "on the editor screen"
+        if (!findControl && openMoreMenu()) {
+            // the user's next place to look: the bar's ⋮ menu
+            findControl = control("^(find|بحث)$")
+            findWhere = "in the bar's ⋮ menu (More options)"
+            Report.shot("editor-more-menu")
+            Ui.dev.pressBack()
+            sleep(500)
+        }
+        Report.step("B4.0", "a Find control is on the editor screen or in its ⋮ menu", if (findControl) "PASS" else "FAIL",
+            if (findControl) "found $findWhere" else "no control labelled Find / Search / بحث on screen or in the ⋮ menu (text or description)",
+            shots = listOf(controlsShot))
         findRow(ed, "B4.1", "find 'Zanzibar' from the top: 3 matches, first on page 30", "Zanzibar", true, 30, 3)
         findRow(ed, "B4.2", "find next: page 120", "Zanzibar", false, 120, 3)
         findRow(ed, "B4.3", "find next: page 180", "Zanzibar", false, 180, 3)
@@ -529,9 +551,16 @@ class RealUserFlowTest {
         } catch (e: AssertionError) {
             Report.step("C5", "Save", "FAIL", e.message ?: "")
         }
-        // share: a Share control on the editor screen, then the system share sheet
-        val shareCtl = Ui.dev.findObject(androidx.test.uiautomator.By.desc(Pattern.compile("^(share|مشاركة)$", Pattern.CASE_INSENSITIVE)))
-            ?: Ui.dev.findObject(androidx.test.uiautomator.By.text(Pattern.compile("^(share|مشاركة)$", Pattern.CASE_INSENSITIVE)))
+        // share: a Share control on the editor screen or in the bar's ⋮ menu ("Share…"), then the system share sheet
+        val shareLabel = Pattern.compile("^(share|مشاركة)…?$", Pattern.CASE_INSENSITIVE)
+        var shareCtl = Ui.dev.findObject(androidx.test.uiautomator.By.desc(shareLabel))
+            ?: Ui.dev.findObject(androidx.test.uiautomator.By.text(shareLabel))
+        var shareWhere = "on the editor screen"
+        if (shareCtl == null && openMoreMenu()) {
+            shareCtl = Ui.dev.findObject(androidx.test.uiautomator.By.text(shareLabel))
+            shareWhere = "in the bar's ⋮ menu"
+            if (shareCtl == null) { Ui.dev.pressBack(); sleep(500) }
+        }
         var shared = false
         if (shareCtl != null) {
             shareCtl.click()
@@ -539,8 +568,8 @@ class RealUserFlowTest {
                 androidx.test.uiautomator.By.pkg(Pattern.compile("android|com\\.android\\.intentresolver|com\\.google\\.android\\.intentresolver"))), 8_000)
         }
         Report.step("C6", "Share", if (shared) "PASS" else "FAIL",
-            if (shareCtl == null) "no Share control on the editor screen (text or description 'Share' / 'مشاركة')"
-            else "share sheet shown: $shared", shots = listOf(Report.shot("share")))
+            if (shareCtl == null) "no Share control on the editor screen or in its ⋮ menu (text or description 'Share' / 'مشاركة')"
+            else "Share $shareWhere; share sheet shown: $shared", shots = listOf(Report.shot("share")))
         if (shared) Ui.dev.pressBack()
         val flowMs = now() - tFlow
         val allMs = now() - tAll
