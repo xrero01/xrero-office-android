@@ -92,6 +92,7 @@ jobs:
           bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
           python3 scripts/patch_rtl_tables.py --verify editors/src/main/assets/web/editors
           node scripts/engine/rtl_tables_sdk_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+          node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
 
       - name: CONTROL web folder (the same, word/sdk-all.js without the fix)
         run: |

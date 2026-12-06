@@ -67,9 +67,10 @@ CI downloads the iOS release asset pinned in `scripts/editors.lock` and checks i
 
 The unpacked copy (never the package) gets three build patches, each idempotent and failing loudly when its anchor is
 not found exactly once: `patch_amd_deps.py` (web-apps load order), `patch_field_ap_ios.py` (PDF form-field glyphs) and
-`patch_rtl_tables.py` (F-005: right-to-left Word tables keep `w:bidiVisual` through save; `--verify` is a build.yml
-gate, `rtl-tables.yml` proves it with the web round trip, `RtlTablesTest` on the emulator; note for iOS:
-`docs/ios/RTL-TABLES-FIX-FOR-IOS.md`).
+`patch_rtl_tables.py` (F-005 part 1: right-to-left Word tables keep their direction through save - each table is
+saved with its effective direction, table styles without the flag, new tables by the pending owner decision; part 2,
+drawing them right-to-left, is open; `--verify` is a build.yml gate, `rtl-tables.yml` proves it with the web round
+trip and `table_direction.py`, `RtlTablesTest` on the emulator; note for iOS: `docs/ios/RTL-TABLES-FIX-FOR-IOS.md`).
 
 ## iOS to Android map
 

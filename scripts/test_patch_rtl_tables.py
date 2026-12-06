@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Unit tests of scripts/patch_rtl_tables.py's mechanics (no editors package needed; build.yml checks job):
 applies to a file holding each anchor once (LF and CRLF), is idempotent, refuses a half-patched file, fails loudly when
-an anchor is missing or repeated, and --verify tells installed from not installed. The patched engine itself is tested
-by scripts/engine/rtl_tables_sdk_test.js (apk job, on the real word/sdk-all.js)."""
-import io, os, shutil, sys, tempfile, unittest
+an anchor is missing or repeated, refuses a file whose WriteTblPr call sites changed, --verify tells installed from not
+installed, and the owner decision on new tables (NEW_TABLES) is the one the emulator test expects. The patched engine
+itself is tested by scripts/engine/rtl_tables_sdk_test.js and rtl_tables_direction_test.js (apk job, on the real
+word/sdk-all.js)."""
+import io, os, re, shutil, sys, tempfile, unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,8 +13,9 @@ import patch_rtl_tables as P  # noqa: E402
 
 
 def synthetic(nl="\n"):
-    """every anchor once, between unrelated lines - the shape of the packaged sdk-all.js"""
-    body = "/* head */\n" + "\n// ...\n".join(a for _, a, _ in P.EDITS) + "\n/* tail */\n"
+    """every anchor and every WriteTblPr call site once, between unrelated lines - the shape of the packaged sdk-all.js"""
+    body = ("/* head */\n" + "\n// ...\n".join([a for _, a, _ in P.EDITS] + P.CALLS + [P.DEFINITION + " {"])
+            + "\n/* tail */\n")
     return body.replace("\n", nl)
 
 
@@ -46,7 +49,12 @@ class PatchRtlTables(unittest.TestCase):
             self.assertEqual(set(P.markers(s).values()), {1}, nl)
             self.assertIn('window["__xrRtlTables"] = "1";', s)
             self.assertIn("Pr.BidiVisual = this.stream.GetBool();", s)
-            self.assertIn("oThis.memory.WriteBool(tblPr.BidiVisual)", s)
+            self.assertIn("var xrBidi = (null === table) ? undefined : tblPr.BidiVisual;", s)
+            self.assertIn("table.Get_CompiledPr(false)", s)
+            self.assertIn("oThis.memory.WriteBool(true)", s)
+            self.assertIn('window["__xrRtlNewTables"] = "%s";' % P.NEW_TABLES, s)
+            self.assertIn("this.XrSetNewTableDirection();", s)
+            self.assertIn("oTable.XrSetNewTableDirection();", s)
             if nl == "\r\n":
                 self.assertEqual(s.count("\r\n"), s.count("\n"), "line ends stay CRLF")
             rc, out = self.run_quiet(P.verify, self.dir)
@@ -83,6 +91,36 @@ class PatchRtlTables(unittest.TestCase):
                 self.run_quiet(P.apply, self.dir)
             self.assertIn("anchor '%s'" % name, str(e.exception))
             self.assertEqual(self.read(), bad, "nothing written on failure")
+
+    def test_call_sites_changed_fails_loudly(self):
+        s = synthetic()
+        for bad in (s.replace(P.CALLS[1], ""), s + P.CALLS[3] + "\n", s + "x.WriteTblPr(other, null);\n"):
+            self.write(bad)
+            with self.assertRaises(SystemExit) as e:
+                self.run_quiet(P.apply, self.dir)
+            self.assertIn("WriteTblPr call sites", str(e.exception))
+            self.assertEqual(self.read(), bad, "nothing written on failure")
+
+    def test_round1_file_is_refused(self):
+        """the round-1 fix (10 edits, no new-table edits): a half-patched file for this version"""
+        self.write(synthetic())
+        self.run_quiet(P.apply, self.dir)
+        s = self.read()
+        for name in ("newtable", "convert"):
+            _, anchor, repl = next(e for e in P.EDITS if e[0] == name)
+            s = s.replace(repl, anchor)
+        self.write(s)
+        with self.assertRaises(SystemExit) as e:
+            self.run_quiet(P.apply, self.dir)
+        self.assertIn("only some of the edits", str(e.exception))
+
+    def test_new_table_decision_matches_the_emulator_test(self):
+        kt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "src", "androidTest", "java", "com",
+                          "xrero", "office", "engine", "RtlTablesTest.kt")
+        m = re.search(r'const val NEW_TABLE_DIRECTION = "(\w+)"', open(kt, encoding="utf-8").read())
+        self.assertIsNotNone(m, "RtlTablesTest.NEW_TABLE_DIRECTION not found")
+        self.assertIn(P.NEW_TABLES, ("ltr", "style"))
+        self.assertEqual(m.group(1), P.NEW_TABLES, "the owner decision differs between the patch and RtlTablesTest")
 
     def test_verify_fails_when_not_installed(self):
         self.write(synthetic())
