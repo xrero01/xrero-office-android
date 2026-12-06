@@ -5,8 +5,10 @@ files, logcats, saved documents and screenshots show; nothing is assumed.
 
 | Run | Harness (test/matrix) | Subject | What |
 |---|---|---|---|
-| [47590027980](https://github.com/xrero01/xrero-office-android/actions/runs/47590027980) | 3ec5e80 | main d93e4c4 | full matrix: 18 emulators, 72 cells |
+| [47597441806](https://github.com/xrero01/xrero-office-android/actions/runs/47597441806) | 2d2bb76 | main d93e4c4 | **the final full matrix: 18 emulators, 72 cells, all artifacts (the verdict table below)** |
+| [47590027980](https://github.com/xrero01/xrero-office-android/actions/runs/47590027980) | 3ec5e80 | main d93e4c4 | first full matrix on main: 18 emulators, 72 cells |
 | [47595190978](https://github.com/xrero01/xrero-office-android/actions/runs/47595190978) | 98fff7c | main d93e4c4 | re-run of the 8 emulators whose results the first run lost to the harness (below) |
+| [47602505034](https://github.com/xrero01/xrero-office-android/actions/runs/47602505034) | f7ed050 | main d93e4c4 | 6-job check of the harness fixes from the final run (API 33-36 phones, API 33 / 34 foldables) |
 | [47585346209](https://github.com/xrero01/xrero-office-android/actions/runs/47585346209) | 436e8c3 | integration/dryrun-1 c5a7ed2 | the baseline before the integration: [RESULTS-dryrun1.md](RESULTS-dryrun1.md) |
 
 - **Subject:** the debug APK built from `main` = `d93e4c4` (integrate/dev1, includes d87ab0d: Home > New opens the
@@ -30,7 +32,93 @@ files, logcats, saved documents and screenshots show; nothing is assumed.
 
 ## Verdicts per cell
 
-<!-- TABLE -->
+The final full run, [47597441806](https://github.com/xrero01/xrero-office-android/actions/runs/47597441806) (harness
+2d2bb76, main d93e4c4, 18 emulators, 72 cells, every job green, every artifact downloaded and summarized with
+`matrix/summarize.py`). A cell's verdict covers the app rows and the three editors; the real-Gboard cases are counted
+next to it and listed by case below (their FAILs are the keyboard defects D4, D5, D7).
+
+**Totals:** 26 PASS, 21 CRASH, 1 FAIL, 24 BLOCKED.
+
+- **CRASH, 21 cells:** all D1 (`RejectedExecutionException` at `EditorEngine.save` after Back; checked in every crashed
+  cell's logcat). They are 21 of the 48 cells where the editors run (API 33-36).
+- **FAIL, 1 cell:** api33-foldable-en-light-1.0, the environment (Gboard had no Arabic layout); see the table.
+- **BLOCKED, 24 cells:** API 29 and 31, whose WebView 74 / 91 is below the editors' minimum.
+- **Editors on API 33-36 (48 cells):**
+  - Word: 46 PASS, 2 FAIL (D13; the no-Arabic-layout cell).
+  - Excel: 47 PASS, 1 FAIL (the no-Arabic-layout cell).
+  - PowerPoint: 37 PASS, 1 FAIL (the no-Arabic-layout cell), 10 not reached (D1 crashed the cell first).
+- **The per-editor checks:** New, open, UI direction, keyboard up, typing Arabic + English (Word also 5 x Enter + a last
+  word), caret above the keyboard, Bold, fold / unfold (foldables), save, saved text / order / bold / direction, reopen.
+  Every check passed in every cell the editors reached, apart from the FAILs above.
+
+| Cell | Word | Excel | PowerPoint | App | Real-Gboard cases (PASS / run) | Verdict | Why |
+|---|---|---|---|---|---|---|---|
+| API 36 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** |  |
+| API 36 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 36 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 36 phone EN light 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 36 tablet AR dark 1.0x | PASS | PASS | - | PASS | 19 / 23 | **CRASH** | D1 |
+| API 36 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 36 tablet EN dark 2.0x | PASS | PASS | - | PASS | - | **CRASH** | D1 |
+| API 36 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 18 / 23 | **PASS** |  |
+| API 36 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **CRASH** | D1 |
+| API 36 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 36 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 36 foldable EN light 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 35 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 18 / 23 | **CRASH** | D1 |
+| API 35 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 35 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 35 phone EN light 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 35 tablet AR dark 1.0x | PASS | PASS | - | PASS | 17 / 23 | **CRASH** | D1 |
+| API 35 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 35 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 35 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 18 / 23 | **PASS** |  |
+| API 35 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 18 / 23 | **CRASH** | D1 |
+| API 35 foldable AR light 2.0x | PASS | PASS | - | PASS | - | **CRASH** | D1 |
+| API 35 foldable EN dark 2.0x | PASS | PASS | - | PASS | - | **CRASH** | D1 |
+| API 35 foldable EN light 1.0x | PASS | PASS | - | PASS | 19 / 23 | **CRASH** | D1 |
+| API 34 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **CRASH** | D1 |
+| API 34 phone AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 34 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 34 phone EN light 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 34 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** |  |
+| API 34 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 34 tablet EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 34 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** |  |
+| API 34 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 34 foldable AR light 2.0x | FAIL | PASS | - | PASS | - | **CRASH** | D1; Word FAIL: D13 ('سلاام') |
+| API 34 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 34 foldable EN light 1.0x | PASS | PASS | - | PASS | 20 / 23 | **CRASH** | D1 |
+| API 33 phone AR dark 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 33 phone AR light 2.0x | PASS | PASS | - | PASS | - | **CRASH** | D1 |
+| API 33 phone EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 33 phone EN light 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **PASS** |  |
+| API 33 tablet AR dark 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** |  |
+| API 33 tablet AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 33 tablet EN dark 2.0x | PASS | PASS | - | PASS | - | **CRASH** | D1 |
+| API 33 tablet EN light 1.0x | PASS | PASS | PASS | PASS | 20 / 23 | **PASS** |  |
+| API 33 foldable AR dark 1.0x | PASS | PASS | PASS | PASS | 19 / 23 | **CRASH** | D1 |
+| API 33 foldable AR light 2.0x | PASS | PASS | PASS | PASS | - | **CRASH** | D1 |
+| API 33 foldable EN dark 2.0x | PASS | PASS | PASS | PASS | - | **PASS** |  |
+| API 33 foldable EN light 1.0x | FAIL | FAIL | FAIL | FAIL | 13 / 23 | **FAIL** | environment: Gboard had no Arabic layout in this sub-cell (setup `gboard-layouts` FAIL), and the harness took the one-layout Emoji key for the language key; both fixed in the harness (f7ed050) |
+| API 31 phone / tablet / foldable, 12 cells | BLOCKED | BLOCKED | BLOCKED | PASS | 0 / 1 (open BLOCKED) | **BLOCKED** | WebView 91, below the editors' minimum: the app shows its "Update Android System WebView" screen (PASS for that screen) |
+| API 29 phone / tablet / foldable, 12 cells | BLOCKED | BLOCKED | BLOCKED | PASS (light cells); theme BLOCKED in the 6 dark cells | 0 / 1 (open BLOCKED) | **BLOCKED** | WebView 74; the image refuses dark mode |
+
+**Real-Gboard cases, the 24 font-1.0 cells on API 33-36** (Word editor; the controls are outside the editor):
+
+| Case | PASS | FAIL | BLOCKED | Reading |
+|---|---|---|---|---|
+| open, keyboard-up, en-basic, en-backspace-composing, en-backspace-after-space, enter-keyevent, enter-lines-caret, native-field Enter, textarea double-space, textarea lam-alef | 24 | 0 | 0 | - |
+| ar-basic, ar-backspace-after-space, mixed-line, switch-mid-word, native-field lam-alef, textarea Enter | 23 | 1 | 0 | the FAIL is api33-foldable-en-light-1.0 (no Arabic layout, environment) |
+| enter-events (probe) | 23 | 1 | 0 | api33-phone-en-light-1.0: the harness's scan of Gboard found no keys for a moment ("no enter key"); the Enter key is on the screenshot. Harness, not the app |
+| en-autocorrect | 0 | 24 | 0 | D5 |
+| en-double-space-period | 0 | 24 | 0 | D4 |
+| en-suggestion-then-comma | 0 | 14 | 10 | D4 where a suggestion was picked ('hello , there'). BLOCKED: the harness read no suggestion (emoji candidates, fixed e84697a) |
+| ar-lamalef-backspace | 17 | 7 | 0 | D7: the 6 API 35 cells; plus the no-Arabic-layout cell |
+| textarea autocorrect (control) | 20 | 4 | 0 | the API 35 / 36 tablets' Gboard does not autocorrect a plain textarea either (D5 reading) |
+| textarea suggestion-then-comma (control) | 13 | 1 | 10 | 'Hello, there' where a suggestion was read; the FAIL is 'th3re' (a key tap read as a long press); BLOCKED as above |
+| en-revert-autocorrect | INFO 24 | | | nothing to revert |
+
 
 ## Defects
 
@@ -40,7 +128,8 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 
 - **Owner:** feat/engine. `app/src/main/java/com/xrero/office/editor/EditorEngine.kt` (save line 303-305, export
   327-328, destroy 650-654), `EditorActivity.kt` (onStop 235-238, onDestroy 254-264).
-- **Seen:** 11 cells of run 47590027980 (API 33, 34, 35, 36; phone, tablet, foldable), every time the same:
+- **Seen:** 21 of the 48 editor cells of the final run 47597441806 (every crash of that run), 11 cells of run
+  47590027980 and 8 of the re-run 47595190978 (API 33, 34, 35, 36; phone, tablet, foldable), every time the same:
   `RejectedExecutionException ... rejected from ThreadPoolExecutor[Terminated]` at `EditorEngine.save
   (EditorEngine.kt:305)`. On API 33 / 34 the exception is thrown inside the WebView's JavaScript bridge callback, so
   Chromium aborts the process (`[FATAL:jni_android.cc] Please include Java exception stack`, SIGTRAP). The same crash
@@ -69,6 +158,11 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
     was opened 26 s later. The first typed letter was lost ('ello سلام' saved in PowerPoint) - the one dryrun-1 loss on
     API 33 that was filed under D2.
   - The stale "ready" also cancels the watchdog of the new load, so a new load that hangs is never retried.
+  - The watchdog also kills loads that are progressing. Final run, api34-phone-en-light-1.0, Excel:
+    - 02:26:45 "load #1"; 02:27:25 "not ready after 40 s - reloading (1)".
+    - Load #2 got as far as "xr-host ready in spreadsheeteditor" at 02:27:35, and was reloaded at 02:28:05 ("(2)").
+    - Load #3, with no retry left, became ready after 70.9 s (02:29:16).
+    - The user waited 151 s for a load that needs about 71 s on this emulator.
 - **Repro:** a slow device or a cold emulator (API 33 / 34 images, first open after boot); open a new document and
   watch logcat `XrEditor`: "not ready after 40 s - reloading", then "ready in <5000 ms (load #2)" before
   "xr-host ready in api/documents/xr-editor.html".
@@ -82,9 +176,10 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 - **Owner:** feat/ime (`web-android/xr-android-input.js`, ready on that branch) -> integration; feat/engine loads it
   (`EditorEngine.load`: `WebViewCompat.addDocumentStartJavaScript(w, asset("web/xr-android-input.js"), rules)` next to
   the bridge and host scripts).
-- **Seen:** every main cell reports "Android input layer loaded=false". Real Gboard in the editor, 14 of 14 cells:
-  double-space gives 'Hi  ok' (want 'Hi. ok'), a suggestion then a comma gives 'hello , there' (want 'hello,
-  there'). The plain `<textarea>` control in the same WebView gives 'Hi. Ok' and 'Hello, there' - Gboard does it; the
+- **Seen:** every main cell reports "Android input layer loaded=false". Real Gboard in the editor:
+  - Double-space gives 'Hi  ok' (want 'Hi. ok'): 24 of 24 cells of the final run.
+  - A suggestion then a comma gives 'hello , there' (want 'hello, there'): every one of the 14 cells where the harness
+    read and picked a suggestion. The plain `<textarea>` control in the same WebView gives 'Hi. Ok' and 'Hello, there' - Gboard does it; the
   editor's field, which sdkjs empties after every space, does not let it.
 - **Repro:** new Word document, Gboard English: type `hi`, space, space, `ok`; or type `hel`, tap the suggestion
   'hello', type `,`.
@@ -93,7 +188,7 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 ### D7 - MEDIUM - Gboard 14.2 (API 35): the second backspace after lam-alef is lost
 
 - **Owner:** feat/ime (`xr-android-input.js` fix 1 covers this path) + D4's integration.
-- **Seen:** all 6 API 35 cells of run 47590027980 and all 4 of dryrun-1; API 33, 34, 36 pass. Type `سلام`, two
+- **Seen:** all 6 API 35 cells of the final run, all 6 of run 47590027980 and all 4 of dryrun-1. API 33, 34 and 36 pass. Type `سلام`, two
   backspaces: the document keeps 'سلا', Gboard's strip shows the word as 'سل' (`kb-11-kb-k-ar-lamalef-backspace.jpg`).
   The editor's events for the second backspace: `keydown 229`, `beforeinput deleteContentBackward`, `input`
   (`kb-k-ar-lamalef-events.json`) - Gboard 14.2 deletes with `deleteSurroundingText`, not by composing as Gboard 12.4
@@ -103,13 +198,41 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 - **Repro:** API 35 image (Gboard 14.2.09), Word, Gboard Arabic: `س ل ا م`, backspace, backspace.
 - **Fix:** D4's layer; then re-run this matrix (`MatrixKeyboardTest` k-ar-lamalef-backspace) on API 35.
 
+### D13 - MEDIUM - an Arabic letter typed once came out twice (Gboard 12.4), and was saved so
+
+- **Owner:** feat/ime (the editor's composition handling: `web-android/xr-android-input.js`), with D4's integration.
+- **Seen:** once in the 108 Word typings of the three main runs: api34-foldable-ar-light-2.0 of the final run (API 34,
+  Gboard 12.4, unfolded 674 dp, Arabic, font 2.0).
+  - The harness tapped 4 keys for 'سلام': logcat has exactly four `UiDevice: Clicking on` between keyboard-up and the
+    space.
+  - The editor then held 'سلاام' (U+0633 U+0644 U+0627 U+0627 U+0645): the doubled letter is ا (`cell-06-word-type.jpg`).
+  - The saved .docx has the same text, and so has the reopened editor.
+  - Every other Word save of the three main runs kept the typed text. The only other wrong save in those runs, the
+    PowerPoint 'h3llo', is a long-press artefact of the emulator.
+- **Repro:** intermittent. API 34 image (Gboard 12.4, which composes with `setComposingText`), new Word document,
+  Gboard Arabic: type س ل ا م, then space. Compare the document with the four letters.
+- **Cause:** not established, because the step had no event trace. The keyboard's calls and the editor's handling
+  cannot be told apart for this occurrence.
+  - Candidate: sdkjs empties its hidden input field after each change, so Gboard 12.4's composing state and the
+    document can disagree.
+  - The IME track's closest row is `raw-recompose-region` (Gboard recomposing over that field). The corpus models its
+    effect as a lost replacement ('hello' instead of 'help'), not as a doubled letter, so this case is not in the
+    corpus yet.
+- **Fix:**
+  - Since f7ed050 the matrix attaches the editor's input events (`cell-word-type-events.json`) whenever the typed Word text
+    is wrong, so the next occurrence carries the calls.
+  - feat/ime turns that trace into a corpus row. The layer then makes a composition update replace the composed run in
+    the document with the keyboard's composing text (`compositionupdate.data`), instead of applying it as a delta to
+    what sdkjs already committed.
+
 ### D11 - MEDIUM - PowerPoint on a landscape tablet with the keyboard up: the slide shrinks to 5-15 %
 
 - **Owner:** feat/engine: `web/xr-host.js` (the regular-layout CSS and keyboard handling, 72-221; the file is the
   iOS app's shared web layer, M0 5f60125, so the iPad build should be checked for the same).
 - **Seen:** pixel_tablet landscape, PowerPoint, typing in the title: Zoom 5 % with Gboard 12.4's full-width keyboard
   (api33-tablet-en-light-1.0 `cell-24-slide-type.jpg`, caret 4 dp tall), Zoom 15 % with Gboard 14.2's split keyboard
-  (api35-tablet-en-light-1.0 `cell-24-slide-type.jpg`). The editor's ribbon (tabs + two toolbar rows), the notes
+  (api35-tablet-en-light-1.0 `cell-24-slide-type.jpg`), and Zoom 15 % with Gboard 15.1's split keyboard on API 36
+  (final run, api36-tablet-en-light-1.0 `cell-24-slide-type.jpg`). The editor's ribbon (tabs + two toolbar rows), the notes
   pane, the status bar and the right panel keep their size and the slide is fitted into the 120-230 px left; the
   typed text can only be read in the thumbnail.
 - **Repro:** tablet in landscape, New presentation, tap the title, type.
@@ -121,8 +244,9 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 
 - **Owner:** owner decision; then feat/ime.
 - **Seen:** the editor's field gives Gboard `inputType=0x200a1` (no `TYPE_TEXT_FLAG_AUTO_CORRECT`; ONLYOFFICE's
-  `#area_id` has autocorrect off). Gboard shows 'the' in the strip but types 'teh ' (14 of 14 editor cells). The
-  textarea control autocorrects ('The ') on the phones and the foldable; on the tablets it did not either.
+  `#area_id` has autocorrect off). Gboard shows 'the' in the strip but types 'teh ' (24 of 24 cells of the final run). The
+  textarea control autocorrects ('The ') on the phones, the foldables and the API 33 / 34 tablets; on the API 35 / 36
+  tablets it did not either.
 - **Fix if wanted:** let the field ask for autocorrect and rely on the layer's recomposition handling
   (`raw-recompose-region`); otherwise nothing (iOS parity decides).
 
@@ -140,7 +264,7 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 
 - **Owner:** feat/ui, `ui/src/main/java/com/xrero/office/account/AccountSheet.kt` `Avatar` (168-182).
 - **Seen:** Home at font scale 2.0: 'XT' spills out of the 32 dp circle (api34-phone-ar-light-2.0, en-dark-2.0
-  `cell-02-app-home.jpg`); fine at 1.0.
+  `cell-02-app-home.jpg`; final run api36-phone-en-dark-2.0, only 'X' shows); fine at 1.0.
 - **Fix:** the avatar is decorative: size its text from the circle, not the font scale
   (`fontSize = with(LocalDensity.current) { (size * 0.4f).toSp() }`), or `TextAutoSize`.
 
@@ -159,7 +283,11 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
   outer screen: the same editor stays up with its text (fold / unfold PASS), but keeps the ribbon, both side rails and
   the whole-page zoom, so the text is a few pixels high and the status bar is cut at the right edge
   (api35-foldable-en-light-1.0 `cell-10-word-fold.jpg`, run 47595190978; the same with the real hinge on API 33,
-  api33-foldable-ar-dark-1.0 `cell-10-word-fold.jpg`, run 47590027980). Unfolding gives the normal layout back.
+  api33-foldable-ar-dark-1.0 `cell-10-word-fold.jpg`, run 47590027980; final run api36-foldable-ar-dark-1.0
+  `cell-10-word-fold.jpg`, Arabic, status bar 'تم حفظ كل التغيير' cut at the left edge). Unfolding gives the normal
+  layout back. In the final run, fold and unfold kept the same editor and its text in all 16 foldable cells on API
+  33-36: the real hinge on API 33, `wm size` on API 34-36. The steps PASS in 14 cells; in the other 2 they FAIL only
+  because the typed text was already wrong before the fold (D13, and the no-Arabic-layout cell).
 - **Repro:** foldable, open a document unfolded, fold.
 - **Fix:** when the window crosses 600 dp, switch the design (`compact` / `regular`) in place - xr-host.js already has
   both - and fit the page width; or reload the editor in the new layout once the document is saved.
@@ -245,7 +373,16 @@ Opened and looked at (artifact `matrix-<job>` of the run, then `<cell>/<file>`);
 | 47595190978 | api35-foldable-en-light-1.0 / cell-10-word-fold.jpg, cell-11-word-unfold.jpg | fold by wm size (headless API 35): same editor, text kept, large-screen design on 337 dp (D12); unfold normal |
 | 47595190978 | api36-tablet-ar-dark-1.0 / cell-01-app-wall.jpg | account wall, Arabic, dark, tablet: RTL, «إكسريرو أوفيس», sign in / create account, eye icon mirrored |
 | 47595190978 | api36-tablet-ar-dark-1.0 / cell-15-cell-type.jpg | Excel on the tablet, dark, RTL sheet, Cairo, H2 'سلام hello' with the keyboard up |
-<!-- SHOTS-FINAL -->
+| 47597441806 | api36-phone-ar-light-2.0 / cell-08-word-format-sheet.jpg | Arabic 2.0x Word: the Aa sheet in Arabic (النص / الفقرة / إدراج, Cairo 12), B on; the page holds 'سلام hello' right-aligned with the selection handles |
+| 47597441806 | api36-phone-en-light-1.0 / kb-07-kb-k-en-suggestion-then-comma.jpg | 'Hel, there' with the caret above the keyboard; the Gboard dump of that case (`kb-gboard-no-suggestions-1.txt`) has the strip 'hel', 'hello', '👋', '🤗': the emoji candidates the harness took for letter keys (fixed e84697a) |
+| 47597441806 | api36-foldable-ar-dark-1.0 / cell-10-word-fold.jpg | folded to 337 dp (wm size), Arabic dark: ribbon, both rails and a tiny page; status bar 'تم حفظ كل التغيير' cut at the left edge (D12) |
+| 47597441806 | api36-tablet-en-light-1.0 / cell-24-slide-type.jpg | PowerPoint on the tablet with Gboard 15.1's split Arabic keyboard: Zoom 15 %, 'Hello سلام' only readable in the thumbnail (D11) |
+| 47597441806 | api36-phone-en-dark-2.0 / cell-02-app-home.jpg | Home dark 2.0x: 'Docum…', 'Spread…', 'Present…' (D9); the avatar shows only a clipped 'X' (D8) |
+| 47597441806 | api35-phone-en-light-1.0 / cell-15-cell-type.jpg | Excel LTR sheet: C9 'hello سلام', the formula bar the same, the cell above Gboard's Arabic layout |
+| 47597441806 | api34-foldable-ar-light-2.0 / cell-06-word-type.jpg | unfolded foldable, Arabic RTL Word, Cairo: the first line 'سلاام hello' (D13; at this size the doubled ا is easier to read in the editor's text and the saved file, U+0627 twice), 'end' on the sixth line, caret above Gboard |
+| 47597441806 | api33-foldable-en-light-1.0 / setup-06-gboard-arabic-layouts.jpg | Gboard's list of Arabic regional variants (Algeria ... Gulf ... Oman) where the harness expected the layouts page and Done (harness fixed f7ed050) |
+| 47597441806 | api33-foldable-en-light-1.0 / cell-06-word-type.jpg | Gboard's emoji search with 'end' typed into it (🔚 END); the document holds 'hello': the one-layout Emoji key taken for the language key (harness fixed f7ed050) |
+| 47597441806 | api33-phone-en-light-1.0 / kb-15-kb-k-enter-events.jpg | 'ab' with Gboard's Enter key on screen, which the harness's scan missed at that moment ("no enter key"): harness, not the app |
 
 ## Not covered / limits
 
@@ -262,8 +399,15 @@ Opened and looked at (artifact `matrix-<job>` of the run, then `<cell>/<file>`);
 - **Bold in Excel / PowerPoint** goes through the editor's command, not a native control (by design, see above).
 - **The Android input layer (feat/ime) is not on main,** so the real-Gboard results "with the layer" are not measured;
   D4 / D7 must be re-run once it is integrated (`.github/workflows/matrix.yml`, workflow_dispatch).
-- **Gboard suggestion taps:** with some cells the harness reads no candidate after 'hel' (the strip is on screen); the
-  case is BLOCKED in the final harness and a dump of Gboard's nodes is attached (`kb-gboard-no-suggestions-N.txt`).
+- **Gboard suggestion taps:** in 10 of the 24 keyboard cells of the final run, the harness read no candidate after
+  'hel' and the case is BLOCKED. Gboard's dump shows why: after 'Hel' the strip also holds emoji candidates (👋 🤗).
+  They are one code point each, so the harness took them for letter keys and dropped every word. Fixed in e84697a;
+  checked in run 47602505034.
+- **Harness flakes in the final run, not counted against the app:**
+  - api33-foldable-en-light-1.0: Gboard had only English in that sub-cell. Its "Emoji button" keeps the language key's
+    id, so the harness opened the emoji picker. Gboard's settings listed Arabic's regional variants first, so the
+    harness never added an Arabic layout. Both are fixed in f7ed050.
+  - api33-phone-en-light-1.0: one Gboard scan returned no keys (`k-enter-events`).
 - **Environment noise** seen and handled, not counted against the app: Play services restarting on a fresh image
   (the system kills the app; the suite runs again), Gboard's process dying during Play updates, "Pixel Launcher isn't
   responding", system_server restarts by the watchdog over a hung GNSS HAL (the suite waits and runs again), a Gboard

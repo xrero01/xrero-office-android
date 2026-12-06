@@ -165,6 +165,11 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr.
 - **File names:** attachments are written with file-system-safe names and the job renames any `? : * < > | "` before
   upload (one '?' lost a whole job's artifact once).
+- **Gboard's own screens:** with one layout, Gboard's "Emoji button" keeps the language key's id, so it is never pressed as
+  the language key. When Gboard's settings list Arabic's regional variants before the layouts page, the harness picks
+  UAE, else Gulf. An emoji candidate on the suggestion strip is not taken for a letter key.
+- **Typing evidence:** when the typed Word text comes out wrong, the editor's input events for each word are attached
+  (`cell-word-type-events.json`).
 - **Build check:** the test APK's classes come first in the app's process. The build job lists classes present in
   both APKs (`classes-in-both.txt`) and fails if `androidx.lifecycle` is among them (the probe run crashed at
   start-up that way).
