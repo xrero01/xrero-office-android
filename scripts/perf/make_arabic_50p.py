@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """make_arabic_50p.py [--verify] - the 50-page Arabic document of the perf tests (docs/perf/PERF.md).
 
-tests/perf/ar_reading_50p.docx = the app's own Arabic blank (web/templates/ar/new.docx: Cairo, ar-AE, right-to-left
+scripts/perf/fixtures/ar_reading_50p.docx = the app's own Arabic blank (web/templates/ar/new.docx: Cairo, ar-AE, right-to-left
 section and paragraphs) with 50 pages of right-to-left Arabic: on every page a bold heading, five body paragraphs of
 original Arabic office prose (two sentences each, one bold run), one line that mixes a Latin reference and Western
 digits, and on every fifth page a 4 x 3 table. Each page starts with "page break before" and fills at most about 80 %
@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 BLANK = os.path.join(ROOT, "web", "templates", "ar", "new.docx")
-OUT = os.path.join(ROOT, "tests", "perf", "ar_reading_50p.docx")
+OUT = os.path.join(ROOT, "scripts", "perf", "fixtures", "ar_reading_50p.docx")
 PAGES = 50
 
 # Original sentences written for this fixture (no third-party text). Plain office prose about documents and work.
@@ -113,7 +113,7 @@ def main():
     data = docx()
     if "--verify" in sys.argv:
         same = os.path.exists(OUT) and parts(open(OUT, "rb").read()) == parts(data)
-        print("tests/perf/ar_reading_50p.docx: %s" % ("the generated one" if same
+        print("scripts/perf/fixtures/ar_reading_50p.docx: %s" % ("the generated one" if same
                                                        else "DIFFERS from the generator (run scripts/perf/make_arabic_50p.py)"))
         return 0 if same else 1
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
@@ -122,7 +122,7 @@ def main():
     import re
     xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode("utf-8")
     words = sum(len(t.split()) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml))
-    print("wrote tests/perf/ar_reading_50p.docx (%d bytes, %d pages, %d words)" % (len(data), PAGES, words))
+    print("wrote scripts/perf/fixtures/ar_reading_50p.docx (%d bytes, %d pages, %d words)" % (len(data), PAGES, words))
     return 0
 
 

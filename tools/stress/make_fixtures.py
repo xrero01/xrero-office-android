@@ -3,7 +3,7 @@
 
   blank.docx / blank.xlsx / blank.pptx   the app's own English blanks (the assembled web/templates/en/new.*)
   reading_6p.docx / reading_6p.pdf        the subject's reading fixtures (tests/)
-  ar_reading_50p.docx                     the subject's 50-page Arabic perf fixture (tests/perf/)
+  ar_reading_50p.docx                     the subject's 50-page Arabic perf fixture (scripts/perf/fixtures/)
   large.docx                              generated: 200 pages, English + Arabic paragraphs, a table every 5 pages,
                                           20 incompressible pictures (about 11 MB)
   xlarge.docx                             generated: 800 pages, 40 pictures (about 25 MB)
@@ -135,10 +135,14 @@ def main():
     copies = {
         "blank.docx": f"{web}/templates/en/new.docx", "blank.xlsx": f"{web}/templates/en/new.xlsx",
         "blank.pptx": f"{web}/templates/en/new.pptx", "reading_6p.docx": "tests/reading_6p.docx",
-        "reading_6p.pdf": "tests/reading_6p.pdf", "ar_reading_50p.docx": "tests/perf/ar_reading_50p.docx",
+        "reading_6p.pdf": "tests/reading_6p.pdf", "ar_reading_50p.docx": "scripts/perf/fixtures/ar_reading_50p.docx",
     }
+    # before integrate/rc2 the perf fixture sat in tests/perf/, a folder synced from iOS (scripts/sync_from_ios.py)
+    old_places = {"ar_reading_50p.docx": "tests/perf/ar_reading_50p.docx"}
     for name, rel in copies.items():
         src = os.path.join(a.subject, rel)
+        if not os.path.isfile(src) and name in old_places:
+            src = os.path.join(a.subject, old_places[name])
         if not os.path.isfile(src) and "/en/new." in rel:
             src = os.path.join(a.subject, rel.replace(f"{web}/templates/en/", "web/templates/ar/"))
             print(f"{name}: no assembled English blank here (local run), using the Arabic blank {src}")

@@ -64,7 +64,7 @@ adb shell dumpsys package $PKG | grep -E "versionName|flags=|pkgFlags" | head -4
 adb shell rm -rf $FIX
 adb shell mkdir -p $FIX
 adb push "$ROOT/web/templates/ar/new.docx" $FIX/new_ar.docx >/dev/null
-adb push "$ROOT/tests/perf/ar_reading_50p.docx" $FIX/ar_reading_50p.docx >/dev/null
+adb push "$ROOT/scripts/perf/fixtures/ar_reading_50p.docx" $FIX/ar_reading_50p.docx >/dev/null
 adb shell chmod 644 "$FIX/*"
 adb shell ls -l $FIX
 adb shell rm -rf $DEV_OUT
