@@ -268,10 +268,13 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
     private fun focus(kind: String, ed: EditorSession): String? {
         val pts = tapPoints(kind, ed)
         for ((x, y) in pts) {
+            Kit.dismissForeignAnr()  // a tap on another app's "isn't responding" dialog never reaches the document
             d.click(x, y)
             if (Gboard.waitShown(3500)) return "tap at ($x,$y)"
+            Kit.dismissForeignAnr()
             d.click(x, y)
             if (Gboard.waitShown(3500)) return "second tap at ($x,$y)"
+            Kit.dismissForeignAnr()
             Kit.doubleTap(x, y)
             if (Gboard.waitShown(3500)) return "double tap at ($x,$y)"
         }

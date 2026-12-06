@@ -112,6 +112,7 @@ class MatrixSetup {
             rec.step("device", "keyboard-field", FAIL, "no text field on the wall")
             return emptyList()
         }
+        Kit.dismissForeignAnr()
         field.click()
         if (!Gboard.waitShown(10_000)) {
             rec.step("device", "keyboard-field", FAIL, "Gboard did not come up for a text field")

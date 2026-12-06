@@ -25,7 +25,6 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -186,9 +185,24 @@ object Kit {
         val end = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < end) {
             if (safe(cond)) return true
+            clearForeignAnr()
             sleep(every)
         }
         return safe(cond)
+    }
+
+    private var lastAnrCheck = 0L
+
+    /**
+     * At most once a second while a wait has not been met: another app's "isn't responding" dialog pressed away. Run
+     * 47602505034: "Pixel Launcher isn't responding" came back four times in the first sub-cell of both foldables and
+     * sat over the account wall and the editor, so Gboard never came up for the taps (keyboard-up FAIL, not the app).
+     */
+    fun clearForeignAnr() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAnrCheck < 1000) return
+        lastAnrCheck = now
+        dismissForeignAnr()
     }
 
     private fun safe(cond: () -> Boolean): Boolean = try {
@@ -197,7 +211,7 @@ object Kit {
         false
     }
 
-    fun waitRes(tag: String, timeoutMs: Long): Boolean = device.wait(Until.hasObject(By.res(tag)), timeoutMs) == true
+    fun waitRes(tag: String, timeoutMs: Long): Boolean = waitUntil(timeoutMs, 300) { device.hasObject(By.res(tag)) }
 
     /** every text and content description shown by the app (its native windows; a WebView's page is not read) */
     fun appTexts(): List<String> = try {

@@ -177,6 +177,7 @@ object Gboard {
      * Returns null when every key was found, else what was missing.
      */
     fun type(s: String): String? {
+        Kit.dismissForeignAnr()  // key taps would land on another app's "isn't responding" dialog
         var keys = scan()
         var i = 0
         while (i < s.length) {
