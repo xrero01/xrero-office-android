@@ -296,6 +296,24 @@ opens after the emulator booted (base runs first in round 1; slow, then the 40 s
 | New document, 2 GB low-RAM | 9992 | 9101 (-9 %) | 9404 | **5869** (5628-6166, -38 %) |
 | 50-page Arabic, 2 GB low-RAM | 13692 | 9313 (-32 %) | 11304 | **6057** (5883-6214, -46 %) |
 
+After the rebase onto main e5d3de4 (Android keyboard layer, save-on-leave, Back, ciRelease), same code, run
+[47643695452](https://github.com/xrero01/xrero-office-android/actions/runs/47643695452) (head 25bb3c2; base and head
+both carry main's changes):
+
+| `XR.editor.ready`, target <= 5000 | base | head 25bb3c2 |
+|---|---|---|
+| New document, normal | 9810 (9009-10769) | **5590** (5241-5983, -43 %) |
+| 50-page Arabic, normal | 11754 (9613-34959) | **5985** (5778-6320, -49 %) |
+| New document, 2 GB low-RAM | 14572 (13436-15035) | **8436** (7765-8953, -42 %) |
+| 50-page Arabic, 2 GB low-RAM | 17277 (15325-56112) | **8976** (8285-10164, -48 %) |
+
+The runners swapped places this time (the normal rows got the faster hosts): the absolute numbers move by up to
+~40 % from run to run with the host, the base -> head change in one run does not (-38 to -51 % in all eight rows of
+the two runs). 'loaded' -> on screen 3352 -> 1114 / 4876 -> 2374 ms (normal / 2 GB, new document), long tasks before
+on screen 4389 -> 2016 / 6661 -> 2926 ms; asks -> converted 2096 -> 2 ms. Memory (50 pages, total PSS median): normal
+446 -> 451 MB, 2 GB 489 -> 490 MB, no kills. ReadySignalTest: pre-fix FAIL (answer 6958 ms / 2571 ms after `ready`,
+200 / 50 pages), head PASS (211 / 229 ms; 200 pages cold 12.6 s, no reload; pre-fix 32.7 s).
+
 Where it went (head 0957341 vs its base, normal / 2 GB, new document; the 50-page rows move the same way):
 
 | Phase | base | head |
@@ -327,7 +345,13 @@ each phase.
 - **Typing safety** (build.yml `Emulator API 36`, EngineSpikeTest + check_engine.py on 0957341, run
   [47639487883](https://github.com/xrero01/xrero-office-android/actions/runs/47639487883)): ASCII + Arabic sentence,
   5x Enter, Bold, Select All, saved .docx checked - EN and AR, 3 rounds each, all PASS; saves of docx/xlsx/pptx/pdf PASS.
-- **Target:** `XR.editor.ready` <= 5 s is **still missed**: 7.6-7.9 s normal, 5.9-6.1 s 2 GB on this emulator. What is
+  After the rebase (25bb3c2, run [47643701395](https://github.com/xrero01/xrero-office-android/actions/runs/47643701395)):
+  typing safety EN + AR PASS on the API 36 phone and tablet and the ciRelease (R8) APK; the one failure,
+  EngineSpikeTest#j (process death: " plus unsaved" lands before "Saved text"), fails the same way on main e5d3de4
+  itself (run [47641842638](https://github.com/xrero01/xrero-office-android/actions/runs/47641842638)) - not this
+  branch's.
+- **Target:** `XR.editor.ready` <= 5 s is **still missed**: head medians 5.6-9.0 s over the two runs and both
+  profiles (best rows 5.6 / 5.9 s, slow-host rows 7.6-9.0 s) on this emulator. What is
   left (head medians): onCreate -> top page start ~0.4 s, top page -> editor frame 0.8-1.0 s, the boot 2.6-3.6 s
   (web-apps + sdk-all.js through the asset route), the opening 0.7-1.0 s, open-end + paint 1.0-1.7 s. See "Measured but not changed here" above
   for the levers; the boot can only leave the wait with a pre-warmed editor.
