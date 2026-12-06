@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+/* input_layer_test.js - runs web-android/xr-android-input.js against a stand-in for sdkjs's CTextInput2 (no browser)
+   and checks fix 4: keys and input events that arrive while the engine is busy (isLongAction - sdkjs drops them) are
+   held in order and replayed through the same handlers once it is free; nothing is held while it is free, for a
+   keyboard's text (keyCode 229), outside Word, or with the layer off. CI: node scripts/engine/input_layer_test.js
+   (exit 1 on any failure). The layer's fixes 1-3 are measured on devices (keyboard corpus, EngineSpikeTest#l). */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', '..', 'web-android', 'xr-android-input.js'), 'utf8');
+let failed = 0;
+function ok(cond, what) { if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function load(editorId) {
+  const seen = [];                 // what reached the engine's own handlers: [handler, type / keyCode, busy at that time]
+  let longAction = 0;
+  const WORD = 0, CELL = 1;
+  function CTextInput(api) { this.Api = api; this.IsComposition = false; this.HtmlArea = { id: 'area_id' }; }
+  CTextInput.prototype = {
+    // sdkjs: every handler returns at once while isLongAction() (the event is dropped)
+    onKeyDown(e) { seen.push(['keydown', e.keyCode, this.Api.isLongAction()]); if (this.Api.isLongAction()) return false; },
+    onKeyUp(e) { seen.push(['keyup', e.keyCode, this.Api.isLongAction()]); if (this.Api.isLongAction()) return false; },
+    onInput(e) {
+      seen.push(['input', e.type, this.Api.isLongAction()]);
+      if (this.Api.isLongAction()) return false;
+      if (e.type === 'compositionstart') this.IsComposition = true;
+      if (e.type === 'compositionend') this.IsComposition = false;
+    },
+    addTextCodes() {}, clear() {}, getAreaValue() { return ''; },
+  };
+  const api = {
+    editorId: editorId === 'cell' ? CELL : WORD,
+    WordControl: { m_oLogicDocument: {} },
+    isLongAction: () => longAction > 0,
+  };
+  const window = {
+    AscCommon: { CTextInput, c_oEditorId: { Word: WORD, Spreadsheet: CELL } },
+    AscWord: { ParaRun: function () {}, Paragraph: function () {} },
+  };
+  const ctx = {
+    window, navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome/133' },
+    location: { pathname: '/app/editors/web-apps/apps/documenteditor/main/index.html' },
+    setTimeout, clearTimeout, setInterval, clearInterval, JSON, Math, String, Object,
+  };
+  ctx.window.window = window;
+  vm.createContext(ctx);
+  vm.runInContext('(function(window, navigator, location){' + SRC + '\n}).call(window, window, navigator, location);', ctx);
+  const t = new CTextInput(api);
+  return {
+    X: window.__xrAndroidInput, t, seen,
+    busy(v) { longAction = v ? 1 : 0; },
+    key(code) { return t.onKeyDown({ keyCode: code, key: code === 13 ? 'Enter' : '', code: '', shiftKey: false }); },
+    input(type) { return t.onInput({ type }); },
+  };
+}
+
+(async () => {
+  // ---- the failing typing-safety round: a composition ends and five Enters come while the engine loads a font
+  let L = load('word');
+  ok(L.X && L.X.installed === true, 'layer installed on the stand-in CTextInput');
+  L.input('compositionstart');
+  L.busy(true);
+  L.input('compositionend');
+  for (let i = 0; i < 5; i++) { L.key(13); }
+  L.key(229);                                                    // a keyboard's text: read from the field, not a key
+  await sleep(80);
+  ok(L.seen.filter((s) => !s[2] && s[0] !== 'input').length === 0, 'nothing is replayed while the engine is still busy');
+  const mark = L.seen.length;
+  L.busy(false);
+  await sleep(120);
+  const replay = L.seen.slice(mark).map((s) => s[0] + ':' + s[1]).join(' ');
+  const want = 'input:compositionend' + ' keydown:13 keyup:13'.repeat(5);
+  ok(replay === want, 'replayed in order once free: ' + replay);
+  ok(L.t.IsComposition === false, 'the composition that ended while busy is closed');
+  ok(L.X.stats.held === 6 && L.X.stats.replayed === 6, 'stats held / replayed = 6 / 6: ' + JSON.stringify(L.X.stats));
+
+  // ---- free engine: every event passes once, nothing held
+  L = load('word');
+  L.input('input'); L.key(13); L.key(8);
+  await sleep(80);
+  ok(L.seen.map((s) => s[0] + ':' + s[1]).join(' ') === 'input:input keydown:13 keydown:8' && L.X.stats.held === 0,
+     'engine free: events pass straight through, none held');
+
+  // ---- several input events while busy: one replay (the field is read when handled), keys keep their order
+  L = load('word');
+  L.busy(true);
+  L.input('input'); L.input('input'); L.key(8); L.input('input');
+  L.busy(false);
+  await sleep(120);
+  const r2 = L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ');
+  ok(r2 === 'input:input keydown:8 keyup:8 input:input', 'input / key order kept, repeated inputs folded: ' + r2);
+
+  // ---- a replayed key that makes the engine busy again: the rest waits
+  L = load('word');
+  L.busy(true);
+  L.key(13); L.key(13);
+  let once = true;
+  L.busy(false);
+  // the first replayed Enter starts another long action (e.g. a font for the new paragraph's style)
+  const proto = Object.getPrototypeOf(L.t);
+  const wrapped = proto.onKeyDown;
+  proto.onKeyDown = function (e) {
+    const r = wrapped.apply(this, arguments);
+    if (once && !this.Api.isLongAction()) { once = false; L.busy(true); setTimeout(() => L.busy(false), 100); }
+    return r;
+  };
+  await sleep(300);
+  proto.onKeyDown = wrapped;
+  const r3 = L.seen.filter((s) => s[0] === 'keydown' && !s[2]).length;
+  ok(r3 === 2 && L.X.stats.replayed === 2, 'busy again during the replay: the second Enter waits and still arrives (' + r3 + ')');
+
+  // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
+  L = load('cell');
+  L.busy(true); L.key(13); L.busy(false);
+  await sleep(80);
+  ok(L.X.stats.held === 0 && L.seen.length === 1, 'spreadsheet cell: not held (the layer is Word only)');
+  L = load('word');
+  L.X.set({ on: false });
+  L.busy(true); L.key(13); L.input('compositionend'); L.busy(false);
+  await sleep(80);
+  ok(L.X.stats.held === 0 && L.seen.length === 2, 'layer off (corpus baseline): not held');
+
+  console.log(failed ? 'RESULT FAIL (' + failed + ')' : 'RESULT PASS');
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.log('FAIL exception', e && e.stack || e); process.exit(1); });

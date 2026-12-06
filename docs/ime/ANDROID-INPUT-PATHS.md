@@ -109,14 +109,25 @@ layout.
 | Double-space period, undo autocorrect with Backspace, smart punctuation after a picked word | the keyboard reads the text before the caret: the field is empty | the feature does nothing (`"Hi  "`, `"the "` stays, `"hello ,"`) |
 | Keyboard moves the caret inside the field (`setSelection`) and types | prefix diff re-types the tail (correct if the history gate accepts) | lost or doubled when the gate refuses |
 
-`web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps three
-`CTextInput2` methods, Word documents only. Fix 1 also turns a single backspace the field cannot place (after Undo,
+`web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps four
+`CTextInput2` methods (`addTextCodes`, `onInput`, `clear`; fix 4 adds `onKeyDown`), Word documents only. Fix 1 also turns a single backspace the field cannot place (after Undo,
 Paste or Select All the field still holds older text than the document) into one engine Backspace. Any other removal
 it cannot place (two or more characters, or a replacement) is REFUSED: nothing is deleted and the keyboard's new text
 is typed, as sdkjs itself does - that deletion is lost (`KEYBOARD-CORPUS.md` section 5). In both cases it leaves the
 field as the keyboard has it: the fix runs inside sdkjs `onInput`, which afterwards stores the keyboard's value as its
 own copy, so changing the field there makes the keyboard's next text land after stale text. The REFUSED branch did
 refill the field there until commit 01bc8a3 (corpus `paste-delete-two`, `undo-delete-two-commit`, `paste-replace-two`).
+
+Fix 4 (keys while the engine is busy): during a long action of the engine (`Api.isLongAction()`, e.g. the font loader
+fetching the font of a first Arabic letter) sdkjs `onKeyDown` / `onKeyUp` / `onInput` return at once, and afterwards
+the font loader replays only the field's text. Enters (Chromium turns the keyboard's `commitText("\n")` into keydown
+13) and a composition's end were lost: engine CI run 47626111711, API 36 tablet, typing-safety round 2 - the five
+Enters after the Arabic sentence. The layer holds such key presses and input events in order (consecutive input
+events folded to one: the field is read when it is handled) and passes them to the same handlers once the engine is
+free, every 30 ms, waiting again if a replayed key starts another long action. A keyboard's text (keyCode 229) is not
+held: it is read from the field. Limit: text typed after a held key within the same busy window can reach the
+document before that key. Tests: `scripts/engine/input_layer_test.js` (node, checks job) and
+`EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost` (a long action started on purpose in the shipped editor).
 
 It reads the document only through what the engine exports: `AscWord.ParaRun`, `AscWord.ParaMath`,
 `AscWord.Paragraph` and the run elements' own `IsText` / `IsSpace` / `IsTab` / `IsBreak` / `GetCodePoint`. The

@@ -668,6 +668,56 @@ class EngineSpikeTest {
         )
     }
 
+    /**
+     * Keys while the engine is busy (web-android/xr-android-input.js fix 4). sdkjs drops every key press and input
+     * event during a long action and afterwards replays only the field's text: in run 47626111711 (API 36 tablet,
+     * typing-safety round 2) the five Enters typed while the first Arabic letter loaded its font were lost and the
+     * next word joined the Arabic sentence. Here the long action is the engine's own (sync_StartAction /
+     * sync_EndAction, what its font loader calls), made on purpose so the window is certain: a composition that began
+     * before it is committed during it, and two Enters come during it. All of it must reach the document, in order.
+     */
+    @Test
+    fun m_keysWhileTheEngineIsBusyAreNotLost() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            // composed words (as a predicting keyboard types them): the editor's AutoCorrect leaves composed text alone
+            imeRun("busy-before", steps(
+                listOf("setComposingText", "one", 1), listOf("finishComposingText"), listOf("commitText", " ", 1),
+                listOf("setComposingText", "tw", 1),
+            ), delay)
+            // a sentence-start capital from the editor's AutoCorrect is not what this test is about (see test l)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one tw' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one tw" }
+            assertEquals("the engine is busy", "busy", d.js(BUSY_START_JS))
+            val during = imeRun("busy-during", steps(listOf("commitText", "two", 1), listOf("commitText", "\n", 1), listOf("commitText", "\n", 1)), delay)
+            assertTrue("keyboard replay failed: $during".take(600), during.optBoolean("ok"))
+            Thread.sleep(1000)
+            Results.put("busy.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
+            assertEquals("the engine is free", "free", d.js(BUSY_END_JS))
+            imeRun("busy-after", steps(listOf("commitText", "end", 1)), delay)
+            val want = listOf("one two", "", "end")
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            Kit.screenshot("busy-keys")
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("busy.got", JSONArray(got))
+            Results.put("busy.layer", stats)
+            assertEquals("the commit and both Enters typed while the engine was busy (layer: $stats)", want, fold(got))
+            d.save()
+            d.keepLog("xr-busy.docx")
+        }
+        assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -683,6 +733,14 @@ class EngineSpikeTest {
 
         /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
         const val LAYER_JS = "var X=window.__xrAndroidInput;return X?(X.installed?'installed':'present'):'missing';"
+
+        /** a long action of the engine (BlockInteraction, LoadDocumentFonts: what its font loader starts), and its end */
+        const val BUSY_START_JS = "var a=window.__xrApi,A=window.Asc;if(!a||!A||!a.sync_StartAction)return 'no api';" +
+            "a.sync_StartAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
+            "return a.isLongAction()?'busy':'not busy';"
+        const val BUSY_END_JS = "var a=window.__xrApi,A=window.Asc;" +
+            "a.sync_EndAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
+            "return a.isLongAction()?'busy':'free';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */
         const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +

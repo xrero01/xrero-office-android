@@ -31,9 +31,18 @@
  *     -> after sdkjs empties the field, it is refilled with the words just before the caret in the same paragraph
  *        (up to X.opts.context characters, read from the document; "\n" at the start of a paragraph that has one
  *        before it), so the keyboard sees what the user sees. Fixes 1 and 2 type the keyboard's edits of that text.
+ *  4. While the engine is busy (a long action: the first letter of a new script - Arabic - makes it load a font,
+ *     ~0.2 s on an emulator) sdkjs drops EVERY keydown and input event (CTextInput2 onKeyDown / onInput:
+ *     isLongAction), and afterwards replays only the field's text, as a composition UPDATE. An Enter (Chromium turns
+ *     the keyboard's "\n" into an Enter key press), a key Backspace or the END of a composition typed in that window
+ *     is lost; a composition that ended there stays open, and the next Enters go into it and vanish (engine CI run
+ *     47626111711, API 36 tablet, typing-safety round 2: "مرحبا بالعالمBold", the five Enters gone).
+ *     -> those events are held, in order, and replayed through the same handlers once the engine is free again
+ *        (after its own replay). Nothing changes while the engine is not busy.
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
- * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word).
+ * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word, fix 4
+ *   reads isLongAction() per event and holds events only while the engine is busy).
  * window.__xrAndroidInput: {on, installed, opts, stats, set(o)} - read by the CI corpus replay.
  */
 (function () {
@@ -47,7 +56,7 @@
     installed: false,
     opts: { context: 32 },
     stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
-             recomposeRefused: 0, context: 0, kept: 0, errors: 0, lastError: '' },
+             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -196,14 +205,30 @@
       if (add) api.asc_enterText(add);                                // what sdkjs itself does then
     };
 
-    // ---- fix 2: a composition that replaces text already in the field
+    // ---- fix 2: a composition that replaces text already in the field (+ fix 4: held while the engine is busy)
     var onInput = P.onInput;
     P.onInput = function (e) {
+      if (wordApi(this) && busy(this)) {
+        hold(this, { input: String(e && e.type || 'input').toLowerCase() });
+        return onInput.apply(this, arguments);                       // sdkjs drops it (and stops the event)
+      }
       if (this.IsComposition && wordApi(this)) {
         try { recompose(this, e); } catch (err) { fail('composition', err); }
       }
       return onInput.apply(this, arguments);
     };
+
+    // ---- fix 4: key presses while the engine is busy (229 = a keyboard's text, read from the field: not a key)
+    var onKeyDown = P.onKeyDown;
+    if (typeof onKeyDown === 'function') {
+      P.onKeyDown = function (e) {
+        if (e && e.keyCode && e.keyCode !== 229 && wordApi(this) && busy(this)) {
+          hold(this, { keyCode: e.keyCode, key: e.key, code: e.code, altKey: !!e.altKey, ctrlKey: !!e.ctrlKey,
+                       metaKey: !!e.metaKey, shiftKey: !!e.shiftKey });
+        }
+        return onKeyDown.apply(this, arguments);
+      };
+    }
 
     // ---- fix 3: the field keeps the words before the caret
     var clear = P.clear;
@@ -218,6 +243,51 @@
     };
     log('installed (Word: corrections, recomposition, context ' + X.opts.context + ')');
     return true;
+  }
+
+  // ---- fix 4: what arrived while the engine was busy, in order: {input: event type} or a key ({keyCode, ...})
+  var held = [], heldCtx = null, heldTimer = 0;
+  function busy(t) {
+    try { return !!(t.Api && typeof t.Api.isLongAction === 'function' && t.Api.isLongAction()); } catch (e) { return false; }
+  }
+  function hold(t, item) {
+    var last = held[held.length - 1];
+    // the field's text is read when an input event is handled: of several input / update events in a row one is enough
+    if (item.input && last && last.input === item.input && (item.input === 'input' || item.input === 'compositionupdate')) return;
+    if (held.length >= 200) return;                                    // an engine that never frees: keep memory bounded
+    held.push(item);
+    heldCtx = t;
+    X.stats.held++;
+    if (!heldTimer) heldTimer = setTimeout(replayHeld, 30);
+  }
+  function noop() {}
+  // Runs when the engine is free again - after its own replay of the field's text, which it makes in the same task
+  // that ends the long action - through the same handlers, as if the events came now. Typed text (input events) is
+  // always typed by then: an Enter held after it lands after it; only text typed after a held key in the same busy
+  // window comes before that key (the field holds no order).
+  function replayHeld() {
+    heldTimer = 0;
+    var t = heldCtx;
+    while (t && held.length) {
+      if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
+      var it = held.shift();
+      try {
+        if (it.input) {
+          t.onInput({ type: it.input, preventDefault: noop, stopPropagation: noop });
+        } else {
+          var k = function (type) {
+            return { type: type, keyCode: it.keyCode, which: it.keyCode, charCode: 0, key: it.key, code: it.code,
+                     altKey: it.altKey, ctrlKey: it.ctrlKey, metaKey: it.metaKey, shiftKey: it.shiftKey, repeat: false,
+                     isComposing: false, target: t.HtmlArea, srcElement: t.HtmlArea,
+                     preventDefault: noop, stopPropagation: noop, stopImmediatePropagation: noop,
+                     getModifierState: function () { return false; } };
+          };
+          t.onKeyDown(k('keydown'));
+          t.onKeyUp(k('keyup'));
+        }
+        X.stats.replayed++;
+      } catch (e) { fail('replay', e); }
+    }
   }
 
   function recompose(t, e) {
