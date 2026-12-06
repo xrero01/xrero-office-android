@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit
  *    way Back does (save, then finish) or finish while a save is on its way. The process must live through every round
  *    (a death ends this instrumentation with "Process crashed"; scripts/ci/crash_guard.py reads the logs as well).
  *
- * Results: engine-out/engine-results-close.json.
+ * Results: engine-out/engine-results-close-late.json (a), engine-results-close.json (b).
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -78,6 +78,7 @@ class CloseCrashTest {
 
     @Test
     fun a_whatThePageSendsAfterTheEditorClosedIsAnsweredNotThrown() {
+        Results.name = "close-late"                // its own file: b runs in another process and writes 'close'
         val f = Kit.blank(OfficeKind.CELL, "ar", "xr-f029-late")
         val other = Kit.blank(OfficeKind.CELL, "en", "xr-f029-bytes")
         val bytes = other.readBytes()

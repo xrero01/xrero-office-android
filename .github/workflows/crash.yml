@@ -177,10 +177,14 @@ jobs:
             echo
             cat out/api${{ matrix.api }}/crash-guard.md 2>/dev/null || echo "no crash-guard report"
             echo
-            python3 - "out/api${{ matrix.api }}/engine-out/engine-results-close.json" <<'PY' || true
-          import json, sys
-          r = json.load(open(sys.argv[1], encoding='utf-8'))
-          print(f"late commands after destroy: thrown={r.get('late', {}).get('thrown')}, save error={r.get('late', {}).get('saveError')}")
+            python3 - "out/api${{ matrix.api }}/engine-out" <<'PY' || true
+          import json, os, sys
+          def load(n):
+              p = os.path.join(sys.argv[1], f'engine-results-{n}.json')
+              return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+          late = load('close-late').get('late', {})
+          print(f"a) after the editor closed: thrown={late.get('thrown')}, late save error={late.get('saveError')}, pass={late.get('pass')}")
+          r = load('close')
           rows = r.get('rounds', [])
           print(f"\nrounds alive: {len(rows)}; late save starts {r.get('lateSaveStarts')}, late saves written {r.get('lateSavesWritten')}\n")
           print('| round | kind | lang | close | change | destroyed ms | late save starts | late saves written |\n|---|---|---|---|---|---|---|---|')
