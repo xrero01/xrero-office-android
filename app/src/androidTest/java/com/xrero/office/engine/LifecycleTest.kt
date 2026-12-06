@@ -347,6 +347,55 @@ class LifecycleTest {
         }
     }
 
+    /**
+     * (e3) The Arabic form of (e): a word the keyboard is still composing when the app goes Home is committed at ON_STOP
+     * - only there, the editor is no longer on screen - and is in that save (sdkjs marks the document modified only
+     * when a composition ends: without it the save found the document "unmodified"); typing goes on, nothing doubled.
+     */
+    @Test
+    fun e3_composingArabicWordIsSavedAtStopAndTypingGoesOn() {
+        val word = "مسودة"
+        val after = "$word أكثر"
+        val f = Kit.blank(OfficeKind.WORD, "ar", "xr-life-compose-ar-stop")
+        Ime.select()
+        Kit.open(f, "ar").use { d ->
+            d.waitReady()
+            Life.focusEditor(d)
+            val steps = JSONArray()
+            for (n in 1..word.length) steps.put(JSONArray().put("setComposingText").put(word.substring(0, n)).put(1))
+            val rep = Life.ime("life-compose-ar-stop-1", steps)
+            assertTrue("keyboard: $rep".take(600), rep.optBoolean("ok"))
+            Life.waitFirstParagraph(d, word)
+            val from = d.log().size
+            Kit.shell("input keyevent KEYCODE_HOME")
+            val savedLine = runCatching { d.waitLog(Regex("^saved to the document:"), from, 60_000) }.isSuccess
+            val saved = Life.docxText(f)
+            val lines = d.log().drop(from)
+            Results.put("composeArStop.fileAfterHome", saved)
+            Results.put("composeArStop.lines", JSONArray(lines.filter { it.contains("sav") || it.contains("snapshot") }))
+            d.keepFile("xr-life-compose-ar-stop-home.docx")
+            Life.bringBack(d)
+            Life.focusEditor(d)
+            val rep2 = Life.ime("life-compose-ar-stop-2", JSONArray().put(JSONArray().put("commitText").put(" أكثر").put(1)))
+            assertTrue("keyboard after the return: $rep2".take(600), rep2.optBoolean("ok"))
+            var paras = emptyList<String>()
+            runCatching {
+                Kit.waitFor("typing goes on", 20_000, 300) {
+                    paras = Life.paras(d.jsJson(Doc.WORD_PROBE))
+                    paras.firstOrNull() == after
+                }
+            }
+            Results.put("composeArStop.paragraphsAfterReturn", JSONArray(paras))
+            Kit.screenshot("life-compose-ar-stop-return")
+            d.save()
+            d.keepFile("xr-life-compose-ar-stop.docx")
+            assertTrue("Home with a word being composed: no save wrote the file; lines: $lines", savedLine)
+            assertEquals("the composing word is in the ON_STOP save", word, saved)
+            assertEquals("typing after the return: no lost, no doubled word", after, paras.firstOrNull())
+            assertEquals("the file after the return", after, Life.docxText(f))
+        }
+    }
+
     // ------------------------------------------------------------- (f) F-011 through the keyboard connection
 
     @Test
