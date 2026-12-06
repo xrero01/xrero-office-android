@@ -1,7 +1,7 @@
 package com.xrero.office.engine
 
 import android.content.Intent
-import android.content.res.Configuration
+import android.view.Surface
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -56,6 +56,8 @@ class EngineSpikeTest {
         Results.put("webview", support.describe())
         // the API 29 emulator image ships WebView 74: the editor cannot run there (WebViewGateTest covers that screen)
         assumeTrue("editor needs ${WebViewSupport.MIN_MAJOR}+: ${support.describe()}", support.usable)
+        // every test starts in the device's natural orientation, whatever the one before it left
+        Kit.rotate(Surface.ROTATION_0)
     }
 
     private fun corpus(): JSONObject {
@@ -392,11 +394,13 @@ class EngineSpikeTest {
                 val web = d.main { System.identityHashCode(it.engine!!.web) }
                 val from = d.log().size
                 val width = d.main { it.resources.configuration.screenWidthDp }
-                Kit.shell("settings put system accelerometer_rotation 0")
-                Kit.shell("settings put system user_rotation 1")
-                Kit.waitFor("landscape", 20_000, 200) {
-                    d.main { it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                val orientation = d.main { it.resources.configuration.orientation }
+                // a quarter turn: landscape on a phone, portrait on a tablet (its natural orientation is landscape)
+                Kit.rotate(Surface.ROTATION_90)
+                Kit.waitFor("the other orientation", 20_000, 200) {
+                    d.main { it.resources.configuration.orientation } != orientation
                 }
+                Results.put("config.orientation", "$orientation -> ${d.main { it.resources.configuration.orientation }}")
                 Kit.shell("cmd uimode night yes")
                 val dark = d.waitLog(Regex("^appearance dark: ok"), from, 30_000)
                 Kit.shell("wm size 1800x2400")
@@ -423,7 +427,7 @@ class EngineSpikeTest {
         } finally {
             Kit.shell("wm size reset")
             Kit.shell("cmd uimode night no")
-            Kit.shell("settings put system user_rotation 0")
+            Kit.rotate(Surface.ROTATION_0)
         }
     }
 

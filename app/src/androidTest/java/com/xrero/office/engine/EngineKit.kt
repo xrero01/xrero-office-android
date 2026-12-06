@@ -1,14 +1,18 @@
 package com.xrero.office.engine
 
+import android.app.UiAutomation
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -70,6 +74,27 @@ object Kit {
         val a = inst.startActivitySync(i) as EditorActivity
         return Doc(a, file)
     }
+
+    /**
+     * Turns the display to [rotation] (Surface.ROTATION_0 = the device's natural orientation, ROTATION_90 = the other
+     * one) and keeps it there: UiAutomation.setRotation freezes it through the window manager. Writing the settings
+     * value (settings put system user_rotation) did not bring the API 36 images back: after EngineSpikeTest#g the
+     * window manager kept user rotation 1 and the next tests on the phone ran in landscape (run 47626111711).
+     */
+    fun rotate(rotation: Int) {
+        val freeze = when (rotation) {
+            Surface.ROTATION_0 -> UiAutomation.ROTATION_FREEZE_0
+            Surface.ROTATION_90 -> UiAutomation.ROTATION_FREEZE_90
+            Surface.ROTATION_180 -> UiAutomation.ROTATION_FREEZE_180
+            else -> UiAutomation.ROTATION_FREEZE_270
+        }
+        inst.uiAutomation.setRotation(freeze)
+        waitFor("display rotation $rotation", 20_000, 200) { displayRotation() == rotation }
+    }
+
+    /** the default display's rotation now (Surface.ROTATION_*) */
+    fun displayRotation(): Int =
+        app.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
 
     fun waitFor(what: String, timeoutMs: Long, every: Long = 250, cond: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + timeoutMs
