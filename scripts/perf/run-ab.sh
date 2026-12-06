@@ -103,17 +103,32 @@ for r in $(seq 1 "$ROUNDS"); do
 done
 
 adb wait-for-device
-for d in $(adb shell ls $DEV_OUT 2>/dev/null | tr -d '\r'); do
-  ok=0
+# One file at a time: on the 2 GB emulator a whole-folder pull (~107 MB, 25 files) stopped mid-file with no error
+# text, 3 tries in a row, in both attempts of run 47661788535 (head-r2-editor) - the tests had passed and their
+# numbers were lost. The result JSONs come first (ab_report.py reads only them); of the Perfetto traces only the first
+# iteration's is kept, so only those are pulled, and a trace that does not come is reported, not fatal.
+pull1() {  # pull1 <device file> <local dir>: 0 when it arrived
+  local try
   for try in 1 2 3; do
-    if adb pull "$DEV_OUT/$d" "$OUT/device-out/" > "$OUT/pull-$d.log" 2>&1; then ok=1; break; fi
-    echo "pull $DEV_OUT/$d failed (try $try): $(tail -2 "$OUT/pull-$d.log" | tr '\n' ' ')"
-    adb wait-for-device; sleep 5
+    if adb pull "$1" "$2/" > "$OUT/pull-last.log" 2>&1; then return 0; fi
+    echo "pull $1 failed (try $try): $(tr '\r' '\n' < "$OUT/pull-last.log" | grep -v '^ *$' | tail -1)"
+    adb wait-for-device; sleep 3
   done
-  [ $ok = 1 ] || { echo "results of '$d' NOT pulled"; BAD=1; }
+  return 1
+}
+for d in $(adb shell ls $DEV_OUT 2>/dev/null | tr -d '\r'); do
+  mkdir -p "$OUT/device-out/$d"
+  files=$(adb shell ls "$DEV_OUT/$d" 2>/dev/null | tr -d '\r')
+  [ -n "$files" ] || { echo "results of '$d': nothing to pull"; BAD=1; continue; }
+  n=0
+  for f in $(echo "$files" | grep -v '\.perfetto-trace$'); do
+    if pull1 "$DEV_OUT/$d/$f" "$OUT/device-out/$d"; then n=$((n + 1)); else echo "results of '$d': $f NOT pulled"; BAD=1; fi
+  done
+  for f in $(echo "$files" | grep '\.perfetto-trace$' | grep 'iter000'); do
+    pull1 "$DEV_OUT/$d/$f" "$OUT/device-out/$d" || echo "trace $d/$f not pulled (diagnostics only, the numbers are in the JSON)"
+  done
+  echo "pulled $d: $n result files + the first iteration's traces" | tee "$OUT/pull-$d.log"
 done
-# the Perfetto traces are large: keep the first iteration's of each run only
-find "$OUT/device-out" -name '*.perfetto-trace' ! -name '*iter000*' -delete 2>/dev/null || true
 adb shell dumpsys activity exit-info $PKG > "$OUT/exit-info.txt" 2>/dev/null || true
 find "$OUT/device-out" -type f 2>/dev/null | sed "s#^$OUT/##" | head -80
 exit $BAD
