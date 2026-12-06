@@ -17,6 +17,11 @@
  *     (/xr-io/open/<token>, /xr-io/pick/<token>): streamed, never base64.
  * Nothing here runs per keystroke except command('state'|'modified', ...) from xr-host.js's coalesced state channel:
  * one small JSON string per frame at most.
+ *
+ * F-002 (Android only - the app can be ended within milliseconds of leaving the screen, and a full save takes seconds
+ * and blocks the editor's input): window.__xrSnapshot() hands the app the editor's own bytes of the unsaved edits
+ * ('snapshot', no conversion, no long action), which it keeps on disk; an editor opened again after the process died
+ * gets them back through cfg.restore (openFile + the open conversion answered with those bytes as they are).
  */
 (function () {
   'use strict';
@@ -143,6 +148,106 @@
     });
   }
 
+  // ---- F-002: the snapshot of the unsaved edits. Called by the app (EditorEngine.snapshot, in the editor's frame)
+  // when the screen loses the front: Overview, another window, Home on its way to ON_STOP. The editor's own document
+  // bytes (asc_nativeGetFile3, the same bytes xr-host.js's save hands to x2t) go to the app as ONE 'snapshot' message.
+  // Nothing is sent when the document has no change since it was opened / last saved ('unmodified') or when the bytes
+  // equal the last ones the app took ('unchanged'). Never a long action: the editor's input is not blocked.
+  var lastSnap = null;
+  function editorDirty(a) {
+    // a word still being composed: sdkjs does not mark the document modified until the composition ends
+    try {
+      var ld = a.WordControl && a.WordControl.m_oLogicDocument;
+      var ci = ld && typeof ld.getCompositeInput === 'function' ? ld.getCompositeInput() : null;
+      if (ci && typeof ci.isInProgress === 'function' && ci.isInProgress()) return true;
+    } catch (e) {}
+    try { if (a.canSave === false) return true; } catch (e) {}          // a save runs: what it writes is not known yet
+    try {
+      var hi = window.AscCommon && window.AscCommon.History;
+      if (hi && typeof hi.Have_Changes === 'function') return !!hi.Have_Changes();
+    } catch (e) {}
+    try {
+      if (typeof a.isDocumentModified === 'function') return !!a.isDocumentModified();
+      if (typeof a.asc_isDocumentModified === 'function') return !!a.asc_isDocumentModified();
+    } catch (e) {}
+    return true;
+  }
+  function editorBytes(a) {
+    var file = a.asc_nativeGetFile3(), d = file.data, bin;
+    if (typeof d === 'string') {
+      var raw = atob(d);
+      bin = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+    } else bin = u8(d);
+    if (!/^(DOCY|XLSY|PPTY|VSDY);/.test(String.fromCharCode.apply(null, bin.subarray(0, 5)))) {
+      var h = new TextEncoder().encode(String(file.header || '')), b2 = new Uint8Array(h.length + bin.length);
+      b2.set(h, 0);
+      b2.set(bin, h.length);
+      bin = b2;
+    }
+    return bin;
+  }
+  function sameBytes(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  window.__xrSnapshot = function () {
+    var a = window.__xrApi;
+    if (!a || typeof a.asc_nativeGetFile3 !== 'function') return 'no editor';
+    if (!editorDirty(a)) {
+      lastSnap = null;                          // the app drops its snapshot: the next change is sent again
+      return 'unmodified';
+    }
+    var bin;
+    try { bin = editorBytes(a); } catch (e) { return 'serialize failed: ' + (e && e.message || e); }
+    if (sameBytes(bin, lastSnap)) return 'unchanged';
+    var mine = bin;
+    lastSnap = mine;
+    sendBytes('snapshot', cfg.title || '', bin).then(function (r) {
+      if (r !== true && lastSnap === mine) lastSnap = null;
+    }, function () {
+      if (lastSnap === mine) lastSnap = null;   // not kept (disk full, the app is closing): sent again next time
+    });
+    return 'sent ' + bin.length;
+  };
+
+  // ---- F-002: reopening the unsaved edits (cfg.restore = {bin, media}, set by the app when it found a snapshot of
+  // this document). openFile hands xr-host.js the snapshot's bytes instead of the file; xr-host.js then asks its x2t
+  // worker to convert them to Editor.bin - they already ARE Editor.bin, so exactly that request is answered here with
+  // them as they are, plus the document's pictures. Every other request (every save) goes to the real worker.
+  // The snapshot cannot be read: the file opens as before and the app hears 'restore-failed'.
+  var restore = cfg.restore && cfg.restore.bin ? cfg.restore : null;
+  var restoring = null;
+  if (restore && typeof window.Worker === 'function') {
+    try {
+      var RealWorker = window.Worker;
+      var XrWorker = function (url, opts) {
+        var w = arguments.length > 1 ? new RealWorker(url, opts) : new RealWorker(url);
+        var realPost = w.postMessage;
+        w.postMessage = function (m) {
+          var r = restoring;
+          if (r && m && m.to === 'Editor.bin' && m.data === r.buf) {
+            restoring = null;
+            var answer = { id: m.id, ok: true, data: r.buf, media: r.media, ms: 0 };
+            Promise.resolve().then(function () {
+              post({ cmd: 'ui', c: 'restored', p: String(r.buf.byteLength) });
+              if (typeof w.onmessage === 'function') w.onmessage({ data: answer });
+            });
+            return;
+          }
+          return realPost.apply(w, arguments);
+        };
+        return w;
+      };
+      XrWorker.prototype = RealWorker.prototype;
+      window.Worker = XrWorker;
+    } catch (e) { restore = null; }
+  } else restore = null;
+  function openTheFile() {
+    return fetchBytes(cfg.open).then(function (b) { return { name: String(cfg.title || ''), data: b }; });
+  }
+
   window.XreroHost = {
     platform: 'android',
     lang: cfg.lang === 'ar' ? 'ar' : 'en',
@@ -151,7 +256,21 @@
     editMenu: cfg.editMenu === '1' ? '1' : '0',
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
-      return fetchBytes(cfg.open).then(function (b) { return { name: String(cfg.title || ''), data: b }; });
+      var r = restore;
+      restore = null;                           // once: a later open (none today) reads the file
+      if (!r) return openTheFile();
+      return fetchBytes(r.bin).then(function (bin) {
+        return Promise.all((r.media || []).map(function (n) {
+          return fetchBytes(ORIGIN + '/media/' + encodeURIComponent(n)).then(function (d) { return { name: String(n), data: d }; });
+        })).then(function (pics) {
+          restoring = { buf: bin, media: pics };
+          return { name: String(cfg.title || ''), data: bin };
+        });
+      }).catch(function (e) {
+        restoring = null;
+        post({ cmd: 'ui', c: 'restore-failed', p: String(e && e.message || e) });
+        return openTheFile();
+      });
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
     exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },
@@ -166,7 +285,17 @@
         return fetchBytes(r.url).then(function (b) { return { name: String(r.name || 'image.jpg'), data: b }; });
       });
     },
-    command: function (c, p) { post({ cmd: 'ui', c: String(c), p: String(p || '') }); },
+    command: function (c, p) {
+      if (String(c) === 'close') {
+        // F-011 diagnostics: which code of the page asked the app to close the editor
+        var st = '';
+        try { st = String(new Error('close').stack || '').split('\n').slice(1, 9).map(function (l) {
+          return l.trim().replace(/https?:\/\/[^/]+\//g, '');
+        }).join(' < '); } catch (e) {}
+        post({ cmd: 'log', m: 'close asked by the page: ' + (st || '(no stack)') });
+      }
+      post({ cmd: 'ui', c: String(c), p: String(p || '') });
+    },
     log: function (m) { post({ cmd: 'log', m: String(m) }); }
   };
 })();

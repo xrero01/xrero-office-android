@@ -83,6 +83,8 @@ dependencies {
     implementation(project(":files")) // open-in, Xrero Office folder provider, Recent, SAF save, share (feat/files)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    // org.json for the JVM unit tests (android.jar's own is a stub there): RecoveryStoreTest reads / writes its meta
+    testImplementation("org.json:json:20240303")
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses
     // framework APIs only) and the account wall / Home on real emulators (M2/M3, Compose test)
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

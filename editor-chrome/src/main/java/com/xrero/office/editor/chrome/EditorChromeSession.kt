@@ -3,6 +3,7 @@ package com.xrero.office.editor.chrome
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -221,6 +222,10 @@ class EditorChromeSession(
 
     /** Back: save when something changed, then leave - after 10 s at the latest (a stuck save never traps the user). */
     fun close(leave: () -> Unit) {
+        // F-011 diagnostics: who asked to close (Back, the page's own close, a waiting document) - in the editor log
+        controller.log("close requested (t=${SystemClock.elapsedRealtime()}): " + Throwable().stackTrace.drop(1)
+            .filter { it.className.startsWith("com.xrero") || it.className.startsWith("androidx.activity") }
+            .take(10).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" })
         reading.remember(readingMemory, fileId)
         var finished = false
         val finish = { if (!finished) { finished = true; leave() } }
