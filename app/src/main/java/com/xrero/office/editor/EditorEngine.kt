@@ -155,8 +155,8 @@ class EditorEngine(
     /** Save As copies waiting for the user's format (their 'save-end' 1 does not end a save of the document) */
     private var saveAsOpen = 0
 
-    /** a save asked for while another ran; [done] = the caller's (null: a background save); [flush]: ON_STOP's */
-    private class Queued(val onlyIfModified: Boolean, val done: (() -> Unit)?, val flush: Boolean = false)
+    /** a save asked for while another ran; [done] = the caller's (null: a background save) */
+    private class Queued(val onlyIfModified: Boolean, val done: (() -> Unit)?)
     /**
      * Saves asked for while one ran: one save of the page at a time. When it ended they run as ONE save (an edit made
      * meanwhile is in it) - also after the activity was destroyed, while the page is still kept for the running save.
@@ -711,7 +711,7 @@ class EditorEngine(
             done?.invoke()
             return
         }
-        startSave(onlyIfModified, done, flush = false)
+        startSave(onlyIfModified, done)
     }
 
     /**
@@ -719,9 +719,9 @@ class EditorEngine(
      * runs, it waits in [saveQueue] and runs when that one ended, so an edit made meanwhile is in it. Also used for the
      * queued saves of a destroyed screen whose page is still kept for the running save ([destroy]).
      */
-    private fun startSave(onlyIfModified: Boolean, done: (() -> Unit)?, flush: Boolean) {
+    private fun startSave(onlyIfModified: Boolean, done: (() -> Unit)?) {
         if (saving) {
-            saveQueue += Queued(onlyIfModified, done, flush)
+            saveQueue += Queued(onlyIfModified, done)
             return
         }
         if (web == null || torn) {
@@ -729,17 +729,15 @@ class EditorEngine(
             return
         }
         onSaved = done
-        // ON_STOP only (the editor is no longer on screen): a word the keyboard is still composing is committed first
-        // (xr-host.js __xrEndComposition) - sdkjs marks the document modified only when a composition ends, so a
-        // half-typed word alone would count as "unmodified" and stay out of the file. Never while the editor can be
-        // seen: ending the composition there restarts the keyboard's input mid-word.
-        val endComposition = if (flush) "try{if(w.__xrEndComposition)w.__xrEndComposition();}catch(e){}" else ""
+        // no composition flush (round 1 ended the keyboard's composition first): a word still being composed is in
+        // the ON_STOP save without it - LifecycleTest e (EN) / e3 (AR) pass with no flush at all (probe run
+        // 47642126670) - and ending it while the editor can be seen restarts the keyboard's input mid-word
         // a reopened snapshot is not in the file yet, whatever the page's "modified" says (it opened it unmodified)
         val check = if (onlyIfModified && !restoredUnsaved) {
             "try{var a=w.Asc&&w.Asc.editor||w.editor;if(a){var m=a.isDocumentModified?a.isDocumentModified():" +
                 "(a.asc_isDocumentModified?a.asc_isDocumentModified():true);if(!m)return 'unmodified';}}catch(e){}"
         } else ""
-        val js = "var w=window;$endComposition$check" +
+        val js = "var w=window;$check" +
             "if(w.DesktopOfflineAppDocumentStartSave){w.DesktopOfflineAppDocumentStartSave(false);return 'ok';}" +
             "if(w.AscDesktopEditor_Save){w.AscDesktopEditor_Save();return 'ok';}return 'no save entry';"
         val endsBefore = saveEnds
@@ -766,7 +764,7 @@ class EditorEngine(
         if (!ready || web == null || tooLarge.value || destroyed) return
         if (saving) {
             if (saveQueue.none { it.done == null }) {
-                saveQueue += Queued(onlyIfModified = true, done = null, flush = true)
+                saveQueue += Queued(onlyIfModified = true, done = null)
                 log("background save ($why): after the save in progress")
             } else {
                 log("background save ($why): already queued after the save in progress")
@@ -774,7 +772,7 @@ class EditorEngine(
             return
         }
         log("background save ($why)")
-        startSave(onlyIfModified = true, done = null, flush = true)
+        startSave(onlyIfModified = true, done = null)
     }
 
     /** ON_STOP (plan 2.2): the document is saved when the app leaves the screen, if it changed. */
@@ -850,7 +848,7 @@ class EditorEngine(
             saveQueue.clear()
             log("save: ${waiting.size} asked for while the last one ran - one more save now" + if (destroyed) " (screen closed, page kept)" else "")
             // PendingSaves stays held across the hand-over: the next save holds it again before it is let go
-            startSave(waiting.all { it.onlyIfModified }, { for (q in waiting) q.done?.invoke() }, waiting.any { it.flush })
+            startSave(waiting.all { it.onlyIfModified }) { for (q in waiting) q.done?.invoke() }
             if (saving) return
         }
         if (pendingHeld) {
