@@ -129,6 +129,7 @@ def main():
         kinds = (cell or {}).get("info", {}).get("kinds", "word,cell,slide").split(",")
         cell_statuses = []
         per_editor = {}
+        per_editor_note = {}
         for k in kinds:
             sm = step_map(cell, k)
             row = []
@@ -144,6 +145,10 @@ def main():
                 sts.append(crash_status(crash))
             v = verdict(sts)
             per_editor[k] = v
+            # the same flow apart from Home > New (a build whose New opens a placeholder fails every editor there)
+            rest = verdict([x for st, x in zip(EDITOR_STEPS, sts) if st != "new"] + sts[len(EDITOR_STEPS):])
+            if v == "FAIL" and sm.get("new", {}).get("status") == "FAIL" and rest != "FAIL":
+                per_editor_note[k] = f"FAIL (New only; rest {rest})"
             cell_statuses += sts
             md.append(f"| {label} | {EDITOR_NAMES.get(k, k)} | " + " | ".join(row) + f" | **{v}** |")
             for st in EDITOR_STEPS + ["harness"]:
@@ -177,12 +182,25 @@ def main():
             **facts,
             "label": label,
             "editors": per_editor,
+            "editors_note": per_editor_note,
             "app": {k: v.get("status") for k, v in app_sm.items()},
             "keyboard": {k: v.get("status") for k, v in kb_sm.items()},
             "verdict": verdict(cell_statuses + app_statuses),
             "crash": crash or kb_crash,
             "info": {k: (cell or {}).get("info", {}).get(k) for k in ("sdk", "webview", "gboard", "wmSize", "model")},
         }
+    # ---------------------------------------------------------------------------------------- compact table
+    md_compact = ["### Per cell (verdict of each editor, the app rows, the real-Gboard cases)", "",
+                  "| Cell | Word | Excel | PowerPoint | App | Keyboard cases (PASS / run) | Verdict |",
+                  "|---|---|---|---|---|---|---|"]
+    for cid, s in sorted(summary["cells"].items(), key=lambda kv: (-kv[1].get("api", 0), kv[0])):
+        ed = {**s["editors"], **s.get("editors_note", {})}
+        app_v = verdict([v for v in s["app"].values() if v])
+        kb = [v for v in s["keyboard"].values() if v in ("PASS", "FAIL", "BLOCKED")]
+        kb_txt = f"{kb.count('PASS')} / {len(kb)}" if kb else "-"
+        md_compact.append(f"| {s['label']} | {ed.get('word', '-')} | {ed.get('cell', '-')} | {ed.get('slide', '-')} | "
+                          f"{app_v} | {kb_txt} | **{s['verdict']}** |")
+    md[2:2] = md_compact + [""]
     # ---------------------------------------------------------------------------------------- app table
     md += ["", "### App and device (per cell)", "",
            "| Cell | " + " | ".join(APP_STEPS) + " | WebView | Gboard | Verdict |",
