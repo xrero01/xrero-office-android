@@ -264,8 +264,10 @@ object Gboard {
             }
             d.wait(Until.hasObject(By.pkg(PKG)), 8000)
             Kit.sleep(1500)
+            Kit.dismissForeignAnr()?.let { log.append("pressed Wait on '$it'; ") }
             rec.shot("gboard-settings")
             fun clickText(vararg names: String): Boolean {
+                Kit.dismissForeignAnr()?.let { log.append("pressed Wait on '$it'; ") }
                 for (n in names) {
                     val o = d.findObject(By.text(n)) ?: d.findObject(By.textContains(n)) ?: d.findObject(By.desc(n))
                     if (o != null) {
