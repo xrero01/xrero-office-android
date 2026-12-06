@@ -129,8 +129,10 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 ### D6 - LOW - Enter saved as a line break once (dryrun-1 only)
 
 - **Owner:** feat/ime. **Seen:** 1 of 24 Word saves of dryrun-1 (api33-tablet-en-dark-2.0, the first Enter after an
-  Arabic word became `<w:br/>`); 0 of the Word saves on main (`lineBreaks=0` in every saved-direction step). Gboard's
-  Enter reaches the editor as composition text 'a\n' (`compositionend`), not as a keydown Enter.
+  Arabic word became `<w:br/>`); 0 of the Word saves on main (`lineBreaks=0` in every saved-direction step). Gboard
+  12.4 (API 33 / 34) sends Enter as one `commitText('<word>\n')` (native-field probe), so the editor gets composition
+  text 'a\n' (`insertCompositionText` + `compositionend`), not a keydown Enter; Gboard 14.2 / 15.1 send
+  `commitText('\n')`, which Chromium turns into `keydown 13`.
 - **Fix:** in the layer, turn a composition commit that ends in '\n' into text + `keydown 13` (Chromium does this only
   for a commit that is exactly "\n").
 
@@ -149,6 +151,27 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
   and the icon still tell them apart, TalkBack reads the full label.
 - **Fix:** `maxLines = 2` (or autosize down to a floor) for the tile name.
 
+### D12 - LOW - folded to the outer screen, the editor keeps the large-screen design
+
+- **Owner:** feat/engine: `web/xr-host.js` (the design is chosen once, from the window the editor opened in: "a window
+  resized after opening only gets CSS-level adjustments", 72-94) and `EditorEngine.onConfigurationChanged`.
+- **Seen:** the document typed on the unfolded 7.6-inch screen (674 dp, regular design), then folded to the 337 dp
+  outer screen: the same editor stays up with its text (fold / unfold PASS), but keeps the ribbon, both side rails and
+  the whole-page zoom, so the text is a few pixels high and the status bar is cut at the right edge
+  (api35-foldable-en-light-1.0 `cell-10-word-fold.jpg`, run 47595190978; the same with the real hinge on API 33,
+  api33-foldable-ar-dark-1.0 `cell-10-word-fold.jpg`, run 47590027980). Unfolding gives the normal layout back.
+- **Repro:** foldable, open a document unfolded, fold.
+- **Fix:** when the window crosses 600 dp, switch the design (`compact` / `regular`) in place - xr-host.js already has
+  both - and fit the page width; or reload the editor in the new layout once the document is saved.
+
+### Not defects (by design, checked)
+
+- Excel and PowerPoint have no native Bold: the Aa format sheet is Word-only (`TopBarAndMenuTest.no_aa_for_sheets /
+  slides`) and the selection toolbar's Bold is only for selected text after a long press. The matrix bolds them with
+  the editor's own command and checks Bold in the saved file (PASS); the step is INFO.
+- Word on a large screen: Aa opens a popover next to the bar's "Done" (which switches to reading view). Done in the
+  popover is not exposed to accessibility as an id; the harness closes it with Back.
+
 ### Found on dryrun-1, gone on main
 
 - **D3 (blocker on dryrun-1):** Home > New opened the placeholder `StubEditorActivity`. Main: New opens the editor in
@@ -162,12 +185,88 @@ Severity: blocker / major / medium / low. "Cells" counts are from the main runs 
 The IME track (feat/ime, `docs/ime/KEYBOARD-CORPUS.md`, run 47588521021) replays MODELLED keyboard calls; this
 matrix types on the real Gboard. Its rows, against what the real Gboard did in the editors:
 
-<!-- IME -->
+**What the real Gboard sends** (the native-field probe: an `EditText` with the editor field's EditorInfo,
+`inputType=0x200a1`, every InputConnection call logged; `kb-ctl-native-field-*-calls.txt`), and what reaches the editor
+(`kb-enter-events.json`, `kb-k-ar-lamalef-events.json`):
+
+| Gboard (image) | Letters | Enter after 'a' | Backspace x2 after 'سلام' |
+|---|---|---|---|
+| 12.4 (API 33, 34) | `setComposingText` (composes) | `commitText('a\n')`: one commit, word + newline. The editor sees `insertCompositionText 'a\n'` + `compositionend 'a\n'`, **no keydown 13** | `setComposingText('سلا')`, `setComposingText('سل')` |
+| 14.2.09 (API 35) | `commitText` per letter | `commitText('\n')`: Chromium makes it `keydown 13` | `deleteSurroundingText(1,0)` twice |
+| 15.1.08 (API 36) | `commitText` per letter | `commitText('\n')` -> `keydown 13` | `sendKeyEvent(KEYCODE_DEL)` twice |
+
+The corpus models Gboard as LatinIME (composing; Enter as `commitText("\n")`; backspace with text before the caret as
+`deleteSurroundingText`). Three real Gboards, three behaviours; the rows below compare the corpus's prediction for the
+editor WITHOUT the layer (what main ships) and WITH it, against the real keyboards.
+
+| Case | IME track, Gboard model: without / with the layer | Real Gboard, dryrun-1 (16 cells) | Real Gboard, main | Controls in the same app | Reading |
+|---|---|---|---|---|---|
+| en-basic | PASS / PASS | 12 / 16 PASS (4 lost a character, D2) | PASS in every cell | - | agrees on main |
+| en-autocorrect ('teh ') | PASS / PASS | FAIL 16 / 16 ('teh ') | FAIL in every cell ('teh ' / 'Teh ') | textarea: 'The ' on phones and the foldable; 'Teh ' on the tablets | **model wrong for this field:** the editor's EditorInfo has no AUTO_CORRECT flag and Gboard honours it (D5) |
+| en-revert-autocorrect | FAIL 'the x' / PASS* 'Teh x' | INFO | INFO | - | nothing to revert: no autocorrect happened |
+| en-double-space-period | FAIL 'Hi  ok' / PASS 'Hi. ok' | FAIL 'Hi  ok' | FAIL 'Hi  ok' in every cell | textarea 'Hi. Ok' | **agrees:** the layer is needed (D4) |
+| en-punct-after-pick | FAIL 'hello ,there' / PASS | FAIL 'hello , there' | FAIL 'hello , there' where a suggestion was picked | textarea 'Hello, there' | **agrees** (D4) |
+| en-backspace-composing | PASS / PASS | PASS | PASS | - | agrees |
+| en-backspace-after-space | PASS / PASS | PASS | PASS | - | agrees |
+| ar-basic | PASS / PASS | PASS | PASS | - | agrees |
+| ar-lamalef + backspace | PASS / PASS | FAIL on API 35 (4 / 4), PASS elsewhere | FAIL on API 35 (every cell), PASS on API 33, 34, 36 | native field and textarea 'سل' on API 35 | **model gap:** Gboard 14.2 deletes with `deleteSurroundingText`; the corpus's `raw-delete-run` (FAIL without the layer, PASS with it) is the matching row (D7) |
+| ar-backspace-after-space | PASS / PASS | PASS | PASS | - | agrees |
+| mixed-line | PASS / PASS | PASS | PASS | - | agrees |
+| switch-mid-word (AR / EN layout switch inside a word) | - (not in the corpus) | PASS | PASS | - | - |
+| en-enter-lines + typing-safety | PASS / PASS | PASS (1 Enter of 24 saves became `<w:br/>`, D6) | PASS (every Word save: paragraphs, no `<w:br/>`) | native field / textarea Enter: PASS | **model gap:** Gboard 12.4's `commitText('a\n')` is not modelled; it is the path of D6 |
+
+Verdict for feat/ime: the real Gboard confirms the two layer fixes the corpus predicts for Gboard (double-space,
+punctuation after a pick) and adds two cases to the corpus: Gboard 14.2's `deleteSurroundingText` backspaces (D7) and
+Gboard 12.4's `commitText('<word>\n')` Enter (D6). The corpus's en-autocorrect expectation does not hold for the
+editor's field. The layer itself is not on main, so "with the layer" could not be checked on the real Gboard (see the
+limits).
 
 ## Screenshots looked at
 
-<!-- SHOTS -->
+Opened and looked at (artifact `matrix-<job>` of the run, then `<cell>/<file>`); what each shows:
+
+| Run | Cell / file | What it shows |
+|---|---|---|
+| 47590027980 | api34-phone-ar-dark-1.0 / cell-07-word-caret.jpg | Word, Arabic RTL paragraph 'سلام hello' right-aligned, caret after 'end' above Gboard |
+| 47590027980 | api34-phone-ar-dark-1.0 / cell-15-cell-type.jpg | Excel RTL sheet (A on the right), C6 'سلام hello' in logical order, formula bar the same |
+| 47590027980 | api34-phone-ar-dark-1.0 / cell-24-slide-type.jpg | PowerPoint title 'سلام hello', RTL, caret visible above the keyboard |
+| 47590027980 | api34-phone-en-light-1.0 / cell-02-app-home.jpg | Home EN 1.0x: New tiles, Templates, Browse, avatar 'XT' fits |
+| 47590027980 | api34-phone-en-dark-2.0 / cell-02-app-home.jpg | Home dark 2.0x: tile names cut 'Docum…' (D9), avatar initial clipped (D8) |
+| 47590027980 | api34-phone-ar-light-2.0 / cell-02-app-home.jpg | Home Arabic 2.0x: mirrored, «إكسريرو أوفيس», 'XT' spills out of the circle (D8), names cut (D9) |
+| 47590027980 | api35-tablet-en-light-1.0 / cell-08-word-format-sheet.jpg, cell-09-word-bold.jpg | tablet Aa popover, B on, text bold; popover still open after the old harness's Done (harness fixed: Back) |
+| 47590027980 | api35-tablet-en-light-1.0 / cell-24-slide-type.jpg | PowerPoint on the tablet with Gboard 14.2's split keyboard: Zoom 15 % (D11) |
+| 47590027980 | api33-tablet-en-light-1.0 / cell-24-slide-type.jpg | PowerPoint on the tablet with Gboard 12.4: Zoom 5 %, slide invisible (D11); 'h3llo' in the thumbnail (a key tap read as a long press: harness / emulator) |
+| 47590027980 | api35-phone-ar-dark-1.0 / kb-11-kb-k-ar-lamalef-backspace.jpg | document 'سلا' while Gboard's strip has the word as 'سل' (D7) |
+| 47590027980 | api33-foldable-ar-dark-1.0 / cell-10-word-fold.jpg, cell-11-word-unfold.jpg | real hinge fold (adb emu fold worked on API 33): outer screen keeps the regular design, tiny page (D12); unfold back to 65 %, text and bold kept |
+| 47590027980 | api33-foldable-en-light-1.0 / kb-02-kb-keyboard-up.jpg | the editor's loading skeleton while the app reports "ready" (D10) |
+| 47590027980 | api34-tablet-ar-dark-1.0 / kb-21-kb-ctl-web-textarea-autocorrect.jpg | the control textarea's typing went into the document ('twoteh'): the tablet editor took the focus back (harness fixed: focus check) |
+| 47590027980 | api35-phone-en-light-1.0 / cell-01-app-wall.jpg | "Pixel Launcher isn't responding" over the account wall (environment; harness now presses Wait) |
+| 47595190978 | api35-phone-ar-dark-1.0 / kb-07-kb-k-en-suggestion-then-comma.jpg | 'Hel, there': the harness read no suggestion to tap although Gboard showed some (now BLOCKED + dump) |
+| 47595190978 | api35-foldable-en-light-1.0 / cell-10-word-fold.jpg, cell-11-word-unfold.jpg | fold by wm size (headless API 35): same editor, text kept, large-screen design on 337 dp (D12); unfold normal |
+| 47595190978 | api36-tablet-ar-dark-1.0 / cell-01-app-wall.jpg | account wall, Arabic, dark, tablet: RTL, «إكسريرو أوفيس», sign in / create account, eye icon mirrored |
+| 47595190978 | api36-tablet-ar-dark-1.0 / cell-15-cell-type.jpg | Excel on the tablet, dark, RTL sheet, Cairo, H2 'سلام hello' with the keyboard up |
+<!-- SHOTS-FINAL -->
 
 ## Not covered / limits
 
-<!-- LIMITS -->
+- **API 29 and 31:** the images ship WebView 74 / 91, below the editors' minimum (105). The app shows its own "Update
+  Android System WebView" screen there (PASS for that screen); every editor step is BLOCKED. Real phones get WebView
+  updates from Play, which these images cannot.
+- **API 29 dark:** the image refuses dark mode (`cmd uimode night` and UiModeManager): theme BLOCKED.
+- **Fold:** the hinge is driven from the emulator console (`adb emu fold`). It resized the display on API 33 only;
+  on the headless API 34 / 35 / 36 emulators the console answers OK and nothing changes, so the harness makes the
+  app-visible part of a fold with `wm size` (the AVD's folded region, 884 x 2208) and says so in the step. That covers
+  the window / configuration change, not the hinge posture APIs (WindowManager `FoldingFeature`).
+- **Font 2.0x** is checked on the account wall, Home and the editors' flows (screenshots); the keyboard cases run in
+  the 1.0x sub-cells only.
+- **Bold in Excel / PowerPoint** goes through the editor's command, not a native control (by design, see above).
+- **The Android input layer (feat/ime) is not on main,** so the real-Gboard results "with the layer" are not measured;
+  D4 / D7 must be re-run once it is integrated (`.github/workflows/matrix.yml`, workflow_dispatch).
+- **Gboard suggestion taps:** with some cells the harness reads no candidate after 'hel' (the strip is on screen); the
+  case is BLOCKED in the final harness and a dump of Gboard's nodes is attached (`kb-gboard-no-suggestions-N.txt`).
+- **Environment noise** seen and handled, not counted against the app: Play services restarting on a fresh image
+  (the system kills the app; the suite runs again), Gboard's process dying during Play updates, "Pixel Launcher isn't
+  responding", system_server restarts by the watchdog over a hung GNSS HAL (the suite waits and runs again), a Gboard
+  key tap read as a long press on a loaded emulator ('h3llo'), Chromium's "Renderer process ... crash detected" lines
+  logged after an editor closed.
+- **Not run:** a real device; landscape phones; Samsung Keyboard / SwiftKey (Gboard only, as asked); TalkBack.

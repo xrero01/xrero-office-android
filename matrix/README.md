@@ -158,6 +158,13 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   `instrument-<suite>-envkill-<try>.txt` (INFO in the report) and the suite runs once more.
 - **Time caps:** setup 15 min, editors 45 min, keyboard cases 30 min. A suite that runs out stops the app and is a
   FAIL (`TIMEOUT after`). Results are pulled after every suite.
+- **System restart:** if the emulator's system_server restarts (seen: its watchdog killing a hung GNSS HAL), the
+  suite's log is kept as `instrument-<suite>-syscrash-<try>.txt`, the job waits until the activity and package
+  managers answer again, and the suite runs once more.
+- **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is pressed
+  away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr.
+- **File names:** attachments are written with file-system-safe names and the job renames any `? : * < > | "` before
+  upload (one '?' lost a whole job's artifact once).
 - **Build check:** the test APK's classes come first in the app's process. The build job lists classes present in
   both APKs (`classes-in-both.txt`) and fails if `androidx.lifecycle` is among them (the probe run crashed at
   start-up that way).
@@ -176,10 +183,13 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   - Otherwise it is **PASS**.
   - INFO steps are evidence only.
 
+- **Write-up:** [RESULTS.md](RESULTS.md) (main, with the defects, the IME comparison and the screenshots looked at)
+  and [RESULTS-dryrun1.md](RESULTS-dryrun1.md) (the integration/dryrun-1 baseline).
+
 ## Re-run
 
 - **From test/matrix:** edit `matrix/scope.env` and push.
-- **From main (once merged):** Actions › matrix › Run workflow (`subject_ref`, `apis`, `profiles`, `subcells`, `kinds`, `keyboard`), or:
+- **From main (once merged):** Actions › matrix › Run workflow (`subject_ref`, `apis`, `profiles`, `extra`, `subcells`, `kinds`, `keyboard`), or:
 
 ```
 gh workflow run matrix.yml -R xrero01/xrero-office-android -f subject_ref=main -f apis=34,36 -f profiles=phone
@@ -190,5 +200,5 @@ gh workflow run matrix.yml -R xrero01/xrero-office-android -f subject_ref=main -
 - **Emulators, not phones.**
   - Gboard is the version baked into each Play image. It is not updated: there is no Google account on CI.
   - System WebView is also the image's own. On old images it can be below the editors' minimum, and that is reported as BLOCKED.
-- **Bold.** Builds without the native editor chrome have no on-screen Bold for the harness to find, so it calls the editor's bold command, the same one the native chrome calls. The step says which path it took.
-- **Foldable.** The foldable profile runs in its default posture. Folding and unfolding during an edit is not driven.
+- **Bold.** Word uses the app's own Bold (selection toolbar, else Aa > B). Excel and PowerPoint have no native Bold by design (Aa is Word-only), so the harness calls the editor's bold command and checks Bold in the saved file. The step says which path it took.
+- **Foldable.** Word folds and unfolds with the typed document open (`adb emu fold` / `unfold` from the job's console). Only the API 33 emulator resizes for it; on the headless API 34-36 emulators the harness makes the window change with `wm size` (the AVD's folded region) and says so. Hinge-posture APIs are not exercised.
