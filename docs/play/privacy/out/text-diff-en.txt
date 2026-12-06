@@ -24,7 +24,11 @@
 -Xrero ("Xrero", "we", "us") provides cloud business-management (ERP) software at xrero.com to customers in the UAE and the wider region. This Privacy Policy explains what personal data we collect, how we use it, and your rights. Xrero is operated from Dubai, United Arab Emirates.
 +Xrero ("Xrero", "we", "us") provides cloud business-management (ERP) software at xrero.com to customers in the UAE and the wider region. It also provides the free Xrero Office apps (section 4). This Privacy Policy explains what personal data we collect, how we use it, and your rights. Xrero is operated from Dubai, United Arab Emirates.
  02Information we collect
-@@ -77,3 +78,61 @@
+@@ -57,2 +58,3 @@
+ App and phone details: where your company uses Xrero notifications, a random install number of the Xrero app, the type of phone, its system and app versions and, if you turn notifications on, your phone's push token (see section 3).
++Xrero Office: Xrero Office account data and the apps' account checks (see section 4).
+ Cookies to run the site and understand how it is used.
+@@ -77,3 +79,61 @@
  Deleting your account: in the app, tap the menu button at the top right (on a computer: your picture; if the options are not shown, tap your name at the top of the menu), then tap "Delete my account". On the staff page, "Delete my account" is in the row of links just above the bottom tabs. If your company's workspace does not show "Delete my account", or if you prefer, use the form at xrero.com/delete-account/request. We complete the request within 30 days and, if you give us an email address, confirm by email. Requests for the shared demo accounts are recorded, but those accounts are not deleted. Records that a company must keep by law, such as invoices, accounting and payroll records, stay with that company for the period the law requires.
 -04How we use your data
 +04Xrero Office
@@ -87,7 +91,7 @@
 +Where the data is kept. Account data is stored on our servers in the United Arab Emirates. Encrypted backup copies are also kept on Google Drive, which may store them outside the UAE, and on a company computer. The backups are encrypted on our server before they are copied, and the encryption key is not stored on Google Drive.
 +05How we use your data
  To create and operate your account.
-@@ -85,7 +144,7 @@
+@@ -85,7 +145,7 @@
  Data that the Xrero app collects (section 3) is used only to provide the service: to operate your account, give support, and keep the service secure and free of fraud. It is not used for marketing, advertising or analytics. The chat assistant of our public website is not offered inside the app.
 -05Legal bases
 +06Legal bases
@@ -99,13 +103,13 @@
 +We use essential cookies to operate the site and the workspaces, for example to keep you signed in. On our public website xrero.com, when you open it in a normal web browser, we also use analytics and advertising-measurement cookies and tags (from Google, LinkedIn and OpenAI) to understand visits and measure our ads. They are switched off on the Xrero pages that the Xrero app shows inside it (the company sign-in page and the workspaces), and the app itself sets no analytics or advertising cookies. They are also not used on the Xrero Office sign-in page and account deletion page (xrero.com/office/signin and xrero.com/office/delete-account, see section 4). Other pages of our public website open from the app in your phone's web browser, where they work as on any other visit. You can control cookies through your browser settings.
 +08Sharing your data
  We share data only with:
-@@ -96,3 +155,4 @@
+@@ -96,3 +156,4 @@
  Google, when you choose "Sign in with Google" on a workspace's sign-in page;
 -the analytics and advertising services named in section 6, on our public website in a normal web browser only;
 +the analytics and advertising services named in section 7, on our public website in a normal web browser only;
 +the services used by the optional tools of Xrero Office for Windows and Mac, and the AI provider you choose there, as described in section 4;
  authorities, where required by law;
-@@ -103,17 +163,17 @@
+@@ -103,17 +164,17 @@
  The chat assistant on our public website, which is offered only in a web browser and not inside the Xrero app, sends the messages and images you type or attach in it to an AI service provider, only to write its replies; please do not enter personal data you do not want to share. Some companies also turn on Xrero Copilot, an optional AI assistant inside their workspace (in a web browser and in the app). When you ask it something, your question, any screenshot you attach, your name and company, and the workspace records needed to answer it (for example invoices, sales, stock or staff figures) are sent through OpenRouter, an AI routing service, to an AI service provider, only to write the answer.
 -We require the providers that host our servers, send our email, process payments, deliver the app's push notifications and provide AI services for us to protect personal data with the same or equal protection as this Privacy Policy, and to use it only to provide their service to us. The content delivery networks, map services, public STUN services, Apple's and Google's notification services, the browsers' push services, Google sign-in and the website analytics and advertising services named above are independent services: they receive only what is described in this section (and, on our public website, what the cookies and tags of section 6 collect about your visit) under their own privacy terms.
 +We require the providers that host our servers, send our email, process payments, deliver the app's push notifications and provide AI services for us to protect personal data with the same or equal protection as this Privacy Policy, and to use it only to provide their service to us. The content delivery networks, map services, public STUN services, Apple's and Google's notification services, the browsers' push services, Google sign-in, the services used by the optional tools of Xrero Office for Windows and Mac (including the relay server used for Together AI), the AI provider you choose there and the website analytics and advertising services named above are independent services: they receive only what is described in this section and in section 4 (and, on our public website, what the cookies and tags of section 7 collect about your visit) under their own privacy terms.

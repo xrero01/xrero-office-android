@@ -11,7 +11,7 @@ Nothing here is published or submitted. The owner approves the website texts; Cl
 
 | Folder / file | What it is | Checked by |
 |---|---|---|
-| `privacy/privacy-xrero-office-EN-AR.md` | New section 4 "Xrero Office" for https://xrero.com/privacy (EN + AR), covering Windows, Mac, iPhone/iPad and Android; companion edits; gates P1-P8 (owner P1-P3, engineering P4-P8; P4 Mac and P5 Android closed on 6 Dec 2026 with the evidence in its sections 6 and 7) | `python privacy/tools/check_privacy_ar.py privacy/privacy-xrero-office-EN-AR.md` (PASS) |
+| `privacy/privacy-xrero-office-EN-AR.md` | New section 4 "Xrero Office" for https://xrero.com/privacy (EN + AR), covering Windows, Mac, iPhone/iPad and Android; companion edits; gates P1-P9 (owner P1-P3, engineering P4-P8, website P9; P4 Mac and P5 Android closed on 6 Dec 2026 with the evidence in its sections 6 and 7) | `python privacy/tools/check_privacy_ar.py privacy/privacy-xrero-office-EN-AR.md` (PASS) |
 | `privacy/live/` | The live https://xrero.com/privacy and /ar/privacy of 5 Dec 2026 (fetched read-only, md5 recorded), the input of the build | `build_privacy_pages.py` checks the md5 |
 | `privacy/tools/build_privacy_pages.py` | Patches the live pages: section 4 "Xrero Office" / «إكسريرو أوفيس», sections renumbered to 15, companion edits, date; every edit must match exactly once. Output `privacy/out/pages/{en,ar}/privacy.html` (+ `.gz`) and text diffs for review | `python privacy/tools/build_privacy_pages.py --date 2026-12-06` (self-checks PASS) |
 | `privacy/tools/make_preview.py`, `shoot_preview.js` | The owner preview in `v20/android/store-drafts/website-preview/` (offline copies of the 4 pages) and its layout check in headless Chrome, desktop and 375 px | `layout-check.json`: no horizontal scroll, fonts loaded, 0 external requests |
@@ -37,14 +37,16 @@ listing does not mention it); privacy and delete pages as drafts only.
 ## Gates before the website publish
 
 The privacy section and the delete-account page are approved for publishing once the engineering gates are closed
-(table in `privacy/privacy-xrero-office-EN-AR.md`, section 4).
+(table in `privacy/privacy-xrero-office-EN-AR.md`, section 4). The publish kit reads that table: P3, P4 and P5 for
+every run, and also P2 and P9 for the real publish.
 
 | Gate | Who | State on 6 Dec 2026 |
 |---|---|---|
 | P1 text approval | Owner | Approved (section 4 + `/office/delete-account`, EN/AR), subject to P4 and P5 |
-| P2 Windows gates of the reviewed Windows text | Owner | His local FINAL file (17 Nov) |
+| P2 Windows gates of the reviewed Windows text | Owner | **Open:** his answer is needed on G2 (old DigitalOcean droplet, snapshots and droplet backups destroyed, or the copy named under "Where the data is kept"), G4 (accept that the no-newsletter sentence rests on practice until the bulk-send guard is built) and G6 (accept the static evidence instead of a Windows 21.0 network capture). The real publish stops until this row says Closed or Accepted with a date |
 | P3 minimum age | Owner | Decided: 18 and over (6 Dec 2026, replaces 13+) |
 | P4 Mac: what the app contacts at start | Engineering | **Closed** (static analysis of MAS 20.2, website DMG 20.2 and 21.0: xrero.com only, account check + templates list; no analytics, no automatic update check) |
 | P5 Android sentences against the real app | Engineering | **Closed** (`main` d93e4c4 = prerelease `android-21.0-dev1`, code + CI screenshots of runs 47586005408 / 47586005437 / 47586005354) |
 | P6 iPhone/iPad version wording | Engineering | OK as written |
 | P7, P8 delete page live in the same publish | Engineering | Done by the publish itself (one run, backup, automatic rollback) |
+| P9 full-site deploy guard | Website (owner or website session) | **Open:** `website-deploy/site_redesign-followup/deploy_site.guard.diff` is not applied to `site_redesign/src/deploy/deploy_site.sh`; without it the next full-site deploy removes section 4 and `/office/delete-account`. The real publish stops until this row says Closed with a date and the guard lines are in `deploy_site.sh` |

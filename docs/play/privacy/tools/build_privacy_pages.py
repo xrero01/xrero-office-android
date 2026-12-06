@@ -165,20 +165,27 @@ def sec(s, sid):
     return a, min(nxt)
 
 
-EDITS = {   # (section id or None for the whole page, old, new, count) -- companion edits 1, 3-10 of section 3
+EDITS = {   # (section id or None for the whole page, old, new, count, item): item = the companion edit of section 3 of
+            # the markdown that the entry implements ('S1' = the renumbering of its section 1); see COMPANION_ITEMS
     'en': [
         (None, '<span data-i="p5">Applies to xrero.com, the Xrero service and the Xrero app</span>',
-         '<span data-i="p5">Applies to xrero.com, the Xrero service, the Xrero app and the Xrero Office apps</span>', 1),
+         '<span data-i="p5">Applies to xrero.com, the Xrero service, the Xrero app and the Xrero Office apps</span>',
+         1, '1'),
         ('who', 'to customers in the UAE and the wider region.',
-         'to customers in the UAE and the wider region. It also provides the free Xrero Office apps (section 4).', 1),
+         'to customers in the UAE and the wider region. It also provides the free Xrero Office apps (section 4).',
+         1, '3'),
+        ('collect', '(see section 3).</li><li data-i="p24" data-html>',
+         "(see section 3).</li><li><b>Xrero Office:</b> Xrero Office account data and the apps' account checks "
+         '(see section 4).</li><li data-i="p24" data-html>', 1, '4'),
         ('cookies', 'and the app itself sets no analytics or advertising cookies.',
          'and the app itself sets no analytics or advertising cookies. They are also not used on the Xrero Office '
          'sign-in page and account deletion page (xrero.com/office/signin and xrero.com/office/delete-account, see '
-         'section 4).', 1),
-        ('sharing', 'named in section 6', 'named in section 7', 1),
+         'section 4).', 1, '5'),
+        ('sharing', 'named in section 6', 'named in section 7', 1, '6'),
         ('sharing', '<li data-i="p59">authorities, where required by law;</li>',
          '<li>the services used by the optional tools of Xrero Office for Windows and Mac, and the AI provider you '
-         'choose there, as described in section 4;</li><li data-i="p59">authorities, where required by law;</li>', 1),
+         'choose there, as described in section 4;</li><li data-i="p59">authorities, where required by law;</li>',
+         1, '6'),
         ('sharing', "the browsers' push services, Google sign-in and the website analytics and advertising services "
                     "named above are independent services: they receive only what is described in this section (and, "
                     "on our public website, what the cookies and tags of section 6 collect about your visit)",
@@ -186,62 +193,72 @@ EDITS = {   # (section id or None for the whole page, old, new, count) -- compan
          "Windows and Mac (including the relay server used for Together AI), the AI provider you choose there and the "
          "website analytics and advertising services named above are independent services: they receive only what is "
          "described in this section and in section 4 (and, on our public website, what the cookies and tags of "
-         "section 7 collect about your visit)", 1),
+         "section 7 collect about your visit)", 1, '6'),
         ('security', 'and regular backups.',
          'and regular backups. Our databases are backed up on our server twice a day. Encrypted copies of these '
          'backups are also kept on Google Drive, which may store them outside the UAE, and on a company computer. The '
          'backups are encrypted on our server before they are copied, and the encryption key is not stored on Google '
-         'Drive.', 1),
+         'Drive.', 1, '7'),
         ('retention', 'after which it is deleted or anonymised.',
-         'after which it is deleted or anonymised. For Xrero Office, the periods in section 4 apply.', 1),
+         'after which it is deleted or anonymised. For Xrero Office, the periods in section 4 apply.', 1, '8'),
         ('rights', 'To delete an account, see section 3 or <a href="/delete-account">Delete your account</a>.',
          'To delete an account, see section 3, section 4 (Xrero Office), <a href="/delete-account">Delete your '
-         'account</a>, or <a href="/office/delete-account">Delete your Xrero Office account</a>.', 1),
+         'account</a>, or <a href="/office/delete-account">Delete your Xrero Office account</a>.', 1, '9'),
         ('children', '<p data-i="p71">Xrero is intended for businesses and is not directed at anyone under 18.</p>',
          '<p data-i="p71">The Xrero business service is intended for businesses and is not directed at anyone under '
-         '18. Xrero Office accounts are also only for people aged 18 and over (section 4).</p>', 1),
-        (None, '<span data-i="p117">14 sections</span>', '<span data-i="p117">15 sections</span>', 1),
+         '18. Xrero Office accounts are also only for people aged 18 and over (section 4).</p>', 1, '10'),
+        (None, '<span data-i="p117">14 sections</span>', '<span data-i="p117">15 sections</span>', 1, 'S1'),
     ],
     'ar': [
         (None, '<span data-i="p5">تنطبق على xrero.com وخدمة Xrero وتطبيق Xrero</span>',
-         '<span data-i="p5">تنطبق على xrero.com وخدمة Xrero وتطبيق Xrero، وعلى تطبيقات إكسريرو أوفيس</span>', 1),
+         '<span data-i="p5">تنطبق على xrero.com وخدمة Xrero وتطبيق Xrero، وعلى تطبيقات إكسريرو أوفيس</span>', 1, '1'),
         ('who', 'لعملائنا في دولة الإمارات والمنطقة.',
-         'لعملائنا في دولة الإمارات والمنطقة. كما تقدّم تطبيقات إكسريرو أوفيس المجانية (البند 4).', 1),
+         'لعملائنا في دولة الإمارات والمنطقة. كما تقدّم تطبيقات إكسريرو أوفيس المجانية (البند 4).', 1, '3'),
+        ('collect', '(انظر البند 3).</li><li data-i="p24" data-html="">',
+         '(انظر البند 3).</li><li><b>إكسريرو أوفيس:</b> بيانات حساب إكسريرو أوفيس وعمليات التحقق من الحساب التي '
+         'تجريها التطبيقات (انظر البند 4).</li><li data-i="p24" data-html="">', 1, '4'),
         ('cookies', 'ولا يضع التطبيق نفسه أي ملفات تعريف ارتباط للتحليلات أو الإعلانات.',
          'ولا يضع التطبيق نفسه أي ملفات تعريف ارتباط للتحليلات أو الإعلانات. ولا تُستخدم كذلك في صفحة تسجيل الدخول إلى '
          'إكسريرو أوفيس (xrero.com/office/signin) ولا في صفحة حذف الحساب (xrero.com/office/delete-account)، انظر '
-         'البند 4.', 1),
-        ('sharing', 'المذكورة في البند 6', 'المذكورة في البند 7', 2),
+         'البند 4.', 1, '5'),
+        ('sharing', 'المذكورة في البند 6', 'المذكورة في البند 7', 2, '6'),
         ('sharing', '<li data-i="p59">الجهات المختصة، عند طلب القانون؛</li>',
          '<li>الخدمات التي تستخدمها الأدوات الاختيارية في إكسريرو أوفيس على Windows أو Mac، ومزوّد الذكاء الاصطناعي '
-         'الذي تختاره فيه، كما هو موضّح في البند 4؛</li><li data-i="p59">الجهات المختصة، عند طلب القانون؛</li>', 1),
+         'الذي تختاره فيه، كما هو موضّح في البند 4؛</li><li data-i="p59">الجهات المختصة، عند طلب القانون؛</li>',
+         1, '6'),
         ('sharing', 'وتسجيل الدخول باستخدام Google',
          'وتسجيل الدخول باستخدام Google، والخدمات التي تستخدمها الأدوات الاختيارية في إكسريرو أوفيس على Windows أو '
-         'Mac (بما فيها الخادم الوسيط المستخدم مع Together AI) ومزوّد الذكاء الاصطناعي الذي تختاره فيه،', 1),
-        ('sharing', 'موضّح في هذا البند', 'موضّح في هذا البند وفي البند 4', 1),
+         'Mac (بما فيها الخادم الوسيط المستخدم مع Together AI) ومزوّد الذكاء الاصطناعي الذي تختاره فيه،', 1, '6'),
+        ('sharing', 'موضّح في هذا البند', 'موضّح في هذا البند وفي البند 4', 1, '6'),
         ('security', 'والنسخ الاحتياطي المنتظم.',
          'والنسخ الاحتياطي المنتظم. ونأخذ على خادمنا نسخًا احتياطية من قواعد بياناتنا مرتين يوميًا، وتُحفظ نسخ مشفّرة '
          'منها أيضًا على Google Drive، الذي قد يخزّنها خارج الإمارات، وعلى جهاز كمبيوتر تابع للشركة. وتُشفَّر هذه '
-         'النسخ على خادمنا قبل نسخها، ولا يُحفظ مفتاح التشفير على Google Drive.', 1),
+         'النسخ على خادمنا قبل نسخها، ولا يُحفظ مفتاح التشفير على Google Drive.', 1, '7'),
         ('retention', 'ثم تُحذف أو تُجعل مجهولة الهوية.',
-         'ثم تُحذف أو تُجعل مجهولة الهوية. أما إكسريرو أوفيس فتنطبق عليه المدد المذكورة في البند 4.', 1),
+         'ثم تُحذف أو تُجعل مجهولة الهوية. أما إكسريرو أوفيس فتنطبق عليه المدد المذكورة في البند 4.', 1, '8'),
         ('rights', 'ولحذف حساب، راجع البند 3 أو <a href="/ar/delete-account">حذف حسابك</a>.',
          'ولحذف حساب، راجع البند 3 أو البند 4 (إكسريرو أوفيس) أو صفحة <a href="/ar/delete-account">حذف حسابك</a> أو '
-         'صفحة <a href="/ar/office/delete-account">حذف حساب إكسريرو أوفيس</a>.', 1),
+         'صفحة <a href="/ar/office/delete-account">حذف حساب إكسريرو أوفيس</a>.', 1, '9'),
         ('children', '<p data-i="p71">Xrero خدمة مخصّصة للشركات، وليست موجّهة لمن هم دون 18 عامًا.</p>',
          '<p data-i="p71">خدمة Xrero للأعمال مخصّصة للشركات، ولا تستهدف من هم دون 18 عامًا. وكذلك حسابات إكسريرو '
-         'أوفيس مخصّصة لمن بلغوا 18 عامًا فأكثر (البند 4).</p>', 1),
-        (None, '<span data-i="p117">14 بندًا</span>', '<span data-i="p117">15 بندًا</span>', 1),
+         'أوفيس مخصّصة لمن بلغوا 18 عامًا فأكثر (البند 4).</p>', 1, '10'),
+        (None, '<span data-i="p117">14 بندًا</span>', '<span data-i="p117">15 بندًا</span>', 1, 'S1'),
     ],
 }
+# Companion edits of section 3 that change the served page text, each needs at least one EDITS entry per language
+# (2 = the dates, done in build(); 11 = a code comment in site_redesign, not in the served page).
+COMPANION_ITEMS = {'1', '3', '4', '5', '6', '7', '8', '9', '10'}
 # The sentence deploy_site.sh (site_redesign) requires on each page; it must survive this build.
 GUARD = {'en': 'The App Store privacy label of the Xrero app lists the data below.',
          'ar': 'تذكر بطاقة الخصوصية لتطبيق Xrero في App Store البيانات التالية.'}
 
 
 def build(lang, src, md, date):
+    missing = sorted(COMPANION_ITEMS - {e[4] for e in EDITS[lang]}, key=int)
+    if missing:
+        die('%s: companion edit(s) %s of section 3 have no EDITS entry' % (lang, ', '.join(missing)))
     s = src
-    for sid, old, new, count in EDITS[lang]:
+    for sid, old, new, count, _item in EDITS[lang]:
         s = once(s, old, new, count, sec(s, sid) if sid else None)
     # dates: meta description, og, twitter, JSON-LD, hero "Last updated", side-TOC "Last updated" (6 in each page)
     new_date = '%d %s %d' % (date.day, (MONTHS_EN if lang == 'en' else MONTHS_AR)[date.month - 1], date.year)

@@ -489,18 +489,22 @@ section 2 step 3), changed only where this section now covers four apps.
 
 Two kinds of gate. **Owner** gates are decisions only the owner can take. **Engineering** gates are facts that
 engineering proves from the code, the builds and the CI evidence. The website publish kit (`../website-deploy/`, kept
-local, not in the repository) refuses to publish while P4 or P5 below is not "Closed".
+local, not in the repository) reads this table. It does not run at all, not even with CHECK_ONLY, while P4 or P5 is
+not "Closed" or P3 is not "Decided ... 18 and over". Its real publish also stops while P2 is not "Closed" or
+"Accepted" with a date, or P9 is not "Closed" with a date and the guard lines are not in the website's full-site
+deploy script.
 
 | Gate | Who | What must be true | State on 6 Dec 2026 |
 |---|---|---|---|
 | P1 Text | Owner | Owner approves 2A/2B (and 2C only if Android Scan ships) and the companion edits | Approved for publishing (6 Dec), subject to P4 and P5 |
-| P2 Windows gates | Owner | The owner's open gates from the reviewed Windows text (listed in his local FINAL file, 17 Nov) still apply to the Windows sentences | Open (owner's local file) |
+| P2 Windows gates | Owner | The open gates of the reviewed Windows text (the owner's local FINAL file, 17 Nov) that touch sentences published here. **G2:** the old DigitalOcean droplet, which held the accounts database until 24 Oct, its snapshots and its droplet backups are destroyed; or the copy is named under "Where the data is kept" (otherwise "Account data is stored on our servers in the United Arab Emirates" may be incomplete). **G4:** the bulk-send email guard is built, or the owner accepts that "we do not use account addresses to send newsletters, offers or requests for ratings" rests on practice until it is. **G6:** a network capture of the Windows 21.0 package is run, or the owner accepts the static evidence of the Windows review. G1, G3, G5 and G8 are covered by P1, P3, the companion edits and the four-app text; G7 (timing against the Windows 21.0 Store listing) is for the owner to note | Open: needs the owner's answer on G2, G4 and G6. Write "Closed <date>" or "Accepted <date>" here with what he said; the publish kit's real run stops until then |
 | P3 Age | Owner | The minimum age the page states for Xrero Office | Decided 6 Dec 2026: 18 and over (replaces 13+ of 5 Dec); the page states no age below 18 |
 | P4 Mac facts | Engineering | What Xrero Office for Mac contacts at start: xrero.com only (account check + templates list), as 2A/2B say | Closed 6 Dec 2026 by static analysis of the Mac builds MAS 20.2, website DMG 20.2 and 21.0 (section 6). A live network capture was not run (see section 6 for why and what it would add) |
 | P5 Android facts | Engineering | Every Android sentence matches the real app on `main`; Scan bullet 2C only with Scan ON | Closed 6 Dec 2026 against `main` d93e4c4 = prerelease `android-21.0-dev1` (section 7): code and CI screenshots; Scan is OFF, 2C stays out |
 | P6 iPhone/iPad | Engineering | "required from 21.0.1" is true once 21.0.1 ships and stays true after; "earlier versions can be used without one" is true for 20.3-21.0 | OK as written |
 | P7 Delete page live | Engineering | xrero.com/office/delete-account must be live in the same publish (the section names it) | Open until the publish; the page is built and tested (`../delete-account/`) and goes out with this section |
 | P8 Same publish | Engineering | Section, companion edits and the delete page go live together, before the Play Data safety form is submitted | Open until the publish; one run of the publish kit puts all of it live, with a backup and an automatic rollback |
+| P9 Full-site deploy guard | Website (owner or website session) | The next full-site deploy of xrero.com (`site_redesign/src/deploy/deploy_site.sh`, which replaces all of `/var/www/xrero-site`, and whose address map replaces the live one) cannot silently remove section 4, the two delete pages, their script or the 4 map lines. That is: `../website-deploy/site_redesign-followup/deploy_site.guard.diff` is applied to `deploy_site.sh`, so that deploy stops until its build carries the four parts (porting them into site_redesign is then the website session's step before its next full-site deploy). Without it, `/office/delete-account`, the URL that Play's Data safety form and account-deletion policy rely on, would answer 404 again | Open: not applied (`deploy_site.sh` unchanged on 6 Dec 2026, md5 0b82b221…; `git apply --check` passes on it). Write "Closed <date>" here once applied; the publish kit's real run stops until then and also checks the guard lines in `deploy_site.sh` itself |
 
 Arabic checks done on 2B (scripted, `tools/check_privacy_ar.py` in this folder): Western digits only; no «و» joined to
 or standing before a Latin word (Latin terms follow «من» / «في» / «إلى» / «عبر» / «على» / «لدى» / «مع» / «أو» /

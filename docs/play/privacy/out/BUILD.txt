@@ -1,9 +1,9 @@
 # built by tools/build_privacy_pages.py --date 2026-12-06 (deterministic: same inputs -> same bytes)
-# input md: privacy-xrero-office-EN-AR.md sha256 866d3226ce65e77994d056d2cc42208b65007e7fffb9c16b0e0959e93ebc52c7
+# input md: privacy-xrero-office-EN-AR.md sha256 a726744301fa19c0f922359262397246b902801a253f38d46fd6edd63083b170
 # server path                                   md5 (gate)                        sha256                                                            bytes
 live  /var/www/xrero-site/pages/en/privacy.html     93b53e8313a680c0aab4a99da1f71d97  b116709b48a91a5c99b4acfb4b2548fdf3f4d11dc0d47f544fc960c2eff63c00  184716
 live  /var/www/xrero-site/pages/ar/privacy.html     9af9bf98a04046f180ce90752848fd83  253a56d36102238c6266032b312c001ab63ebcddb1a667c55864d51b3f0a428e  199172
-new   /var/www/xrero-site/pages/en/privacy.html     559406283b34c26f488e02909f6b89e9  2ab9657f677bca864bbfad18d0ef4e306d1eaec03497214bcdf17d1a9fbdfc96  201916
-new   /var/www/xrero-site/pages/en/privacy.html.gz  6b015d347be7b1d4a1d006c36e935ca0  7bf0bb4b5307dc96189dff6912a1233c6c79591062d50c4c5f2ef39920c88ae5  47909
-new   /var/www/xrero-site/pages/ar/privacy.html     2104e62f13d4ae94aaa5bf2f37c0cb71  3f12e4f3624028feea35b113de54661e08ee9ede3ae42fa01376f507a6d248bc  225614
-new   /var/www/xrero-site/pages/ar/privacy.html.gz  8e352cf4cf48dbbfe29ab195585af440  30528885e06b615873e861906b3868f508c82e2627cca576f5143851fc2bec3f  51070
+new   /var/www/xrero-site/pages/en/privacy.html     3fef3c817325086c2d372234b583f3ab  3721cf4642818a9197c08fd7b56f7f0ed408e542cb2644bcb5c8e1268c546fd2  202017
+new   /var/www/xrero-site/pages/en/privacy.html.gz  a6780a279f1ef2103bd95da623e047ad  9334ae0640ba7de5e608c1c8be947d54ffab12be976db6e65a7c660144b16cfa  47928
+new   /var/www/xrero-site/pages/ar/privacy.html     90d1e1eee01c3325a7f7c578f6257155  ec4dd8ce444247bc7c7fb8b7255404739016485aa2aed89a5f035da60c21485a  225816
+new   /var/www/xrero-site/pages/ar/privacy.html.gz  ac67372760ce42226842865882a8508f  504ba49874a6f4f913a4e15adc7a7cf50a9efa6ca570339a3892bba872be48ef  51103
