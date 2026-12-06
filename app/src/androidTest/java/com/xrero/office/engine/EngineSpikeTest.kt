@@ -16,6 +16,7 @@ import com.xrero.office.files.DocumentSession
 import com.xrero.office.files.FileRef
 import com.xrero.office.files.OfficeFormats
 import com.xrero.office.files.Origin
+import com.xrero.office.ime.ImeInstrumentation
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -609,8 +610,11 @@ class EngineSpikeTest {
      * there without the Android input layer (Samsung: backspace after a space, a backspace run, a paragraph join, the
      * double-space period; Arabic; raw deletes) is typed into the SHIPPED editor - EditorActivity with the app's own
      * bridge, focus guard and input layer - each in a new blank, through the real Android input path (ScriptIme;
-     * "recompose" reads THIS field). Every sequence must give exactly its text. Gate: the keyboard jobs (API 36 + 33)
-     * run this test alone, the app jobs with the whole class.
+     * "recompose" reads THIS field). Every sequence must give exactly its text, or - counted as the corpus gate counts
+     * it (ImeInstrumentation: PASS*) - the same characters where only the editor's own AutoCorrect capitalised a
+     * sentence start: Word's feature, applied to typed (not composed) text on every platform, so a keyboard without
+     * predictions (samsung-nopredict) gets "Goods" for "goods" at the start of a paragraph (run 47626111711).
+     * Gate: the keyboard jobs (API 36 + 33) run this test alone, the app jobs with the whole class.
      */
     @Test
     fun l_keyboardRoundsThatFailWithoutTheLayerPassInTheShippedEditor() {
@@ -625,6 +629,11 @@ class EngineSpikeTest {
             val lang = r.getString("blank")
             val expect = r.getJSONArray("expect").let { e -> (0 until e.length()).map { e.getString(it) } }
             var got: List<String> = emptyList()
+            val rest = { g: List<String> -> g.size >= expect.size && g.drop(expect.size).all { it.isEmpty() } }
+            val exact = { g: List<String> -> rest(g) && g.take(expect.size) == expect }
+            val capOnly = { g: List<String> ->
+                rest(g) && g.take(expect.size).map(ImeInstrumentation::sentenceFold) == expect.map(ImeInstrumentation::sentenceFold)
+            }
             try {
                 Kit.open(Kit.blank(OfficeKind.WORD, lang, "xr-kbd-$id"), lang).use { d ->
                     d.waitReady()
@@ -635,18 +644,21 @@ class EngineSpikeTest {
                     val rep = imeRun("kbd-$id", r.getJSONArray("steps"), delay)
                     assertTrue("keyboard replay failed: $rep".take(600), rep.optBoolean("ok"))
                     runCatching {
-                        Kit.waitFor("$expect in the document", 15_000, 400) { paras(d.jsJson(Doc.WORD_PROBE)).take(expect.size) == expect }
+                        Kit.waitFor("$expect in the document", 15_000, 400) { paras(d.jsJson(Doc.WORD_PROBE)).let { exact(it) || capOnly(it) } }
                     }
                     got = paras(d.jsJson(Doc.WORD_PROBE))
                     Kit.screenshot("kbd-$id")
-                    if (got.take(expect.size) != expect || !got.drop(expect.size).all { it.isEmpty() }) {
+                    if (!exact(got) && !capOnly(got)) {
                         failures += "$id (${r.optString("corpus")}): expected $expect, the document holds $got (calls: ime-kbd-$id.json)"
                     }
                 }
             } catch (e: Throwable) {
                 failures += "$id: ${e.message?.take(500)}"
             }
-            results.put(JSONObject().put("id", id).put("corpus", r.optString("corpus")).put("expect", JSONArray(expect)).put("got", JSONArray(got)))
+            val res = JSONObject().put("id", id).put("corpus", r.optString("corpus")).put("expect", JSONArray(expect)).put("got", JSONArray(got))
+                .put("exact", exact(got))
+            if (!exact(got) && capOnly(got)) res.put("note", "engine AutoCorrect capitalised a sentence start")
+            results.put(res)
         }
         Results.put("keyboardRounds.results", results)
         Results.put("keyboardRounds.failures", JSONArray(failures))

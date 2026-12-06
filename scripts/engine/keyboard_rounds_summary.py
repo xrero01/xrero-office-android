@@ -23,7 +23,10 @@ def main(argv):
     for r in rows:
         exp, got = r.get("expect") or [], r.get("got") or []
         ok = got[:len(exp)] == exp and all(not g for g in got[len(exp):])
-        print(f"| {r.get('id')} | {r.get('corpus')} | {exp} | {got} | {'PASS' if ok else '**FAIL**'} |")
+        # PASS*: the test's own verdict (no failure listed) where only the editor's AutoCorrect capitalised a
+        # sentence start - the same rule as the corpus gate (ImeInstrumentation.sentenceFold); r["note"] says so
+        verdict = 'PASS' if ok else ('PASS* (' + r['note'] + ')' if r.get('note') else '**FAIL**')
+        print(f"| {r.get('id')} | {r.get('corpus')} | {exp} | {got} | {verdict} |")
     fails = res.get("keyboardRounds.failures") or []
     for f in fails:
         print(f"- FAIL {f}")

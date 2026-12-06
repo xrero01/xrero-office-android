@@ -1240,8 +1240,11 @@ public final class ImeInstrumentation extends Instrumentation {
         else if (value.matches("-?[0-9]+")) shell("settings put " + ns + " " + name + " " + value);
     }
 
-    /** Lower-cases the first letter of each paragraph and of each sentence (after . ! ? and spaces). */
-    static String sentenceFold(String s) {
+    /**
+     * Lower-cases the first letter of each paragraph and of each sentence (after . ! ? and spaces). Public: the shipped
+     * editor's keyboard rounds (EngineSpikeTest#l) count a sentence-start capital the same way (PASS*).
+     */
+    public static String sentenceFold(String s) {
         StringBuilder b = new StringBuilder(s.length());
         boolean start = true;
         for (int i = 0; i < s.length(); ) {
