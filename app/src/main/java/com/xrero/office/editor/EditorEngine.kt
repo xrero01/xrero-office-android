@@ -285,7 +285,9 @@ class EditorEngine(
             .put("lang", lang)
             .put("title", document.name)
             .put("theme", loadedTheme)
-            .put("editMenu", "0")                // the native selection toolbar waits for its real-device touch gate
+            // the native selection toolbar on a long press in Word, as iOS (xr.editMenu, default on): its Copy / Cut
+            // write the system clipboard through the app (F-004, ClipboardTest i/j on API 33 and 36)
+            .put("editMenu", "1")
             .put("read", "0")
             .put("origin", AssetRoutes.ORIGIN)
             .put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
