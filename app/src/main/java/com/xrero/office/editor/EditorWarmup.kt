@@ -156,6 +156,7 @@ object EditorWarmup {
         val key = Key(lang, theme, EditorEngine.layoutOf(activity), WebViewSupport.check(activity).arrayBuffer)
         val t0 = SystemClock.elapsedRealtime()
         val ctx = MutableContextWrapper(activity)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)   // as EditorEngine.createWebView
         val w = PerfTrace.webView { WebView(ctx) }
         EditorEngine.configure(w, theme)
         // the renderer as important as the app while it is on screen (Home); the editor screen sets its own policy

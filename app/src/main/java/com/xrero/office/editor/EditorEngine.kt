@@ -180,6 +180,9 @@ class EditorEngine(
     // ------------------------------------------------------------------------------------------------ the WebView
 
     private fun createWebView(): WebView {
+        // before the constructor, as before configure() existed: this call starts Chromium's provider, so
+        // XR.editor.webview keeps timing the constructor alone (run 47656330490: +118-137 ms there when it came after)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         val w = PerfTrace.webView { WebView(activity) }
         configure(w, theme())
         // plan 2.3 / risk 2: the renderer stays important while the editor is on screen
