@@ -14,7 +14,9 @@ Checks (each line PASS / FAIL):
     presses, the word after Bold in a bold run; the Arabic blank's paragraph right-to-left with Cairo + ar-AE
     (check_saved.arabic_blank_docx); the Arabic blanks' xlsx / pptx still right-to-left (check_saved.arabic_blank_other);
   - ArrayBuffer and base64 saves give the same document text; ON_STOP saved the typed text; after the renderer was
-    killed the file still holds the last save.
+    killed the file still holds the last save;
+  - F-005 (RtlTablesTest): each Arabic gallery template saved twice (open -> save -> reopen -> save) has as many
+    right-to-left tables (w:tblPr/w:bidiVisual) as the template itself.
 Prints the numbers (open ms, PSS, save ms, recovery). On an emulator whose WebView cannot run the editor (API 29
 image: WebView 74) only the gate test runs: that is reported as "editor not runnable here", not as a pass of the rest.
 """
@@ -238,7 +240,23 @@ def main():
     line(rec.get("text") == "Saved text" and rec.get("fileText") == "Saved text",
          "renderer kill: the last saved version reopened (unsaved words gone)", "reopened in %s ms" % rec.get("ms"))
     line(rec.get("tooLarge") is True, "renderer killed twice within a minute: 'too large' screen")
+
+    # ---- F-005: right-to-left tables of the Arabic templates kept through two saves (RtlTablesTest)
+    for key in ("minutes", "cv"):
+        want = bidi_tables(os.path.join(ROOT, "web", "templates", "ar", "gallery", key + ".docx"))
+        for n in (1, 2):
+            f = os.path.join(eo, "rtl-tables-%s-save%d.docx" % (key, n))
+            got = bidi_tables(f) if os.path.exists(f) else None
+            line(got == want and want > 0, "right-to-left tables kept: %s.docx after save %d" % (key, n),
+                 "w:bidiVisual tables %s -> %s" % (want, "no saved file" if got is None else got))
     return finish(md, res)
+
+
+def bidi_tables(path):
+    """tables of word/document.xml whose w:tblPr holds w:bidiVisual (not switched off)"""
+    import xml.etree.ElementTree as ET
+    body = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml")).find(W + "body")
+    return sum(1 for t in body.iter(W + "tbl") if CS["on"](t.find(W + "tblPr/" + W + "bidiVisual")))
 
 
 def finish(md, res):
