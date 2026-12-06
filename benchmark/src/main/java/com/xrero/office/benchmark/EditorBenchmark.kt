@@ -7,6 +7,7 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -30,6 +31,11 @@ import org.junit.runner.RunWith
  *
  * When the build under test has no editor or does not implement the contract, the test is SKIPPED with the reason
  * (skip-<test>.json) - no number is reported for it.
+ *
+ * Instrumentation arguments of the A/B runs (.github/workflows/perf-fix.yml: two builds of the app alternately on
+ * one emulator, without a generated baseline profile): `-e xr.profile optional` uses the baseline profile only when
+ * the APK has one (default: required, = a Play install); `-e xr.settleMs N` waits N ms after "ready" before reading
+ * the editor log, so the bridge's post-ready line ("perf-after": main-thread work after ready) is in launch-<test>.json.
  */
 @OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -56,7 +62,9 @@ class EditorBenchmark {
                 TraceSectionMetric(Target.EDITOR_LOAD, TraceSectionMetric.Mode.First, "editorLoad"),
                 TraceSectionMetric(Target.EDITOR_WEBVIEW, TraceSectionMetric.Mode.First, "editorWebView"),
             ),
-            compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
+            compilationMode = CompilationMode.Partial(
+                if (args.getString("xr.profile") == "optional") BaselineProfileMode.UseIfAvailable else BaselineProfileMode.Require
+            ),
             startupMode = StartupMode.COLD,
             iterations = 5,
             setupBlock = {
@@ -67,12 +75,16 @@ class EditorBenchmark {
             checkNotNull(Env.waitFullyDrawn(READY_TIMEOUT_MS)) {
                 "$test: the editor did not report ready (reportFullyDrawn) within $READY_TIMEOUT_MS ms on $path"
             }
+            val settle = args.getString("xr.settleMs")?.toLongOrNull() ?: 0L
+            if (settle > 0) Thread.sleep(settle)
             launches.put(
                 Env.systemLaunchTimes().put("document", path).put("editorLog", JSONArray(Env.editorLog().take(60)))
             )
         }
         Env.write("launch-$test.json", JSONObject().put("test", test).put("runs", launches))
     }
+
+    private val args get() = InstrumentationRegistry.getArguments()
 
     companion object {
         /** the editor's own watchdog reloads after 40 s and gives up after 2 reloads */

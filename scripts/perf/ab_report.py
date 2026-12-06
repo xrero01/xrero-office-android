@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""ab_report.py <out dir> --a LABEL --b LABEL [--title TEXT] [--md FILE] [--json FILE] - before/after table of one
+scripts/perf/run-ab.sh run (two builds of the app, alternately on one emulator).
+
+Per document (EditorBenchmark: new document, 50-page Arabic document), all cold opens of all rounds pooled per build:
+  XR.editor.ready   EditorActivity.onCreate -> the document on screen (contract v2)     target <= 5000 ms
+  XR.editor.load    loadUrl -> on screen;   XR.editor.loaded  loadUrl -> the engine has the document
+  Android 'Fully drawn' (launch intent -> reportFullyDrawn at ready, process start included)
+  and the page's own milestones from the bridge's profile line ("perf {...}", ms from the top frame's start):
+  editor frame start, H.openFile (sdkjs asks for the document), the conversion handed to xr-host.js, engine content-ready
+  ("loaded"), on screen ("shown"); sdk-all.js fetch; main-thread long tasks before / after "shown".
+Memory (MemoryOpenTest, first round): app + renderer PSS after opening the 50-page document, kills.
+Numbers come only from those files. Exit 0 (a report); 1 when a build has no editor result at all."""
+import argparse
+import glob
+import json
+import os
+import re
+import statistics
+
+TARGET = 5000.0
+TESTS = (("editorReadyNewDocument", "New document (Arabic blank)"),
+         ("editorReadyArabic50Pages", "50-page Arabic docx"))
+
+
+def load(p):
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def med(vals):
+    vals = [v for v in vals if isinstance(v, (int, float))]
+    return (statistics.median(vals), min(vals), max(vals), len(vals)) if vals else None
+
+
+def cell(m):
+    return "%.0f (%.0f-%.0f, n=%d)" % m if m else "-"
+
+
+def delta(a, b):
+    if not a or not b:
+        return "-"
+    d = b[0] - a[0]
+    return "%+.0f ms (%+.0f%%)" % (d, 100.0 * d / a[0]) if a[0] else "%+.0f ms" % d
+
+
+def collect(out, label):
+    """test -> {metric -> [values]} pooled over every round of [label]"""
+    data = {}
+    for run in sorted(glob.glob(os.path.join(out, "device-out", "%s-r*-editor" % label))):
+        for p in glob.glob(os.path.join(run, "**", "*benchmarkData.json"), recursive=True):
+            for b in load(p).get("benchmarks", []):
+                d = data.setdefault(b["name"], {})
+                for k, v in b["metrics"].items():
+                    d.setdefault(k, []).extend(v.get("runs", []))
+        for p in glob.glob(os.path.join(run, "**", "launch-*.json"), recursive=True):
+            launch = load(p)
+            d = data.setdefault(launch["test"], {})
+            for r in launch["runs"]:
+                for k in ("displayedMs", "fullyDrawnMs"):
+                    if isinstance(r.get(k), int):
+                        d.setdefault(k, []).append(r[k])
+                prof, after = None, None
+                for line in r.get("editorLog", []):
+                    if line.startswith("perf ") and prof is None:
+                        try:
+                            prof = json.loads(line[5:])
+                        except ValueError:
+                            pass
+                    elif line.startswith("perf-after ") and after is None:
+                        try:
+                            after = json.loads(line[11:])
+                        except ValueError:
+                            pass
+                    m = re.search(r"converted to Editor\.bin .*?, ([\d.]+) ms convert, ([\d.]+) ms since open", line)
+                    if m:
+                        d.setdefault("x2tConvertMs", []).append(float(m.group(1)))
+                        d.setdefault("openToConvertedMs", []).append(float(m.group(2)))
+                    m = re.match(r"shown: NOT confirmed", line)
+                    if m:
+                        d.setdefault("shownNotConfirmed", []).append(1)
+                if prof:
+                    mk = prof.get("marks", {})
+                    for k in ("frame", "open", "handed", "loaded", "shown"):
+                        if isinstance(mk.get(k), (int, float)):
+                            d.setdefault("mark." + k, []).append(mk[k])
+                    if isinstance(mk.get("shown"), (int, float)) and isinstance(mk.get("loaded"), (int, float)):
+                        d.setdefault("loadedToShownMs", []).append(mk["shown"] - mk["loaded"])
+                    if isinstance(mk.get("open"), (int, float)) and isinstance(mk.get("frame"), (int, float)):
+                        d.setdefault("frameToOpenMs", []).append(mk["open"] - mk["frame"])
+                    for name, start, dur in prof.get("res", []):
+                        if name.endswith("sdk-all.js"):
+                            d.setdefault("sdkAllFetchMs", []).append(dur)
+                    lt = prof.get("lt") or {}
+                    if isinstance(lt.get("ms"), (int, float)):
+                        d.setdefault("longTasksBeforeShownMs", []).append(lt["ms"])
+                if after and isinstance((after.get("lt") or {}).get("ms"), (int, float)):
+                    d.setdefault("longTasksAfterShownMs", []).append(after["lt"]["ms"])
+    mem = []
+    for p in glob.glob(os.path.join(out, "device-out", "%s-r*-memory" % label, "**", "memory-ar50p.json"), recursive=True):
+        mem.append(load(p))
+    return data, mem
+
+
+ROWS = (
+    ("editorReadyFirstMs", "XR.editor.ready - onCreate -> document on screen (target <= 5000 ms)"),
+    ("editorLoadFirstMs", "XR.editor.load - loadUrl -> on screen"),
+    ("editorLoadedFirstMs", "XR.editor.loaded - loadUrl -> engine has the document (v1 'ready')"),
+    ("fullyDrawnMs", "Android 'Fully drawn' - launch intent -> on screen"),
+    ("displayedMs", "Android 'Displayed' - launch intent -> first frame"),
+    ("editorWebViewFirstMs", "XR.editor.webview - WebView construction"),
+    ("mark.frame", "page: editor frame starts (ms from top frame start)"),
+    ("mark.open", "page: sdkjs asks for the document (H.openFile)"),
+    ("frameToOpenMs", "page: editor frame start -> asks for the document (web-apps + sdk-all.js boot)"),
+    ("openToConvertedMs", "page: asks -> converted (x2t; incl. worker start before the fix)"),
+    ("x2tConvertMs", "page: x2t conversion alone"),
+    ("mark.loaded", "page: engine content-ready ('loaded')"),
+    ("loadedToShownMs", "page: 'loaded' -> on screen (F-017 gap)"),
+    ("mark.shown", "page: on screen ('ready')"),
+    ("sdkAllFetchMs", "page: sdk-all.js fetch (29 MB through the asset route)"),
+    ("longTasksBeforeShownMs", "page: main-thread long tasks before on screen (sum)"),
+    ("longTasksAfterShownMs", "page: main-thread long tasks in the 3 s after on screen (sum)"),
+)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--a", required=True)
+    ap.add_argument("--b", required=True)
+    ap.add_argument("--title", default="")
+    ap.add_argument("--md")
+    ap.add_argument("--json")
+    a = ap.parse_args()
+    da, ma = collect(a.out, a.a)
+    db, mb = collect(a.out, a.b)
+    md = ["### Before / after: %s" % (a.title or "%s vs %s" % (a.a, a.b)), "",
+          "Same emulator, the two builds alternately (each run = a fresh install, 5 cold opens per document); median "
+          "(min-max, n) in ms.", ""]
+    summary = {"a": a.a, "b": a.b, "tests": {}}
+    for test, what in TESTS:
+        ta, tb = da.get(test, {}), db.get(test, {})
+        md += ["#### %s" % what, "", "| Measurement | %s | %s | change |" % (a.a, a.b), "|---|---|---|---|"]
+        rows = {}
+        for key, label in ROWS:
+            x, y = med(ta.get(key, [])), med(tb.get(key, []))
+            if not x and not y:
+                continue
+            md.append("| %s | %s | %s | %s |" % (label, cell(x), cell(y), delta(x, y)))
+            rows[key] = {"a": x, "b": y}
+        for lbl, t in ((a.a, ta), (a.b, tb)):
+            if t.get("shownNotConfirmed"):
+                md.append("| on screen NOT confirmed (ready after 20 s anyway) | %s: %d times | | |" % (lbl, len(t["shownNotConfirmed"])))
+        r = med(tb.get("editorReadyFirstMs", []))
+        md += ["", "%s: XR.editor.ready median %s -> %s" % (a.b, cell(r), "within the 5 s target" if r and r[0] <= TARGET
+                                                              else "OVER the 5 s target"), ""]
+        summary["tests"][test] = rows
+    md += ["#### Memory after opening the 50-page document (MemoryOpenTest)", "",
+           "| Build | total PSS median / max (MB) | app PSS median (MB) | problems |", "|---|---|---|---|"]
+    for lbl, mem in ((a.a, ma), (a.b, mb)):
+        tot = [r["totalPssKb"] / 1024 for m in mem for r in m.get("runs", []) if "totalPssKb" in r]
+        app = [r["appPssKb"] / 1024 for m in mem for r in m.get("runs", []) if isinstance(r.get("appPssKb"), int)]
+        probs = [p for m in mem for p in m.get("problems", [])]
+        md.append("| %s | %s | %s | %s |" % (lbl, ("%.0f / %.0f" % (statistics.median(tot), max(tot))) if tot else "-",
+                                           ("%.0f" % statistics.median(app)) if app else "-", "; ".join(probs) or "none"))
+        summary.setdefault("memory", {})[lbl] = {"totalMb": tot, "appMb": app, "problems": probs}
+    dev = os.path.join(a.out, "device.txt")
+    if os.path.exists(dev):
+        md += ["", "<details><summary>Device</summary>", "", "```", open(dev, encoding="utf-8").read().strip(), "```",
+               "</details>"]
+    text = "\n".join(md) + "\n"
+    print(text)
+    if a.md:
+        open(a.md, "w", encoding="utf-8").write(text)
+    if a.json:
+        json.dump(summary, open(a.json, "w", encoding="utf-8"), indent=2)
+    return 0 if (da and db) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
