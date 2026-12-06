@@ -18,10 +18,12 @@ import com.xrero.office.files.FileRef
 import com.xrero.office.files.OfficeFormats
 import com.xrero.office.files.Origin
 import com.xrero.office.ime.ImeInstrumentation
+import com.xrero.office.webview.WebViewGate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -154,6 +156,50 @@ class EngineSpikeTest {
         }
         Results.put("typing.warm.failed", JSONArray(failures))
         assertTrue("typing-safety in a pre-warmed editor failed:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /**
+     * F-014 round 2 + main's WebView gate (WebViewGate, a45fead / e81185b): the pre-warmed Word page behind Home loads
+     * the WebView only when the editor itself would. A WebView the gate holds - too old, turned off, or changed a
+     * moment ago (loading it right then gets the process killed on API 36) - is never loaded for it. The gate is
+     * scripted here (WebViewGate.checker, as the gate's own device tests do). Before this, EditorWarmup.blocked asked
+     * WebViewFeature / WebViewSupport directly and let the page start with the gate saying "just changed".
+     */
+    @Test
+    fun o_thePreWarmedPageFollowsTheWebViewGate() {
+        val real = WebViewGate.checker
+        fun scripted(verdict: WebViewGate.Verdict, reason: String, retry: Long? = null) = WebViewGate.Status(
+            verdict, WebViewGate.PLAY_WEBVIEW, "136.0.7103.125", 136, reason, retry,
+        )
+        val other: String?
+        val why: String?
+        val tooOld: String?
+        try {
+            // what else stops a warm page on this device (memory, battery saver, the engine's own WebView check)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.READY, "scripted: passes") }
+            other = EditorWarmup.blocked(Kit.app)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.UNAVAILABLE, "WebView just changed, loading it in a moment", WebViewGate.SETTLE_MS) }
+            why = EditorWarmup.blocked(Kit.app)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.TOO_OLD, "older than ${WebViewGate.MIN_MAJOR}") }
+            tooOld = EditorWarmup.blocked(Kit.app)
+        } finally {
+            WebViewGate.checker = real
+        }
+        Results.put("warmGate.otherwise", other ?: "none")
+        Results.put("warmGate.justChanged", why ?: "none")
+        Results.put("warmGate.tooOld", tooOld ?: "none")
+        assertNotNull("the warm page must wait for a WebView that just changed (gate UNAVAILABLE)", why)
+        assertNotNull("the warm page must not load a WebView the gate calls too old", tooOld)
+        if (other == null) {
+            // nothing else stops it here (the API 36 images): it is the gate's answer that does
+            assertTrue("the gate's reason ($why)", why!!.startsWith("WebView gate: UNAVAILABLE"))
+            assertTrue("the gate's reason ($tooOld)", tooOld!!.startsWith("WebView gate: TOO_OLD"))
+        }
+        // the real gate: a WebView it holds stops the warm page too
+        val g = WebViewGate.check(Kit.app)
+        val now = EditorWarmup.blocked(Kit.app)
+        Results.put("warmGate.real", "${g.describe()} -> ${now ?: "may start"}")
+        if (!g.canOpenEditor) assertNotNull("the real gate holds this WebView: no warm page", now)
     }
 
     private fun typingRound(lang: String, round: Int, warm: Boolean = false) {

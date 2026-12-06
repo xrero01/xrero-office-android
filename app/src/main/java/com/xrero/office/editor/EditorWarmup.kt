@@ -29,6 +29,7 @@ import com.xrero.office.bridge.AssetRoutes
 import com.xrero.office.bridge.HostBridge
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.perf.PerfTrace
+import com.xrero.office.webview.WebViewGate
 import org.json.JSONObject
 
 /**
@@ -46,7 +47,9 @@ import org.json.JSONObject
  * Memory: a warm page holds a renderer with web-apps + sdkjs (~150-250 MB). It is started only when the device can
  * spare that ([blocked]): never on a low-RAM device (ActivityManager.isLowRamDevice - the Android Go / 2 GB class that
  * asks apps to save memory), nor when the system is low on memory, has less than [MIN_FREE_BYTES] free above its
- * low-memory threshold, or is in battery saver. It goes as soon as the app leaves the screen or Android asks for memory
+ * low-memory threshold, or is in battery saver; and only when the WebView passes the editor's own gate ([WebViewGate]:
+ * a too-old, turned-off or just-changed WebView is never loaded here - one that changed a moment ago is loaded only
+ * after it settled, as for the editor, since loading it right then gets the process killed on API 36). It goes as soon as the app leaves the screen or Android asks for memory
  * (onTrimMemory), when Home goes away, when an editor opens a document it cannot take, and never runs while an editor
  * is open (one editor page at a time, as before). Nothing of a document is in it before it is taken.
  *
@@ -124,7 +127,12 @@ object EditorWarmup {
         if (w.context.baseContext === activity) release("Home closed")
     }
 
-    /** null when a warm page may start on this device now, else why not */
+    /**
+     * null when a warm page may start on this device now, else why not. The WebView is asked through
+     * [WebViewGate.checker] - the editor's own gate (EditorActivity, WebViewGate.holdEditor), which tests may script:
+     * the warm page follows exactly what the editor screen would do (hence VisibleForTests is suppressed here).
+     */
+    @SuppressLint("VisibleForTests")
     fun blocked(context: Context): String? {
         val am = context.getSystemService(ActivityManager::class.java) ?: return "no activity manager"
         if (am.isLowRamDevice) return "low-RAM device"
@@ -133,11 +141,7 @@ object EditorWarmup {
         val free = mi.availMem - mi.threshold
         if (free < MIN_FREE_BYTES) return "${free / MB} MB free above the low-memory threshold (< ${MIN_FREE_BYTES / MB})"
         if (context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) return "battery saver"
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
-            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-        ) return "this WebView has no document-start scripts / message listener"
-        if (!WebViewSupport.check(context).usable) return "this WebView cannot run the editor"
-        return null
+        return warmWebViewBlocked(WebViewGate.checker(context)) { WebViewSupport.check(context) }
     }
 
     /**
@@ -357,4 +361,16 @@ object EditorWarmup {
             const val BOOTED = "warm: sdkjs waits for its document"
         }
     }
+}
+
+/**
+ * The WebView half of [EditorWarmup.blocked]: the editor's gate first ([WebViewGate.checker], which asks for the
+ * WebView's features - i.e. loads it - only when it is new enough, turned on and not just changed), then the engine's
+ * own look ([WebViewSupport.usable]), asked only after the gate passed. Null when a warm page may load the WebView.
+ * Top level (not in [EditorWarmup], whose main-thread Handler needs Android) so the JVM tests can call it.
+ */
+internal fun warmWebViewBlocked(gate: WebViewGate.Status, support: () -> WebViewSupport): String? {
+    if (!gate.canOpenEditor) return "WebView gate: ${gate.verdict} - ${gate.reason}"
+    if (!support().usable) return "this WebView cannot run the editor"
+    return null
 }
