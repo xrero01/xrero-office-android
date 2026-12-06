@@ -224,12 +224,14 @@ object Gboard {
 
     /** the words on the suggestion strip (text nodes above the letter keys), left to right */
     fun suggestions(keys: List<Key> = scan()): List<Key> {
-        val ck = charKeys(keys)
-        if (ck.isEmpty()) return emptyList()
-        val keyTop = ck.minOf { it.r.top }
         // the words are inside the candidate holder (softkey_holder_fixed_candidates, Gboard 12 to 15); with no word
         // being typed the header shows its toolbar instead (Settings, Clipboard, GIF ...), which are not words
         val holder = keys.firstOrNull { it.res.endsWith("softkey_holder_fixed_candidates") } ?: return emptyList()
+        // the letter keys below the strip: an emoji candidate ('Hel' -> 👋, 🤗) is one code point too and is no key
+        // (run 47597441806: it made the strip's own top the "key top" and every word was dropped)
+        val ck = charKeys(keys).filter { !holder.r.contains(it.r.centerX(), it.r.centerY()) }
+        if (ck.isEmpty()) return emptyList()
+        val keyTop = ck.minOf { it.r.top }
         // Gboard 12 puts the word in the candidate's content description (text is empty); the header's own buttons
         // (key_pos_header_*: More features, Voice input) and the system's nodes are not words
         return keys.filter {
