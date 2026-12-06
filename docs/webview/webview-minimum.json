@@ -1,0 +1,7 @@
+{
+ "min_major": 105,
+ "rule": "required minimum = max(editor floor, design floor), measured on every push by .github/workflows/webview-gate.yml (scripts/webview/summarize.py fails the run when min_major is below it); WebViewGate.MIN_MAJOR must equal min_major (unit test WebViewGateTest)",
+ "editor_floor": "94: static syntax floor (class static blocks, only in the Monaco macro editor, which the app turns off); in old Chromium builds every editor case passes from 93 and fails below it (Object.hasOwn in web-apps tooltip.js)",
+ "design_floor": "105: xr-host.js (Xrero's own layer) hides elements with :has() rules; Chromium below 105 drops those rules whole",
+ "evidence": "docs/webview/WEBVIEW-MINIMUM.md"
+}

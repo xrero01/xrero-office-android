@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screen shown instead of the editor when Android System WebView cannot run it (webview/WebViewGate.kt).
+     "Android System WebView" and "Google Play" are product names, kept as on Google Play in both languages. -->
+<resources>
+    <string name="xr_webview_title_old">Update Android System WebView</string>
+    <!-- %1$s = the WebView version on the device (e.g. 74.0.3729.185), %2$s = the oldest major that works (e.g. 105);
+         both passed as text so the digits stay Western, like the version string -->
+    <string name="xr_webview_body_old">Xrero Office opens documents with Android System WebView. The version on this device (%1$s) is too old for the editor, which needs version %2$s or later. Update it on Google Play, then come back to Xrero Office.</string>
+    <string name="xr_webview_title_missing">Android System WebView is not available</string>
+    <string name="xr_webview_body_missing">Xrero Office opens documents with Android System WebView, which is turned off, missing or being updated on this device. Turn it on or update it on Google Play, then come back to Xrero Office.</string>
+    <string name="xr_webview_update">Update on Google Play</string>
+    <string name="xr_webview_open_play">Open Google Play</string>
+    <string name="xr_webview_back">Back to Documents</string>
+    <string name="xr_webview_no_store">Google Play is not available on this device. Update Android System WebView from your device\'s app store.</string>
+</resources>

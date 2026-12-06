@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DEBUG builds only (never in a release APK / bundle): the empty screen the keyboard corpus replay
-     (androidTest ImeInstrumentation) takes over, so the test does not depend on what the launcher activity shows
-     (account wall, Home). Not exported: only the app's own process (the instrumentation runs in it) can start it. -->
+<!-- DEBUG builds only (never in a release APK / bundle). Neither activity is exported: only the app's own process (the
+     instrumentation runs in it) can start them.
+     ImeHarnessActivity: the empty screen the keyboard corpus replay (androidTest ImeInstrumentation) takes over, so the
+     test does not depend on what the launcher activity shows (account wall, Home).
+     WebViewGateProbeActivity: an editor-shaped activity for the WebView gate's instrumented tests
+     (app/src/androidTest/.../webview). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
@@ -10,6 +13,9 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".webview.WebViewGateProbeActivity"
+            android:exported="false" />
     </application>
 
 </manifest>

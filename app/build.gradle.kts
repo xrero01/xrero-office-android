@@ -27,8 +27,8 @@ android {
         // (values: version.properties, see the top of this file)
         versionCode = xrVersionCode
         versionName = xrVersionName
-        // instrumented tests (app/src/androidTest): engine (M1) and UI (M2/M3), run on CI emulators by build.yml on
-        // main (and by engine.yml / ui.yml on their feature branches)
+        // instrumented tests (app/src/androidTest): engine (M1), UI (M2/M3) and the WebView gate, run on CI emulators by
+        // build.yml on main (and by engine.yml / ui.yml / webview-gate.yml on demand)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -145,7 +145,8 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses
-    // framework APIs only) and the account wall / Home on real emulators (M2/M3, Compose test)
+    // framework APIs only), the account wall / Home on real emulators (M2/M3, Compose test) and the WebView gate
+    // device tests (app/src/androidTest/.../webview)
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
