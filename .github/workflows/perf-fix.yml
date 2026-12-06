@@ -131,7 +131,7 @@ jobs:
           mkdir -p apks
           for pair in "head:$GITHUB_WORKSPACE" "base:$RUNNER_TEMP/other"; do
             L=${pair%%:*}; T=${pair#*:}
-            python3 "$GITHUB_WORKSPACE/scripts/perf/engine_trace_preview.py" "$T"; RC=$?
+            RC=0; python3 "$GITHUB_WORKSPACE/scripts/perf/engine_trace_preview.py" "$T" || RC=$?
             [ "$RC" = 1 ] || { echo "$L: engine_trace_preview.py exit $RC (expected 1: the tree implements contract v2)"; exit 1; }
             (cd "$T" && python3 scripts/perf/check_trace_contract.py) || exit 1
             (cd "$T" && bash "$GITHUB_WORKSPACE/scripts/perf/gradlew-retry.sh" :app:assembleBenchmarkRelease) || exit 1
