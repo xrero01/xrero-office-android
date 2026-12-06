@@ -27,6 +27,10 @@ rootProject.name = "xrero-office-android"
 //          its assets/web folder is filled by scripts/assemble_web.sh and never committed
 include(":app", ":editors")
 
+// benchmark: Macrobenchmark tests + the Baseline Profile generator for :app (docs/perf/PERF.md); a com.android.test
+//            module targeting :app, never part of a release bundle
+include(":benchmark")
+
 // ui: the design system (Material 3 tokens) and the native screens - account wall, account sheet, Home, template
 //     gallery, Settings, About & Licences (plan sections 8 and 9, milestones M2 + M3). A library of its own so it
 //     builds and tests (Robolectric + Roborazzi) without the engine; the editor is reached through EditorLauncher.

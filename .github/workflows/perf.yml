@@ -1,0 +1,319 @@
+name: perf
+# Performance (plan M6, docs/perf/PERF.md): Macrobenchmark on a release-like build (benchmarkRelease: R8, not
+# debuggable) on API 36 emulators - cold start to Home, time to editor ready (new document, 50-page Arabic docx) from
+# the trace contract, PSS after opening the 50-page document, on a normal (4 GB) and a 2 GB emulator - plus the
+# Baseline Profile generator. Targets: cold start <= 2 s (normal), editor ready <= 5 s, no OOM / renderer kill (2 GB).
+#
+# Rows ("source"):
+#   branch          this branch as it is = main (d93e4c4 and later: engine, account wall, Home, editor chrome, files) +
+#                   the perf module. The editor does not call PerfTrace -> the editor rows are SKIPPED, with why; cold
+#                   start shows the account wall (the release TestSession is a no-op) = a signed-out user's first screen
+#   engine          + ENGINE_REF (default feat/engine) merged in the runner AS IT STANDS (a no-op while it is in main)
+#   engine-contract + ENGINE_REF + the five contract lines and the CI test session of scripts/perf/engine_trace_preview.py
+#                   (runner only, never pushed): signed-in Home and the real editor's real numbers, i.e. what the
+#                   product gets once the engine adds those lines
+# Runs on pushes to feat/perf (a workflow_dispatch-only file cannot be started from a non-default branch) and on demand.
+# No secrets; the builds are signed with the debug key by the Baseline Profile plugin.
+on:
+  push:
+    branches: [feat/perf]
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: "branch merged into the engine rows"
+        default: "feat/engine"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ENGINE_REF: ${{ inputs.engine_ref || 'feat/engine' }}
+
+jobs:
+  checks:
+    name: Trace contract, 50-page fixture, app lint, benchmark APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Trace contract (docs/perf/trace-contract.json = PerfTrace.kt = Target.kt) + fixture + scripts
+        run: |
+          set -euo pipefail
+          python3 scripts/perf/check_trace_contract.py
+          python3 scripts/perf/make_arabic_50p.py --verify
+          bash -n scripts/perf/run-perf.sh
+          python3 -m py_compile scripts/perf/*.py
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: App lint (PerfTrace lives in :app) + the benchmark APK
+        run: |
+          set -euo pipefail
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # Maven Central 429s: Gradle download retries + whole-build retries (see the script)
+          # the other modules' unit tests and lint are main's build.yml (they came with main d93e4c4): not repeated here
+          gw :app:lintDebug :benchmark:assembleBenchmarkRelease
+
+      - name: The 429 fallback (scripts/perf/central-mirror.gradle) loads on this Gradle and redirects Maven Central
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -q --init-script scripts/perf/central-mirror.gradle help | tee "$RUNNER_TEMP/mirror.txt"
+          grep -q "central-mirror.gradle: Maven Central -> https://maven-central.storage-download.googleapis.com/maven2/" "$RUNNER_TEMP/mirror.txt"
+
+      - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-checks-reports
+          path: |
+            app/build/reports/
+            benchmark/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  profile:
+    name: Baseline Profile (API 36 emulator)
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Editors package (size + SHA-256) -> assets/web
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          rm -f "dl/$EDITORS_ASSET.sha256"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: nonMinifiedRelease app + benchmark APKs
+        run: |
+          set -euo pipefail
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # Maven Central 429s: Gradle download retries + whole-build retries (see the script)
+          gw :app:assembleNonMinifiedRelease :benchmark:assembleNonMinifiedRelease
+          find app/build/outputs/apk benchmark/build/outputs/apk -name '*.apk' -exec ls -l {} \;
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: BaselineProfileGenerator on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/perf/run-perf.sh profile "$(find app/build/outputs/apk -name '*nonMinifiedRelease*.apk' | head -1)" "$(find benchmark/build/outputs/apk -name '*nonMinifiedRelease*.apk' | head -1)" out/profile
+
+      - name: Merge the generated profile
+        run: python3 scripts/perf/collect_profile.py out/profile/device-out out/profile/generated
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: baseline-profile
+          path: out/profile/generated/
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: perf-profile-out
+          path: out/profile
+          retention-days: 14
+
+  bench:
+    name: Bench ${{ matrix.source }} / ${{ matrix.profile }}
+    needs: profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { source: branch, profile: normal, ram: 4096M, gate_startup: true }
+          - { source: branch, profile: 2gb, ram: 2048M, gate_startup: false }
+          - { source: engine, profile: normal, ram: 4096M, gate_startup: true }
+          - { source: engine-contract, profile: normal, ram: 4096M, gate_startup: true }
+          - { source: engine-contract, profile: 2gb, ram: 2048M, gate_startup: false }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Source under test
+        id: src
+        run: |
+          set -uo pipefail
+          echo "perf branch: $(git rev-parse --short HEAD)" | tee source.txt
+          if [ "${{ matrix.source }}" != branch ]; then
+            git fetch -q origin "$ENGINE_REF"
+            ENGINE_SHA=$(git rev-parse --short FETCH_HEAD)
+            echo "$ENGINE_REF: $ENGINE_SHA (merged in this runner only)" | tee -a source.txt
+            if ! git -c user.name=ci -c user.email=ci@invalid merge --no-edit -q FETCH_HEAD; then
+              echo "MERGE CONFLICT with $ENGINE_REF@$ENGINE_SHA:" | tee -a source.txt
+              git diff --name-only --diff-filter=U | tee -a source.txt
+              echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if [ "${{ matrix.source }}" = engine-contract ]; then
+              python3 scripts/perf/engine_trace_preview.py . | tee -a source.txt
+              RC=${PIPESTATUS[0]}
+              [ "$RC" = 2 ] && { echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            fi
+          fi
+          python3 scripts/perf/check_trace_contract.py | tee -a source.txt
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Editors package pin (scripts/editors.lock)
+        if: steps.src.outputs.ok == 'true'
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        if: steps.src.outputs.ok == 'true'
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Editors package (size + SHA-256) -> assets/web
+        if: steps.src.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+
+      - uses: actions/download-artifact@v7
+        if: steps.src.outputs.ok == 'true'
+        with:
+          name: baseline-profile
+          path: app/src/release/generated/baselineProfiles
+
+      - uses: actions/setup-java@v6
+        if: steps.src.outputs.ok == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        if: steps.src.outputs.ok == 'true'
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: benchmarkRelease app (with the fresh baseline profile) + benchmark APKs
+        if: steps.src.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          rm -f app/src/release/generated/baselineProfiles/startup-prof.txt   # dex layout is not enabled (PERF.md)
+          gw() { bash scripts/perf/gradlew-retry.sh "$@"; }   # Maven Central 429s: Gradle download retries + whole-build retries (see the script)
+          gw :app:assembleBenchmarkRelease :benchmark:assembleBenchmarkRelease
+          APP=$(find app/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)
+          ls -l "$APP" $(find benchmark/build/outputs/apk -name '*.apk')
+          unzip -l "$APP" | grep -E 'assets/dexopt/baseline\.prof$' || { echo "no baseline profile in $APP"; exit 1; }
+          WEB=$(unzip -l "$APP" | grep -c 'assets/web/' || true)
+          echo "assets/web entries: $WEB"
+          [ "$WEB" -gt 0 ] || { echo "no assets/web in $APP: the editor tests could not open the editor"; exit 1; }
+
+      - name: Enable KVM
+        if: steps.src.outputs.ok == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        if: steps.src.outputs.ok == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Benchmarks on the emulator (${{ matrix.ram }} RAM)
+        if: steps.src.outputs.ok == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          XR_LOW_RAM: ${{ matrix.profile == '2gb' && '1' || '0' }}   # 2gb = 2 GB + ro.config.low_ram (run-perf.sh)
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: ${{ matrix.ram }}
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/perf/run-perf.sh bench "$(find app/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)" "$(find benchmark/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)" out/bench
+
+      - name: Report (targets) -> run summary
+        if: ${{ always() }}
+        run: |
+          set +e
+          mkdir -p out/bench
+          cp source.txt out/bench/ 2>/dev/null
+          { echo "### Source: ${{ matrix.source }} / ${{ matrix.profile }}"; echo '```'; cat source.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.src.outputs.ok }}" != true ]; then
+            echo "NOT MEASURED: the source could not be prepared (see above)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 scripts/perf/report.py out/bench --label "${{ matrix.source }} / ${{ matrix.profile }} (${{ matrix.ram }} RAM)" \
+            ${{ matrix.gate_startup && '--gate-startup' || '' }} --md out/bench/report.md --json out/bench/report.json; RC=$?
+          [ -f out/bench/report.md ] && cat out/bench/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: perf-${{ matrix.source }}-${{ matrix.profile }}
+          path: out/bench
+          retention-days: 14

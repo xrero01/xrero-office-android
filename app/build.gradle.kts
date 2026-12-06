@@ -4,6 +4,9 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose) // Kotlin itself is built into AGP 9
+    // Baseline Profile (plan M6, docs/perf/PERF.md): adds the nonMinifiedRelease (profile generation) and
+    // benchmarkRelease (Macrobenchmark) build types and packs src/release/generated/baselineProfiles into release builds
+    alias(libs.plugins.baselineprofile)
 }
 
 // App version: ONE place = version.properties at the repo root (also read by .github/workflows/release.yml).
@@ -111,16 +114,35 @@ android {
     }
 }
 
-// Debug APKs (installed with adb, no Play delivery) carry the same assets/web folder directly, so the AssetManager
-// paths are identical in both cases. The folder is filled by scripts/assemble_web.sh (CI) and is empty otherwise.
+// The profile is generated on a CI emulator (.github/workflows/perf.yml, :benchmark BaselineProfileGenerator) and
+// committed under src/release/generated/baselineProfiles; a normal build never starts a device.
+baselineProfile {
+    automaticGenerationDuringBuild = false
+    saveInSrc = true
+}
+
+// APKs installed with adb (no Play delivery) carry the same assets/web folder directly, so the AssetManager paths are
+// identical to the install-time asset pack of a Play install: debug, and the two Baseline Profile build types
+// (nonMinifiedRelease, benchmarkRelease), whose editor measurements need the editors. Release bundles (release,
+// ciRelease) keep them in the "editors" pack only. The folder is filled by scripts/assemble_web.sh (CI) and is empty
+// otherwise.
 // A debug BUNDLE must not get it in base as well: the editors pack already holds it, and bundletool rejects one asset
 // in two modules ("Both modules 'base' and 'editors' contain asset entry", release.yml run 47569344575). Build a debug
 // bundle with -Pxrero.noDebugWebAssets=true (release.yml, job controls).
 val debugWebAssetsInBase: Boolean =
     providers.gradleProperty("xrero.noDebugWebAssets").orNull.let { it == null || it.trim() == "false" }
+// an allow-list, not "everything but release": any other build type keeps the web folder in the pack only
+val benchmarkWebAssetsInBase = setOf("nonMinifiedRelease", "benchmarkRelease")
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         if (debugWebAssetsInBase) {
+            variant.sources.assets?.addStaticSourceDirectory(
+                rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
+            )
+        }
+    }
+    onVariants(selector().all()) { variant ->
+        if (variant.buildType in benchmarkWebAssetsInBase) {
             variant.sources.assets?.addStaticSourceDirectory(
                 rootProject.layout.projectDirectory.dir("editors/src/main/assets").asFile.absolutePath
             )
@@ -137,6 +159,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.webkit)
+    // installs the baseline profile on non-Play installs (adb, CI); Play installs apply it from the bundle
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":benchmark"))
     // the native screens and the design system (M2 + M3): account wall, Home, templates, Settings, About
     implementation(project(":ui"))
     // the native editor chrome around the engine's page (M4): top bar, ⋮ menu, Aa sheet, the kind's bars
