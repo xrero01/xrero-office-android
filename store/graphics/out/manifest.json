@@ -1,0 +1,924 @@
+{
+ "about": "Google Play store graphics for Xrero Office for Android (com.xrero.office). Built by store/graphics/build.py; checked by store/graphics/check_graphics.py.",
+ "generated_utc": "2026-12-05T23:46:53Z",
+ "chrome": "Google Chrome 158.0.8127.88",
+ "inputs_sha256": "f7cbedf93618e483535614644f8db006e4186c118fb8f56ef0e255e40a7ff1a0",
+ "placeholders": 36,
+ "provenance": {
+  "placeholder": true
+ },
+ "files": [
+  {
+   "path": "feature-graphic-en.png",
+   "type": "feature",
+   "lang": "en",
+   "size": [
+    1024,
+    500
+   ],
+   "mode": "RGB",
+   "placeholder": false,
+   "lines": {
+    "headline": [
+     "Documents, spreadsheets,",
+     "presentations and PDF"
+    ],
+    "subline": [
+     "Arabic-first, right to left"
+    ]
+   },
+   "bytes": 264329,
+   "sha256": "3e9437d2e1542594504b34fc033053b9288dbfb31f069dc3efa365c3c44acfc3"
+  },
+  {
+   "path": "feature-graphic-ar.png",
+   "type": "feature",
+   "lang": "ar",
+   "size": [
+    1024,
+    500
+   ],
+   "mode": "RGB",
+   "placeholder": false,
+   "lines": {
+    "headline": [
+     "مستندات وجداول",
+     "وعروض تقديمية",
+     "وملفات PDF"
+    ],
+    "subline": [
+     "مصمَّم للعربية أولًا، من اليمين إلى اليسار"
+    ]
+   },
+   "bytes": 259631,
+   "sha256": "52e92dc11795db3bb6b2ec8a38a34a4865df755da7e7d4d7273778b6f293438c"
+  },
+  {
+   "path": "icon-512.png",
+   "type": "icon",
+   "lang": "",
+   "size": [
+    512,
+    512
+   ],
+   "mode": "RGBA",
+   "placeholder": false,
+   "bytes": 278210,
+   "sha256": "da691453cb4fcff1075aed587a917aa3af673ddcb8e30dc89df495e0ce5f6a03"
+  },
+  {
+   "path": "screens/phone/en/01-arabic-document.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "01-arabic-document",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "e9368b487b49830049fbc8efb5119ae35d38a7353c7304fbfc5378e7bc2ebe28",
+   "lines": {
+    "headline": [
+     "Write in Arabic, right to left"
+    ],
+    "subline": [
+     "Open, edit and save .docx documents"
+    ]
+   },
+   "bytes": 395169,
+   "sha256": "20c9c3b65c508bfe1b88e932c2cad1c5a95228ce881cfdb8957c2b36d8521dbc"
+  },
+  {
+   "path": "screens/phone/en/02-spreadsheet.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "02-spreadsheet",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "71b03be504509279ef10bb61909bd907d605babf4710190b0739c18c2690f60b",
+   "lines": {
+    "headline": [
+     "Spreadsheets with formulas"
+    ],
+    "subline": [
+     "Edit cells, formulas and sheets in .xlsx files"
+    ]
+   },
+   "bytes": 404051,
+   "sha256": "a854b7847c94193233e69ae20e5f0c4e7853d8587f52da4041df8d5a38c93929"
+  },
+  {
+   "path": "screens/phone/en/03-presentation.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "03-presentation",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "3bc80a87c582794c59cd20ba0a3e6073521722e00ae75da836ee1b8dc6665c04",
+   "lines": {
+    "headline": [
+     "Edit slides, then present"
+    ],
+    "subline": [
+     "Open .pptx files and present them full screen"
+    ]
+   },
+   "bytes": 391719,
+   "sha256": "16e03d9d05281fa348b4581f4659d9612573d818001df531817b973afb98b5b9"
+  },
+  {
+   "path": "screens/phone/en/04-pdf-forms.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "04-pdf-forms",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "e7fa11360ba65e5aa6fcf86131fcd6e86b6ad5c31f22b31adb1cc97e0c6b5789",
+   "lines": {
+    "headline": [
+     "Fill in PDF forms and sign"
+    ],
+    "subline": [
+     "Type in form fields and add your drawn signature"
+    ]
+   },
+   "bytes": 380720,
+   "sha256": "a9c09f74332866ea7153e707fb861d9ab7087d4d2ef9b911cf0392fa4e03fea6"
+  },
+  {
+   "path": "screens/phone/en/05-templates.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "05-templates",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "56f11846617df39150f440c0f633840c65f55f83b5909b20f160a6bd76589afa",
+   "lines": {
+    "headline": [
+     "Start from a template"
+    ],
+    "subline": [
+     "5 templates in English and Arabic: letter,",
+     "tax invoice, CV, meeting minutes, budget"
+    ]
+   },
+   "bytes": 405217,
+   "sha256": "0bf5a5547324a7fbe5ba3e4359415121825d641b6bf0e2fa40e15f2f6bb9e147"
+  },
+  {
+   "path": "screens/phone/en/06-dark-home.png",
+   "type": "phone",
+   "lang": "en",
+   "screen": "06-dark-home",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "96ebf1bb5660bedb0e760bb214703c9dc2bd9982457742fc3c867e973335b9bb",
+   "lines": {
+    "headline": [
+     "Your documents",
+     "stay on this device"
+    ],
+    "subline": [
+     "Search recent files by name and open them"
+    ]
+   },
+   "bytes": 458510,
+   "sha256": "57b5fbde57227dda5be12c5b9dba48b0d810dc9a461d6442ba515fdb90752a66"
+  },
+  {
+   "path": "screens/phone/ar/01-arabic-document.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "01-arabic-document",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "e553038d251f06ba52092055547ee11caa146ae24b3211f923ea7bee34ab4678",
+   "lines": {
+    "headline": [
+     "اكتب بالعربية",
+     "من اليمين إلى اليسار"
+    ],
+    "subline": [
+     "افتح مستندات .docx وعدّلها واحفظها"
+    ]
+   },
+   "bytes": 389603,
+   "sha256": "0da199292908a85a13557805e7b7b0c3f1b6e1fe70c4d8789c87cd401e60a621"
+  },
+  {
+   "path": "screens/phone/ar/02-spreadsheet.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "02-spreadsheet",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "e6a355b128f8edd127c967934a2435823dc62ec9ac7e61711b9d7aa498ca4ac1",
+   "lines": {
+    "headline": [
+     "جداول ومعادلات"
+    ],
+    "subline": [
+     "عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx"
+    ]
+   },
+   "bytes": 391495,
+   "sha256": "84539f2453315c7d4eb84df4f0dc9c7088bbe4dd0053e2572a99481b0f771479"
+  },
+  {
+   "path": "screens/phone/ar/03-presentation.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "03-presentation",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "9ac3fca582f7447dea7b7a520b51650104198bb1fdbe3c839991a7c79c1ef799",
+   "lines": {
+    "headline": [
+     "عدّل الشرائح ثم اعرضها"
+    ],
+    "subline": [
+     "افتح ملفات .pptx واعرضها بملء الشاشة"
+    ]
+   },
+   "bytes": 384815,
+   "sha256": "a03f9405807a816e91b03689ee0d5e3c18642117afbf129731c101cc2c302d54"
+  },
+  {
+   "path": "screens/phone/ar/04-pdf-forms.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "04-pdf-forms",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "f72ac5bca4da78de19d73504e728286393b4efdf8fcf7f24589c8d98f16b5cb6",
+   "lines": {
+    "headline": [
+     "املأ نماذج  PDF ووقّعها"
+    ],
+    "subline": [
+     "اكتب في حقول النموذج وأضف توقيعك بخط يدك"
+    ]
+   },
+   "bytes": 376803,
+   "sha256": "f164d2b893fe19d9821cb3df4af2875010ff6e5d05c768ffe9a358b84768c039"
+  },
+  {
+   "path": "screens/phone/ar/05-templates.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "05-templates",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "0fa39e12ffb56d89cd6ac4e8b7badddc7e00f7b45c2dc21965db03dfad243a78",
+   "lines": {
+    "headline": [
+     "ابدأ من قالب جاهز"
+    ],
+    "subline": [
+     "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية",
+     "وسيرة ذاتية ومحضر اجتماع وميزانية"
+    ]
+   },
+   "bytes": 391969,
+   "sha256": "2fddf32927b1e7377a14c36f2d12ad69f395a8ca2abce1b2af223f8d4b639483"
+  },
+  {
+   "path": "screens/phone/ar/06-dark-home.png",
+   "type": "phone",
+   "lang": "ar",
+   "screen": "06-dark-home",
+   "size": [
+    1080,
+    1920
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "87a535928df795c9858383e1c47d92f1eaf95d496b614a55c94740b062262816",
+   "lines": {
+    "headline": [
+     "مستنداتك تبقى على جهازك"
+    ],
+    "subline": [
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
+    ]
+   },
+   "bytes": 438124,
+   "sha256": "fc25212f7a077d69006cec76baffc67d5fff5a0fb455c981898935253744d293"
+  },
+  {
+   "path": "screens/tablet7/en/01-arabic-document.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "01-arabic-document",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "d8169ce319a01319e45cd29c16b5c2ed43fdee7e9e3163070ba1df1bf924f14a",
+   "lines": {
+    "headline": [
+     "Write in Arabic, right to left"
+    ],
+    "subline": [
+     "Open, edit and save .docx documents"
+    ]
+   },
+   "bytes": 625963,
+   "sha256": "a4d41f2ddff76829a559333d7480b891eda6ff2edd077963f1ffd799b5ac16ed"
+  },
+  {
+   "path": "screens/tablet7/en/02-spreadsheet.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "02-spreadsheet",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "cbc4423cd8a43f394d5afd6993d205560f007693ef950eb3777d0271d5d84d72",
+   "lines": {
+    "headline": [
+     "Spreadsheets with formulas"
+    ],
+    "subline": [
+     "Edit cells, formulas and sheets in .xlsx files"
+    ]
+   },
+   "bytes": 640360,
+   "sha256": "37fbde64cae2e00efcf1749c8af4eab9e5b0725a7e62bd95364824f687d66773"
+  },
+  {
+   "path": "screens/tablet7/en/03-presentation.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "03-presentation",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "b9a150e484cb751ff826326b0495353fc132b3bba10930422c41589f4c9ed2d6",
+   "lines": {
+    "headline": [
+     "Edit slides, then present"
+    ],
+    "subline": [
+     "Open .pptx files and present them full screen"
+    ]
+   },
+   "bytes": 617763,
+   "sha256": "94d64544bc19c50f98b51a003dfabf7cfae8d8ed398ede8a9251f01cf99776e4"
+  },
+  {
+   "path": "screens/tablet7/en/04-pdf-forms.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "04-pdf-forms",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "6a564aaa610ea463fc3cc2a5c59da12d4aed5e593f6060fc24be07ab4b27f764",
+   "lines": {
+    "headline": [
+     "Fill in PDF forms and sign"
+    ],
+    "subline": [
+     "Type in form fields and add your drawn signature"
+    ]
+   },
+   "bytes": 603036,
+   "sha256": "2945f13dc206a9d9dd4945b93269d2af181b3f3ba3ef81723dedf1e5c529d828"
+  },
+  {
+   "path": "screens/tablet7/en/05-templates.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "05-templates",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "c7304b01ee81ce4d63db759e29bd117a6420706ddd85682a58228c4b9ed2044c",
+   "lines": {
+    "headline": [
+     "Start from a template"
+    ],
+    "subline": [
+     "5 templates in English and Arabic: letter,",
+     "tax invoice, CV, meeting minutes, budget"
+    ]
+   },
+   "bytes": 637443,
+   "sha256": "2ade96e1fa54c77f8c7a316ca91c70433c6bb06aa45ac92d77b5f768d5fbb901"
+  },
+  {
+   "path": "screens/tablet7/en/06-dark-home.png",
+   "type": "tablet7",
+   "lang": "en",
+   "screen": "06-dark-home",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "2d45fbba1d839798affb4d25036e0431dc8ffd285eebbbe4b5915f713c6fe686",
+   "lines": {
+    "headline": [
+     "Your documents",
+     "stay on this device"
+    ],
+    "subline": [
+     "Search recent files by name and open them"
+    ]
+   },
+   "bytes": 757441,
+   "sha256": "b301b743fe46f06e99779d816ebc8365842ff6608a030c6faf50c71f2f416bc3"
+  },
+  {
+   "path": "screens/tablet7/ar/01-arabic-document.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "01-arabic-document",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "e16e0b80071938cd3ddcd3ceb0173c3c501073cac263ad9da6e99db5803c2d93",
+   "lines": {
+    "headline": [
+     "اكتب بالعربية",
+     "من اليمين إلى اليسار"
+    ],
+    "subline": [
+     "افتح مستندات .docx وعدّلها واحفظها"
+    ]
+   },
+   "bytes": 605868,
+   "sha256": "7a5179177e16cf69eb01e75e8392d0c3f72fff4f68ef7048520828767509c4f3"
+  },
+  {
+   "path": "screens/tablet7/ar/02-spreadsheet.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "02-spreadsheet",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "4ab1e733b41226222c1305fda1e588b47406375344f988a7c90e6dcaebb811a6",
+   "lines": {
+    "headline": [
+     "جداول ومعادلات"
+    ],
+    "subline": [
+     "عدّل الخلايا والمعادلات والأوراق في ملفات .xlsx"
+    ]
+   },
+   "bytes": 612164,
+   "sha256": "fd47edc7947024a3f11ae91a978455e5dd192a45714994cf1ff422b54bb9e8f2"
+  },
+  {
+   "path": "screens/tablet7/ar/03-presentation.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "03-presentation",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "0672bcd55a5049c9b885a350f1747a13c75eb512f7aca0e13ed0c56f292d1271",
+   "lines": {
+    "headline": [
+     "عدّل الشرائح ثم اعرضها"
+    ],
+    "subline": [
+     "افتح ملفات .pptx واعرضها بملء الشاشة"
+    ]
+   },
+   "bytes": 598455,
+   "sha256": "ba507971f42499b1923b8b49d13b3f8ce3bc5b35dd87f0c164c92b11e0004e0d"
+  },
+  {
+   "path": "screens/tablet7/ar/04-pdf-forms.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "04-pdf-forms",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "86647a082feb1b86ac49ecd22a2dad94054fa79cdea36abb507566cb88d64cf1",
+   "lines": {
+    "headline": [
+     "املأ نماذج  PDF ووقّعها"
+    ],
+    "subline": [
+     "اكتب في حقول النموذج وأضف توقيعك بخط يدك"
+    ]
+   },
+   "bytes": 585916,
+   "sha256": "650584698bc133e3474c5beab66871504f953d5a7a07f89c9602e55356783dd8"
+  },
+  {
+   "path": "screens/tablet7/ar/05-templates.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "05-templates",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "4e70ae03d7c183c79fb5ca43958e6ce061c97168adad6945a570356fc505438f",
+   "lines": {
+    "headline": [
+     "ابدأ من قالب جاهز"
+    ],
+    "subline": [
+     "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية",
+     "وسيرة ذاتية ومحضر اجتماع وميزانية"
+    ]
+   },
+   "bytes": 608265,
+   "sha256": "259ae724422195854e2b05a735f0ee2421ed4bb11529490dc4b556d6fcb886ad"
+  },
+  {
+   "path": "screens/tablet7/ar/06-dark-home.png",
+   "type": "tablet7",
+   "lang": "ar",
+   "screen": "06-dark-home",
+   "size": [
+    1440,
+    2560
+   ],
+   "orientation": "portrait",
+   "placeholder": true,
+   "raw_sha256": "2634e1dd66d78419e829e0cfb2624db1068468fdc0bf27a7594bea745ee1fc75",
+   "lines": {
+    "headline": [
+     "مستنداتك تبقى على جهازك"
+    ],
+    "subline": [
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
+    ]
+   },
+   "bytes": 719617,
+   "sha256": "a9263bdf7f1e19c04d9552c64be772f13ebdc3e7e5e0c2150ebd5b209a6d88e7"
+  },
+  {
+   "path": "screens/tablet10/en/01-arabic-document.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "01-arabic-document",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "7886ddb76da89b9c3f39f64f0dca6586234288e40ba9482aac386228ae6727bf",
+   "lines": {
+    "headline": [
+     "Write in Arabic,",
+     "right to left"
+    ],
+    "subline": [
+     "Open, edit and save .docx documents"
+    ]
+   },
+   "bytes": 930545,
+   "sha256": "133e7b32f8e27b48282592ce2f0a6ad3ef2acf14810e70f7967d5809b6a15e86"
+  },
+  {
+   "path": "screens/tablet10/en/02-spreadsheet.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "02-spreadsheet",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "bf89ccf8f298e9fbc5d528fa1ae3168cc7b1b627051287a3ad7324459c495552",
+   "lines": {
+    "headline": [
+     "Spreadsheets",
+     "with formulas"
+    ],
+    "subline": [
+     "Edit cells, formulas",
+     "and sheets in .xlsx files"
+    ]
+   },
+   "bytes": 958205,
+   "sha256": "8c2b6602641041c4a92af4b0ff9efe923503e90b02bb7936e93af285bdc9133d"
+  },
+  {
+   "path": "screens/tablet10/en/03-presentation.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "03-presentation",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "8ff740eb116ca552c9413bdcbe1bb0bcf493fb8ff9a5928973d09b124c859142",
+   "lines": {
+    "headline": [
+     "Edit slides,",
+     "then present"
+    ],
+    "subline": [
+     "Open .pptx files and",
+     "present them full screen"
+    ]
+   },
+   "bytes": 922691,
+   "sha256": "a7a6d716065e317a01ac294f320c009c43e682db1b2827b7597e051ebd1598a7"
+  },
+  {
+   "path": "screens/tablet10/en/04-pdf-forms.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "04-pdf-forms",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "61f062092d1c2b3312561c710dd91fcfef71dffb7f72c7d86d2973bb9ee6b5c8",
+   "lines": {
+    "headline": [
+     "Fill in PDF forms",
+     "and sign"
+    ],
+    "subline": [
+     "Type in form fields and",
+     "add your drawn signature"
+    ]
+   },
+   "bytes": 890119,
+   "sha256": "ea2013b874bd6dbaadc7ed3bdefc87a7715ee5a93c711e3c894c6b5373b81a5e"
+  },
+  {
+   "path": "screens/tablet10/en/05-templates.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "05-templates",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "d3812e1295673802c64a41cab5e09cbeea29e9a836c2671667906b1932c28c08",
+   "lines": {
+    "headline": [
+     "Start from a template"
+    ],
+    "subline": [
+     "5 templates in English and Arabic: letter,",
+     "tax invoice, CV, meeting minutes, budget"
+    ]
+   },
+   "bytes": 940583,
+   "sha256": "6cd398bacfe0419677b236a14aca4504dc13deb999cd3de0551fb012970a983c"
+  },
+  {
+   "path": "screens/tablet10/en/06-dark-home.png",
+   "type": "tablet10",
+   "lang": "en",
+   "screen": "06-dark-home",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "e958ecb68d21e9c8ea44e7f6c4119bc2c89ba4bb74f9d4a5d42a24dc9de77c2e",
+   "lines": {
+    "headline": [
+     "Your documents",
+     "stay on this device"
+    ],
+    "subline": [
+     "Search recent files",
+     "by name and open them"
+    ]
+   },
+   "bytes": 764512,
+   "sha256": "f324f6edfb178dca457ef8564d534ce805a4b82b5bbfbcac4e2ccdc84c005e9a"
+  },
+  {
+   "path": "screens/tablet10/ar/01-arabic-document.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "01-arabic-document",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "61dda5dd1dbb2b8da9a99c996d90360384e46365d95463520e684f170892431e",
+   "lines": {
+    "headline": [
+     "اكتب بالعربية",
+     "من اليمين إلى اليسار"
+    ],
+    "subline": [
+     "افتح مستندات .docx وعدّلها واحفظها"
+    ]
+   },
+   "bytes": 925436,
+   "sha256": "f66c0c02b113dcbfe22726db4806a70e45fc1b58b88d14344212ffb3d02e2f64"
+  },
+  {
+   "path": "screens/tablet10/ar/02-spreadsheet.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "02-spreadsheet",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "e32515834232d3b916a28070149633de18bc7869a9c2221505ac764fb67e32da",
+   "lines": {
+    "headline": [
+     "جداول ومعادلات"
+    ],
+    "subline": [
+     "عدّل الخلايا والمعادلات",
+     "والأوراق في ملفات .xlsx"
+    ]
+   },
+   "bytes": 942003,
+   "sha256": "75a750a64b09c233ea36de05857a8c2659b3961af18d6ab5892a4cf0a19ee52e"
+  },
+  {
+   "path": "screens/tablet10/ar/03-presentation.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "03-presentation",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "87c277575bec82fda163f66ebdec2f658dbba5c52df8580456431f04c430a971",
+   "lines": {
+    "headline": [
+     "عدّل الشرائح",
+     "ثم اعرضها"
+    ],
+    "subline": [
+     "افتح ملفات .pptx واعرضها بملء الشاشة"
+    ]
+   },
+   "bytes": 920810,
+   "sha256": "0fbba1a297e69f8addf29fe5b0398e9d552b7f6e9815c572b190e2cbf2d4186e"
+  },
+  {
+   "path": "screens/tablet10/ar/04-pdf-forms.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "04-pdf-forms",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "6c39267609bae1386756704fb749e993fff65ebdb15aae15510cfc7218c8eff2",
+   "lines": {
+    "headline": [
+     "املأ نماذج  PDF",
+     "ووقّعها"
+    ],
+    "subline": [
+     "اكتب في حقول النموذج",
+     "وأضف توقيعك بخط يدك"
+    ]
+   },
+   "bytes": 892507,
+   "sha256": "4fa5a24b60bb1d34596212a42e8d91c03b94fdec9976c3aae0df8724a867ec9d"
+  },
+  {
+   "path": "screens/tablet10/ar/05-templates.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "05-templates",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "a1852ed5882956a64bfd53c60fd07879523fc7363231dd996ae077d3f1aee556",
+   "lines": {
+    "headline": [
+     "ابدأ من قالب جاهز"
+    ],
+    "subline": [
+     "5 قوالب بالعربية والإنجليزية:",
+     "خطاب وفاتورة ضريبية وسيرة ذاتية",
+     "ومحضر اجتماع وميزانية"
+    ]
+   },
+   "bytes": 930310,
+   "sha256": "8b3148a7625202270a13d69e0a9a58b8a81ef0eb6f6df90ef3071ae7baadd920"
+  },
+  {
+   "path": "screens/tablet10/ar/06-dark-home.png",
+   "type": "tablet10",
+   "lang": "ar",
+   "screen": "06-dark-home",
+   "size": [
+    2880,
+    1620
+   ],
+   "orientation": "landscape",
+   "placeholder": true,
+   "raw_sha256": "efd3178221c33eefd8bd2684fd27a3a49795087f58bfa95a9386067b9c530d81",
+   "lines": {
+    "headline": [
+     "مستنداتك تبقى",
+     "على جهازك"
+    ],
+    "subline": [
+     "ابحث في ملفاتك الأخيرة بالاسم وافتحها"
+    ]
+   },
+   "bytes": 748590,
+   "sha256": "8c85cc85b7aee70f382b9d281839909d111370de85c195c29c280854b4c7a321"
+  }
+ ]
+}
