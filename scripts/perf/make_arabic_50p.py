@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""make_arabic_50p.py [--verify] - the 50-page Arabic document of the perf tests (docs/perf/PERF.md).
+"""make_arabic_50p.py [--verify] [--pages N --out FILE] - the 50-page Arabic document of the perf tests (docs/perf/PERF.md).
+
+--pages N --out FILE writes the same document with N pages to FILE instead (CI only, not committed: the 200-page
+document of the F-017 ready-signal test, .github/workflows/perf-fix.yml).
 
 scripts/perf/fixtures/ar_reading_50p.docx = the app's own Arabic blank (web/templates/ar/new.docx: Cairo, ar-AE, right-to-left
 section and paragraphs) with 50 pages of right-to-left Arabic: on every page a bold heading, five body paragraphs of
@@ -110,6 +113,10 @@ def parts(data):
 
 
 def main():
+    global PAGES, OUT
+    if "--pages" in sys.argv:
+        PAGES = int(sys.argv[sys.argv.index("--pages") + 1])
+        OUT = os.path.abspath(sys.argv[sys.argv.index("--out") + 1])
     data = docx()
     if "--verify" in sys.argv:
         same = os.path.exists(OUT) and parts(open(OUT, "rb").read()) == parts(data)
@@ -122,7 +129,7 @@ def main():
     import re
     xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode("utf-8")
     words = sum(len(t.split()) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml))
-    print("wrote scripts/perf/fixtures/ar_reading_50p.docx (%d bytes, %d pages, %d words)" % (len(data), PAGES, words))
+    print("wrote %s (%d bytes, %d pages, %d words)" % (os.path.relpath(OUT, ROOT), len(data), PAGES, words))
     return 0
 
 

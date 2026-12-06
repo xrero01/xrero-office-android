@@ -348,10 +348,11 @@ def main():
         else:
             line(False, "saved-ar-xr-blank-ar.%s present" % ext)
 
-    # ---- typing-safety (GO criterion: zero lost or doubled characters), every round (xr-typing-<lang>[-rN].docx)
+    # ---- typing-safety (GO criterion: zero lost or doubled characters), every round (xr-typing-<lang>[-rN|-warm].docx)
     for lang, (expect, bold_word) in TYPING.items() if want("typing") else ():
       rounds = sorted(glob.glob(os.path.join(eo, "xr-typing-%s.docx" % lang)) +
-                      glob.glob(os.path.join(eo, "xr-typing-%s-r*.docx" % lang)))
+                      glob.glob(os.path.join(eo, "xr-typing-%s-r*.docx" % lang)) +
+                      glob.glob(os.path.join(eo, "xr-typing-%s-warm.docx" % lang)))
       if not rounds:
           line(False, "typing-safety %s: xr-typing-%s.docx saved" % (lang.upper(), lang))
       for f in rounds:

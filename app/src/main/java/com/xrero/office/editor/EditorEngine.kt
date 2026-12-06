@@ -3,6 +3,7 @@ package com.xrero.office.editor
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -33,6 +34,7 @@ import com.xrero.office.bridge.ClipboardPlan
 import com.xrero.office.bridge.HostBridge
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.chrome.bridge.SaveOutcome
+import com.xrero.office.perf.PerfTrace
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -99,11 +101,17 @@ class EditorEngine(
     /** The native editor chrome's feed: every event of [events], as it is emitted (main thread). */
     var eventSink: ((EngineEvent) -> Unit)? = null
 
-    /** "ready" arrived for the current page */
+    /**
+     * "ready" arrived for the current page: the document is on screen and can be typed in (xr-bridge-android.js sends
+     * it once the page shows the document, F-017; the engine's own content-ready comes first, as "loaded")
+     */
     var ready = false
         private set
     /** ms from loadUrl to the first "ready" of the current page; -1 while loading */
     var openMs = -1L
+        private set
+    /** ms from loadUrl to "loaded" (the engine has the document, before it is laid out and drawn); -1 before */
+    var loadedMs = -1L
         private set
     /** pages loaded since the engine started (1 = the first open; recoveries and watchdog reloads add one) */
     var loads = 0
@@ -112,6 +120,9 @@ class EditorEngine(
     val transport: String get() = if (binary) "arraybuffer" else "base64"
     /** the activity is started (renderer losses in the background are not the document's fault, as on iOS) */
     var visible = false
+    /** the first page was a pre-warmed one ([EditorWarmup], finding F-014): loaded behind Home, taken over here */
+    var adopted = false
+        private set
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -160,10 +171,24 @@ class EditorEngine(
         }
     }
 
-    /** Opens the document (call once, when the screen is set up). False when this WebView cannot run the editor. */
+    init {
+        EditorWarmup.editorOpened()
+    }
+
+    /**
+     * Opens the document (call once, when the screen is set up). False when this WebView cannot run the editor. A
+     * pre-warmed page made for this editor ([EditorWarmup]: Word, same language, theme, layout, transport) is taken
+     * over instead of loading a new one.
+     */
     fun start(): Boolean {
         log(support.describe())
         if (!support.usable) return false
+        val warm = EditorWarmup.take(activity, document, lang, binary)
+        if (warm != null) {
+            adopt(warm)
+            return true
+        }
+        log("no pre-warmed page (" + EditorWarmup.lastLog.ifEmpty { "none started in this process" } + ")")
         createWebView()
         load()
         return true
@@ -171,25 +196,12 @@ class EditorEngine(
 
     // ------------------------------------------------------------------------------------------------ the WebView
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
+        // before the constructor, as before configure() existed: this call starts Chromium's provider, so
+        // XR.editor.webview keeps timing the constructor alone (run 47656330490: +118-137 ms there when it came after)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        val w = WebView(activity)
-        w.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true             // xr-host.js and the editors keep their settings in localStorage
-            allowFileAccess = false              // never file:// (plan 2.2)
-            allowContentAccess = false
-            textZoom = 100                       // the editors scale their own page; system font size is for the chrome
-            mediaPlaybackRequiresUserGesture = true
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
-            setSupportZoom(false)
-            builtInZoomControls = false
-            displayZoomControls = false
-        }
-        // the editor's status-bar colour (xr-editor.html), so opening shows no white flash
-        w.setBackgroundColor(if (theme() == "dark") 0xFF1C1C1E.toInt() else 0xFFF9F9F9.toInt())
+        val w = PerfTrace.webView { WebView(activity) }
+        configure(w, theme())
         // plan 2.3 / risk 2: the renderer stays important while the editor is on screen
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         w.webViewClient = client
@@ -198,6 +210,46 @@ class EditorEngine(
         container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         web = w
         return w
+    }
+
+    /**
+     * Takes over a pre-warmed page ([EditorWarmup.take]): its WebView joins this screen with this engine's clients and
+     * renderer policy, its bridge's host hands everything to this engine (the page's events and log so far first), its
+     * document-start scripts become this engine's (a reload or a renderer recovery loads a normal page), and the page
+     * gets this document: its name and its /xr-io/open route with a new token. From here it is the normal open: the
+     * 40 s watchdog, "loaded", "ready" (XR.editor.load / XR.editor.loaded start here).
+     */
+    private fun adopt(warm: EditorWarmup.Warm) {
+        val w = warm.web
+        w.webViewClient = client
+        w.webChromeClient = chrome
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        web = w
+        adopted = true
+        removeScripts()
+        scripts += warm.scripts
+        reloads = 0
+        ready = false
+        edited = false
+        openMs = -1
+        loadedMs = -1
+        loads++
+        _state.value = emptyMap()
+        stateDiffs?.invoke(null)
+        routes.media.clear()
+        picks.clear()
+        openToken = token()
+        loadedTheme = warm.key.theme
+        themeInFlight = ""
+        log("load #$loads: ${document.kind.doctype} '${document.name}' lang=$lang theme=$loadedTheme layout=${warm.key.layout} " +
+            "(window ${activity.resources.configuration.screenWidthDp} dp) bridge=$transport - the pre-warmed page " +
+            "(started ${SystemClock.elapsedRealtime() - warm.startedAt} ms ago, ${warm.host.stage()})")
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, WATCHDOG_MS)
+        loadStarted = SystemClock.elapsedRealtime()
+        PerfTrace.pageLoad()
+        warm.host.adopt(this, JSONObject().put("title", document.name).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken"))
     }
 
     private fun destroyWebView(w: WebView) {
@@ -213,9 +265,7 @@ class EditorEngine(
         // the page never leaves the app's own host (a document's links are M4: opened outside, after a question)
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val u = request.url
-            val s = u.scheme?.lowercase()
-            if (s == "about" || s == "data" || s == "blob" || s == "javascript") return false
-            if (s == "https" && u.host == AssetRoutes.HOST) return false
+            if (ownNavigation(u)) return false
             log("navigation refused: ${u.scheme}://${u.host}")
             return true
         }
@@ -247,6 +297,7 @@ class EditorEngine(
         ready = false
         edited = false
         openMs = -1
+        loadedMs = -1
         loads++
         _state.value = emptyMap()
         stateDiffs?.invoke(null)
@@ -265,21 +316,15 @@ class EditorEngine(
             inputScript?.let { scripts += WebViewCompat.addDocumentStartJavaScript(w, it, rules) }
                 ?: log("android input layer: web/xr-android-input.js missing - NOT loaded")
         }
-        val layout = if (activity.resources.configuration.screenWidthDp < 600) "compact" else "regular"
-        val url = Uri.parse("${AssetRoutes.ORIGIN}/app/editors/web-apps/apps/api/documents/xr-editor.html").buildUpon()
-            .appendQueryParameter("doctype", document.kind.doctype)
-            .appendQueryParameter("title", document.name)
-            .appendQueryParameter("lang", lang)
-            .appendQueryParameter("theme", loadedTheme)
-            .appendQueryParameter("layout", layout)
-            .appendQueryParameter("platform", "android")
-            .build()
+        val layout = layoutOf(activity)
+        val url = pageUrl(document.kind.doctype, document.name, lang, loadedTheme, layout)
         log("load #$loads: ${document.kind.doctype} '${document.name}' lang=$lang theme=$loadedTheme layout=$layout " +
             "(window ${activity.resources.configuration.screenWidthDp} dp) bridge=$transport")
         main.removeCallbacks(watchdog)
         main.postDelayed(watchdog, WATCHDOG_MS)
         loadStarted = SystemClock.elapsedRealtime()
-        w.loadUrl(url.toString())
+        PerfTrace.pageLoad()
+        w.loadUrl(url)
     }
 
     private fun removeScripts() {
@@ -289,30 +334,16 @@ class EditorEngine(
         scripts.clear()
     }
 
-    private val hostScript: String by lazy { asset("web/xr-host.js") }
-    private val inputScript: String? by lazy { try { asset("web/xr-android-input.js") } catch (e: java.io.IOException) { null } }
-    private val bridgeSource: String by lazy { asset("web/xr-bridge-android.js") }
-
-    private fun asset(path: String) = activity.assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }
+    private val hostScript: String get() = EditorEngine.hostScript(activity)
+    private val inputScript: String? get() = EditorEngine.inputScript(activity)
 
     /** window.XreroHost for every frame: the config line + web-android/xr-bridge-android.js */
-    private fun bridgeScript(): String {
-        val cfg = JSONObject()
-            .put("lang", lang)
-            .put("title", document.name)
-            .put("theme", loadedTheme)
-            // the native selection toolbar on a long press in Word, as iOS (xr.editMenu, default on): its Copy / Cut
-            // write the system clipboard through the app (F-004, ClipboardTest i/j on API 33 and 36)
-            .put("editMenu", "1")
-            .put("read", "0")
-            .put("origin", AssetRoutes.ORIGIN)
-            .put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
-            .put("binary", binary)
-        return "window.__xrHostConfig=$cfg;\n$bridgeSource"
-    }
+    private fun bridgeScript(): String = EditorEngine.bridgeScript(
+        activity,
+        hostConfig(lang, document.name, loadedTheme, binary).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken"),
+    )
 
-    private fun theme() =
-        if ((activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+    private fun theme() = themeOf(activity)
 
     private fun token(): String {
         val b = ByteArray(16)
@@ -450,12 +481,24 @@ class EditorEngine(
                 saveEnded(p)
                 return
             }
+            // the engine has the document (xr-host.js content-ready): the page is alive, so the watchdog stops; the
+            // bridge sends "ready" once the document is laid out and drawn (or says in the log why it gave up waiting)
+            "loaded" -> {
+                main.removeCallbacks(watchdog)
+                if (loadedMs < 0) {
+                    loadedMs = SystemClock.elapsedRealtime() - loadStarted
+                    log("loaded in $loadedMs ms (load #$loads)")
+                    PerfTrace.editorLoaded()
+                }
+                return
+            }
             "ready" -> {
                 ready = true
                 main.removeCallbacks(watchdog)
                 if (openMs < 0) {
                     openMs = SystemClock.elapsedRealtime() - loadStarted
                     log("ready in $openMs ms (load #$loads)")
+                    PerfTrace.editorReady()
                 }
                 syncTheme()
             }
@@ -823,6 +866,7 @@ class EditorEngine(
     private fun finishDestroy() {
         if (torn) return
         torn = true
+        EditorWarmup.editorClosed()
         saveWaiters.clear()
         removeScripts()
         web?.let { destroyWebView(it) }
@@ -853,5 +897,78 @@ class EditorEngine(
         /** idle seconds after which the IO thread ends (a new write starts it again) */
         private const val IO_IDLE_S = 10L
         private const val MAX_LOG = 20_000
+
+        /** "dark" / "light": the theme the editor page is loaded with (the system's, as the screen draws it) */
+        fun themeOf(context: Context) =
+            if ((context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+
+        /** plan S6 / 9.8: the page's design from the WINDOW width, chosen at load and kept for the page's life */
+        fun layoutOf(context: Context) = if (context.resources.configuration.screenWidthDp < 600) "compact" else "regular"
+
+        /** xr-editor.html for a document of [doctype] named [title] (its file type comes from the name) */
+        fun pageUrl(doctype: String, title: String, lang: String, theme: String, layout: String): String =
+            Uri.parse("${AssetRoutes.ORIGIN}/app/editors/web-apps/apps/api/documents/xr-editor.html").buildUpon()
+                .appendQueryParameter("doctype", doctype)
+                .appendQueryParameter("title", title)
+                .appendQueryParameter("lang", lang)
+                .appendQueryParameter("theme", theme)
+                .appendQueryParameter("layout", layout)
+                .appendQueryParameter("platform", "android")
+                .build().toString()
+
+        /** the page may go there: the app's own host, about:, data:, blob:, javascript: (never anywhere else) */
+        fun ownNavigation(u: Uri): Boolean {
+            val s = u.scheme?.lowercase()
+            if (s == "about" || s == "data" || s == "blob" || s == "javascript") return true
+            return s == "https" && u.host == AssetRoutes.HOST
+        }
+
+        /** The editor WebView's settings and first background (every editor page, warm or not). */
+        @SuppressLint("SetJavaScriptEnabled")
+        fun configure(w: WebView, theme: String) {
+            WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+            w.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true             // xr-host.js and the editors keep their settings in localStorage
+                allowFileAccess = false              // never file:// (plan 2.2)
+                allowContentAccess = false
+                textZoom = 100                       // the editors scale their own page; system font size is for the chrome
+                mediaPlaybackRequiresUserGesture = true
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(false)
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+            }
+            // the editor's status-bar colour (xr-editor.html), so opening shows no white flash
+            w.setBackgroundColor(if (theme == "dark") 0xFF1C1C1E.toInt() else 0xFFF9F9F9.toInt())
+        }
+
+        /** the bridge's config line (window.__xrHostConfig) without the document's route */
+        fun hostConfig(lang: String, title: String, theme: String, binary: Boolean): JSONObject = JSONObject()
+            .put("lang", lang)
+            .put("title", title)
+            .put("theme", theme)
+            // the native selection toolbar on a long press in Word, as iOS (xr.editMenu, default on): its Copy / Cut
+            // write the system clipboard through the app (F-004, ClipboardTest i/j on API 33 and 36)
+            .put("editMenu", "1")
+            .put("read", "0")
+            .put("origin", AssetRoutes.ORIGIN)
+            .put("binary", binary)
+
+        /** window.XreroHost for every frame: [cfg] + web-android/xr-bridge-android.js */
+        fun bridgeScript(context: Context, cfg: JSONObject): String =
+            "window.__xrHostConfig=$cfg;\n" + script(context, "web/xr-bridge-android.js")
+
+        fun hostScript(context: Context): String = script(context, "web/xr-host.js")
+
+        /** the Android keyboard layer (web-android/xr-android-input.js), null when the build has none */
+        fun inputScript(context: Context): String? =
+            try { script(context, "web/xr-android-input.js") } catch (e: java.io.IOException) { null }
+
+        private val scriptCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        private fun script(context: Context, path: String): String = scriptCache[path]
+            ?: context.assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }.also { scriptCache[path] = it }
     }
 }

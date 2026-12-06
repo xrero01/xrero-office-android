@@ -10,6 +10,10 @@
 -keep class com.xrero.office.editor.EditorDocument { public *; }
 -keep class com.xrero.office.editor.EditorDocument$Companion { *; }
 -keep class com.xrero.office.editor.EditorSessions { *; }
+# F-014 round 2: the typing-safety test in a pre-warmed editor starts / releases the warm page behind Home itself
+-keep class com.xrero.office.editor.EditorWarmup { *; }
+-keep class com.xrero.office.editor.EditorWarmup$* { *; }
+-keep class com.xrero.office.MainActivity { public *; }
 -keep class com.xrero.office.bridge.WebViewSupport { *; }
 -keep class com.xrero.office.bridge.WebViewSupport$Companion { *; }
 # the one WebView gate (engine WebViewGateTest runs in the ciRelease suite): R8 made the object static and dropped

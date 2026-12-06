@@ -1,0 +1,292 @@
+name: perf-fix
+# fix/perf (findings F-014 editor open time, F-017 "ready" before the document is on screen). Two device checks of the
+# branch, each against the branch's own earlier commit, on ONE emulator per row (no runner-to-runner noise):
+#
+#   ready-signal  ReadySignalTest (F-017) on debug builds of PRE-FIX (the commit before "fix(F-017)": the test is there,
+#                 the fix is not - expected to FAIL) and of HEAD (must PASS): at the moment the app gets "ready", the
+#                 page must show the document and answer at once (50- and 200-page Arabic documents).
+#   ab            EditorBenchmark + MemoryOpenTest (trace contract v2) on benchmarkRelease builds of BASE and HEAD,
+#                 alternately, 2 rounds, on the normal (4 GB) and the 2 GB low-RAM emulator (scripts/perf/run-ab.sh,
+#                 scripts/perf/ab_report.py). BASE = round 1's head ("fix(ready): the bridge's screen check never
+#                 throws", measured in run 47643695452: 5590 / 5985 ms normal, 8436 / 8976 ms 2 GB), so round 2 (the
+#                 pre-warmed editor behind Home, the style gallery after the first paint) is measured against it. The
+#                 benchmark APK (HEAD's) has the cold opens and the opens from Home for both builds.
+#
+# Both builds of a pair get the runner-only CI test session + editor-log diagnostic of scripts/perf/engine_trace_preview.py
+# (never committed). No baseline profile is generated here (both builds equal: -e xr.profile optional); the profile
+# job of perf.yml is the place for that. Runs on demand (a heavy suite, as perf.yml): gh workflow run perf-fix.yml --ref
+# <branch>. No secrets.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-fix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Bridge unit tests, trace contract, scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      fix: ${{ steps.commits.outputs.fix }}
+      pre: ${{ steps.commits.outputs.pre }}
+      base: ${{ steps.commits.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: JS half of the bridge (node) + trace contract + scripts
+        run: |
+          set -euo pipefail
+          node --check web-android/xr-bridge-android.js
+          node scripts/engine/bridge_js_test.js
+          python3 scripts/perf/check_trace_contract.py
+          python3 scripts/perf/make_arabic_50p.py --verify
+          python3 -m py_compile scripts/perf/*.py
+          python3 scripts/perf/ab_report.py --self-test
+          for s in scripts/perf/*.sh; do bash -n "$s"; done
+
+      - name: The commits compared (before fix(F-017) / head for the ready signal, round 1's head / head for the A/B)
+        id: commits
+        run: |
+          set -euo pipefail
+          FIX=$(git log --format=%H --grep='^fix(F-017)' -1 HEAD)
+          [ -n "$FIX" ] || { echo "no fix(F-017) commit on this branch"; exit 1; }
+          PRE=$(git rev-parse "$FIX^")
+          BASE=$(git log --format=%H --grep="^fix(ready): the bridge's screen check never throws" -1 HEAD)
+          [ -n "$BASE" ] || { echo "no round-1 head (fix(ready): the bridge's screen check never throws) on this branch"; exit 1; }
+          echo "fix=$FIX" >> "$GITHUB_OUTPUT"
+          echo "pre=$PRE" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          { echo "### Commits compared"; echo '```'; echo "ready signal: pre-fix $(git log --oneline -1 "$PRE")"; echo "A/B base:     $(git log --oneline -1 "$BASE")"; echo "head:         $(git log --oneline -1 HEAD)"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.what }}
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: debug, other: pre }
+          - { what: bench, other: base }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Editors package (size + SHA-256)
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Both trees (HEAD here, the other one as a worktree) with the editors
+        run: |
+          set -euo pipefail
+          OTHER=${{ matrix.other == 'pre' && needs.checks.outputs.pre || needs.checks.outputs.base }}
+          git worktree add -q "$RUNNER_TEMP/other" "$OTHER"
+          for T in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/other"; do
+            (cd "$T" && bash scripts/assemble_web.sh "$GITHUB_WORKSPACE/dl/$EDITORS_ASSET" editors/src/main/assets/web)
+            echo "$T: $(git -C "$T" log --oneline -1)"
+          done
+
+      - name: Debug app + androidTest APKs (HEAD and PRE-FIX)
+        if: matrix.what == 'debug'
+        run: |
+          set -euo pipefail
+          mkdir -p apks
+          for pair in "head:$GITHUB_WORKSPACE" "pre-fix:$RUNNER_TEMP/other"; do
+            L=${pair%%:*}; T=${pair#*:}
+            (cd "$T" && bash "$GITHUB_WORKSPACE/scripts/perf/gradlew-retry.sh" assembleDebug assembleDebugAndroidTest)
+            cp "$T/app/build/outputs/apk/debug/app-debug.apk" "apks/$L-app.apk"
+            cp "$T/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "apks/$L-test.apk"
+          done
+          ls -l apks
+
+      - name: benchmarkRelease APKs (HEAD and BASE = round 1's head) + the benchmark APK, CI test session + log diagnostic
+        if: matrix.what == 'bench'
+        run: |
+          set -uo pipefail
+          mkdir -p apks
+          for pair in "head:$GITHUB_WORKSPACE" "base:$RUNNER_TEMP/other"; do
+            L=${pair%%:*}; T=${pair#*:}
+            RC=0; python3 "$GITHUB_WORKSPACE/scripts/perf/engine_trace_preview.py" "$T" || RC=$?
+            [ "$RC" = 1 ] || { echo "$L: engine_trace_preview.py exit $RC (expected 1: the tree implements contract v2)"; exit 1; }
+            (cd "$T" && python3 scripts/perf/check_trace_contract.py) || exit 1
+            (cd "$T" && bash "$GITHUB_WORKSPACE/scripts/perf/gradlew-retry.sh" :app:assembleBenchmarkRelease) || exit 1
+            cp "$(find "$T/app/build/outputs/apk" -name '*benchmarkRelease*.apk' | head -1)" "apks/$L-app.apk"
+          done
+          bash scripts/perf/gradlew-retry.sh :benchmark:assembleBenchmarkRelease || exit 1
+          cp "$(find benchmark/build/outputs/apk -name '*benchmarkRelease*.apk' | head -1)" apks/benchmark.apk
+          ls -l apks
+          for a in apks/head-app.apk apks/base-app.apk; do
+            W=$(unzip -l "$a" | grep -c 'assets/web/' || true)
+            echo "$a: assets/web entries: $W"; [ "$W" -gt 0 ] || { echo "no assets/web in $a"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: perf-fix-apks-${{ matrix.what }}
+          path: apks/
+          if-no-files-found: error
+          retention-days: 7
+
+  ready-signal:
+    name: F-017 ready signal (pre-fix vs head, API 36)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: perf-fix-apks-debug
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: ReadySignalTest, pre-fix then head
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/perf/run-ready-signal.sh out/ready pre-fix apks/pre-fix-app.apk apks/pre-fix-test.apk head apks/head-app.apk apks/head-test.apk
+
+      - name: Results -> run summary
+        if: ${{ always() }}
+        run: |
+          set +e
+          {
+            echo "### F-017 ready signal (ReadySignalTest)"
+            for L in pre-fix head; do
+              echo "#### $L: $(cat out/ready/$L/verdict.txt 2>/dev/null || echo 'no result')"
+              f=out/ready/$L/engine-out/engine-results-ready-signal.json
+              [ -f "$f" ] && python3 - "$f" <<'EOF'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print("| document | openMs (loadUrl -> ready) | page answers at ready | on screen after ready | probe at ready |")
+          print("|---|---|---|---|---|")
+          for k, v in r.items():
+              print("| %s | %s | %s ms | %s ms | %s |" % (v.get("file"), v.get("openMs"), v.get("answerAtReadyMs"),
+                    v.get("shownAfterReadyMs"), json.dumps(v.get("probeAtReady"))))
+          EOF
+            done
+            [ "$(cat out/ready/pre-fix/verdict.txt 2>/dev/null)" = PASS ] && echo "NOTE: the pre-fix build PASSED - the test does not show F-017 on this run"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$(cat out/ready/head/verdict.txt 2>/dev/null)" = PASS
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: perf-fix-ready-signal
+          path: out/ready
+          retention-days: 14
+
+  ab:
+    name: Before/after ${{ matrix.profile }} (base = round 1's head, head)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: normal, ram: 4096M }
+          - { profile: 2gb, ram: 2048M }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: perf-fix-apks-bench
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: base vs head, alternately (${{ matrix.ram }} RAM)
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          XR_LOW_RAM: ${{ matrix.profile == '2gb' && '1' || '0' }}
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: ${{ matrix.ram }}
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/perf/run-ab.sh out/ab apks/benchmark.apk base apks/base-app.apk head apks/head-app.apk 2
+
+      - name: Report -> run summary
+        if: ${{ always() }}
+        run: |
+          set +e
+          python3 scripts/perf/ab_report.py out/ab --a base --b head --title "${{ matrix.profile }} (${{ matrix.ram }} RAM)" \
+            --md out/ab/report.md --json out/ab/report.json
+          [ -f out/ab/report.md ] && cat out/ab/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: perf-fix-ab-${{ matrix.profile }}
+          path: out/ab
+          retention-days: 14

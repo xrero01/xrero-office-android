@@ -200,6 +200,477 @@
       return r.arrayBuffer();
     });
   }
+  function timer(fn, ms) { return window.setTimeout(fn, ms); }
+  function log(m) { post({ cmd: 'log', m: String(m) }); }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Opening (fix/perf, findings F-014 / F-017). Android only: xr-host.js (shared with iOS) is unchanged.
+  //
+  // The editor frame (web-apps/apps/<kind>editor/main/...) runs sdkjs and xr-host.js's open. Times below are ms from
+  // the start of the TOP frame's navigation (performance.timeOrigin of xr-editor.html, i.e. right after loadUrl).
+  var EDITOR = /\/apps\/(document|spreadsheet|presentation|pdf)editor\/main\//.test(String(location.pathname || ''));
+  var PERF = window.performance;
+  function clock() { return PERF && PERF.now ? (PERF.timeOrigin || 0) + PERF.now() : Date.now(); }
+  var T0 = 0;
+  try { T0 = (window.top && window.top.performance && window.top.performance.timeOrigin) || 0; } catch (e) {}
+  if (!T0) T0 = (PERF && PERF.timeOrigin) || clock();
+  var marks = {};
+  function mark(k) { if (!(k in marks)) marks[k] = Math.round(clock() - T0); }
+  // main-thread tasks over 50 ms in this frame (the profile line at "ready")
+  var longTasks = [];
+  if (EDITOR && typeof window.PerformanceObserver === 'function') {
+    try {
+      new window.PerformanceObserver(function (l) {
+        var off = ((PERF && PERF.timeOrigin) || T0) - T0;
+        l.getEntries().forEach(function (e) { longTasks.push([Math.round(e.startTime + off), Math.round(e.duration)]); });
+      }).observe({ entryTypes: ['longtask'] });
+    } catch (e) {}
+  }
+  if (EDITOR) mark('frame');
+
+  // the document's bytes (H.openFile): fetched from the app's route; [openP] = fetched ahead of the ask (F-014 below)
+  var openP = null;
+  function fetchOpen() {
+    return fetchBytes(cfg.open).then(function (b) { mark('fetched'); return { name: String(cfg.title || ''), data: b }; });
+  }
+
+  // F-014 (round 2): a pre-warmed editor (app: EditorWarmup). Behind Home the app loads this page before any document
+  // is chosen (cfg.warm, no title, no open URL): web-apps and sdkjs boot, the x2t worker starts, and sdkjs's request for
+  // the document (H.openFile) waits. At document start the editor frame asks the app once ('warm'); the app answers when
+  // an editor screen takes the page over, with the document's name and its /xr-io/open/<token> URL - from then on the
+  // page is the one a cold open would have made for that document (same editor, language, theme, layout and transport:
+  // the app adopts a warm page only when they are the same). Times stay ms from the warm page's start ('adopted' =
+  // when the document came; the app's own trace times the open from the editor screen's start).
+  // The app learns that the page has booted (sdkjs waits for its document) from the log line WARM_WAITS (EditorWarmup).
+  var WARM = cfg.warm === true;
+  var WARM_WAITS = 'warm: sdkjs waits for its document';
+  var adopted = null, handedOver = false;
+  if (WARM && EDITOR) {
+    adopted = call({ cmd: 'warm' }).then(function (a) {
+      if (!a || !a.title || !a.open) throw new Error('the app gave no document');
+      handedOver = true;
+      cfg.title = String(a.title);
+      cfg.open = String(a.open);
+      if (window.XreroHost) window.XreroHost.title = cfg.title;
+      mark('adopted');
+      log('warm: the document came ' + marks.adopted + ' ms after the page started' +
+          (marks.open != null ? ' (sdkjs had asked for it at ' + marks.open + ' ms)' : ' (sdkjs had not asked for it yet)'));
+      return a;
+    });
+    adopted.then(null, function (e) { log('warm: ' + (e && e.message || e)); });
+  }
+
+  // F-014: the document conversion starts with the editor frame. xr-host.js converts the document (x2t WebAssembly in
+  // a worker: x2t.js + a 39 MB x2t.wasm to compile, then the conversion) only when sdkjs asks for it
+  // (AscDesktopEditor.LocalStartOpen), about 4 s after the frame starts, and its first x2t() creates the worker - so
+  // the worker's start-up (~2 s on the CI emulator) sat on the critical path every time (perf run 47588084802:
+  // "open -> converted" 2.5 s median vs 0.2-0.55 s for the conversion itself). Here the same worker is started and the
+  // same request (the document's bytes -> Editor.bin) is sent at the frame's document start, in parallel with the
+  // editors' own start-up. xr-host.js then gets exactly what it would have got:
+  //  - H.openFile() hands it the bytes already fetched (the same ArrayBuffer, once; any later call fetches again);
+  //  - its `new Worker(<x2t-worker.js URL>)` gets that worker (the first time only; window.Worker is the browser's
+  //    again right after), and its first request - the same bytes to Editor.bin, nothing else - is answered with the
+  //    early result under its own id (or, when the early conversion failed, sent to the worker as it was: the normal
+  //    path, with its normal error). Every other request goes to the worker untouched.
+  // PDFs are not converted (the PDF editor reads the file itself): nothing starts early for them.
+  var X2T_BASE = ORIGIN + '/app/x2t/';
+  var X2T_URL = X2T_BASE + 'x2t-worker.js?base=' + encodeURIComponent(X2T_BASE);
+  var EARLY_ID = 'xr-early-open';
+  var EARLY_MAX_MS = 20000;
+  var early = null;                                      // the early conversion's state (the stall line shows it)
+  function deliver(w, data) {
+    var ME = window.MessageEvent;
+    if (typeof ME === 'function' && typeof w.dispatchEvent === 'function') w.dispatchEvent(new ME('message', { data: data }));
+    else if (typeof w.onmessage === 'function') w.onmessage({ data: data });
+  }
+  // xr-host.js points sdkjs's font and picture loading at the app's routes (patchEngine, every 25 ms). sdk-all.js,
+  // when it loads, puts the desktop's own font loader back (an XMLHttpRequest to ascdesktop://fonts/<id>: here a
+  // request that fails without an error, so the open waits for that font for ever) and asks for the document in the
+  // same task. The normal conversion answers seconds later, long after xr-host.js has patched it again; the early
+  // answer must not overtake that (CI run 47629064300: the 200-page document never opened, three loads in a row).
+  // So it goes once the patches are in place - in practice the next 25 ms tick - and after PATCH_MAX_MS anyway.
+  var PATCH_MAX_MS = 3000;
+  function enginePatched() {
+    var F = window.AscFonts && window.AscFonts.CFontFileLoader, D = window.AscCommon && window.AscCommon.DocumentUrls;
+    var load = F && F.prototype && F.prototype.LoadFontAsync;
+    if (!(load && load.__xr)) return false;
+    return !(D && D.prototype) || ['getImageUrl', 'getUrl', 'getImageLocal'].every(function (k) {
+      return typeof D.prototype[k] !== 'function' || !!D.prototype[k].__xr;
+    });
+  }
+  function startEarly() {
+    var NW = window.Worker;
+    var ext = (/\.([a-z0-9]+)$/i.exec(String(cfg.title || '')) || [0, ''])[1].toLowerCase();
+    // a warm page (above) is always the document editor: its worker starts now, the document goes once it has come
+    if (!EDITOR || typeof NW !== 'function' || (!WARM && (!cfg.open || !ext || ext === 'pdf'))) return;
+    var w;
+    try { w = new NW(X2T_URL); } catch (e) { return; }
+    mark('x2tWorker');
+    var send = w.postMessage;                            // the browser's own (Worker.prototype.postMessage)
+    var st = early = { name: String(cfg.title || ''), data: null, reply: null, q: null, used: false, claimed: false,
+                       done: false, dead: false, alt: null };
+    var XW;
+    function hand() {
+      var q = st.q, d = st.reply;
+      if (!q || !d) return;
+      st.q = null; st.reply = null;
+      var out = { id: q.id, ok: true, data: d.data, media: d.media || [], ms: d.ms }, t0 = clock();
+      timer(function go() {
+        var waited = clock() - t0;
+        if (!enginePatched() && waited < PATCH_MAX_MS) { timer(go, 10); return; }
+        if (waited >= PATCH_MAX_MS) {
+          log('x2t: the engine patches of xr-host.js not in place after ' + Math.round(waited) + ' ms: the document goes anyway');
+        }
+        mark('handed');
+        deliver(w, out);
+      }, 0);
+    }
+    // The early worker failed (an error event, a failed conversion) or has not answered EARLY_MAX_MS after the request
+    // (CI run 47632164405: the first cold open of the 200-page document, no answer 31 s after it - xr-host.js waited
+    // for ever, the app reloaded at 40 s). A new worker - the one xr-host.js would have started without F-014 - takes
+    // over: before xr-host.js asked for a worker, it simply gets its own; after, it keeps the object it holds, its
+    // requests go to the new worker and the answers come back through that object.
+    function abandon(why) {
+      if (st.done || st.dead) return;
+      st.dead = true;
+      mark('x2tAbandoned');
+      log('x2t: the early ' + why + ': a new worker converts');
+      try { w.terminate(); } catch (e) {}
+      if (!st.claimed) { if (window.Worker === XW) window.Worker = NW; return; }
+      var alt = st.alt = new NW(X2T_URL);
+      alt.addEventListener('message', function (e) { deliver(w, e.data); });
+      alt.addEventListener('error', function (e) { log('x2t worker error ' + (e && e.message || '')); });
+      if (st.q) { var q = st.q; st.q = null; alt.postMessage(q); }
+    }
+    w.addEventListener('message', function (e) {      // registered first: runs before xr-host.js's onmessage
+      var d = e && e.data;
+      if (!d || d.id !== EARLY_ID) return;
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();   // not xr-host.js's answer
+      if (st.dead) return;
+      mark('x2tDone');
+      if (!d.ok) { abandon('conversion failed (' + d.error + ')'); return; }
+      st.done = true;
+      st.reply = d;
+      hand();
+    });
+    w.addEventListener('error', function (e) {
+      if (!st.done && !st.dead) abandon('worker failed (' + (e && e.message || 'error') + ')');
+    });
+    w.postMessage = function (q) {
+      if (st.alt) return st.alt.postMessage.apply(st.alt, arguments);
+      if (!st.used && st.data && q && q.id !== EARLY_ID && q.data === st.data && q.to === 'Editor.bin' &&
+          q.name === st.name && !(q.media && q.media.length) && !(q.changes && q.changes.length) && !q.fromChanges &&
+          !q.fonts && !q.formatTo) {
+        st.used = true;
+        st.q = q;
+        mark('asked');
+        hand();
+        return;
+      }
+      return send.apply(w, arguments);
+    };
+    function begin() {
+      st.name = String(cfg.title || '');
+      openP = fetchOpen();
+      openP.then(function (f) {
+        st.data = f.data;
+        mark('x2tPost');
+        send.call(w, { id: EARLY_ID, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [],
+                       fromChanges: false, fonts: null, formatTo: 0 });
+        timer(function () { abandon('worker did not answer in ' + EARLY_MAX_MS + ' ms'); }, EARLY_MAX_MS);
+      }, function () {});
+    }
+    if (adopted) adopted.then(begin, function () {}); else begin();
+    XW = function Worker(url, opts) {
+      if (!st.claimed && !st.dead && String(url) === X2T_URL) {
+        st.claimed = true;
+        if (window.Worker === XW) window.Worker = NW;
+        mark('claimed');
+        return w;
+      }
+      return opts === undefined ? new NW(url) : new NW(url, opts);
+    };
+    XW.prototype = NW.prototype;
+    window.Worker = XW;
+  }
+  try { startEarly(); } catch (e) { log('x2t: early start failed: ' + (e && e.message || e)); }
+
+  // F-014: sdkjs's engine, fetched from the frame's start. web-apps asks for sdk-all.js (30 MB) only after require.js,
+  // app.js, sdk-all-min.js and all its controllers and views are in and the API object exists - seconds into the boot,
+  // and the asset route serves it from then on. A <link rel=preload> for the same URL (the one sdkjs builds from
+  // sdk-all-min.js's directory) starts that fetch at document start; the <script> sdkjs adds later takes the preloaded
+  // response instead of fetching again. Document, spreadsheet and presentation editors (the PDF editor is left as is).
+  var SDK = { document: 'word', spreadsheet: 'cell', presentation: 'slide' };
+  function preloadSdk() {
+    var m = /^(.*)\/web-apps\/apps\/(document|spreadsheet|presentation)editor\/main\//.exec(String(location.pathname || ''));
+    var D = window.document;
+    if (!m || !D || typeof D.createElement !== 'function') return;
+    function add(root) {
+      ['sdk-all-min.js', 'sdk-all.js'].forEach(function (f) {
+        var l = D.createElement('link');
+        l.rel = 'preload';
+        l.as = 'script';
+        l.href = ORIGIN + m[1] + '/sdkjs/' + SDK[m[2]] + '/' + f;
+        root.appendChild(l);
+      });
+      mark('preload');
+    }
+    var root = D.head || D.documentElement, MO = window.MutationObserver;
+    if (root) { add(root); return; }
+    if (typeof MO !== 'function') return;
+    // document start can come before the parser has made <html>: add them as soon as it has
+    var mo = new MO(function () {
+      var r = D.head || D.documentElement;
+      if (r) { mo.disconnect(); add(r); }
+    });
+    mo.observe(D, { childList: true, subtree: true });
+  }
+  try { preloadSdk(); } catch (e) { log('preload: ' + (e && e.message || e)); }
+
+  // F-014: the editors' loading animations stand still until the document is on screen. web-apps' skeleton pulses
+  // (index.html: the placeholder lines / sheet / slide, `flickerAnimation 2s infinite`) and its "Loading document"
+  // mask turns a spinner (`#loadmask-spinner`, `rotation .8s infinite`) for the whole load. Both are compositor
+  // animations: every display frame the app redraws its window (the WebView's draw functor) and the system composes
+  // it, even while the page's main thread is stuck in sdkjs's open - they ran beside it. CI emulator traces (run
+  // 47633707665, perfetto, 2 vCPU, software GPU): 7-21 app frames/s during the load, the app's RenderThread, the
+  // WebView's GPU thread and SurfaceFlinger took most of both cores, and the renderer's main thread got 0.4-1.2 s of
+  // CPU per load phase (runnable but not running for about as long again). On a phone's GPU each frame costs less,
+  // but it is still CPU taken from the load on the devices where the load is slowest. Nothing else changes: the
+  // skeleton and the mask show as before, still; the style goes when the document is shown (later masks - saving,
+  // printing - turn as before). Document, spreadsheet, presentation and PDF editors.
+  var STILL_CSS = '#loading-mask .placeholder,#loading-mask .placeholder *,#loadmask-spinner{animation:none!important}';
+  var still = null;
+  function stillLoading() {
+    var D = window.document;
+    if (!EDITOR || !D || typeof D.createElement !== 'function') return;
+    function add(root) {
+      still = D.createElement('style');
+      still.id = 'xr-still-loading';
+      still.textContent = STILL_CSS;
+      root.appendChild(still);
+      mark('still');
+    }
+    var root = D.head || D.documentElement, MO = window.MutationObserver;
+    if (root) { add(root); return; }
+    if (typeof MO !== 'function') return;
+    // document start can come before the parser has made <html>: add it as soon as it has
+    var mo = new MO(function () {
+      var r = D.head || D.documentElement;
+      if (r) { mo.disconnect(); add(r); }
+    });
+    mo.observe(D, { childList: true, subtree: true });
+  }
+  function moving() {
+    var e = still;
+    still = null;
+    try { if (e && e.parentNode) e.parentNode.removeChild(e); } catch (x) {}
+  }
+  try { stillLoading(); } catch (e) { log('still: ' + (e && e.message || e)); }
+
+  // F-017: "ready" = the document is on screen and can be typed in. xr-host.js says 'ready' from the engine's
+  // asc_onDocumentContentReady, which sdkjs fires in the middle of its open task (word/api.js _openDocumentEndCallback:
+  // before End_SilentMode, RecalculateFromStart, GenerateStyles ...) - the page is laid out and painted only after
+  // that task, seconds later on a long document (QA: 200 pages "ready" at 11.7 s, on screen at 19.2 s). So the app
+  // gets 'loaded' at once (the engine has the document; the app's watchdog stops) and 'ready' when this frame shows
+  // it: web-apps' skeleton (#loading-mask) and its blocking "Loading document" mask (.asc-loadmask-body) are gone, at
+  // least one page is laid out (the engine's page count; editors without one - spreadsheets - skip that, and a
+  // document with no page after 3 s too) and a frame with all that has been drawn (two animation frames). The same
+  // test the QA harness uses for "on screen" (test/real-user RealKit Probes.SHOWN). If that never happens (a mask
+  // that stays), 'ready' still goes after READY_MAX_MS, with a log line that says so. Later 'ready's go as they come.
+  var READY_MAX_MS = 20000, NO_PAGE_MS = 3000, AFTER_MS = 3000;
+  var readyStage = 0;                                    // 0 = engine not ready, 1 = waiting for the screen, 2 = shown
+  function seen(e) {
+    if (!e || typeof window.getComputedStyle !== 'function') return false;
+    var c = window.getComputedStyle(e);
+    return !!c && c.display !== 'none' && c.visibility !== 'hidden' && e.getClientRects().length > 0;
+  }
+  // never throws: a frame whose document cannot be asked (a test page's stand-in) counts as showing nothing that blocks
+  function screenState() {
+    var D = window.document, a = window.__xrApi, n = -1;
+    var q = function (f, s) { try { return D && typeof D[f] === 'function' ? D[f](s) : null; } catch (e) { return null; } };
+    try { if (a && typeof a.getCountPages === 'function') n = a.getCountPages() | 0; } catch (e) {}
+    return { skeleton: seen(q('getElementById', 'loading-mask')), mask: seen(q('querySelector', '.asc-loadmask-body')), pages: n };
+  }
+  function afterPaint(fn) {
+    var done = false, go = function () { if (!done) { done = true; fn(); } };
+    var raf = window.requestAnimationFrame;
+    if (typeof raf === 'function') raf(function () { raf(go); });
+    timer(go, 1000);                                     // a hidden page draws no frames
+  }
+  // ms of [a, b] covered by the intervals (union): how much of a stretch had a fetch in flight / a long task running
+  function busy(iv, a, b) {
+    var t = 0, s = -1, e = -1;
+    iv.map(function (x) { return [Math.max(a, x[0]), Math.min(b, x[1])]; })
+      .filter(function (x) { return x[1] > x[0]; })
+      .sort(function (p, q) { return p[0] - q[0]; })
+      .forEach(function (x) { if (x[0] > e) { t += e - s; s = x[0]; e = x[1]; } else if (x[1] > e) e = x[1]; });
+    return Math.round(t + e - s);
+  }
+  function profile(s) {
+    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null }, iv = [];
+    try {
+      var off = ((PERF && PERF.timeOrigin) || T0) - T0;
+      PERF.getEntriesByType('resource').forEach(function (e) {
+        iv.push([e.startTime + off, e.startTime + off + e.duration]);
+        if (/\/sdk-all\.js$/.test(String(e.name).replace(/[?#].*$/, ''))) o.sdkFetches = (o.sdkFetches || 0) + 1;
+        var n = String(e.name).replace(/[?#].*$/, '').split('/').slice(-2).join('/');
+        if (e.duration >= 40 || /sdk-all|\/app\.js|\/code\.js|xr-io/.test(n)) {
+          o.res.push([n, Math.round(e.startTime + off), Math.round(e.duration)]);
+        }
+      });
+      o.res.sort(function (a, b) { return b[2] - a[2]; });
+      o.res = o.res.slice(0, 12);
+    } catch (e) {}
+    var sum = 0;
+    longTasks.forEach(function (t) { sum += t[1]; });
+    o.lt = { n: longTasks.length, ms: sum, top: longTasks.slice().sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8) };
+    // the editor frame's boot (start -> sdkjs asks for the document) and the opening (asks -> the engine has it):
+    // length, fetches overlapping it, ms with a fetch in flight (net) and with a long task running (cpu)
+    var lti = longTasks.map(function (t) { return [t[0], t[0] + t[1]]; });
+    var span = function (a, b) {
+      return a == null || b == null || b < a ? null : { ms: Math.round(b - a), n: iv.filter(function (x) { return x[1] > a && x[0] < b; }).length,
+        net: busy(iv, a, b), cpu: busy(lti, a, b) };
+    };
+    o.nres = iv.length;
+    o.steps = stepsOut();
+    o.boot = span(marks.frame, marks.open != null ? marks.open : marks.loaded);
+    o.opening = marks.open != null ? span(marks.open, marks.loaded) : null;
+    try {
+      var L = window.Common && window.Common.Controllers && window.Common.Controllers.LaunchController;
+      o.pack = L && typeof L.isScriptLoaded === 'function' ? !!L.isScriptLoaded() : null;
+    } catch (e) {}
+    return o;
+  }
+  function engineReady(p) {
+    readyStage = 1;
+    mark('loaded');
+    post({ cmd: 'ui', c: 'loaded', p: '' });
+    var t0 = clock();
+    (function check() {
+      if (readyStage !== 1) return;
+      var s = screenState(), waited = clock() - t0;
+      var on = !s.skeleton && !s.mask && (s.pages !== 0 || waited >= NO_PAGE_MS);
+      if (!on && waited < READY_MAX_MS) { timer(check, 50); return; }
+      afterPaint(function () {
+        if (readyStage !== 1) return;
+        readyStage = 2;
+        mark('shown');
+        moving();
+        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages + ')'
+               : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
+                 s.mask + ', pages ' + s.pages + '): ready reported anyway');
+        try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
+        post({ cmd: 'ui', c: 'ready', p: p });
+        stylesAfterShown();
+        // and what the page still does in the 3 s after it (typing waits behind main-thread tasks)
+        timer(function () {
+          var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
+          after.forEach(function (t) { sum += t[1]; });
+          var o = profile(s);
+          log('perf-after ' + JSON.stringify({ shown: marks.shown, lt: { n: after.length, ms: sum,
+            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms,
+            styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles } : null }));
+        }, AFTER_MS);
+      });
+    })();
+  }
+
+  // the engine has not got the document STALL_MS after asking for it (the app reloads at 40 s): one log line with
+  // where it stands, so a reload has a cause in the log
+  var STALL_MS = 20000;
+  function stalled() {
+    if (readyStage !== 0) return;
+    var a = window.__xrApi || {}, st = {};
+    ['isLoadFullApi', 'isDocumentLoadComplete', 'ServerIdWaitComplete', 'ServerImagesWaitComplete', 'LoadedObject',
+     'bInit_word_control'].forEach(function (k) { try { st[k] = a[k]; } catch (e) {} });
+    var F = window.AscFonts && window.AscFonts.CFontFileLoader, fl = F && F.prototype && F.prototype.LoadFontAsync;
+    log('stall: no document in the engine ' + STALL_MS + ' ms after it asked ' + JSON.stringify({ marks: marks, api: st,
+      fontLoader: fl ? (fl.__xr ? 'xr-host' : 'sdkjs') : 'none', patched: enginePatched(),
+      x2t: early ? { claimed: early.claimed, asked: early.used, done: early.done, abandoned: early.dead } : null }));
+  }
+
+  // Where the open's last task goes (profile line 'steps', ms): CI run 47629064300 showed one main-thread task of
+  // 2.9-3.5 s starting at 'loaded' even for a blank document. Writer's open-end steps are timed (sdkjs's own methods,
+  // wrapped once when sdkjs asks for the document; behaviour unchanged): the whole open-end task, the content-ready
+  // event (web-apps' handlers run inside it), the style gallery, the theme colours, the math and texture menus, the
+  // font wait; the document's own steps in it (doc.*: lay-out from the start, the end of the silent mode, the
+  // toolbar / selection state updates), the editor control's start (InitControl) and every engine event web-apps
+  // handles meanwhile (ev.<name>, the ones over EV_MIN_MS). Nested calls of one method count once per call.
+  var openSteps = null, EV_MIN_MS = 20;
+  var STEPS = ['_openDocumentEndCallback', 'onDocumentContentReady', 'GenerateStyles', 'sendColorThemes', 'sendMathToMenu',
+               'sendStandartTextures', 'asyncFontsDocumentEndLoaded', 'OpenDocumentFromBin'];
+  var DOC_STEPS = ['RecalculateFromStart', 'End_SilentMode', 'Document_UpdateInterfaceState', 'Document_UpdateSelectionState',
+                   'MoveCursorToStartOfDocument'];
+  function timed(o, k, key) {
+    var f = o && o[k];
+    if (typeof f !== 'function' || f.__xrTimed) return;
+    var g = function () {
+      if (readyStage === 2) return f.apply(this, arguments);
+      var t = clock(), n = typeof key === 'function' ? key(arguments) : key;
+      try { return f.apply(this, arguments); } finally { openSteps[n] = Math.round((openSteps[n] || 0) + clock() - t); }
+    };
+    g.__xrTimed = true;
+    o[k] = g;
+  }
+  function timeOpenSteps() {
+    var A = window.Asc && window.Asc.asc_docs_api, P = A && A.prototype;
+    if (!P || P.__xrTimed || !/\/documenteditor\//.test(String(location.pathname || ''))) return;
+    P.__xrTimed = true;
+    openSteps = {};
+    STEPS.forEach(function (k) { timed(P, k, k); });
+    var W = window.AscWord && window.AscWord.CDocument, DP = W && W.prototype;
+    DOC_STEPS.forEach(function (k) { timed(DP, k, 'doc.' + k); });
+    // the API object (xr-host.js's CreateEditorApi): its own sendEvent (xr-host.js's, over sdkjs's) and its control
+    var api = window.__xrApi || window.editor;
+    timed(api, 'sendEvent', function (a) { return 'ev.' + a[0]; });
+    timed(api && api.WordControl, 'InitControl', 'InitControl');
+    laterStyles(P);
+  }
+
+  // F-014 (round 2): Writer's style gallery is built after the document is on screen. sdkjs builds the previews of the
+  // style list (GenerateStyles: a canvas drawing of every built-in and document style) inside its open-end task, before
+  // the page is laid out and drawn: 0.3-0.5 s of that task on the CI emulator, 1.3 s on the 2 GB profile (run
+  // 47643695452, profile line 'steps'). Nothing on screen shows the gallery then (the Home tab's style list; the Aa
+  // sheet's style row opens on a tap). So while the document is not shown yet, a call is remembered instead of run -
+  // the last one (each builds from the document's styles as they are when it runs; sdkjs ignores its argument) - and
+  // runs once, when the page is idle after 'ready' (requestIdleCallback, at most STYLES_IDLE_MS later); every call
+  // after that runs at once. The open-end task, the rest of sdkjs's open and xr-host.js are unchanged.
+  var STYLES_IDLE_MS = 1000;
+  var stylesWait = null, stylesMs = -1;
+  function laterStyles(P) {
+    var f = P && P.GenerateStyles;
+    if (typeof f !== 'function' || f.__xrLater) return;
+    var g = function () {
+      if (readyStage === 2) { stylesWait = null; return f.apply(this, arguments); }
+      if (!stylesWait) mark('stylesLater');
+      stylesWait = { self: this, args: Array.prototype.slice.call(arguments) };
+    };
+    g.__xrLater = true;
+    P.GenerateStyles = g;
+  }
+  function stylesAfterShown() {
+    if (!stylesWait) return;
+    var go = function () {
+      var w = stylesWait;
+      if (!w) return;
+      stylesWait = null;
+      var t = clock();
+      try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
+      stylesMs = Math.round(clock() - t);
+      mark('styles');
+      log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
+          stylesMs + ' ms)');
+    };
+    var ric = window.requestIdleCallback;
+    if (typeof ric === 'function') { try { ric(go, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
+    timer(go, STYLES_IDLE_MS + 100);                     // no idle callback here, or it never came
+  }
+  function stepsOut() {
+    if (!openSteps) return null;
+    var o = {};
+    Object.keys(openSteps).forEach(function (k) { if (k.indexOf('ev.') !== 0 || openSteps[k] >= EV_MIN_MS) o[k] = openSteps[k]; });
+    return o;
+  }
 
   window.XreroHost = {
     platform: 'android',
@@ -209,7 +680,22 @@
     editMenu: cfg.editMenu === '1' ? '1' : '0',
     read: cfg.read === '1' ? '1' : '0',
     openFile: function () {
-      return fetchBytes(cfg.open).then(function (b) { return { name: String(cfg.title || ''), data: b }; });
+      mark('open');
+      try { timeOpenSteps(); } catch (e) {}
+      var take = function () {
+        if (EDITOR && readyStage === 0) timer(stalled, STALL_MS);
+        var p = openP;                                   // fetched early (F-014): handed over once
+        openP = null;
+        return p || fetchOpen();
+      };
+      // a warm page (F-014 round 2): the document is the one the app hands over; asked before that, the request waits
+      if (adopted) {
+        if (!handedOver) log(WARM_WAITS + ' (booted in ' + marks.open + ' ms)');
+        var a = adopted;
+        adopted = null;
+        return a.then(take);
+      }
+      return take();
     },
     saveFile: function (name, bytes) { return sendBytes('save', name, bytes); },
     exportFile: function (name, bytes) { return sendBytes('export', name, bytes); },
@@ -225,10 +711,16 @@
       });
     },
     command: function (c, p) {
-      if (c === 'copied') p = withEngineCopy(p);
-      post({ cmd: 'ui', c: String(c), p: String(p || '') });
+      c = String(c);
+      p = String(p || '');
+      if (c === 'ready' && readyStage < 2) {             // F-017: 'loaded' now, 'ready' once it is on screen
+        if (readyStage === 0) engineReady(p);
+        return;
+      }
+      if (c === 'copied') p = String(withEngineCopy(p) || '');   // F-004 / F-012: the engine's own copy goes along
+      post({ cmd: 'ui', c: c, p: p });
     },
-    log: function (m) { post({ cmd: 'log', m: String(m) }); }
+    log: log
   };
 
   // ---- Copy / Cut: the app writes the system clipboard (F-004, F-012)

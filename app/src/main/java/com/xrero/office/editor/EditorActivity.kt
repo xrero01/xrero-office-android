@@ -61,6 +61,7 @@ import com.xrero.office.files.SaveResult
 import com.xrero.office.files.ShareOut
 import com.xrero.office.files.UriAccess
 import com.xrero.office.files.XreroFiles
+import com.xrero.office.perf.PerfTrace
 import com.xrero.office.settings.AboutScreen
 import com.xrero.office.settings.AppLanguage
 import com.xrero.office.settings.LanguageChoice
@@ -172,6 +173,7 @@ class EditorActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        PerfTrace.editorCreated(this)
         services = MainActivity.services(this)
         if (savedInstanceState == null) {
             TestSession.fromIntent(intent)?.let { services.account.startLocalSession(it.name, it.email) }

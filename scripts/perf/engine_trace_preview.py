@@ -21,7 +21,13 @@ on, so a launch with `--ez XR_TEST_SESSION true` (the benchmarks pass it) is sig
 nothing is sent to xrero.com (XreroAccount.refresh/deleteAccount skip a local session) and nothing is committed. A
 tree without src/release TestSession (no wall) is left as it is.
 
-Exit 0 = applied, 1 = already applied (the engine adopted the contract itself: nothing to do), 2 = cannot apply."""
+Contract v2 (fix/perf, F-017): the editor implements the contract itself - the PerfTrace calls, the manifest marker
+and the bridge's "loaded" / on-screen "ready" that v2 measures - so only the test session and the diagnostic are
+applied to such a tree (exit 1). A tree without the calls is older than v2 and is not patched into it any more (its
+"ready" was the engine's content-ready, not the document on screen): exit 2, the row reports the editor as not
+measured. The v1 insertion points are kept below for the record (EDITS).
+
+Exit 1 = the tree implements the contract (test session + diagnostic applied), 2 = cannot apply."""
 import os
 import sys
 
@@ -29,7 +35,7 @@ ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.pat
 EDITOR = os.path.join(ROOT, "app", "src", "main", "java", "com", "xrero", "office", "editor")
 MANIFEST = os.path.join(ROOT, "app", "src", "main", "AndroidManifest.xml")
 P = "com.xrero.office.perf.PerfTrace"
-MARKER = '<meta-data android:name="com.xrero.office.perf.TRACE_CONTRACT" android:value="1" />'
+MARKER = '<meta-data android:name="com.xrero.office.perf.TRACE_CONTRACT" android:value="2" />'
 SESSION_DIR = os.path.join("java", "com", "xrero", "office", "testsession", "TestSession.kt")
 SESSION_DEBUG = os.path.join(ROOT, "app", "src", "debug", SESSION_DIR)
 SESSION_RELEASE = os.path.join(ROOT, "app", "src", "release", SESSION_DIR)
@@ -69,36 +75,8 @@ def ci_test_session():
           "xrero.com)")
 
 
-def main():
-    ci_test_session()
-    if not os.path.isdir(EDITOR):
-        fail("no app/src/main/java/com/xrero/office/editor in %s (not an engine tree)" % ROOT)
-    texts = {}
-    for f, _, _, _ in EDITS:
-        p = os.path.join(EDITOR, f)
-        if not os.path.isfile(p):
-            fail("%s is missing" % f)
-        texts.setdefault(f, open(p, encoding="utf-8").read())
-    manifest = open(MANIFEST, encoding="utf-8").read()
-    if all(P.split(".")[-1] + "." in t for t in texts.values()) and MARKER.split(" android:value")[0] in manifest:
-        print("the engine already implements the perf trace contract: nothing to apply")
-        return 1
-    for f, anchor, how, text in EDITS:
-        lines = texts[f].split("\n")
-        hits = [i for i, line in enumerate(lines) if line.strip() == anchor]
-        if len(hits) != 1:
-            fail("anchor %r found %d times in %s (expected once; feat/engine changed - update scripts/perf/"
-                 "engine_trace_preview.py and docs/perf/PERF.md)" % (anchor, len(hits), f))
-        i = hits[0]
-        indent = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
-        if how == "after":
-            lines.insert(i + 1, indent + text)
-        elif how == "before":
-            lines.insert(i, indent + text)
-        else:
-            lines[i] = indent + text
-        texts[f] = "\n".join(lines)
-        print("%s: %s %r -> %s" % (f, how, anchor, text))
+def diagnostic(texts):
+    """CI only: EditorEngine.log() writes the editor log to logcat in this build too (see the module doc)."""
     f, anchor, text = DIAG
     lines = texts[f].split("\n")
     hits = [i for i, line in enumerate(lines) if line.strip() == anchor]
@@ -110,17 +88,28 @@ def main():
     else:
         print("note: diagnostic anchor %r found %d times in %s: the editor log stays debug-only (no phase rows)"
               % (anchor, len(hits), f))
-    anchor = 'android:theme="@style/Theme.XreroOffice">'
-    if manifest.count(anchor) != 1:
-        fail("manifest anchor %r found %d times" % (anchor, manifest.count(anchor)))
-    manifest = manifest.replace(anchor, anchor + "\n\n        " + MARKER + "\n", 1)
-    print("AndroidManifest.xml: + " + MARKER)
+
+
+def main():
+    ci_test_session()
+    if not os.path.isdir(EDITOR):
+        fail("no app/src/main/java/com/xrero/office/editor in %s (not an engine tree)" % ROOT)
+    texts = {}
+    for f, _, _, _ in EDITS:
+        p = os.path.join(EDITOR, f)
+        if not os.path.isfile(p):
+            fail("%s is missing" % f)
+        texts.setdefault(f, open(p, encoding="utf-8").read())
+    manifest = open(MANIFEST, encoding="utf-8").read()
+    if not (all(P.split(".")[-1] + "." in t for t in texts.values()) and MARKER in manifest):
+        fail("the editor does not implement the perf trace contract v2 (PerfTrace calls, manifest marker %s, the "
+             "bridge's 'loaded' / on-screen 'ready'): a tree older than fix/perf cannot be patched into it" % MARKER)
+    print("the editor implements the perf trace contract v2: only the CI diagnostic is applied")
+    diagnostic(texts)
     for f, t in texts.items():
         with open(os.path.join(EDITOR, f), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(t)
-    with open(MANIFEST, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(manifest)
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

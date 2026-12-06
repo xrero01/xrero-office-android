@@ -17,8 +17,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.editor.Blanks
+import com.xrero.office.MainActivity
 import com.xrero.office.editor.EditorActivity
 import com.xrero.office.editor.EditorEngine
+import com.xrero.office.editor.EditorWarmup
 import com.xrero.office.editor.OfficeKind
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,6 +75,42 @@ object Kit {
         if (forceBase64) i.putExtra(EditorActivity.EXTRA_FORCE_BASE64, true)
         val a = inst.startActivitySync(i) as EditorActivity
         return Doc(a, file)
+    }
+
+    /**
+     * F-014 round 2: Home (MainActivity, test session) with a pre-warmed Word editor page for [lang] behind it, booted
+     * until sdkjs waits for its document (EditorWarmup) - the next [open] of a Word document in [lang] takes it over.
+     * Close the returned Home with [closeHome] (the page goes with it if no editor took it).
+     */
+    fun warmHome(lang: String): MainActivity {
+        val i = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("XR_TEST_SESSION", true)
+        val home = inst.startActivitySync(i) as MainActivity
+        var started = false
+        inst.runOnMainSync {
+            EditorWarmup.unschedule()                            // Home's own (app-language) page: this test picks the language
+            EditorWarmup.release("test: a page for $lang")
+            started = EditorWarmup.start(home, lang)
+        }
+        if (!started) throw AssertionError("the pre-warmed page did not start: ${EditorWarmup.lastLog}")
+        waitFor("the pre-warmed page booted (sdkjs waits for its document)", 180_000, 250) {
+            var st = ""
+            inst.runOnMainSync { st = EditorWarmup.state() }
+            st == "booted"
+        }
+        return home
+    }
+
+    fun closeHome(home: MainActivity) {
+        inst.runOnMainSync {
+            EditorWarmup.release("test over")
+            home.finish()
+        }
+        try {
+            waitFor("Home closed", 30_000, 200) { home.isDestroyed }
+        } catch (e: AssertionError) {
+            Log.w(TAG, "Home not destroyed in 30 s", e)
+        }
+        inst.runOnMainSync { EditorWarmup.release("test over") }
     }
 
     /**

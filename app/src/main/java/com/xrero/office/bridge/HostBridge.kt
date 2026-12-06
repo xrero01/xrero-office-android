@@ -24,6 +24,8 @@ import org.json.JSONObject
  *   log {m}                 a line for the editor log
  *   clip {text, html}       Android only: the editors' Copy / Cut for the system clipboard (navigator.clipboard
  *                           .write / writeText in the app's frames, xr-bridge-android.js)  -> answer true | error
+ *   warm                    Android only, a pre-warmed editor page (EditorWarmup, finding F-014): the document it
+ *                           opens -> answer {title, open} when an editor screen takes the page over | null
  *
  * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
  * messages followed by the command itself.
@@ -40,6 +42,9 @@ class HostBridge(private val host: Host) {
         fun log(m: String)
         /** writes [text] (+ [html], may be empty) to the system clipboard; error = why not */
         fun clip(text: String, html: String, done: (error: String?) -> Unit)
+
+        /** A pre-warmed page asks for its document ([EditorWarmup]); every other page never asks: no document. */
+        fun warm(done: (answer: JSONObject?) -> Unit) = done(null)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
@@ -106,6 +111,7 @@ class HostBridge(private val host: Host) {
             "clip" -> host.clip(o.optString("text"), o.optString("html")) { err ->
                 if (err == null) answer(reply, id, true) else fail(reply, id, err)
             }
+            "warm" -> host.warm { answer(reply, id, it ?: JSONObject.NULL) }
             "chunk" -> {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)

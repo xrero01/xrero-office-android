@@ -1,9 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "doc": "Performance trace contract between the app (app/.../perf/PerfTrace.kt) and the Macrobenchmark tests (benchmark/.../Target.kt). docs/perf/PERF.md explains each point. scripts/perf/check_trace_contract.py fails CI when either side drifts from this file.",
+  "changes": "v2 (fix/perf, F-017): 'ready' is sent by web-android/xr-bridge-android.js once the document is on screen (no skeleton, no blocking load mask, a page laid out, a frame drawn); the engine's own content-ready is the new 'loaded' and its section XR.editor.loaded. v1 ended XR.editor.ready at xr-host.js's content-ready, 5-8 s before the document showed on long documents.",
   "manifest_marker": {
     "name": "com.xrero.office.perf.TRACE_CONTRACT",
-    "value": 1,
+    "value": 2,
     "where": "<meta-data> inside <application> of app/src/main/AndroidManifest.xml, added in the same change that adds the PerfTrace calls"
   },
   "sections": [
@@ -11,7 +12,7 @@
       "name": "XR.editor.ready",
       "kind": "async",
       "begin": "EditorActivity.onCreate, right after super.onCreate (PerfTrace.editorCreated)",
-      "end": "the first 'ready' from xr-host.js for that editor screen (PerfTrace.editorReady)",
+      "end": "the first 'ready' from web-android/xr-bridge-android.js for that editor screen (PerfTrace.editorReady): the document is laid out, drawn and nothing covers it",
       "metric": "editorReadyFirstMs",
       "target_ms": 5000
     },
@@ -23,6 +24,13 @@
       "metric": "editorLoadFirstMs"
     },
     {
+      "name": "XR.editor.loaded",
+      "kind": "async",
+      "begin": "right before WebView.loadUrl(xr-editor.html ...) (PerfTrace.pageLoad)",
+      "end": "the next 'loaded' from the bridge = xr-host.js's content-ready: the engine has the document, before it is laid out and drawn (PerfTrace.editorLoaded)",
+      "metric": "editorLoadedFirstMs"
+    },
+    {
       "name": "XR.editor.webview",
       "kind": "sync",
       "begin": "before the WebView constructor (PerfTrace.webView { ... })",
@@ -30,5 +38,5 @@
       "metric": "editorWebViewFirstMs"
     }
   ],
-  "fully_drawn": "PerfTrace.editorReady calls Activity.reportFullyDrawn() on the first ready: Android logs 'Fully drawn com.xrero.office/.editor.EditorActivity' (the benchmark's wait signal) and StartupTimingMetric reports it as timeToFullDisplayMs"
+  "fully_drawn": "PerfTrace.editorReady calls Activity.reportFullyDrawn() on the first ready (document on screen): Android logs 'Fully drawn com.xrero.office/.editor.EditorActivity' (the benchmark's wait signal)"
 }

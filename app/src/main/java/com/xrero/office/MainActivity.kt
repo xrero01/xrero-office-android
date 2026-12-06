@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import com.xrero.office.design.XreroTheme
 import com.xrero.office.editor.AppEditorLauncher
+import com.xrero.office.editor.EditorWarmup
 import com.xrero.office.files.DocumentLauncher
 import com.xrero.office.files.XreroFiles
 import com.xrero.office.home.EditorRequest
@@ -45,6 +46,9 @@ import kotlinx.coroutines.launch
  *
  * Debug builds only: a launch with `--ez XR_TEST_SESSION true` starts the local test session (TestSession, compiled
  * out of release builds) - signed in without any xrero.com account.
+ *
+ * While it is on screen (the wall or Home) a Word editor page is pre-warmed behind it when the device can spare the
+ * memory (EditorWarmup, finding F-014): the next Word document opened from here takes that page over.
  */
 class MainActivity : ComponentActivity() {
 
@@ -99,6 +103,21 @@ class MainActivity : ComponentActivity() {
             combine(services.account.signedIn, ShortcutRouter.pending) { signedIn, kind -> if (signedIn) kind else null }
                 .collect { kind -> if (kind != null && ShortcutRouter.take(kind)) newFile(scope, services, kind) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        EditorWarmup.schedule(this)
+    }
+
+    override fun onPause() {
+        EditorWarmup.unschedule()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        EditorWarmup.hostGone(this)
+        super.onDestroy()
     }
 
     override fun onStop() {

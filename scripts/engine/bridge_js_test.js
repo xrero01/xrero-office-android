@@ -57,6 +57,537 @@ function load(cfg) {
            reply: (o) => listener({ data: JSON.stringify(o) }) };
 }
 
+// ---- the editor frame (fix/perf F-014 / F-017): a fake Worker (x2t-worker.js protocol), a fake clock, a small DOM
+const ORIGIN = 'https://appassets.androidplatform.net';
+const X2T_URL = ORIGIN + '/app/x2t/x2t-worker.js?base=' + encodeURIComponent(ORIGIN + '/app/x2t/');
+const tick = (ms) => new Promise((r) => setTimeout(r, ms || 0));
+// wait (real time, up to [ms]) until cond() holds: the bridge polls on real timers, a busy machine is slower than a fixed tick
+const until = async (cond, ms) => { const end = Date.now() + (ms || 5000); while (!cond() && Date.now() < end) await tick(10); return cond(); };
+
+function loadEditor(cfg, o) {
+  o = o || {};
+  const sent = [];
+  let listener = null;
+  const port = { postMessage: (m) => sent.push(m), addEventListener: (type, fn) => { if (type === 'message') listener = fn; } };
+  const fetched = [];
+  const workers = [];
+  // x2t-worker.js as the bridge and xr-host.js see it: requests in, {id, ok, data, media, ms} out, async
+  class FakeWorker {
+    constructor(url) { this.url = url; this.got = []; this.listeners = []; this.errorListeners = []; this.onmessage = null;
+                       this.terminated = false; workers.push(this); }
+    addEventListener(type, fn) { if (type === 'message') this.listeners.push(fn); if (type === 'error') this.errorListeners.push(fn); }
+    terminate() { this.terminated = true; }
+    fail(message) { this.errorListeners.forEach((fn) => fn({ type: 'error', message })); }
+    // listeners in the order they were added, then onmessage (set later by xr-host.js); stopImmediatePropagation works
+    dispatchEvent(e) {
+      let stop = false;
+      e.stopImmediatePropagation = () => { stop = true; };
+      for (const fn of this.listeners) { fn(e); if (stop) return true; }
+      if (typeof this.onmessage === 'function') this.onmessage(e);
+      return true;
+    }
+    postMessage(q) {
+      this.got.push(q);
+      const fail = o.failEarly && q.id === 'xr-early-open';
+      const delay = q.id === 'xr-early-open' ? (o.earlyMs || 0) : 0;
+      if (o.hangEarly && q.id === 'xr-early-open') return;   // a worker that never answers
+      setTimeout(() => this.terminated || this.dispatchEvent({ type: 'message', data: fail
+        ? { id: q.id, ok: false, error: 'x2t exit code 89' }
+        : { id: q.id, ok: true, data: new Uint8Array([q.to.length, 1, 2]).buffer, media: [{ name: 'image1.png', data: new ArrayBuffer(2) }], ms: 42 } }), delay);
+    }
+  }
+  class FakeMessageEvent { constructor(type, init) { this.type = type; this.data = init.data; } }
+  // the page: web-apps' skeleton, its load mask, the engine's page count
+  const dom = { skeleton: true, mask: false, pages: 0 };
+  const el = (key) => ({ key, getClientRects: () => (dom[key] ? [{}] : []) });
+  const appended = [];
+  const observers = [];
+  const document = {
+    activeElement: null,
+    createElement: (tag) => ({ tagName: String(tag).toUpperCase() }),
+    documentElement: o.noRoot ? null : {
+      appendChild(e) { appended.push(e); e.parentNode = this; return e; },
+      removeChild(e) { const i = appended.indexOf(e); if (i >= 0) appended.splice(i, 1); e.parentNode = null; return e; } },
+    getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
+    querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
+  };
+  const clock = { t: 1000 };
+  const performance = { timeOrigin: 5000, now: () => clock.t, getEntriesByType: () => [
+    { name: ORIGIN + '/app/editors/sdkjs/word/sdk-all.js?_dc=1', startTime: 900, duration: 700 },
+    { name: ORIGIN + '/app/editors/web-apps/apps/documenteditor/main/app.js', startTime: 300, duration: 20 },
+    { name: ORIGIN + '/app/editors/web-apps/apps/documenteditor/main/x.css', startTime: 300, duration: 10 } ] };
+  const window = {
+    __xrHostConfig: cfg,
+    xrNative: port,
+    location: { origin: ORIGIN, pathname: o.path === undefined ? '/app/editors/web-apps/apps/documenteditor/main/index.html' : o.path },
+    navigator: {},
+    document,
+    performance,
+    Worker: FakeWorker,
+    MessageEvent: FakeMessageEvent,
+    setTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 2),
+    MutationObserver: class { constructor(fn) { observers.push(this); this.fn = fn; this.on = false; }
+                              observe() { this.on = true; } disconnect() { this.on = false; } },
+    // sdkjs as xr-host.js's patchEngine leaves it: its font loader (and picture URLs) are xr-host.js's
+    AscFonts: { CFontFileLoader: { prototype: { LoadFontAsync: Object.assign(function () {}, { __xr: true }) } } },
+    getComputedStyle: (e) => ({ display: dom[e.key] ? 'block' : 'none', visibility: 'visible' }),
+    __xrApi: o.noPages ? {} : { getCountPages: () => dom.pages },
+  };
+  window.top = window;
+  const ctx = {
+    window, navigator: window.navigator, TextEncoder, DataView, Uint8Array, ArrayBuffer, Promise, JSON, Math, String, Error, Object, Date,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    fetch: (url) => { fetched.push(url); return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new Uint8Array([7, 8, 9]).buffer) }); },
+    location: window.location,
+  };
+  vm.createContext(ctx);
+  vm.runInContext('(function(window, location){' + (o.src || SRC) + '\n}).call(window, window, location);', ctx);
+  const ui = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'ui').map((m) => m.c);
+  const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
+  const calls = () => sent.map((m) => JSON.parse(m)).filter((m) => m.id > 0 && m.cmd !== 'log' && m.cmd !== 'ui');
+  const reply = (o) => listener({ data: JSON.stringify(o) });
+  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
+}
+
+// what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
+function xrHostOpen(H, window) {
+  return H.openFile().then((f) => {
+    const w = new window.Worker(H.x2tBase + 'x2t-worker.js?base=' + encodeURIComponent(H.x2tBase));
+    const answers = [];
+    w.onmessage = (e) => answers.push(e.data);
+    w.postMessage({ id: 1, name: f.name, data: f.data, to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+    return { f, w, answers };
+  });
+}
+
+async function editorFrameTests() {
+  const cfg = { lang: 'ar', theme: 'light', title: 'تقرير.docx', editMenu: '0', read: '0', origin: ORIGIN,
+                open: ORIGIN + '/xr-io/open/tok', binary: true };
+
+  // ---- F-014: the x2t worker and the document's conversion start with the editor frame
+  let t = loadEditor(cfg);
+  ok(t.workers.length === 1 && t.workers[0].url === X2T_URL, 'early: the editor frame starts the x2t worker at document start');
+  ok(t.fetched.length === 1 && t.fetched[0] === cfg.open, 'early: the document is fetched at document start');
+  await tick(5);
+  const early = t.workers[0].got[0];
+  ok(early && early.id === 'xr-early-open' && early.name === 'تقرير.docx' && early.to === 'Editor.bin' &&
+     early.media.length === 0 && early.changes.length === 0 && !early.fromChanges && !early.fonts && !early.formatTo,
+     'early: the same request xr-host.js makes (bytes -> Editor.bin) is sent');
+  ok(t.window.Worker !== t.FakeWorker, 'early: window.Worker is wrapped until xr-host.js takes its worker');
+  let r = await xrHostOpen(t.H, t.window);
+  ok(t.fetched.length === 1, "early: xr-host.js's openFile gets the bytes already fetched (no second fetch)");
+  ok(r.w === t.workers[0] && t.workers.length === 1, "early: xr-host.js's new Worker(x2t-worker.js) is the early worker");
+  ok(t.window.Worker === t.FakeWorker, 'early: window.Worker is the browser one again after that');
+  await tick(5);
+  ok(t.workers[0].got.length === 1, 'early: the conversion is not run twice');
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && new Uint8Array(r.answers[0].data)[0] === 10 &&
+     r.answers[0].media.length === 1 && r.answers[0].ms === 42, "early: xr-host.js gets the early result under its own id");
+  // later requests (save) go to the worker untouched, answers by their ids
+  r.w.postMessage({ id: 2, name: 'Editor.bin', data: new ArrayBuffer(3), to: 'out.docx', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+  await tick(5);
+  ok(t.workers[0].got.length === 2 && t.workers[0].got[1].id === 2 && r.answers.length === 2 && r.answers[1].id === 2,
+     'early: every other request goes to the worker as it is');
+  ok(t.H.openFile !== undefined && (await t.H.openFile()) && t.fetched.length === 2, 'early: a second openFile fetches again');
+  const w2 = new t.window.Worker(X2T_URL);
+  ok(w2 !== r.w && t.workers.length === 2, 'early: a second x2t worker is a new one');
+  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed') === 0) === false, 'early: no failure logged');
+
+  // xr-host.js asks before the early conversion is done: answered when it is
+  t = loadEditor(cfg, { earlyMs: 300 });
+  r = await xrHostOpen(t.H, t.window);
+  await tick(10);
+  ok(r.answers.length === 0, 'early, still converting: no answer yet');
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
+     'early, still converting: answered once the conversion is done ' + JSON.stringify({ n: r.answers.length, got: t.workers[0].got.map((q) => q.id) }));
+
+  // sdk-all.js has just put the desktop's own font loader back (ascdesktop://fonts/, xr-host.js re-patches it on its
+  // next 25 ms tick): the early answer waits for that - delivered before it, the open waits for its fonts for ever
+  t = loadEditor(cfg);
+  await tick(5);
+  const FL = t.window.AscFonts.CFontFileLoader.prototype;
+  FL.LoadFontAsync = function () {};
+  r = await xrHostOpen(t.H, t.window);
+  await tick(60);
+  ok(r.answers.length === 0, "early: no answer while sdkjs's font loader is not xr-host.js's (sdk-all.js just loaded)");
+  FL.LoadFontAsync = Object.assign(function () {}, { __xr: true });
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok && t.workers[0].got.length === 1,
+     'early: answered once xr-host.js has patched it again');
+  // the same for the picture URLs (AscCommon.DocumentUrls)
+  t = loadEditor(cfg);
+  await tick(5);
+  t.window.AscCommon = { DocumentUrls: { prototype: { getImageUrl: function () {}, getUrl: Object.assign(function () {}, { __xr: true }) } } };
+  r = await xrHostOpen(t.H, t.window);
+  await tick(60);
+  ok(r.answers.length === 0, "early: no answer while the picture URLs are not xr-host.js's");
+  t.window.AscCommon.DocumentUrls.prototype.getImageUrl.__xr = true;
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].ok, 'early: answered once they are');
+  // never patched (xr-host.js gone): the document goes anyway after 3 s, and the log says so
+  t = loadEditor(cfg);
+  await tick(5);
+  t.window.AscFonts.CFontFileLoader.prototype.LoadFontAsync = function () {};
+  r = await xrHostOpen(t.H, t.window);
+  await tick(40);
+  t.clock.t += 3001;
+  await until(() => r.answers.length > 0);
+  ok(r.answers.length === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the engine patches of xr-host.js not in place after') === 0),
+     'early: never patched -> answered after 3 s anyway, logged');
+
+  // the engine has no document 20 s after asking (here 50 ms): one 'stall:' line with where it stands; none once loaded
+  const STALL_SRC = SRC.replace('var STALL_MS = 20000;', 'var STALL_MS = 50;');
+  ok(STALL_SRC !== SRC, 'stall: the delay is the constant STALL_MS');
+  t = loadEditor(cfg, { src: STALL_SRC });
+  t.window.__xrApi.isLoadFullApi = true;
+  t.window.AscFonts.CFontFileLoader.prototype.LoadFontAsync = function () {};
+  await t.H.openFile();
+  await until(() => t.logs().some((m) => m.indexOf('stall:') === 0), 2000);
+  const sl = t.logs().filter((m) => m.indexOf('stall:') === 0);
+  const sj = sl.length ? JSON.parse(sl[0].slice(sl[0].indexOf('{'))) : null;
+  ok(sl.length === 1 && sj.api.isLoadFullApi === true && sj.fontLoader === 'sdkjs' && sj.patched === false && sj.marks.open >= 0,
+     'stall: logged with the engine state and whose font loader is in place ' + (sl[0] || '').slice(0, 160));
+  t = loadEditor(cfg, { src: STALL_SRC });
+  await t.H.openFile();
+  t.H.command('ready', '');
+  await tick(120);
+  ok(!t.logs().some((m) => m.indexOf('stall:') === 0), 'stall: nothing when the engine has the document');
+
+  // the early conversion failed: a new worker converts xr-host.js's request (what xr-host.js would have started)
+  t = loadEditor(cfg, { failEarly: true });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && t.workers[0].terminated && t.workers[1].got.length === 1 && t.workers[1].got[0].id === 1 &&
+     r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok,
+     'early failed: a new worker converts the request, the answer reaches xr-host.js through its worker object');
+  ok(t.logs().some((m) => m.indexOf('x2t: the early conversion failed (x2t exit code 89): a new worker converts') === 0),
+     'early failed: logged');
+  r.w.postMessage({ id: 2, name: 'x.docx', data: new ArrayBuffer(3), to: 'out.docx', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+  await until(() => r.answers.length > 1);
+  ok(t.workers[1].got.length === 2 && t.workers[1].got[1].id === 2 && r.answers[1].id === 2 && t.workers[0].got.length === 1,
+     "early failed: xr-host.js's later requests (a save) go to the new worker");
+
+  // the early worker reports an error after xr-host.js asked: the same take-over
+  t = loadEditor(cfg, { hangEarly: true });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await tick(20);
+  ok(r.answers.length === 0, 'early worker error: nothing before it');
+  t.workers[0].fail('out of memory');
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && t.workers[1].got[0].id === 1 && r.answers.length === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the early worker failed (out of memory): a new worker converts') === 0),
+     'early worker error: a new worker converts, logged');
+
+  // the early worker never answers: after EARLY_MAX_MS (here 100 ms) a new worker converts
+  const HANG_SRC = SRC.replace('var EARLY_MAX_MS = 20000;', 'var EARLY_MAX_MS = 100;');
+  ok(HANG_SRC !== SRC, 'early: the time limit is the constant EARLY_MAX_MS');
+  t = loadEditor(cfg, { hangEarly: true, src: HANG_SRC });
+  await tick(5);
+  r = await xrHostOpen(t.H, t.window);
+  await tick(30);
+  ok(r.answers.length === 0, 'early, no answer: xr-host.js waits for the time limit');
+  await until(() => r.answers.length > 0);
+  ok(t.workers.length === 2 && r.answers.length === 1 && r.answers[0].id === 1 && r.answers[0].ok &&
+     t.logs().some((m) => m.indexOf('x2t: the early worker did not answer in 100 ms: a new worker converts') === 0),
+     'early, no answer: a new worker converts after the time limit, logged');
+
+  // ... and when that happens before xr-host.js asked for a worker, xr-host.js simply starts its own
+  t = loadEditor(cfg, { hangEarly: true, src: HANG_SRC });
+  await until(() => t.window.Worker === t.FakeWorker);
+  r = await xrHostOpen(t.H, t.window);
+  await until(() => r.answers.length > 0);
+  ok(t.window.Worker === t.FakeWorker && t.workers.length === 2 && r.w === t.workers[1] && r.answers[0].ok && t.workers[0].terminated,
+     'early, no answer before xr-host.js asked: xr-host.js gets a new worker of its own');
+
+  // a request that is not the open conversion (other bytes) is not answered from the early result
+  t = loadEditor(cfg);
+  await tick(5);
+  {
+    await t.H.openFile();
+    const w = new t.window.Worker(X2T_URL), answers = [];
+    w.onmessage = (e) => answers.push(e.data);
+    w.postMessage({ id: 1, name: 'other.docx', data: new ArrayBuffer(5), to: 'Editor.bin', media: [], changes: [], fromChanges: false, fonts: null, formatTo: 0 });
+    await tick(10);
+    ok(t.workers[0].got.length === 2 && answers.length === 1 && answers[0].id === 1, 'early: other bytes are converted normally');
+  }
+
+  // PDFs (opened by the PDF editor itself) and frames that are not the editor: nothing early
+  t = loadEditor(Object.assign({}, cfg, { title: 'scan.pdf' }), { path: '/app/editors/web-apps/apps/pdfeditor/main/index.html' });
+  ok(t.workers.length === 0 && t.fetched.length === 0 && t.window.Worker === t.FakeWorker, 'early: nothing for a PDF');
+  await t.H.openFile();
+  ok(t.fetched.length === 1, 'PDF: openFile fetches when asked');
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(t.workers.length === 0 && t.fetched.length === 0 && t.window.Worker === t.FakeWorker, 'early: nothing in the top frame');
+
+  // ---- F-014: sdkjs's engine (sdk-all-min.js, sdk-all.js) is preloaded from the editor frame's start
+  const pre = (tt) => tt.appended.filter((e) => e.tagName === 'LINK' && e.rel === 'preload' && e.as === 'script').map((e) => e.href);
+  t = loadEditor(cfg);
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/word/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/word/sdk-all.js'].join(),
+     'preload: the document editor frame preloads word/sdk-all-min.js + sdk-all.js ' + JSON.stringify(pre(t)));
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/cell/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/cell/sdk-all.js'].join(),
+     'preload: spreadsheets preload cell/');
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pptx' }), { path: '/app/editors/web-apps/apps/presentationeditor/main/index.html' });
+  ok(pre(t).join() === [ORIGIN + '/app/editors/sdkjs/slide/sdk-all-min.js', ORIGIN + '/app/editors/sdkjs/slide/sdk-all.js'].join(),
+     'preload: presentations preload slide/');
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pdf' }), { path: '/app/editors/web-apps/apps/pdfeditor/main/index.html' });
+  ok(pre(t).length === 0, 'preload: nothing in the PDF editor');
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(pre(t).length === 0, 'preload: nothing in the top frame');
+  // document start before the parser made <html>: the links go in as soon as it has
+  t = loadEditor(cfg, { noRoot: true });
+  ok(pre(t).length === 0 && t.observers.length >= 1 && t.observers.every((m) => m.on), 'preload: no <html> yet -> waits for it');
+  t.document.documentElement = { appendChild: (e) => { t.appended.push(e); return e; } };
+  t.observers.forEach((m) => m.fn([]));
+  ok(pre(t).length === 2 && pre(t)[1] === ORIGIN + '/app/editors/sdkjs/word/sdk-all.js' && t.observers.every((m) => !m.on),
+     'preload: added once <html> exists, then stops watching');
+
+  // ---- F-014: web-apps' loading animations (skeleton pulse, mask spinner) stand still until the document is shown
+  const still = (tt) => tt.appended.filter((e) => e.tagName === 'STYLE' && e.id === 'xr-still-loading');
+  t = loadEditor(cfg);
+  ok(still(t).length === 1 && /#loading-mask \.placeholder,#loading-mask \.placeholder \*,#loadmask-spinner\{animation:none!important\}/.test(still(t)[0].textContent),
+     'still: the editor frame stops the skeleton and spinner animations from its start ' + JSON.stringify(still(t).map((e) => e.textContent)));
+  t.H.command('ready', '');
+  await tick(60);
+  ok(still(t).length === 1, 'still: still while the skeleton is up');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().indexOf('ready') >= 0);
+  ok(still(t).length === 0, 'still: the style goes once the document is shown (later masks turn again)');
+  for (const [kind, title] of [['spreadsheeteditor', 'a.xlsx'], ['presentationeditor', 'a.pptx'], ['pdfeditor', 'a.pdf']]) {
+    t = loadEditor(Object.assign({}, cfg, { title }), { path: '/app/editors/web-apps/apps/' + kind + '/main/index.html' });
+    ok(still(t).length === 1, 'still: ' + kind + ' too');
+  }
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(still(t).length === 0, 'still: nothing in the top frame');
+  t = loadEditor(cfg, { noRoot: true });
+  ok(still(t).length === 0, 'still: no <html> yet -> waits for it');
+  t.document.documentElement = { appendChild: (e) => { t.appended.push(e); return e; } };
+  t.observers.forEach((m) => m.fn([]));
+  ok(still(t).length === 1, 'still: added once <html> exists');
+
+  // ---- F-017: 'loaded' at the engine's content-ready, 'ready' once the document is on screen
+  t = loadEditor(cfg);
+  t.H.command('ready', '');
+  ok(t.ui().join() === 'loaded', "ready: 'loaded' goes at once, 'ready' waits");
+  t.H.command('ready', '');                              // xr-host.js says it twice (content-ready + AscDesktopEditor)
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not while the skeleton is on screen');
+  t.dom.skeleton = false; t.dom.mask = true; t.dom.pages = 2;
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not while the "Loading document" mask is on screen');
+  t.dom.mask = false; t.dom.pages = 0;
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: not before a page is laid out');
+  t.clock.t += 700;
+  t.dom.pages = 3;
+  await until(() => t.ui().length > 1 && t.logs().some((m) => m.indexOf('perf ') === 0));
+  ok(t.ui().join() === 'loaded,ready', 'ready: once nothing covers the document, a page is laid out and drawn (one ready)');
+  const lg = t.logs();
+  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3\)$/.test(m)), 'ready: logged as shown');
+  const pl = lg.filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.pages === 3,
+     'ready: the profile line has the milestones (ms from the top frame start) ' + JSON.stringify(pl && pl.marks));
+  ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0 && pl.sdkFetches === 1,
+     'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
+  t.H.command('ready', '');
+  ok(t.ui().join() === 'loaded,ready,ready', 'ready: later readys go as they come');
+  await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
+  const pa = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pa && pa.shown === 1700 && pa.lt.n === 0 && pa.pack === null, 'ready: 3 s later, a line with the main-thread work after ready ' + JSON.stringify(pa));
+
+  // the profile line's boot stretch (editor frame start -> 'loaded' when sdkjs never asked): fetch / long-task time in it
+  t = loadEditor(cfg);
+  t.clock.t = 2000;
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
+  const pb = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(pb && pb.nres === 3 && pb.boot && pb.boot.ms === 1000 && pb.boot.n === 1 && pb.boot.net === 600 && pb.boot.cpu === 0 &&
+     pb.opening === null, 'ready: the profile line has the boot stretch ' + JSON.stringify(pb && { nres: pb.nres, boot: pb.boot }));
+
+  // the open-end steps of Writer's engine are timed for the profile line; behaviour (this, arguments, result) unchanged
+  // (the style gallery excepted: built after the document is shown, below)
+  t = loadEditor(cfg);
+  const calls = [];
+  function FakeApi() {}
+  FakeApi.prototype.GenerateStyles = function (a) { calls.push(['styles', this, a]); t.clock.t += 400; return 'r'; };
+  FakeApi.prototype._openDocumentEndCallback = function () { t.clock.t += 100; this.GenerateStyles(7); return 'e'; };
+  t.window.Asc = { asc_docs_api: FakeApi };
+  // the document (AscWord.CDocument), the API object's own sendEvent (xr-host.js's wrapper) and its editor control
+  function FakeDoc() {}
+  FakeDoc.prototype.RecalculateFromStart = function (u) { calls.push(['recalc', this, u]); t.clock.t += 700; return 'd'; };
+  FakeDoc.prototype.End_SilentMode = function () { t.clock.t += 50; };
+  t.window.AscWord = { CDocument: FakeDoc };
+  const xa = t.window.__xrApi;
+  xa.sendEvent = function (name, v) { calls.push(['event', this, name, v]); t.clock.t += name === 'asc_onUpdateChartStyles' ? 250 : 5; return v; };
+  xa.WordControl = { InitControl() { calls.push(['init', this]); t.clock.t += 300; } };
+  await t.H.openFile();
+  const api = new FakeApi(), doc = new FakeDoc();
+  ok(api._openDocumentEndCallback() === 'e' && calls.length === 0,
+     'steps: the wrapped methods behave as before (the open-end task; its style gallery waits)');
+  ok(doc.RecalculateFromStart(true) === 'd' && calls[0][1] === doc && calls[0][2] === true && (doc.End_SilentMode(), true) &&
+     xa.sendEvent('asc_onUpdateChartStyles', 3) === 3 && calls[1][1] === xa && calls[1][3] === 3 && xa.sendEvent('asc_onFocusObject') === undefined &&
+     (xa.WordControl.InitControl(), calls[3][0] === 'init' && calls[3][1] === xa.WordControl),
+     'steps: the document methods, the API object sendEvent and InitControl behave as before');
+  t.window.requestIdleCallback = (fn) => setTimeout(fn, 5);
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.logs().some((m) => m.indexOf('perf ') === 0));
+  const ps = t.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(ps && ps.steps && ps.steps._openDocumentEndCallback === 100 && !('GenerateStyles' in ps.steps),
+     'steps: the profile line has the open-end steps, without the style gallery ' + JSON.stringify(ps && ps.steps));
+  ok(ps && ps.steps && ps.steps['doc.RecalculateFromStart'] === 700 && ps.steps['doc.End_SilentMode'] === 50 &&
+     ps.steps['ev.asc_onUpdateChartStyles'] === 250 && !('ev.asc_onFocusObject' in ps.steps) && ps.steps.InitControl === 300,
+     'steps: ... the document steps, the engine events over 20 ms and InitControl too');
+  await until(() => calls.some((c) => c[0] === 'styles'));
+  const st1 = calls.filter((c) => c[0] === 'styles');
+  ok(st1.length === 1 && st1[0][1] === api && st1[0][2] === 7, 'styles: the gallery is built once after ready, as sdkjs asked (this, arguments)');
+  const n0 = calls.length;
+  api._openDocumentEndCallback(); doc.RecalculateFromStart(); xa.sendEvent('asc_onUpdateChartStyles'); xa.WordControl.InitControl();
+  ok(calls.length === n0 + 4 && calls[n0][0] === 'styles', 'steps: after ready the methods run untimed, the gallery at once');
+  const after = t.logs().filter((m) => m.indexOf('perf ') === 0).length;
+  ok(after === 1, 'steps: one profile line');
+  await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
+  const pas = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown, 'styles: the perf-after line has its time ' + JSON.stringify(pas && pas.styles));
+  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms\)$/.test(m)), 'styles: logged');
+
+  // F-014 round 2: the style gallery waits for the document to be on screen. Several calls during the open: one build,
+  // the last call's, once the page is idle after 'ready'; none before 'ready'; without an idle callback, a timer
+  t = loadEditor(cfg);
+  const sc = [];
+  function SApi() {}
+  SApi.prototype.GenerateStyles = function (a) { sc.push([this, a, t.ui().join()]); };
+  t.window.Asc = { asc_docs_api: SApi };
+  await t.H.openFile();
+  const sa = new SApi();
+  sa.GenerateStyles(1); sa.GenerateStyles(2);
+  ok(sc.length === 0, 'styles: not built while the document is opening (sdkjs asked twice)');
+  t.H.command('ready', '');
+  await tick(30);
+  ok(sc.length === 0, "styles: not at 'loaded' either (the document is not on screen yet)");
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().join() === 'loaded,ready');
+  ok(sc.length === 0, 'styles: not in the same task as ready');
+  await until(() => sc.length > 0, 3000);
+  ok(sc.length === 1 && sc[0][0] === sa && sc[0][1] === 2 && sc[0][2] === 'loaded,ready',
+     'styles: built once after ready, the last call (no idle callback: the timer) ' + JSON.stringify(sc.map((c) => [c[1], c[2]])));
+  await tick(1200);
+  ok(sc.length === 1, 'styles: not twice');
+  sa.GenerateStyles(3);
+  ok(sc.length === 2 && sc[1][1] === 3, 'styles: a later call runs at once');
+  // never asked during the open: nothing to build after ready
+  t = loadEditor(cfg);
+  const sn = [];
+  function NApi() {}
+  NApi.prototype.GenerateStyles = function () { sn.push(1); };
+  t.window.Asc = { asc_docs_api: NApi };
+  await t.H.openFile();
+  t.H.command('ready', '');
+  t.dom.skeleton = false; t.dom.pages = 1;
+  await until(() => t.ui().join() === 'loaded,ready');
+  await tick(1300);
+  ok(sn.length === 0 && !t.logs().some((m) => m.indexOf('styles:') === 0), 'styles: nothing asked, nothing built');
+  // spreadsheets and presentations: untouched (Writer only)
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  const sx = [];
+  function XApi() {}
+  XApi.prototype.GenerateStyles = function () { sx.push(1); };
+  t.window.Asc = { asc_docs_api: XApi };
+  await t.H.openFile();
+  new XApi().GenerateStyles();
+  ok(sx.length === 1, 'styles: other editors build theirs as before');
+
+  // ---- F-014 round 2: a pre-warmed page (cfg.warm, no document yet): the editor frame asks the app once ('warm'),
+  // boots, starts its x2t worker, and sdkjs's request for the document waits until the app hands one over
+  const wcfg = { lang: 'ar', theme: 'light', title: '', editMenu: '0', read: '0', origin: ORIGIN, warm: true, binary: true };
+  t = loadEditor(wcfg);
+  let wq = t.calls().filter((m) => m.cmd === 'warm');
+  ok(wq.length === 1, 'warm: the editor frame asks the app for its document at document start');
+  ok(t.workers.length === 1 && t.workers[0].url === X2T_URL, 'warm: the x2t worker starts at once (its start-up is part of the warm-up)');
+  ok(t.fetched.length === 0, 'warm: nothing is fetched before a document is handed over');
+  let wopen = null, wr = null;
+  xrHostOpen(t.H, t.window).then((x) => { wr = x; });
+  await tick(30);
+  ok(wr === null && t.fetched.length === 0 && t.workers[0].got.length === 0, "warm: sdkjs's request for the document waits");
+  ok(t.logs().filter((m) => /^warm: sdkjs waits for its document \(booted in \d+ ms\)$/.test(m)).length === 1,
+     'warm: the app is told that the page has booted (sdkjs waits) ' + JSON.stringify(t.logs().filter((m) => m.indexOf('warm') === 0)));
+  t.clock.t = 7000;
+  t.reply({ id: wq[0].id, ok: true, value: { title: 'تقرير.docx', open: ORIGIN + '/xr-io/open/tok2' } });
+  await until(() => wr !== null);
+  ok(t.fetched.length === 1 && t.fetched[0] === ORIGIN + '/xr-io/open/tok2', 'warm: once handed over, the document is fetched from its route');
+  ok(wr && wr.f.name === 'تقرير.docx' && t.H.title === 'تقرير.docx', 'warm: xr-host.js gets the document under its name (and XreroHost.title)');
+  ok(wr && wr.w === t.workers[0] && t.workers.length === 1, "warm: xr-host.js's x2t worker is the one started with the page");
+  await until(() => wr.answers.length > 0);
+  ok(wr.answers.length === 1 && wr.answers[0].id === 1 && wr.answers[0].ok && t.workers[0].got.length === 1 &&
+     t.workers[0].got[0].id === 'xr-early-open' && t.workers[0].got[0].name === 'تقرير.docx',
+     'warm: the conversion runs once (the early request, under the document name) and xr-host.js gets it');
+  ok(t.logs().some((m) => /^warm: the document came 7000 ms after the page started \(sdkjs had asked for it at \d+ ms\)$/.test(m)),
+     'warm: logged, with whether sdkjs had asked already ' + JSON.stringify(t.logs().filter((m) => m.indexOf('warm') === 0)));
+  // handed over before sdkjs asks: the bytes are fetched at once and handed over when it does
+  t = loadEditor(wcfg);
+  wq = t.calls().filter((m) => m.cmd === 'warm');
+  t.reply({ id: wq[0].id, ok: true, value: { title: 'a.docx', open: ORIGIN + '/xr-io/open/tok3' } });
+  await until(() => t.workers[0].got.length > 0);
+  ok(t.fetched.length === 1 && t.workers[0].got[0].name === 'a.docx', 'warm, handed over first: fetched and converted at once');
+  wr = await xrHostOpen(t.H, t.window);
+  ok(t.fetched.length === 1 && wr.f.name === 'a.docx', 'warm, handed over first: openFile gets those bytes (no second fetch)');
+  await until(() => wr.answers.length > 0);
+  ok(wr.answers.length === 1 && wr.answers[0].ok && t.workers[0].got.length === 1, 'warm, handed over first: converted once');
+  ok(t.logs().some((m) => /sdkjs had not asked for it yet/.test(m)), 'warm, handed over first: logged as such');
+  ok(!t.logs().some((m) => m.indexOf('warm: sdkjs waits') === 0), 'warm, handed over first: sdkjs never waited, never said');
+  // the app answers without a document (never in the app; a broken answer): the open fails, the log says why
+  t = loadEditor(wcfg);
+  wq = t.calls().filter((m) => m.cmd === 'warm');
+  let werr = null;
+  t.H.openFile().then(null, (e) => { werr = e; });
+  t.reply({ id: wq[0].id, ok: true, value: null });
+  await until(() => werr !== null);
+  ok(werr && /no document/.test(werr.message) && t.logs().some((m) => m === 'warm: the app gave no document'),
+     'warm: no document in the answer -> the open fails, logged');
+  // only the editor frame asks; a page that is not warm never asks
+  t = loadEditor(wcfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(t.calls().length === 0 && t.workers.length === 0, 'warm: the top frame (xr-editor.html) does not ask');
+  t = loadEditor(cfg);
+  ok(t.calls().filter((m) => m.cmd === 'warm').length === 0, 'warm: a cold page never asks');
+
+  // the mask never goes: 'ready' anyway after 20 s, and says so
+  t = loadEditor(cfg);
+  t.H.command('ready', '');
+  await tick(60);
+  t.clock.t += 20001;
+  await until(() => t.ui().length > 1);
+  ok(t.ui().join() === 'loaded,ready' && t.logs().some((m) => m.indexOf('shown: NOT confirmed after') === 0),
+     'ready: reported after 20 s when the page never shows, with a log line');
+
+  // spreadsheets (no page count): skeleton and mask only
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  t.dom.skeleton = false;
+  t.H.command('ready', '');
+  await until(() => t.ui().length > 1);
+  ok(t.ui().join() === 'loaded,ready', 'ready: an editor without a page count is ready once nothing covers it');
+
+  // a document with no page at all (an empty presentation): ready after 3 s without one
+  t = loadEditor(Object.assign({}, cfg, { title: 'a.pptx' }));
+  t.dom.skeleton = false;
+  t.H.command('ready', '');
+  await tick(80);
+  ok(t.ui().join() === 'loaded', 'ready: waits for a page');
+  t.clock.t += 3000;
+  await until(() => t.ui().length > 1);
+  ok(t.ui().join() === 'loaded,ready', 'ready: no page after 3 s -> ready anyway');
+
+  // other commands are untouched
+  t = loadEditor(cfg);
+  t.H.command('state', '{"bold":true}');
+  t.H.command('modified', '1');
+  ok(t.ui().join() === 'state,modified', 'other commands go at once, as before');
+}
+
 (async () => {
   // ---- API shape (iOS bridgeScript members + platform)
   const cfg = { lang: 'ar', theme: 'dark', title: 'تقرير.docx', editMenu: '0', read: '0',
@@ -214,7 +745,7 @@ function load(cfg) {
     const PORT = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'androidTest', 'assets', 'xrtest', 'port.js'), 'utf8');
     for (const binary of [true, false]) {
       const loc = { origin: 'https://appassets.androidplatform.net', search: '?doctype=word&title=ime-test.docx&lang=ar&theme=light' };
-      const w = { location: loc, navigator: {} };
+      const w = { location: loc, navigator: {}, setTimeout };
       function El(id) { this.id = id; }
       El.prototype.focus = function () {};
       w.HTMLElement = El;
@@ -240,8 +771,13 @@ function load(cfg) {
       const s = w.__xrSaved;
       ok(r === true && s && s.size === doc.length && Buffer.from(s.b64, 'base64').equals(Buffer.from(doc)),
         'harness port: a save arrives whole in top.__xrSaved and is answered (' + (binary ? 'XRB1 envelope' : '4 MB base64 chunks') + ')');
+      // F-017: 'loaded' at once, 'ready' once the bridge has looked at the page (this stand-in document has no
+      // getElementById / querySelector: the screen check must not throw, and 'ready' still comes)
       HH.command('ready', '');
-      ok((w.__xrCmds || []).some((x) => x[0] === 'ready'), 'harness port: ui commands reach top.__xrCmds');
+      const has = (c) => (w.__xrCmds || []).some((x) => x[0] === c);
+      ok(has('loaded') && !has('ready'), 'harness port: ui commands reach top.__xrCmds (loaded at once, ready not yet)');
+      for (let i = 0; i < 60 && !has('ready'); i++) await new Promise((res) => setTimeout(res, 50));
+      ok(has('ready'), 'harness port: ready reaches top.__xrCmds after the screen check (document without getElementById)');
       ok((await HH.pickFile('image')) === null, 'harness port: pick answers null');
     }
   }
@@ -316,6 +852,8 @@ function load(cfg) {
   vm.createContext(c2);
   vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', c2);
   ok(w2.XreroHost === undefined, 'no window.xrNative -> no XreroHost');
+
+  await editorFrameTests();
 
   console.log(failed ? 'RESULT FAIL (' + failed + ')' : 'RESULT PASS');
   process.exit(failed ? 1 : 0);
