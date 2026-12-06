@@ -559,6 +559,14 @@ final class KeyboardPlayer {
                     expected.add(cur);
                     break;
                 }
+                case "setSelectionRelRange": {           // select from caret+a to caret+b (e.g. -2, 0: the 2 before it)
+                    int cur = absCursor(ic), a = cur + c.getInt(1), b = cur + c.getInt(2);
+                    boolean r = ic.setSelection(a, b);
+                    log("setSelection", r, a, b);
+                    selA = a;
+                    cursor = b;
+                    break;
+                }
                 case "sendKeyEvent": key(ic, KeyEvent.keyCodeFromString("KEYCODE_" + c.getString(1))); break;
                 case "beginBatchEdit": call(ic, "beginBatchEdit"); break;
                 case "endBatchEdit": call(ic, "endBatchEdit"); break;

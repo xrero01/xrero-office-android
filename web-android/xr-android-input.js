@@ -44,8 +44,8 @@
     on: true,
     installed: false,
     opts: { context: 32 },
-    stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0, context: 0,
-             kept: 0, errors: 0, lastError: '' },
+    stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
+             recomposeRefused: 0, context: 0, kept: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -231,7 +231,7 @@
     api.Replace_CompositeText([]);
     t.compositeEnd();
     if (!isBeforeCaret(api, gone)) {
-      X.stats.refused++;
+      X.stats.recomposeRefused++;                                    // fix 2 could not place it (not fix 1's 'refused')
       t.TextBeforeComposition = before;
       t.compositeStart();
       return;
