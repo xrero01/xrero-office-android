@@ -495,6 +495,43 @@ build; the 2 GB job's first attempt lost head round 2's pull - `adb pull` failed
   every cold open (a document opened from another app: 5.4 / 5.6 s here, 7.3-8.4 s on slower hosts) and every 2 GB
   open (5.0-5.7 s here; no pre-warm by policy, so only the style gallery's -1 to -9 %). F-014 stays open.
 
+### fix/perf round 2 rebased onto main 8c1ffaa (head 1f76dda): runs 47669666170 (A/B) and 47669673057 (build)
+
+After the rebase (main e5d3de4 -> 8c1ffaa: WebView gate, release, QA, scan) plus 84897a0 (the pre-warmed page follows
+the WebView gate), 7151859 (the A/B pulls file by file) and 1520208 (report units). `perf-fix.yml` run
+[47669666170](https://github.com/xrero01/xrero-office-android/actions/runs/47669666170): base = round 1's head as
+rebased (4289c93), head = 1f76dda, n = 10 per row and build; every job green, the 2 GB job pulled all six run folders
+file by file (5 result files each). This run's hosts were the slowest of the three (base new document 8888 ms, against
+5465 in run 47661788535): compare within a row.
+
+| `XR.editor.ready`, target <= 5000 | normal base | normal head | 2 GB base | 2 GB head |
+|---|---|---|---|---|
+| New document, editor started directly (cold) | 8888 | 8552 (7160-9476, -4 %) | 7833 | 7013 (6220-7643, -10 %) |
+| 50-page Arabic, editor started directly (cold) | 10214 | 9710 (8340-10452, -5 %) | 8343 | 7765 (6938-8693, -7 %) |
+| New document, from Home after 8 s | 8620 | 5598 (2878-5918, -35 %) | 7685 | 7124 (6975-7647, -7 %, no pre-warm: low-RAM) |
+| 50-page Arabic, from Home after 8 s | 9012 | 6048 (3594-6828, -33 %) | 8036 | 7781 (6455-8054, -3 %, no pre-warm: low-RAM) |
+
+- Pre-warmed page taken over 10 / 10 (normal), booted before the tap 10 / 10; from Home the engine has the document
+  (`XR.editor.loaded`) at 2912 / 3071 ms (base 6526 / 6689), then hand-over -> on screen takes 3608 / 3869 ms on these
+  hosts (2303 / 2522 in run 47661788535): the draw, not the engine (software GL, see above).
+- Style gallery: open-end task 2586 -> 775 / 2458 -> 1260 ms (cold), page `'loaded' -> on screen` 2180 -> 874 /
+  2008 -> 1092 ms. Memory: Home with the warm page app 29 -> 92 MB + a 317 MB renderer (normal only); after the
+  50-page open 472 -> 472 MB normal, 491 -> 495 MB 2 GB; no kill.
+- F-017 `ReadySignalTest`: pre-fix FAIL (3114 / 7076 ms), head PASS (109 / 123 ms).
+- **Typing safety** (build.yml run [47669673057](https://github.com/xrero01/xrero-office-android/actions/runs/47669673057),
+  1f76dda; first attempt's build job failed resolving the Kotlin compose Gradle plugin from the plugin portal - the
+  same run's other build job resolved it - and was re-run): EngineSpikeTest 15 / 15 on the API 36 phone AND tablet -
+  EN x 3, AR x 3, EN + AR in a pre-warmed editor, saved .docx checked by check_engine.py (58 PASS, 0 FAIL each);
+  EngineSpikeTest#o (the pre-warmed page and the WebView gate: "just changed" -> `WebView gate: UNAVAILABLE`, "too
+  old" -> `WebView gate: TOO_OLD`, real WebView 133 READY -> may start) PASS on both; ciRelease (R8) and API 29 PASS;
+  keyboard corpus API 33 / 36 PASS (layer on: all 127 rows; the 24 FAILs are the layer-off baseline column). Every
+  job of the run green.
+  The tablet's Enter-order failure of run 47661790241 (main's too) did not occur in this run: it is intermittent.
+- **Target, re-reported:** the gain is steady (from Home -33 to -39 % on the normal profile in all three runs; cold
+  -0 to -11 %; 2 GB -1 to -11 %), the absolute time follows the runner: from Home on the normal profile 3.3 / 3.8 s
+  (fast hosts), 4.8 / 5.6 s, 5.6 / 6.0 s (slow hosts) - within 5 s only on the fast hosts. Cold opens (5.4-9.7 s) and
+  2 GB opens (5.0-7.8 s) are over it in every run. **F-014 stays open.**
+
 ### main d93e4c4 as merged (the product as it stands): run [47588084802](https://github.com/xrero01/xrero-office-android/actions/runs/47588084802)
 
 feat/perf 5ba4062 = main d93e4c4 (engine, account wall, Home, editor chrome, files) + the perf module, 2026-12-06.
