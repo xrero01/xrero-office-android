@@ -2,29 +2,20 @@ name: files
 # The files layer (module :files). Unit tests + lint + the app's merged manifest, then the instrumented tests on
 # emulators (API 36 = target, API 29 = minSdk) with a second app handing documents over and a real reboot between the
 # two phases of the persisted-permission test. No secrets, no signing, nothing published.
-# Runs on pushes to main that touch the files layer or the build, and on demand for any branch:
-#   gh workflow run files.yml --ref <branch>
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# On demand for any branch: gh workflow run files.yml --ref <branch> (or build.yml -f modules=files)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "files/**"
-      - "files-fixtures/**"
-      - "scripts/files/**"
-      - ".github/workflows/files.yml"
-      - "app/src/main/AndroidManifest.xml"
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: files-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'files' && format('files-{0}', github.ref) || format('files-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:

@@ -5,24 +5,11 @@ name: ui
 # lint, debug + release builds (the release dex must not contain the test session), and the instrumented tests on
 # emulators (API 36 + 29): the wall with no way past, the debug test session -> Home -> a real blank -> editor ->
 # sign out -> wall. No secrets, no signing; one made-up sign-in reaches xrero.com (login only, no account is made).
-# Runs on pushes to main that touch the screens, the app module or the build, and on demand for any branch:
-#   gh workflow run ui.yml --ref <branch>
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# On demand for any branch: gh workflow run ui.yml --ref <branch> (or build.yml -f modules=ui)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "ui/**"
-      - "app/src/**"
-      - "web/templates/**"
-      - "scripts/ui/**"
-      - "tools/release/check_strings.py"
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - ".github/workflows/ui.yml"
+  workflow_call:
 
 permissions:
   contents: read
@@ -33,7 +20,10 @@ env:
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 concurrency:
-  group: ui-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'ui' && format('ui-{0}', github.ref) || format('ui-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:

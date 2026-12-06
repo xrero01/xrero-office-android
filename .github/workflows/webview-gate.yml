@@ -15,33 +15,22 @@ name: webview-gate
 #                 the real WebView turned off / on under the screen; scripted update-while-away; Arabic.
 #                 API 30 and 33 images only record what their stock WebView decides (expect: measure) - evidence for
 #                 the minSdk question in docs/webview/WEBVIEW-MINIMUM.md
-# Runs on pushes to main that can move the measured minimum or touch the gate (the web layer and its package pin, the
-# gate code, its scripts and docs), and on demand for any branch: gh workflow run webview-gate.yml --ref <branch>.
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# On demand for any branch: gh workflow run webview-gate.yml --ref <branch> (or build.yml -f modules=webview-gate).
 # No secrets, debug builds only. A push whose commit message contains [gate-only] runs only jobs 4-5 (Android changes
-# that cannot move the measured minimum).
+# that cannot move the measured minimum); scripts/ci/green.py reports such a run as PARTIAL.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "web-android/**"
-      - "vendor/**"
-      - "scripts/editors.lock"
-      - "scripts/assemble_web.sh"
-      - "app/src/main/java/com/xrero/office/webview/**"
-      - "app/src/debug/java/com/xrero/office/webview/**"
-      - "app/src/androidTestDebug/java/com/xrero/office/webview/**"
-      - "app/src/test/java/com/xrero/office/webview/**"
-      - "scripts/webview/**"
-      - "docs/webview/**"
-      - ".github/workflows/webview-gate.yml"
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: webview-gate-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'webview-gate' && format('webview-gate-{0}', github.ref) || format('webview-gate-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -231,7 +220,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests, lint, debug APK, androidTest APK
-        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest
 
       - name: APKs + reports
         if: ${{ always() }}

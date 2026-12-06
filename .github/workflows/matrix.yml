@@ -136,7 +136,8 @@ jobs:
 
       - name: Build
         working-directory: subject
-        run: ./gradlew --no-daemon --stacktrace $RETRY :app:assembleDebug :xr-matrix:assembleDebug
+        # the harness's retry wrapper (the subject commit may predate it); ./gradlew is the subject's
+        run: bash "$GITHUB_WORKSPACE/harness/scripts/ui/gradle-retry.sh" --no-daemon --stacktrace $RETRY :app:assembleDebug :xr-matrix:assembleDebug
 
       - name: Collect APKs
         run: |

@@ -4,26 +4,21 @@ name: editor-chrome
 # library (R8 consumer rules) and a check that it carries no test code. Job "device": the device suite
 # (editor-chrome/src/androidTest) on an Android 15 emulator - Google's Accessibility Test Framework through Compose's
 # enableAccessibilityChecks on every chrome state, EN / AR, font 100 % / 200 %. No secrets, no signing, no web assets.
-# Runs on every push to main that touches the module or the Gradle build (it keeps running after the merge), and by
-# hand on any branch: gh workflow run editor-chrome.yml --ref <branch>. main's build.yml also runs testDebugUnitTest +
-# lint for every module.
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# By hand on any branch: gh workflow run editor-chrome.yml --ref <branch> (or build.yml -f modules=editor-chrome).
+# build.yml's own checks job also runs testDebugUnitTest + lint for every module.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - editor-chrome/**
-      - build.gradle.kts
-      - settings.gradle.kts
-      - gradle.properties
-      - gradle/**
-      - .github/workflows/editor-chrome.yml
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: editor-chrome-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'editor-chrome' && format('editor-chrome-{0}', github.ref) || format('editor-chrome-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 env:
@@ -123,7 +118,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Build the device suite (test APK with the library)
-        run: ./gradlew --no-daemon --stacktrace $RETRY :editor-chrome:assembleDebugAndroidTest
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY :editor-chrome:assembleDebugAndroidTest
 
       - name: Enable KVM
         run: |
