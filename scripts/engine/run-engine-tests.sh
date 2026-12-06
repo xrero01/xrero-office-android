@@ -10,12 +10,16 @@
 #                                   Back after a save that went to a copy shows the copy notice first, the keyboard
 #                                   corpus's failing-at-baseline sequences typed into the shipped editor
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
+#   5. ClipboardTest              - Copy / Cut / Paste through the system clipboard (read back with ClipboardManager):
+#                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
+# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl clipboard"; "typing" = only the two
+# typing-safety tests of EngineSpikeTest (build.yml's API 33 / WebView 109 clipboard job runs "gate typing clipboard").
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
 # system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
 # Env:
 #   ENGINE_ONLY=<class[#method]>  run only that (the keyboard jobs: EngineSpikeTest#l_..., the corpus's failing-at-
-#                                 baseline sequences in the shipped editor), not steps 1-4
+#                                 baseline sequences in the shipped editor), not steps 1-5
 #   STRICT_SKIP=1                 a SKIPPED test (an assumption: the WebView cannot run the editor) fails the run, except
 #                                 EditorRtlTest on Android 13+ (Android itself applies the per-app language there). For
 #                                 every emulator whose WebView runs the editor (build.yml: API 33 and up); on API 29
@@ -58,6 +62,11 @@ SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 ALLOW_SKIP='^$'
 [ "${SDK:-0}" -ge 33 ] && ALLOW_SKIP='EditorRtlTest'
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+# A system app's "isn't responding" dialog sat over the editor and took the tests' touches and clipboard reads (run
+# 47631453135, API 33: "Injected event ... would be dispatched to window 'Application Not Responding: com.android.sy..'").
+# With error dialogs hidden the system ends such an app instead. The app's own crash or ANR still ends its run
+# ("Process crashed") and stays in logcat.
+adb shell settings put global hide_error_dialogs 1 || true
 {
   echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "device: $(adb shell getprop ro.product.model | tr -d '\r') ($(adb shell getprop ro.build.fingerprint | tr -d '\r'))"
@@ -117,15 +126,32 @@ if [ -n "${ENGINE_ONLY:-}" ]; then
   adb shell am force-stop $PKG
   run only -e class "$ENGINE_ONLY"
 else
-  run gate -e class com.xrero.office.engine.WebViewGateTest
-  for k in word cell slide pdf; do
+  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl clipboard} "
+  echo "engine runs:$SUITES" | tee "$OUT/suites.txt"
+  has() { case "$SUITES" in *" $1 "*) return 0;; esac; return 1; }
+  if has gate; then run gate -e class com.xrero.office.engine.WebViewGateTest; fi
+  if has cold; then
+    for k in word cell slide pdf; do
+      adb shell am force-stop $PKG
+      run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
+    done
+  fi
+  if has spike; then
     adb shell am force-stop $PKG
-    run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
-  done
-  adb shell am force-stop $PKG
-  run spike -e class com.xrero.office.engine.EngineSpikeTest
-  adb shell am force-stop $PKG
-  run rtl -e class com.xrero.office.engine.EditorRtlTest
+    run spike -e class com.xrero.office.engine.EngineSpikeTest
+  fi
+  if has rtl; then
+    adb shell am force-stop $PKG
+    run rtl -e class com.xrero.office.engine.EditorRtlTest
+  fi
+  if has typing; then
+    adb shell am force-stop $PKG
+    run typing -e class com.xrero.office.engine.EngineSpikeTest#b_typingSafetyEnglishBlank,com.xrero.office.engine.EngineSpikeTest#c_typingSafetyArabicBlank
+  fi
+  if has clipboard; then
+    adb shell am force-stop $PKG
+    run clipboard -e class com.xrero.office.engine.ClipboardTest
+  fi
 fi
 
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out

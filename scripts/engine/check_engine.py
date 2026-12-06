@@ -14,7 +14,12 @@ Checks (each line PASS / FAIL):
     presses, the word after Bold in a bold run; the Arabic blank's paragraph right-to-left with Cairo + ar-AE
     (check_saved.arabic_blank_docx); the Arabic blanks' xlsx / pptx still right-to-left (check_saved.arabic_blank_other);
   - ArrayBuffer and base64 saves give the same document text; ON_STOP saved the typed text; after the renderer was
-    killed the file still holds the last save.
+    killed the file still holds the last save;
+  - clipboard (ClipboardTest): every recorded step passed, and the documents it saved (xr-clip-*.docx/xlsx/pptx)
+    hold the text that was copied, cut and pasted back, and the other app's text that was pasted.
+--subset typing,clipboard (comma separated): only those sections (build.yml's API 33 clipboard job runs only the gate,
+typing safety and the clipboard test: --subset typing,clipboard); the engine-contract check of the editor logs always
+runs.
 Prints the numbers (open ms, PSS, save ms, recovery). On an emulator whose WebView cannot run the editor (API 29
 image: WebView 74) only the gate test runs: that is reported as "editor not runnable here", not as a pass of the rest.
 """
@@ -37,6 +42,9 @@ TYPING = {
     "ar": ([ARABIC, ASCII, "", "", "", "", "عريض"], "عريض"),
 }
 MAIN_PART = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}
+# ClipboardTest's texts (MARKER / OUTSIDE there)
+CLIP_MARKER = {"en": "Copy and paste 42", "ar": "نسخ ولصق 42"}
+CLIP_OUTSIDE = "Outside 42 خارج"
 
 results, failures, notes = [], [], []
 
@@ -129,6 +137,52 @@ def bold_runs(path, word):
     return hits
 
 
+def squash(s):
+    return re.sub(r"[\s\u00a0\u200b-\u200f\u202a-\u202e\u2066-\u2069]+", "", s or "")
+
+
+def office_text(path):
+    """the text of a docx / xlsx / pptx: its document parts, tags removed (as ClipboardTest.xmlText)"""
+    z = zipfile.ZipFile(path)
+    parts = sorted(n for n in z.namelist() if n == "word/document.xml" or n == "xl/sharedStrings.xml"
+                   or re.match(r"xl/worksheets/sheet\d+\.xml$", n) or re.match(r"ppt/slides/slide\d+\.xml$", n))
+    return re.sub(r"<[^>]*>", " ", "\n".join(z.read(n).decode("utf-8") for n in parts))
+
+
+def clipboard(eo, res):
+    cb = res.get("clipboard")
+    if not cb:
+        line(False, "clipboard test ran (engine-results-clipboard.json)")
+        return
+    # every case must report (a crash part-way through the class leaves the later cases without results)
+    cases = ["%s_%s" % (k, l) for k in ("word", "cell", "slide", "pdf", "longpress") for l in ("en", "ar")]
+    missing = [c for c in cases if not isinstance(cb.get(c), dict)]
+    line(not missing, "clipboard: all %d cases reported" % len(cases), ("missing: " + ", ".join(missing)) if missing else "")
+    for case in sorted(k for k, v in cb.items() if isinstance(v, dict) and "failures" in v):
+        steps = {k: v for k, v in cb[case].items() if isinstance(v, dict) and "ok" in v}
+        bad = sorted(k for k, v in steps.items() if not v.get("ok"))
+        line(bool(steps) and not bad, "clipboard %s: %d steps passed" % (case, len(steps) - len(bad)),
+             ("FAILED: " + ", ".join("%s (%s)" % (k, steps[k].get("detail", "")[:160]) for k in bad)) if bad else "")
+    expect = {"word": 2, "slide": 2, "cell": 1}
+    for kind, n in sorted(expect.items()):
+        for lang, marker in sorted(CLIP_MARKER.items()):
+            ext = {"word": "docx", "slide": "pptx", "cell": "xlsx"}[kind]
+            f = os.path.join(eo, "xr-clip-%s_%s.%s" % (kind, lang, ext))
+            if not os.path.exists(f):
+                line(False, "clipboard: %s saved" % os.path.basename(f))
+                continue
+            try:
+                flat = squash(office_text(f))
+            except Exception as e:  # noqa: BLE001
+                line(False, "clipboard: %s readable" % os.path.basename(f), str(e)[:200])
+                continue
+            got = flat.count(squash(marker))
+            outside = kind == "cell" or squash(CLIP_OUTSIDE) in flat
+            line(got >= n and outside, "clipboard: saved %s holds the copied text %dx (>= %d)%s" % (
+                os.path.basename(f), got, n, "" if kind == "cell" else " and the other app's pasted text"),
+                 "text: %s" % flat[:160])
+
+
 def pdf_pages(path):
     from pypdf import PdfReader
     return len(PdfReader(path).pages)
@@ -137,6 +191,10 @@ def pdf_pages(path):
 def main():
     out = sys.argv[1]
     md = sys.argv[sys.argv.index("--md") + 1] if "--md" in sys.argv else None
+    subset = set(sys.argv[sys.argv.index("--subset") + 1].split(",")) if "--subset" in sys.argv else None
+    want = lambda part: subset is None or part in subset  # noqa: E731
+    if subset is not None:
+        notes.append("subset run: only %s (and the engine contract) checked here" % ", ".join(sorted(subset)))
     eo = os.path.join(out, "engine-out")
     res = {}
     for f in sorted(glob.glob(os.path.join(eo, "engine-results-*.json"))):
@@ -171,7 +229,7 @@ def main():
     # ---- every opened document saved as a real file
     sp = res.get("spike", {})
     opened = sp.get("open", {})
-    for f in sorted(glob.glob(os.path.join(eo, "saved-en-*")) + glob.glob(os.path.join(eo, "saved-ar-*"))):
+    for f in [] if not want("open") else sorted(glob.glob(os.path.join(eo, "saved-en-*")) + glob.glob(os.path.join(eo, "saved-ar-*"))):
         name = os.path.basename(f)
         orig_name = name.split("-", 2)[2]
         ext = name.rsplit(".", 1)[-1].lower()
@@ -190,7 +248,7 @@ def main():
     for f in glob.glob(os.path.join(eo, "saved-*-ar_letter.docx")):
         s = " ".join(paragraphs(f))
         line("السادة أولياء الأمور الكرام" in s and "إدارة المدرسة" in s, "%s keeps the Arabic letter" % os.path.basename(f))
-    for ext in ("xlsx", "pptx"):
+    for ext in ("xlsx", "pptx") if want("open") else ():
         f = os.path.join(eo, "saved-ar-xr-blank-ar.%s" % ext)
         if os.path.exists(f):
             good, why = CS["arabic_blank_other"](f)
@@ -199,7 +257,7 @@ def main():
             line(False, "saved-ar-xr-blank-ar.%s present" % ext)
 
     # ---- typing-safety (GO criterion: zero lost or doubled characters), every round (xr-typing-<lang>[-rN].docx)
-    for lang, (expect, bold_word) in TYPING.items():
+    for lang, (expect, bold_word) in TYPING.items() if want("typing") else ():
       rounds = sorted(glob.glob(os.path.join(eo, "xr-typing-%s.docx" % lang)) +
                       glob.glob(os.path.join(eo, "xr-typing-%s-r*.docx" % lang)))
       if not rounds:
@@ -224,6 +282,12 @@ def main():
         line(all(re.sub(r"\s+", "", p) in flat for p in expect if p), "typing-safety %s: Select All selected everything typed" % LBL)
     ime_trace(eo)
     js_trace(eo)
+
+    # ---- Copy / Cut / Paste through the system clipboard
+    if want("clipboard"):
+        clipboard(eo, res)
+    if not want("open"):
+        return finish(md, res)
 
     # ---- transports, ON_STOP, recovery
     a, b = os.path.join(eo, "saved-arraybuffer-reading_6p.docx"), os.path.join(eo, "saved-base64-reading_6p.docx")

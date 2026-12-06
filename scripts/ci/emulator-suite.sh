@@ -7,7 +7,8 @@
 #   2. the native screens + wiring (scripts/ui/run-device-tests.sh): the account wall with no way past, the test
 #      session -> Home -> a real blank in the REAL editor, Open with and a Home screen shortcut held behind the wall
 #      until the sign-in, the untouched new file removed, sign out, Delete account dialog          -> <out>/ui
-# Both always run; the exit code is 1 when either failed.
+# Both run (XR_UI_SUITE=0: the engine suite only, with XR_ENGINE_SUITES picking its runs - build.yml's API 33
+# clipboard job, scripts/ci/emulator-run.sh clipboard); the exit code is 1 when either failed.
 set -uo pipefail
 APP="$1"; TEST="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,7 +16,11 @@ mkdir -p "$OUT"
 RC=0
 echo "=== engine suite"
 bash "$ROOT/scripts/engine/run-engine-tests.sh" "$APP" "$TEST" "$OUT/engine" || { echo "engine suite: FAIL"; RC=1; }
-echo "=== UI + wiring suite"
-adb shell am force-stop com.xrero.office || true
-bash "$ROOT/scripts/ui/run-device-tests.sh" "$APP" "$TEST" "$OUT/ui" || { echo "UI suite: FAIL"; RC=1; }
+if [ "${XR_UI_SUITE:-1}" = "0" ]; then
+  echo "=== UI + wiring suite: not on this job (XR_UI_SUITE=0)"
+else
+  echo "=== UI + wiring suite"
+  adb shell am force-stop com.xrero.office || true
+  bash "$ROOT/scripts/ui/run-device-tests.sh" "$APP" "$TEST" "$OUT/ui" || { echo "UI suite: FAIL"; RC=1; }
+fi
 exit $RC
