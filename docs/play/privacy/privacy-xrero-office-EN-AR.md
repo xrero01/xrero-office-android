@@ -491,8 +491,8 @@ Two kinds of gate. **Owner** gates are decisions only the owner can take. **Engi
 engineering proves from the code, the builds and the CI evidence. The website publish kit (`../website-deploy/`, kept
 local, not in the repository) reads this table. It does not run at all, not even with CHECK_ONLY, while P4 or P5 is
 not "Closed" or P3 is not "Decided ... 18 and over". Its real publish also stops while P2 is not "Closed" or
-"Accepted" with a date, or P9 is not "Closed" with a date and the guard lines are not in the website's full-site
-deploy script.
+"Accepted" with a date, while P9 is not "Closed" with a date, or while the guard lines of P9 are missing from the
+website's full-site deploy script.
 
 | Gate | Who | What must be true | State on 6 Dec 2026 |
 |---|---|---|---|
