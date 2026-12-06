@@ -19,6 +19,12 @@ adb shell df -h /data | tee -a "$OUT/webview.txt"
 echo "installing $(du -h "$APP" | cut -f1) app + test APKs"
 adb install -r -t "$APP" || { echo "app install failed"; exit 1; }
 adb install -r -t "$TEST" || { echo "test APK install failed"; exit 1; }
+# the system lists a newly installed keyboard a little later; run 47584752061 (API 33) started before it did and
+# "ime enable" found nothing ("the test keyboard never connected to the control field")
+for i in $(seq 1 30); do
+  adb shell ime list -a -s | grep -q 'com.xrero.office.test/' && break
+  sleep 2
+done
 adb shell ime list -a -s | tee "$OUT/ime-list.txt"
 adb logcat -c || true
 ARGS=(-e modes "${IME_MODES:-baseline,fix}")

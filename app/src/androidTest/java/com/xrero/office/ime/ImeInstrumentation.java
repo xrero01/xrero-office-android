@@ -156,7 +156,14 @@ public final class ImeInstrumentation extends Instrumentation {
         shell("svc power stayon true");
         previousIme = shell("settings get secure default_input_method").trim();
         shell("settings put secure show_ime_with_hard_keyboard 1");
-        status("ime enable: " + shell("ime enable " + IME_ID).trim());
+        // a test keyboard installed a moment ago may not be listed yet (API 33 runs 47584752061: "ime enable" printed
+        // nothing, the keyboard never connected): ask again for up to 30 s
+        String enabled = "";
+        for (int i = 0; i < 30 && !enabled.contains("enabled"); i++) {
+            if (i > 0) SystemClock.sleep(1000);
+            enabled = shell("ime enable " + IME_ID).trim();
+        }
+        status("ime enable: " + enabled);
         status("ime set: " + shell("ime set " + IME_ID).trim());
         report.put("previousIme", previousIme);
         report.put("previousSettings", new JSONObject().put("stay_on_while_plugged_in", previousStayOn)
