@@ -48,7 +48,7 @@ android {
             isShrinkResources = true
             isDebuggable = false
             // UNSIGNED on purpose: the owner signs the .aab on his PC with his upload key (scripts/android/sign-aab.ps1,
-            // docs/play/UPLOAD-TODAY-AR.md). No key or password ever reaches this repo or CI.
+            // docs/play/OWNER-STEPS-AR.md). No key or password ever reaches this repo or CI.
             signingConfig = null
             // the test session is compiled out: src/release/ holds the no-op TestSession; release.yml's G-testsession
             // gate fails the run if the marker string is in the release dex

@@ -18,7 +18,7 @@ name: release
 #
 # The throw-away keys exist only in $RUNNER_TEMP of one job, their passwords are random and masked, and they are
 # deleted at the end of the job. Nothing signed with them is published. The ONLY signing that reaches Play is the
-# owner's, on his PC (docs/play/UPLOAD-TODAY-AR.md). No repository secret is used or needed.
+# owner's, on his PC (docs/play/OWNER-STEPS-AR.md). No repository secret is used or needed.
 on:
   # workflow_dispatch only: a push never starts a release build (plan 7.1). A pre-release (the file the owner signs)
   # is published from main only. From any other branch: gh workflow run release.yml --ref <branch> -f prerelease=false
@@ -452,7 +452,7 @@ jobs:
           {
             echo "UNSIGNED Play upload bundle - Xrero Office ${VN} (versionCode ${VC})."
             echo
-            echo "Do NOT upload this file to Play as is. Sign it on the owner PC (docs/play/UPLOAD-TODAY-AR.md):"
+            echo "Do NOT upload this file to Play as is. Sign it on the owner PC (docs/play/OWNER-STEPS-AR.md):"
             echo "\`powershell -ExecutionPolicy Bypass -File .\\scripts\\android\\sign-aab.ps1 -Tag ${TAG}\`"
             echo
             echo "- ${AAB_NAME}"
