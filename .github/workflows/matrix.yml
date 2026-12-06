@@ -16,7 +16,7 @@ on:
   # pushes to test/matrix run the scope in matrix/scope.env (a workflow_dispatch-only file cannot be started from a
   # branch other than the default one); once on main, re-run with workflow_dispatch
   push:
-    branches: [test/matrix, fix/crash]   # TEMPORARY (F-029 verification run on fix/crash; reverted after it)
+    branches: [test/matrix]
   workflow_dispatch:
     inputs:
       subject_ref:
