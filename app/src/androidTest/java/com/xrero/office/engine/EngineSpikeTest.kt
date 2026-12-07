@@ -234,11 +234,14 @@ class EngineSpikeTest {
     }
 
     /**
-     * Back while the document still opens in a pre-warmed page (sdkjs has booted, the page has no document yet): the
-     * editor leaves - nothing in it can be unsaved. ui run 47720113773 (AccountWallDeviceTest, a file opened behind the
-     * wall): the close's save reached the page's save entry, which threw ("Cannot read properties of undefined (reading
-     * 'asc_Save')"), and the editor stayed open with "Couldn't save". A cold page has no save entry yet ("no save entry",
-     * NoEditor: it left); the warm page has one before it has a document.
+     * Back while the document still opens in a pre-warmed page: the editor leaves - nothing in it can be unsaved, and
+     * the page is not asked to save. ui run 47720113773 (AccountWallDeviceTest, a file opened behind the wall, the warm
+     * page taken while sdkjs still booted): the close's save reached sdkjs's save entry before sdkjs had made its editor
+     * api, the entry threw ("Cannot read properties of undefined (reading 'asc_Save')") and the editor stayed open with
+     * "Couldn't save". That moment of the boot cannot be hit on time, so the page is put into it for the Back: its api
+     * hidden (window.Asc, window.editor) and its save entry throwing that same error, then all put back. Before the fix
+     * this fails with the save problem (proof branch proof/rc3-warm-after-editor); a booted page with no document yet
+     * said "unmodified" and left (run 47723275167).
      */
     @Test
     fun q_backWhileTheDocumentOpensInAPreWarmedPageLeaves() {
@@ -251,16 +254,25 @@ class EngineSpikeTest {
                 var adopted = false
                 var opening = false
                 var chrome = false
+                var booting = "?"
+                var restored = "?"
                 d.main {
                     adopted = e.adopted
-                    opening = !e.ready && e.loadedMs < 0          // checked in the same main-thread turn as the Back
                     chrome = it.chromeSession != null
+                    e.call(BOOTING_SDKJS) { v, err -> booting = (v ?: err).toString() }
+                }
+                Kit.waitFor("the page put into sdkjs's boot", 10_000, 20) { d.main { booting != "?" } }
+                d.main {
+                    opening = !e.ready && e.loadedMs < 0          // checked in the same main-thread turn as the Back
+                    // the page's scripts run in this order: the Back's save (if it asks the page), then back to normal
                     it.onBackPressedDispatcher.onBackPressed()
+                    e.call(BOOTED_AGAIN) { v, err -> restored = (v ?: err).toString() }
                 }
                 Results.put("warmBack.adopted", adopted)
                 Results.put("warmBack.backWhileOpening", opening)
                 assertTrue("the editor took the warm page (${EditorWarmup.lastLog})", adopted)
                 assertTrue("the chrome is there (Back goes through its save-then-leave)", chrome)
+                assertEquals("the page was put into sdkjs's boot for the Back", "booting", d.main { booting })
                 assertTrue("Back came while the document was still opening", opening)
                 var problem: Any? = null
                 try {
@@ -270,6 +282,7 @@ class EngineSpikeTest {
                 } finally {
                     Results.put("warmBack.log", JSONArray(d.main { e.logSnapshot() }.takeLast(12)))
                     Results.put("warmBack.saveProblem", problem?.toString() ?: "none")
+                    Results.put("warmBack.page", "$booting / $restored")
                 }
                 assertEquals("no save problem", null, problem)
                 assertTrue("the file is untouched", f.isFile && f.length() > 0)
@@ -901,6 +914,16 @@ class EngineSpikeTest {
     companion object {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
+
+        /**
+         * #q: the editor frame as in the middle of sdkjs's boot (ui run 47720113773): no editor api yet (window.Asc,
+         * window.editor), and sdkjs's save entry there already, throwing what it threw then. [BOOTED_AGAIN] puts it back.
+         */
+        const val BOOTING_SDKJS = "var w=window;if(!w.__xrBoot)w.__xrBoot={asc:w.Asc,ed:w.editor,save:w.DesktopOfflineAppDocumentStartSave};" +
+            "w.Asc=undefined;w.editor=undefined;w.DesktopOfflineAppDocumentStartSave=function(){" +
+            "throw new TypeError(\"Cannot read properties of undefined (reading 'asc_Save')\");};return 'booting';"
+        const val BOOTED_AGAIN = "var w=window,b=w.__xrBoot;if(!b)return 'nothing to restore';w.Asc=b.asc;w.editor=b.ed;" +
+            "w.DesktopOfflineAppDocumentStartSave=b.save;delete w.__xrBoot;return 'restored';"
 
         /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
         const val LAYER_JS = "var X=window.__xrAndroidInput;return X?(X.installed?'installed':'present'):'missing';"
