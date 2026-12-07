@@ -125,6 +125,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE 'playwright|docx|openpyxl|pptx|pypdf|reportlab'
 
       - name: F-005 part 2 - LAYOUT-CONTROL engine (FIX without scripts/patch_rtl_table_layout.py), layout corpus, Node Playwright
+        id: layoutsetup
+        # never stops the round trip below; the gate checks this step
+        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p out/layout-control/editors/sdkjs/word
@@ -144,10 +147,18 @@ jobs:
           assert L.KNOWN.get(ctl) == fix, "FIX is not the layout control + scripts/patch_rtl_table_layout.py only"
           PY
           python3 scripts/engine/make_rtl_layout_corpus.py out/layout/corpus
-          PWV=$(python -c "import importlib.metadata as m; print(m.version('playwright'))")
-          npm install --silent --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" "playwright-core@$PWV"
+          # Node playwright-core of the Python playwright's minor version (pip and npm patch numbers differ: pip
+          # 1.65.3 had no npm twin), driving the Chromium the Python step installed (headless shell, else Chromium)
+          PWV=$(python -c "import importlib.metadata as m; print('.'.join(m.version('playwright').split('.')[:2]))")
+          npm install --no-save --no-audit --no-fund --loglevel=error --prefix "$RUNNER_TEMP/pw" "playwright-core@~$PWV.0"
+          CHROME=$(ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | tail -1 || true)
+          if [ -z "$CHROME" ]; then
+            CHROME=$(python -c "from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()")
+          fi
+          test -x "$CHROME"
           echo "XR_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
-          echo "Node playwright-core $PWV (the Python playwright's version: the same Chromium build)"
+          echo "XR_CHROME=$CHROME" >> "$GITHUB_ENV"
+          echo "Node playwright-core $(node -p "require('$RUNNER_TEMP/pw/node_modules/playwright-core/package.json').version"), Chromium $CHROME"
 
       - name: Golden corpus (+ the F-005 direction file; + the control's two right-to-left table files)
         run: |
@@ -317,6 +328,7 @@ jobs:
           set -euo pipefail
           test "${{ steps.validate.outcome }}" = "success" || { echo "::error::FIX run: not every file PASS"; exit 1; }
           test "${{ steps.directions.outcome }}" = "success" || { echo "::error::FIX run: a table changed direction in a save (out/roundtrip/run/directions.txt)"; exit 1; }
+          test "${{ steps.layoutsetup.outcome }}" = "success" || { echo "::error::F-005 part 2: the layout control / corpus / Node Playwright setup failed"; exit 1; }
           test "${{ steps.layoutfix.outcome }}" = "success" || { echo "::error::F-005 part 2: a layout check failed on FIX (out/layout/fix/results-check-fix.json)"; exit 1; }
           test "${{ steps.layoutcontrol.outcome }}" = "success" || { echo "::error::F-005 part 2: the layout control did not show the defect (out/layout/control)"; exit 1; }
           test "${{ steps.layoutsame.outcome }}" = "success" || { echo "::error::F-005 part 2: a left-to-right document is drawn differently, or the engines are not fixed / unfixed (out/layout/same)"; exit 1; }
