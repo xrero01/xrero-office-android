@@ -183,7 +183,10 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   The live path on demand (no run reproduces the launcher's dialog at will): `gh workflow run matrix.yml --ref <branch>
   -f anr=word ...` gives every attempt of the listed editors a real "Matrix ANR probe isn't responding" dialog (the
   matrix test package's `AnrProbe` blocks a foreground broadcast in its own process, `anr_show_background` on only until
-  the dialog is up), left up until `keyboard-up` is recorded (step `scripted-anr`, INFO, says what happened). Expected:
+  the dialog is up), left up until `keyboard-up` is recorded (step `scripted-anr`: INFO with the dialog's text; FAIL
+  when no dialog came up, because then the run exercised nothing). `AnrProbe` is Java: its own process has no Kotlin
+  standard library (the Kotlin probe died with NoClassDefFoundError in run 47928705571; `matrix/test_module.py` keeps
+  every own-process component of the test module in Java). Expected:
   `keyboard-up` INFRA in both attempts, the first attempt under `retired`, `other-app-anr` lists the probe, and
   `crash-anr` stays PASS (the probe is `com.xrero.office.matrix:anrprobe`, never counted as the app). Test only: the
   probe is in the test APK, never in the app.

@@ -357,7 +357,9 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
      * broadcast in its own process with anr_show_background on (restored as soon as the dialog is up); the harness then
      * leaves the dialog up until keyboard-up is recorded (Kit.holdDismissUntil), so that step FAILS under it and is
      * recorded INFRA; afterwards the harness closes it ("Close app") and the editor's environment retry / Verdicts.infra
-     * run as they would for the launcher. The step itself is INFO and says what happened.
+     * run as they would for the launcher. The step is INFO when the dialog came up; when it did not, the step FAILS:
+     * a run that asked for the scripted dialog and never had it exercised nothing (run 47928705571: the Kotlin probe
+     * died before it could block, the step was INFO and the matrix job went green without the INFRA path).
      */
     private fun scriptedAnr(kind: String, attempt: Int) {
         val before = Kit.shell("settings get secure anr_show_background").trim()
@@ -372,11 +374,14 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         Kit.shell(if (before == "null" || before.isEmpty()) "settings delete secure anr_show_background"
         else "settings put secure anr_show_background $before")
         if (dialog == null) Kit.holdDismissUntil = 0L
-        rec.step(kind, "scripted-anr", INFO, "TEST ONLY (-e anr), attempt $attempt: " + (if (dialog != null)
-            "another app's dialog '$dialog' is up ${rec.now() - t0} ms after the probe's broadcast; the harness leaves it " +
-                "up until keyboard-up is recorded, then closes it"
-        else "no 'Matrix ANR probe' dialog after ${rec.now() - t0} ms (broadcast: ${sent.take(200)}; on screen: " +
-            "${Kit.systemDialog()}) - this attempt runs without it") + "; anr_show_background was '$before'")
+        rec.step(kind, "scripted-anr", if (dialog != null) INFO else FAIL, "TEST ONLY (-e anr), attempt $attempt: " +
+            (if (dialog != null)
+                "another app's dialog '$dialog' is up ${rec.now() - t0} ms after the probe's broadcast; the harness " +
+                    "leaves it up until keyboard-up is recorded, then closes it"
+            else "no 'Matrix ANR probe' dialog after ${rec.now() - t0} ms (broadcast: ${sent.take(200)}; on screen: " +
+                "${Kit.systemDialog()}) - the dismiss / INFRA path was NOT exercised, so this run is no evidence of it " +
+                "(see 'ANR in' / 'AndroidRuntime' for com.xrero.office.matrix:anrprobe in the logcat); this attempt " +
+                "runs without it") + "; anr_show_background was '$before'")
     }
 
     /** types the two words (+ Enters and a last line in Word), bolds, returns the text the file must hold */
