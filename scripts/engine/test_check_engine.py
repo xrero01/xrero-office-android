@@ -129,5 +129,57 @@ class ClipboardSection(unittest.TestCase):
         self.assertIn("in 1 of 3 cases: slide_ar", " ".join(ce.notes))
 
 
+
+class F005LayoutSection(unittest.TestCase):
+    """f005_layout (F-005 part 2, RtlTablesTest.rightToLeftTablesAreDrawnMirrored's saved file): the typed sequence
+    must be exactly the second w:tc of table 1's second row, the bold word bold, both right-to-left tables kept"""
+    MINUTES = os.path.join(ce.ROOT, "web", "templates", "ar", "gallery", "minutes.docx")
+
+    def setUp(self):
+        for lst in (ce.results, ce.failures, ce.notes, ce.known_failures):
+            del lst[:]
+        self.tmp = tempfile.mkdtemp()
+
+    def save(self, cell_index=None):
+        """minutes.docx as RtlTablesTest saves it: TYPING["ar"] typed over the text of table 1 row 2's cell
+        [cell_index] (None: the template unchanged)"""
+        import zipfile
+        z = zipfile.ZipFile(self.MINUTES)
+        xml = z.read("word/document.xml").decode("utf-8")
+        if cell_index is not None:
+            t0 = xml.index("<w:tbl>")
+            r2 = t0 + [m.start() for m in re.finditer(r"<w:tr[ >]", xml[t0:])][1]
+            c = r2 + [m.start() for m in re.finditer(r"<w:tc>", xml[r2:])][cell_index]
+            end = xml.index("</w:tc>", c)
+            start = xml.index("</w:tcPr>", c) + len("</w:tcPr>") if "<w:tcPr>" in xml[c:end] else c + len("<w:tc>")
+            expect, bold_word = ce.TYPING["ar"]
+            paras = "".join('<w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>' % t for t in expect[:-1])
+            paras += '<w:p><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t>%s</w:t></w:r></w:p>' % bold_word
+            xml = xml[:start] + paras + xml[end:]
+        with zipfile.ZipFile(os.path.join(self.tmp, "rtl-tables-layout-save1.docx"), "w") as w:
+            for i in z.infolist():
+                w.writestr(i, xml.encode("utf-8") if i.filename == "word/document.xml" else z.read(i.filename))
+
+    def test_typed_into_the_second_cell_passes(self):
+        self.save(1)
+        ce.f005_layout(self.tmp)
+        self.assertEqual(ce.failures, [])
+        self.assertEqual(len(ce.results), 3)
+
+    def test_typed_into_another_cell_fails(self):
+        self.save(0)
+        ce.f005_layout(self.tmp)
+        self.assertEqual(len(ce.failures), 1, ce.failures)
+        self.assertIn("the row's 2nd cell", ce.failures[0])
+
+    def test_nothing_typed_or_no_file_fails(self):
+        ce.f005_layout(self.tmp)
+        self.assertEqual(len(ce.failures), 1)
+        del ce.failures[:]
+        self.save(None)
+        ce.f005_layout(self.tmp)
+        self.assertEqual(len(ce.failures), 2, ce.failures)
+
+
 if __name__ == "__main__":
     unittest.main()

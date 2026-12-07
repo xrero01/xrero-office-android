@@ -1,9 +1,11 @@
 package com.xrero.office.engine
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.OfficeKind
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -171,6 +173,147 @@ class RtlTablesTest {
         assertTrue("inserted table direction:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
+    /**
+     * F-005 PART 2 (the screen, scripts/patch_rtl_table_layout.py): minutes.docx's two right-to-left tables are DRAWN
+     * mirrored, and a real touch, the keyboard and typing work on the mirrored picture, in the editor as packaged:
+     *  - the fix is in the running editor (window.__xrRtlLayout);
+     *  - each right-to-left table's first row has its logical FIRST cell on the right (the cells' content frames, as
+     *    the engine laid them out);
+     *  - a real tap (MotionEvent through the input system) 6 mm inside the right edge of table 1's column, on its
+     *    second row, puts the caret in that row's logical first cell - Word draws it there; before the fix the tap
+     *    landed in the row's last cell;
+     *  - Tab (a key event of the test keyboard) moves to the row's next cell, drawn on its LEFT;
+     *  - typing safety in that right-to-left cell: the Arabic typing-safety sequence of the typing tests (Arabic
+     *    sentence, ASCII sentence, 5x Enter, Bold, the bold word; engine/typing-gboard.json "ar", replayed by the test
+     *    keyboard over Tab's selection of the cell), every paragraph exactly as typed in that cell, Bold on at the
+     *    caret, Select All selects it all, saved: rtl-tables-layout-save1.docx (kept; scripts/engine/check_engine.py
+     *    checks the typed cell, the bold run and both right-to-left tables independently).
+     * Every other table shape (merged cells, nested table, page break, column selection, insert, resize) and the
+     * unchanged left-to-right drawing: scripts/engine/rtl_table_layout_check.js in rtl-tables.yml.
+     */
+    @Test
+    fun rightToLeftTablesAreDrawnMirrored() {
+        val failures = ArrayList<String>()
+        fun expect(ok: Boolean, what: String) {
+            if (!ok) failures += what
+        }
+        fun paras(o: JSONObject): List<String> {
+            val a = o.optJSONArray("paras") ?: return emptyList()
+            return (0 until a.length()).map { a.optString(it).trimEnd('\r', '\n') }
+        }
+        fun place(o: JSONObject) = "table ${o.opt("table")} row ${o.opt("row")} cell ${o.opt("cell")} " +
+            "(content x ${o.opt("cx")} mm, caret x ${o.opt("x")} mm) ${o.optJSONArray("paras")}"
+        try {
+            val corpus = JSONObject(InstrumentationRegistry.getInstrumentation().context.assets
+                .open("engine/typing-gboard.json").use { it.readBytes().toString(Charsets.UTF_8) })
+            val seq = corpus.getJSONObject("sequences").getJSONObject("ar")
+            val delay = corpus.optInt("keyDelayMs", 60)
+            val typed = (0 until seq.getJSONArray("expect").length()).map { seq.getJSONArray("expect").getString(it) }
+            Ime.select()
+            val f = Kit.fromAssets("web/templates/ar/gallery/minutes.docx", "rtl-tables-layout.docx")
+            Kit.open(f, "ar").use { d ->
+                d.waitReady()
+                var layer: Any? = null
+                runCatching {
+                    Kit.waitFor("android input layer installed", 30_000, 300) {
+                        layer = d.js(EngineSpikeTest.LAYER_JS)
+                        layer == "installed"
+                    }
+                }
+                Results.put("layout.inputLayer", layer)
+                val m = d.jsJson(LAYOUT_PROBE)
+                Results.put("layout.open", m)
+                Kit.screenshot("rtl-tables-layout-open")
+                expect(m.optString("patch") == "1",
+                    "the layout fix is not in the running editor (window.__xrRtlLayout = ${m.opt("patch")})")
+                val order = m.optJSONArray("order") ?: JSONArray()
+                expect(order.length() == 2, "${order.length()} right-to-left tables in the engine, expected 2")
+                for (i in 0 until order.length()) {
+                    val xs = order.getJSONArray(i)
+                    val rightToLeft = xs.length() >= 2 &&
+                        (1 until xs.length()).all { xs.optDouble(it, Double.NaN) < xs.optDouble(it - 1, Double.NaN) }
+                    expect(rightToLeft, "table ${i + 1}: its first row's cells are not drawn right to left (content x $xs)")
+                }
+                // the tap (again, from the point as it is then, if the first one only brought the keyboard)
+                var at = JSONObject()
+                for (attempt in 1..3) {
+                    val p = if (attempt == 1) m else d.jsJson(LAYOUT_PROBE)
+                    Results.put("layout.tapPoint$attempt", JSONObject().put("fx", p.opt("fx")).put("fy", p.opt("fy")))
+                    d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
+                    try {
+                        Kit.waitFor("caret in a table cell + keyboard connected", 15_000, 300) {
+                            at = d.jsJson(WHERE_PROBE)
+                            at.optInt("table", -1) >= 0 && Ime.ping().optBoolean("connection")
+                        }
+                        break
+                    } catch (e: AssertionError) {
+                        Results.put("layout.tapAttempt$attempt", at)
+                    }
+                }
+                Results.put("layout.tap", at)
+                expect(at.optInt("table", -1) == 0 && at.optInt("row", -1) == 1 && at.optInt("cell", -1) == 0,
+                    "a tap 6 mm inside the right edge of table 1 (row 2) put the caret in ${place(at)}; expected that " +
+                        "row's first cell (0), drawn on the right")
+                Ime.run(JSONArray().put(JSONArray().put("key").put("KEYCODE_TAB")), 100, 30_000)
+                var next = JSONObject()
+                runCatching {
+                    Kit.waitFor("Tab moved the caret", 10_000, 300) {
+                        next = d.jsJson(WHERE_PROBE)
+                        next.optInt("cell", -1) != at.optInt("cell", -1) || next.optInt("row", -1) != at.optInt("row", -1)
+                    }
+                }
+                Results.put("layout.tab", next)
+                expect(next.optInt("table", -1) == 0 && next.optInt("row", -1) == 1 && next.optInt("cell", -1) == 1 &&
+                    next.optDouble("cx", 1e9) < at.optDouble("cx", -1e9),
+                    "Tab from ${place(at)} went to ${place(next)}; expected the row's next cell (1), drawn on the left")
+                // typing safety in that cell (Tab selected its text: the sequence replaces it)
+                val parts = seq.getJSONArray("parts")
+                for (i in 0 until parts.length()) {
+                    if (i == parts.length() - 1) {
+                        val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
+                        expect(r == "ok", "Bold toggle: $r")
+                    }
+                    val rep = Ime.run(parts.getJSONObject(i).getJSONArray("steps"), delay)
+                    File(Kit.out, "ime-rtl-tables-layout-part$i.json").writeText(rep.toString(1))
+                    expect(rep.optBoolean("ok"), "keyboard replay of part $i failed: $rep".take(600))
+                }
+                var cell = JSONObject()
+                runCatching {
+                    Kit.waitFor("typed text in the cell", 20_000, 500) {
+                        cell = d.jsJson(WHERE_PROBE)
+                        paras(cell) == typed
+                    }
+                }
+                Results.put("layout.typed", cell)
+                expect(cell.optInt("table", -1) == 0 && cell.optInt("row", -1) == 1 && cell.optInt("cell", -1) == 1 &&
+                    paras(cell) == typed, "typing safety in the right-to-left cell: expected $typed in table 0 row 1 " +
+                        "cell 1, the caret is in ${place(cell)}")
+                val probe = d.jsJson(Doc.WORD_PROBE)
+                Results.put("layout.boldAtCaret", probe.opt("bold"))
+                expect(probe.opt("bold") == true, "Bold is not on at the caret after the bold word")
+                Kit.screenshot("rtl-tables-layout-typed")
+                val all = d.js("return window.__xrEditMenu ? __xrEditMenu('selectall') : 'no edit menu';")
+                expect(all == "ok", "Select All: $all")
+                val sel = d.jsJson(Doc.WORD_PROBE).optString("sel")
+                Results.put("layout.selectAll", sel)
+                val flat = sel.filterNot { it.isWhitespace() }
+                for (p in typed) expect(flat.contains(p.filterNot { it.isWhitespace() }), "Select All misses '$p'")
+                Kit.screenshot("rtl-tables-layout-select-all")
+                d.save()
+                d.keepFile("rtl-tables-layout-save1.docx")
+            }
+            val got = bidiTables(f)
+            val xml = ZipFile(f).use { z -> z.getInputStream(z.getEntry("word/document.xml")).readBytes().toString(Charsets.UTF_8) }
+            Results.put("layout.save1", got)
+            expect(got == 2, "the saved file has $got right-to-left tables, expected 2")
+            for (p in typed.filter { it.isNotEmpty() }) expect(xml.contains(p), "the saved file misses '$p'")
+        } catch (e: Throwable) {
+            failures += "layout: ${e.message?.take(600)}"
+        }
+        Results.put("layout.failures", JSONArray(failures))
+        assertTrue("right-to-left tables not drawn mirrored:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
     companion object {
         /**
          * OWNER DECISION PENDING (F-005 ledger): the direction of a table the user creates in a document whose table
@@ -216,6 +359,38 @@ class RtlTablesTest {
             }
             return out.toByteArray()
         }
+
+        /**
+         * F-005 part 2: the fix marker; each right-to-left table's first-row cell content x (logical order); and the
+         * tap point of [rightToLeftTablesAreDrawnMirrored] as fractions of the WebView: 6 mm inside the right edge of
+         * table 1's column (Page.XLimit, the column, not the table), the middle of its second row
+         */
+        const val LAYOUT_PROBE = "var a=window.__xrApi;var ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld)return JSON.stringify({err:'no document'});var dd=a.WordControl.m_oDrawingDocument;" +
+            "var t=ld.GetAllTables({OnlyMainDocument:true}),r={patch:window.__xrRtlLayout||null,order:[]},first=null;" +
+            "for(var i=0;i<t.length;i++){var c=null;try{c=t[i].Get_CompiledPr(false).TablePr.BidiVisual;}catch(e){}" +
+            "if(c!==true)continue;if(!first)first=t[i];var row=t[i].Content[0],xs=[];" +
+            "for(var k=0;k<row.Get_CellsCount();k++){var p=row.Get_Cell(k).Content.Pages;xs.push(p.length?+p[0].X.toFixed(2):null);}" +
+            "r.order.push(xs);}" +
+            "if(first){var pg=first.GetAbsoluteStartPage(),ri=first.RowsInfo[1],X=first.Pages[0].XLimit-6,Y=ri.Y[0]+ri.H[0]/2;" +
+            "var P=dd.m_arrPages[pg],dp=P.drawingPage,k2=(dp.right-dp.left)/P.width_mm;" +
+            "var v=document.getElementById('id_viewer').getBoundingClientRect(),fe=window.frameElement," +
+            "o=fe?fe.getBoundingClientRect():{left:0,top:0},top=window.top||window;" +
+            "r.X=+X.toFixed(2);r.Y=+Y.toFixed(2);r.fx=(o.left+v.left+dp.left+X*k2)/top.innerWidth;" +
+            "r.fy=(o.top+v.top+dp.top+Y*k2)/top.innerHeight;}" +
+            "return JSON.stringify(r);"
+
+        /**
+         * the caret: which main-document table (index), row and cell hold it, the caret x (mm), the cell's content x
+         * (mm, where the engine laid the cell out) and its paragraphs
+         */
+        const val WHERE_PROBE = "var a=window.__xrApi;var ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld)return JSON.stringify({err:'no document'});var p=ld.GetCurrentParagraph(),c=p&&p.Parent&&p.Parent.Parent," +
+            "xy=ld.GetCursorPosXY(),r={x:+(xy.X||0).toFixed(2),table:-1};" +
+            "if(c&&c.Row){r.table=ld.GetAllTables({OnlyMainDocument:true}).indexOf(c.Row.Table);r.row=c.Row.Index;" +
+            "r.cell=c.Index;var cp=c.Content.Pages;r.cx=cp.length?+cp[0].X.toFixed(2):null;" +
+            "r.paras=c.Content.Content.map(function(q){return q.GetText?String(q.GetText({ParaSeparator:''})):'';});}" +
+            "return JSON.stringify(r);"
 
         /** the shipped Arabic gallery templates with w:bidiVisual tables (scripts/make_gallery_templates.py) */
         val TEMPLATES = listOf("minutes.docx", "cv.docx")

@@ -405,6 +405,7 @@ def main():
             line(got == rtl_n and rtl_n > 0, "right-to-left tables kept: %s.docx after save %d" % (key, n),
                  "w:bidiVisual tables %s -> %s" % (rtl_n, "no saved file" if got is None else got))
     f005_directions(eo)
+    f005_layout(eo)
     return finish(md, res)
 
 
@@ -449,6 +450,33 @@ def f005_directions(eo):
                         "pending)" % (want, decision),
          "no saved file" if got is None else "directions %s, table styles with w:bidiVisual: %s"
          % (got, TD.rtl_table_styles(f) or "none"))
+
+
+def f005_layout(eo):
+    """F-005 part 2 (RtlTablesTest.rightToLeftTablesAreDrawnMirrored): minutes.docx, a real tap 6 mm inside the right
+    edge of table 1 on its second row, Tab, then the Arabic typing-safety sequence (TYPING["ar"]). Word draws a
+    right-to-left table's first cell on the right: the tap lands in the row's logical first cell, Tab goes to its
+    second, so the typed paragraphs must be exactly the second w:tc of table 1's second w:tr (before the fix the tap
+    landed in the row's last cell and Tab went on to the next row); the word typed after Bold bold; both
+    right-to-left tables kept."""
+    import xml.etree.ElementTree as ET
+    f = os.path.join(eo, "rtl-tables-layout-save1.docx")
+    what = "F-005 part 2: tap on the right of a right-to-left table's row + Tab + typing safety -> the row's 2nd cell"
+    if not os.path.exists(f):
+        line(False, what, "no saved file (rtl-tables-layout-save1.docx)")
+        return
+    expect, bold_word = TYPING["ar"]
+    body = ET.fromstring(zipfile.ZipFile(f).read("word/document.xml")).find(W + "body")
+    tables = body.findall(W + "tbl")
+    rows = tables[0].findall(W + "tr") if tables else []
+    cells = [["".join(t.text or "" for t in p.iter(W + "t")) for p in tc.findall(W + "p")]
+             for tc in (rows[1].findall(W + "tc") if len(rows) > 1 else [])]
+    line(len(cells) > 1 and cells[1] == expect, what, "table 1 row 2: %s" % json.dumps(cells, ensure_ascii=False))
+    b = bold_runs(f, bold_word)
+    line(bool(b) and all(b), "F-005 part 2: '%s' typed after Bold in the right-to-left cell is bold" % bold_word,
+         "runs %s" % b)
+    n = bidi_tables(f)
+    line(n == 2, "F-005 part 2: both right-to-left tables kept (w:bidiVisual)", "%s" % n)
 
 
 def bidi_tables(path):
