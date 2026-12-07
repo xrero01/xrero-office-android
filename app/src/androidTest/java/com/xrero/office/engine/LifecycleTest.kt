@@ -58,7 +58,7 @@ import kotlin.concurrent.thread
  *      over the app for later taps). It records what would close the editor and Android's own stale-key drops;
  *  (h0, h0ar, h1, h2) F-011, the cause of (h): a hardware keyboard's keys with nobody tapping the page first reach
  *      the document and never the top bar - the editor opened in touch mode (h0; h0ar with the Arabic, mirrored
- *      chrome), the window left touch mode (h1), the window's default focus put in the top bar (h2). Before the fix
+ *      chrome), the window left touch mode (h1), the focus released from the WebView in keyboard mode (h2). Before the fix
  *      the editor's WebView never took the window's focus by itself: the first typing key gave it to the first
  *      focusable of the window, the bar's Back button, whose SPACE key-up closed the editor (run 47762374837);
  *  (i) back from Overview within ~300 ms, 48 words typed and one keyboard Paste at once: none lost (a save running
@@ -594,9 +594,11 @@ class LifecycleTest {
     fun h1_keyboardModeKeepsTheEditorFocused() = keysWithoutATap("h1", "en", KeyStart.KEYBOARD)
 
     /**
-     * (h2) The window's default focus is put in the top bar (what Android does in keyboard mode when the focused view
-     * lets go of the focus, e.g. a WebView swapped after a renderer loss) and the user types: the keys go to the
-     * document, the Back button never takes them.
+     * (h2) In keyboard mode the focused view lets go of the focus (e.g. a WebView swapped after a renderer loss) and
+     * the user types: the keys go to the document, the Back button never takes them. Before the fix the window's root
+     * gave the focus to its default, the top bar's Back button (Compose), and its SPACE key-up closed the editor; with
+     * the fix the window may hold no focus at all after the release (run 47876738955) - the precondition is only that
+     * the focus is NOT in the editor's WebView when the keys come.
      */
     @Test
     fun h2_keysWhileTheBarHasTheDefaultFocusReachTheDocument() = keysWithoutATap("h2", "en", KeyStart.BAR_FOCUSED)
@@ -621,11 +623,12 @@ class LifecycleTest {
                     KeyStart.BAR_FOCUSED -> {
                         Life.touchMode(d, false)
                         // the focused view lets go: in keyboard mode the window's root gives the focus to its default
+                        // (main: the top bar's Back button) or keeps none
                         d.main { it.currentFocus?.clearFocus() }
                         Thread.sleep(500)
                         val now = Life.focusName(d)
-                        assertTrue("precondition: the window's default focus should be in the top bar (Compose), it is on $now",
-                            now == Life.COMPOSE_VIEW)
+                        assertTrue("precondition: the focus should have left the editor's WebView, it is on $now",
+                            now != Life.WEB_VIEW)
                     }
                 }
                 val focusBefore = Life.focusName(d)
