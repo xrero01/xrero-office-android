@@ -182,9 +182,18 @@ jobs:
           set -uo pipefail
           echo "commit under test: $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-80))" | tee source.txt
           if [ "${{ matrix.source }}" = engine-contract ]; then
-            python3 scripts/perf/engine_trace_preview.py . | tee -a source.txt
-            RC=${PIPESTATUS[0]}
-            [ "$RC" = 2 ] && { echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            # engine_trace_preview.py (contract v2, fa2961e): exit 1 = the tree implements the contract (CI test
+            # session + diagnostic applied: measure), 2 = cannot apply (the row says NOT MEASURED, with why). Its exit
+            # code is caught with `|| RC=$?`: GitHub runs this step under `bash -e`, so the old
+            # `python3 ... | tee` + `RC=${PIPESTATUS[0]}` ended the step at the pipeline's exit 1 before RC was read
+            # (every engine-contract row NOT MEASURED). A Python error also exits 1: the script's own line decides.
+            RC=0; python3 scripts/perf/engine_trace_preview.py . > preview.txt 2>&1 || RC=$?
+            tee -a source.txt < preview.txt
+            if [ "$RC" = 2 ]; then echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ "$RC" != 1 ] || ! grep -q "implements the perf trace contract v2" preview.txt || grep -q "^Traceback" preview.txt; then
+              echo "::error::engine_trace_preview.py exit $RC without its 'implements the perf trace contract v2' line, or with a Python error (1 = applied, 2 = cannot apply)"
+              exit 1
+            fi
           fi
           python3 scripts/perf/check_trace_contract.py | tee -a source.txt
           echo "ok=true" >> "$GITHUB_OUTPUT"
