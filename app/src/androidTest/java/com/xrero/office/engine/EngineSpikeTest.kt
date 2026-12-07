@@ -46,7 +46,8 @@ import java.io.File
  *  (6) the editor's lifecycle (review findings): rotation + dark mode + a new window size keep the page (no reload,
  *      same WebView, Undo still has the typing); a save that fails keeps the editor open with the "Couldn't save"
  *      dialog; Back closes the page's own window first; after the process was ended the session comes back with the
- *      copy the edits went to, and the next save goes there.
+ *      copy the edits went to, and the next save goes there;
+ *  (7) F-015: while editing, the status bar's "Page X of Y" names the page on screen after a finger scroll.
  * Numbers (open time, PSS, save time) go to engine-out/engine-results-spike.json.
  */
 @RunWith(AndroidJUnit4::class)
@@ -907,6 +908,104 @@ class EngineSpikeTest {
         assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
     }
 
+    // ---------------------------------------------------------------------------------------- (7) page label, F-015
+
+    /**
+     * F-015: while EDITING, the status bar's "Page X of Y" (web-apps #label-pages; on a phone xr-host.js restyles the
+     * same label as the bottom bar's page pill) names the page on screen after the user scrolls - not the caret's page.
+     * sdkjs sends asc_onCurrentPage, the label's only input, for the caret's page while editing; real-user run
+     * 47776416885 B12 (edit mode) showed "Page 75 of 200" with page 200 on screen.
+     * reading_6p.docx (6 pages) is opened for editing with the caret on page 1, then:
+     *  1. real finger swipes (`input swipe`) until a later page fills the view: the label names that page (the page
+     *     with most of its height in the view, xr-host's wordVisiblePage rule);
+     *  2. a full recalculation (what sdkjs runs when a late font arrives or a long document is still paginating), which
+     *     repeats the caret's page: the label still names the page on screen;
+     *  3. a tap on the page (the caret goes there): the label names a page that is on screen.
+     */
+    @Test
+    fun r_thePageLabelNamesThePageOnScreenAfterAScroll() {
+        val f = Kit.fixture("reading_6p.docx")
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var s = d.jsJson(PILL_JS)
+            Kit.waitFor("reading_6p.docx laid out (6 pages)", 60_000, 300) { s = d.jsJson(PILL_JS); s.optInt("pages") == 6 }
+            Results.put("pill.open", s)
+            assertTrue("setup: no page label in the editor ($s)", s.optInt("labelPage") > 0)
+            var swipes = 0
+            while (s.optInt("page") < 4 && swipes < 30) {
+                swipeUp(d)
+                swipes++
+                Thread.sleep(400)
+                s = d.jsJson(PILL_JS)
+            }
+            s = settled(d)
+            Kit.screenshot("page-label-1-scrolled")
+            Results.put("pill.scrolled", s.put("swipes", swipes))
+            assertTrue("setup: $swipes swipes did not bring page 4 or later on screen ($s)", s.optInt("page") >= 4)
+            s = labelOnPage(d)
+            Results.put("pill.scrolledLabel", s)
+            assertEquals("F-015: after a finger scroll the label says '${s.optString("label")}' while page ${s.optInt("page")} " +
+                "is on screen (caret on page ${s.optInt("caret")}; $s)", s.optInt("page"), s.optInt("labelPage"))
+
+            // 2. a full recalculation repeats the caret's page (DrawingDocument.OnEndRecalculate)
+            assertEquals("setup: page reports recorded", "ok", d.js(PAGE_LOG_JS))
+            assertEquals("setup: full recalculation", "ok", d.js(RECALC_JS))
+            Thread.sleep(3000)
+            val log = d.js("return JSON.stringify(window.__xrPageLog||[]);").toString()
+            s = labelOnPage(d)
+            Kit.screenshot("page-label-2-recalculated")
+            Results.put("pill.recalculated", s.put("reports", log))
+            assertTrue("setup: the recalculation reported no page to the label (reports $log, $s)", log != "[]")
+            assertEquals("F-015: after a recalculation (reports $log) the label says '${s.optString("label")}' while page " +
+                "${s.optInt("page")} is on screen ($s)", s.optInt("page"), s.optInt("labelPage"))
+
+            // 3. a tap puts the caret on the page in view: the label names a page that is on screen
+            d.tap(0.5f, 0.45f)
+            Thread.sleep(1500)
+            s = settled(d)
+            Kit.screenshot("page-label-3-tapped")
+            Results.put("pill.tapped", s)
+            assertTrue("F-015: after a tap the label says '${s.optString("label")}' but pages ${s.optInt("first")}-" +
+                "${s.optInt("last")} are on screen ($s)", s.optInt("labelPage") in s.optInt("first")..s.optInt("last"))
+        }
+    }
+
+    /** a finger swipe up the editor page (scrolls the document down), through the input system */
+    private fun swipeUp(d: Doc) {
+        val (x, top, h) = d.main { a ->
+            val w = a.engine!!.web ?: throw AssertionError("no WebView")
+            val loc = IntArray(2)
+            w.getLocationOnScreen(loc)
+            Triple(loc[0] + w.width / 2, loc[1], w.height)
+        }
+        Kit.shell("input swipe $x ${top + (h * 0.75).toInt()} $x ${top + (h * 0.30).toInt()} 300")
+    }
+
+    /** [PILL_JS] once the view stopped moving (the same scroll position three reads in a row, at most 10 s) */
+    private fun settled(d: Doc): JSONObject {
+        var s = d.jsJson(PILL_JS)
+        var same = 0
+        val end = System.currentTimeMillis() + 10_000
+        while (same < 3 && System.currentTimeMillis() < end) {
+            Thread.sleep(400)
+            val n = d.jsJson(PILL_JS)
+            same = if (n.optInt("y", -1) == s.optInt("y", -2)) same + 1 else 0
+            s = n
+        }
+        return s
+    }
+
+    /** [PILL_JS] once the label names the page on screen, or after 5 s (then the caller's assertion shows both) */
+    private fun labelOnPage(d: Doc): JSONObject {
+        var s = settled(d)
+        val end = System.currentTimeMillis() + 5_000
+        while (s.optInt("labelPage") != s.optInt("page") && System.currentTimeMillis() < end) {
+            Thread.sleep(300)
+            s = d.jsJson(PILL_JS)
+        }
+        return s
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -981,6 +1080,30 @@ class EngineSpikeTest {
             "window.addEventListener('blur',function(ev){if(ev.target===window)r('windowBlur','');},true);" +
             "window.addEventListener('focus',function(ev){if(ev.target===window)r('windowFocus','');},true);" +
             "return 'ok';"
+
+        /**
+         * #r (F-015): the status bar's page label ("Page X of Y", web-apps #label-pages) and the X in it; the page count;
+         * the page with most of its height in the view (xr-host.js wordVisiblePage's rule, CSS px); the drawn pages;
+         * the caret's page; the vertical scroll position. Pages are 1-based.
+         */
+        const val PILL_JS = "var a=window.__xrApi;if(!a||!a.WordControl)return JSON.stringify({err:'no api'});" +
+            "var l=document.querySelector('#statusbar #label-pages')||document.getElementById('label-pages');" +
+            "var t=l?String(l.textContent||'').trim():'',m=/(\\d+)\\D+(\\d+)/.exec(t),r={label:t,labelPage:m?+m[1]:-1};" +
+            "try{r.pages=a.getCountPages()|0;}catch(e){r.pages=-1;}" +
+            "try{var wc=a.WordControl,dd=wc.m_oDrawingDocument,el=wc.m_oEditor.HtmlElement,pg=dd.m_arrPages," +
+            "f=dd.m_lDrawingFirst,e=dd.m_lDrawingEnd,h=el.clientHeight||el.getBoundingClientRect().height,best=f,most=-1e9;" +
+            "for(var i=f;i<=Math.max(f,e)&&i<pg.length;i++){var p=pg[i]&&pg[i].drawingPage;if(!p)continue;" +
+            "var s=Math.min(p.bottom,h)-Math.max(p.top,0);if(s>most){most=s;best=i;}}" +
+            "r.page=best+1;r.first=f+1;r.last=e+1;r.caret=dd.m_lCurrentPage+1;r.y=Math.round(wc.m_dScrollY);}" +
+            "catch(x){r.err=String(x);}return JSON.stringify(r);"
+
+        /** #r: every page report the label gets from now on (asc_onCurrentPage, 0-based), into window.__xrPageLog */
+        const val PAGE_LOG_JS = "var a=window.__xrApi;if(!a)return 'no api';window.__xrPageLog=[];" +
+            "a.asc_registerCallback('asc_onCurrentPage',function(i){window.__xrPageLog.push(i);});return 'ok';"
+
+        /** #r: a full recalculation of the Word document (sdkjs's own, as after a late font or while paginating) */
+        const val RECALC_JS = "var a=window.__xrApi,ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld||!ld.RecalculateFromStart)return 'no document';ld.RecalculateFromStart(false);return 'ok';"
 
         /** the iOS repo's test documents (tests/, synced byte for byte) */
         val FIXTURES = listOf(
