@@ -55,6 +55,11 @@ import kotlin.concurrent.thread
  *      there would drop them - sdkjs ignores input during a long action). i2: the same in Arabic;
  *  (j) leaving again while a save of the first leave still runs: the edit made in between reaches the file;
  *  (k) Back while a long save runs (longer than the chrome's 10 s wait): the latest edit reaches the file.
+ * (f) and (g) run LAST in this class (x_ / y_, NAME_ASCENDING): their rotate / fold storm (`wm size`) can leave the
+ * launcher's Taskbar window over the app, and from then on every tap the test injects is dropped ("Dropping injected
+ * event from ... Taskbar") - (i)'s focus tap never reached the editor and its keyboard-Paste control failed (engine
+ * run 47731794661 attempts 1-4, build run 47726403425; the same drops right after (g) already in engine run
+ * 47715397950). Nothing in this class runs after them; (h) has its own instrumentation run.
  * The process death itself (SIGKILL 1 s after Home, Recents swipes) is LifecycleKillTest, in two instrumentation runs.
  */
 @RunWith(AndroidJUnit4::class)
@@ -415,7 +420,7 @@ class LifecycleTest {
     // ------------------------------------------------------------- (f) F-011 through the keyboard connection
 
     @Test
-    fun f_typingThroughRotationAndFoldKeyboardConnection() {
+    fun x_typingThroughRotationAndFoldKeyboardConnection() {
         val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-rotate-ic")
         Ime.select()
         Kit.open(f, "en").use { d ->
@@ -458,7 +463,7 @@ class LifecycleTest {
     // ------------------------------------------------------------------------ (g) F-011 through key events
 
     @Test
-    fun g_typingThroughRotationAndFoldKeyEvents() {
+    fun y_typingThroughRotationAndFoldKeyEvents() {
         Ime.select()
         keyEventsThroughStorm("xr-life-rotate-keys", testKeyboard = true)
     }
