@@ -596,6 +596,29 @@ async function editorFrameTests() {
   sh.tt.clock.t += 1100;
   await until(() => sh.built.length > 0, 3000);
   ok(sh.built.length === 1, 'styles: ... built once the input was quiet again');
+  // a style applied by name (the Aa sheet: xr-host.js's __xrStyle looks it up in the gallery's style list) while the
+  // gallery still waits for the input to pause: built first, then applied - same this, arguments and result
+  sh = await stylesHarness({ tapAtLoaded: true });
+  const applied = [];
+  sh.tt.window.__xrStyle = function (n) { applied.push([n, sh.built.length, this === sh.tt.window]); return 'ok'; };
+  await tick(200);
+  ok(sh.built.length === 0, 'styles: still waiting (input 0 ms ago)');
+  const sr = sh.tt.window.__xrStyle('Heading 1');
+  ok(sr === 'ok' && applied.length === 1 && applied[0][0] === 'Heading 1' && applied[0][1] === 1 && applied[0][2] === true &&
+     /\(\d+ ms; a style applied by name\)$/.test(sh.styleLog()[0] || ''),
+     'styles: a style applied by name builds the gallery first ' + JSON.stringify({ applied, log: sh.styleLog() }));
+  sh.tt.window.__xrStyle('Title');
+  ok(applied.length === 2 && sh.built.length === 1, 'styles: ... once');
+  // before 'ready' (still opening) nothing is built by it
+  t = loadEditor(cfg);
+  const pb2 = [];
+  function PApi() {}
+  PApi.prototype.GenerateStyles = function () { pb2.push(1); };
+  t.window.Asc = { asc_docs_api: PApi };
+  await t.H.openFile();
+  new PApi().GenerateStyles();
+  t.window.__xrStyle = function () { return 'x'; };
+  ok(t.window.__xrStyle('Heading 1') === 'x' && pb2.length === 0, 'styles: a style applied before ready does not build it');
   // never a drawn frame (the page went behind another screen), or input without a pause: built 8 s after 'ready' anyway
   sh = await stylesHarness({ heldFrames: true });
   await tick(300);

@@ -683,21 +683,37 @@
     g.__xrLater = true;
     P.GenerateStyles = g;
   }
+  function buildStyles(why) {
+    var w = stylesWait;
+    if (!w) return;
+    stylesWait = null;
+    stylesWhy = why;
+    var t = clock();
+    try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
+    stylesMs = Math.round(clock() - t);
+    mark('styles');
+    log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
+        stylesMs + ' ms; ' + why + ')');
+  }
+  // The Aa sheet's style row (xr-host.js window.__xrStyle, shared with iOS) looks the name up in the style list the
+  // gallery's build sends (asc_onInitEditorStyles): a style applied while the build still waits builds it first.
+  if (EDITOR) {
+    try {
+      var xrStyle;
+      Object.defineProperty(window, '__xrStyle', { configurable: true, enumerable: true,
+        get: function () { return xrStyle; },
+        set: function (f) {
+          xrStyle = typeof f !== 'function' ? f : function () {
+            if (readyStage === 2) buildStyles('a style applied by name');
+            return f.apply(this, arguments);
+          };
+        } });
+    } catch (e) {}
+  }
   function stylesAfterShown() {
     if (!stylesWait) return;
     var t0 = clock(), gen = 0;
-    var build = function (why) {
-      var w = stylesWait;
-      if (!w) return;
-      stylesWait = null;
-      stylesWhy = why;
-      var t = clock();
-      try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
-      stylesMs = Math.round(clock() - t);
-      mark('styles');
-      log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
-          stylesMs + ' ms; ' + why + ')');
-    };
+    var build = buildStyles;
     var check = function () {
       if (!stylesWait) return;
       var now = clock();
