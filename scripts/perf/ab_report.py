@@ -111,6 +111,9 @@ def collect(out, label):
                     for k in ("frame", "open", "handed", "loaded", "shown"):
                         if isinstance(mk.get(k), (int, float)):
                             d.setdefault("mark." + k, []).append(mk[k])
+                    # round 3: 'ready' by a drawn frame (0) or by afterPaint's 1 s timer (1)
+                    if prof.get("by") in ("frame", "timer"):
+                        d.setdefault("shownByTimer", []).append(1 if prof["by"] == "timer" else 0)
                     if isinstance(mk.get("adopted"), (int, float)) and isinstance(mk.get("shown"), (int, float)):
                         d.setdefault("adoptedToShownMs", []).append(mk["shown"] - mk["adopted"])
                     if isinstance(mk.get("shown"), (int, float)) and isinstance(mk.get("loaded"), (int, float)):
@@ -139,6 +142,8 @@ def collect(out, label):
                         d.setdefault("longTasksBeforeShownMs", []).append(lt["ms"])
                 if after and isinstance((after.get("lt") or {}).get("ms"), (int, float)):
                     d.setdefault("longTasksAfterShownMs", []).append(after["lt"]["ms"])
+                if after and isinstance(after.get("drawn"), (int, float)) and isinstance(after.get("shown"), (int, float)):
+                    d.setdefault("drawnAfterShownMs", []).append(max(0, after["drawn"] - after["shown"]))
                 st = (after or {}).get("styles") or {}
                 if isinstance(st.get("ms"), (int, float)):
                     d.setdefault("stylesAfterMs", []).append(st["ms"])
@@ -177,6 +182,8 @@ ROWS = (
     ("mark.loaded", "page: engine content-ready ('loaded')"),
     ("loadedToShownMs", "page: 'loaded' -> on screen (F-017 gap)"),
     ("mark.shown", "page: on screen ('ready')"),
+    ("shownByTimer", "page: 'ready' by afterPaint's 1 s timer, no frame drawn yet (1) / by a drawn frame (0)"),
+    ("drawnAfterShownMs", "page: 'ready' -> first drawn frame (0 = ready by a drawn frame)"),
     ("step.OpenDocumentFromBin", "engine: reading Editor.bin (OpenDocumentFromBin)"),
     ("step.asyncFontsDocumentEndLoaded", "engine: fonts loaded -> open-end (asyncFontsDocumentEndLoaded, incl. below)"),
     ("step._openDocumentEndCallback", "engine: the open-end task (_openDocumentEndCallback, incl. below)"),

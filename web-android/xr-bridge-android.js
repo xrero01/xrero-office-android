@@ -498,11 +498,16 @@
     try { if (a && typeof a.getCountPages === 'function') n = a.getCountPages() | 0; } catch (e) {}
     return { skeleton: seen(q('getElementById', 'loading-mask')), mask: seen(q('querySelector', '.asc-loadmask-body')), pages: n };
   }
+  // fn('frame'): two animation frames came, i.e. a frame of the page was drawn; fn('timer'): none within 1 s (a hidden
+  // page draws no frames; a page that has just joined the window can take longer for its first one - F-014: a cold
+  // open's page joins it at 'loaded'). A frame that comes after the timer is still marked ('drawn'): the style gallery
+  // waits for it (stylesAfterShown).
+  var shownBy = null;
   function afterPaint(fn) {
-    var done = false, go = function () { if (!done) { done = true; fn(); } };
+    var done = false, go = function (by) { if (!done) { done = true; fn(by); } };
     var raf = window.requestAnimationFrame;
-    if (typeof raf === 'function') raf(function () { raf(go); });
-    timer(go, 1000);                                     // a hidden page draws no frames
+    if (typeof raf === 'function') raf(function () { raf(function () { mark('drawn'); go('frame'); }); });
+    timer(function () { go('timer'); }, 1000);           // a hidden page draws no frames
   }
   // ms of [a, b] covered by the intervals (union): how much of a stretch had a fetch in flight / a long task running
   function busy(iv, a, b) {
@@ -514,7 +519,7 @@
     return Math.round(t + e - s);
   }
   function profile(s) {
-    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null }, iv = [];
+    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, by: shownBy, res: [], lt: null, pack: null }, iv = [];
     try {
       var off = ((PERF && PERF.timeOrigin) || T0) - T0;
       PERF.getEntriesByType('resource').forEach(function (e) {
@@ -558,14 +563,17 @@
       var s = screenState(), waited = clock() - t0;
       var on = !s.skeleton && !s.mask && (s.pages !== 0 || waited >= NO_PAGE_MS);
       if (!on && waited < READY_MAX_MS) { timer(check, 50); return; }
-      afterPaint(function () {
+      afterPaint(function (by) {
         if (readyStage !== 1) return;
         readyStage = 2;
+        shownBy = by;
         mark('shown');
         moving();
-        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages + ')'
+        var how = by === 'frame' ? 'by a drawn frame' : 'by the 1 s timer: no frame drawn yet';
+        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages +
+                 '; ' + how + ')'
                : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
-                 s.mask + ', pages ' + s.pages + '): ready reported anyway');
+                 s.mask + ', pages ' + s.pages + '; ' + how + '): ready reported anyway');
         try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
         post({ cmd: 'ui', c: 'ready', p: p });
         stylesAfterShown();
@@ -574,9 +582,9 @@
           var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
           after.forEach(function (t) { sum += t[1]; });
           var o = profile(s);
-          log('perf-after ' + JSON.stringify({ shown: marks.shown, lt: { n: after.length, ms: sum,
-            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms,
-            styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles } : null }));
+          log('perf-after ' + JSON.stringify({ shown: marks.shown, by: shownBy, drawn: marks.drawn != null ? marks.drawn : null,
+            lt: { n: after.length, ms: sum, top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack,
+            ltAll: o.lt.ms, styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles, why: stylesWhy } : null }));
         }, AFTER_MS);
       });
     })();
@@ -640,10 +648,30 @@
   // 47643695452, profile line 'steps'). Nothing on screen shows the gallery then (the Home tab's style list; the Aa
   // sheet's style row opens on a tap). So while the document is not shown yet, a call is remembered instead of run -
   // the last one (each builds from the document's styles as they are when it runs; sdkjs ignores its argument) - and
-  // runs once, when the page is idle after 'ready' (requestIdleCallback, at most STYLES_IDLE_MS later); every call
-  // after that runs at once. The open-end task, the rest of sdkjs's open and xr-host.js are unchanged.
-  var STYLES_IDLE_MS = 1000;
-  var stylesWait = null, stylesMs = -1;
+  // runs once after 'ready' (stylesAfterShown); every call after that runs at once. The open-end task, the rest of
+  // sdkjs's open and xr-host.js are unchanged.
+  //
+  // F-014 (round 3): when, after 'ready'. With the cold page off the window until 'loaded', 'ready' often came by
+  // afterPaint's 1 s timer while the page's first frames since it joined the window were still being drawn (on the CI
+  // emulator in software, on the same 2 CPUs), and the gallery built then took 974 ms instead of 278 (A/B run
+  // 47877861222) - a main-thread task in front of the user's first keys. So the gallery waits for (1) a drawn frame of
+  // the page (mark 'drawn'), (2) STYLES_QUIET_MS without input in the frame (keys, IME text, taps, scrolling: the
+  // user's first keys go first) and (3) an idle moment (requestIdleCallback, at most STYLES_IDLE_MS); input during that
+  // wait starts (2) again. At most STYLES_MAX_MS after 'ready' it is built whatever (the Aa sheet's style row needs it).
+  var STYLES_IDLE_MS = 1000, STYLES_QUIET_MS = 1000, STYLES_MAX_MS = 8000;
+  var stylesWait = null, stylesMs = -1, stylesWhy = null;
+  // the last input in this frame (clock()): seen on the way down (capture), nothing is changed or stopped
+  var lastInput = -1;
+  if (EDITOR) {
+    try {
+      var IN = window.document, seenInput = function () { lastInput = clock(); };
+      if (IN && typeof IN.addEventListener === 'function') {
+        ['keydown', 'beforeinput', 'compositionupdate', 'pointerdown', 'touchstart', 'touchmove', 'wheel'].forEach(function (k) {
+          IN.addEventListener(k, seenInput, { capture: true, passive: true });
+        });
+      }
+    } catch (e) {}
+  }
   function laterStyles(P) {
     var f = P && P.GenerateStyles;
     if (typeof f !== 'function' || f.__xrLater) return;
@@ -657,20 +685,36 @@
   }
   function stylesAfterShown() {
     if (!stylesWait) return;
-    var go = function () {
+    var t0 = clock(), gen = 0;
+    var build = function (why) {
       var w = stylesWait;
       if (!w) return;
       stylesWait = null;
+      stylesWhy = why;
       var t = clock();
       try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
       stylesMs = Math.round(clock() - t);
       mark('styles');
       log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
-          stylesMs + ' ms)');
+          stylesMs + ' ms; ' + why + ')');
     };
-    var ric = window.requestIdleCallback;
-    if (typeof ric === 'function') { try { ric(go, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
-    timer(go, STYLES_IDLE_MS + 100);                     // no idle callback here, or it never came
+    var check = function () {
+      if (!stylesWait) return;
+      var now = clock();
+      if (now - t0 >= STYLES_MAX_MS) { build('at the ' + STYLES_MAX_MS + ' ms limit'); return; }
+      if (marks.drawn == null || (lastInput >= 0 && now - lastInput < STYLES_QUIET_MS)) { timer(check, 100); return; }
+      var g = ++gen;
+      var idle = function () {
+        if (g !== gen || !stylesWait) return;
+        gen++;                                           // the other of the two callbacks does nothing
+        if (lastInput >= now && clock() - t0 < STYLES_MAX_MS) { timer(check, 100); return; }   // input meanwhile
+        build('drawn, input quiet, idle');
+      };
+      var ric = window.requestIdleCallback;
+      if (typeof ric === 'function') { try { ric(idle, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
+      timer(idle, STYLES_IDLE_MS + 100);                 // no idle callback here, or it never came
+    };
+    check();
   }
   function stepsOut() {
     if (!openSteps) return null;

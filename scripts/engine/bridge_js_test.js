@@ -122,7 +122,11 @@ function loadEditor(cfg, o) {
       removeChild(e) { const i = appended.indexOf(e); if (i >= 0) appended.splice(i, 1); e.parentNode = null; return e; } },
     getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
     querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
+    // listeners on the document (the bridge's input watch): input(type) is the user's key / tap / scroll
+    addEventListener: (type, fn, opts) => { (inputs[type] = inputs[type] || []).push([fn, opts]); },
   };
+  const inputs = {};
+  const input = (type) => (inputs[type] || []).forEach((l) => l[0]({ type }));
   const clock = { t: 1000 };
   const performance = { timeOrigin: 5000, now: () => clock.t, getEntriesByType: () => [
     { name: ORIGIN + '/app/editors/sdkjs/word/sdk-all.js?_dc=1', startTime: 900, duration: 700 },
@@ -159,7 +163,8 @@ function loadEditor(cfg, o) {
   const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
   const calls = () => sent.map((m) => JSON.parse(m)).filter((m) => m.id > 0 && m.cmd !== 'log' && m.cmd !== 'ui');
   const reply = (o) => listener({ data: JSON.stringify(o) });
-  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
+  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document,
+           inputs, input };
 }
 
 // what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
@@ -416,10 +421,12 @@ async function editorFrameTests() {
   await until(() => t.ui().length > 1 && t.logs().some((m) => m.indexOf('perf ') === 0));
   ok(t.ui().join() === 'loaded,ready', 'ready: once nothing covers the document, a page is laid out and drawn (one ready)');
   const lg = t.logs();
-  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3\)$/.test(m)), 'ready: logged as shown');
+  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3; by a drawn frame\)$/.test(m)),
+     'ready: logged as shown, by a drawn frame ' + JSON.stringify(lg.filter((m) => m.indexOf('shown') === 0)));
   const pl = lg.filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
-  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.pages === 3,
-     'ready: the profile line has the milestones (ms from the top frame start) ' + JSON.stringify(pl && pl.marks));
+  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.marks.drawn === 1700 && pl.pages === 3 &&
+     pl.by === 'frame', 'ready: the profile line has the milestones (ms from the top frame start) and the path ' +
+     JSON.stringify(pl && { marks: pl.marks, by: pl.by }));
   ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0 && pl.sdkFetches === 1,
      'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
   t.H.command('ready', '');
@@ -482,8 +489,11 @@ async function editorFrameTests() {
   ok(after === 1, 'steps: one profile line');
   await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
   const pas = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
-  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown, 'styles: the perf-after line has its time ' + JSON.stringify(pas && pas.styles));
-  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms\)$/.test(m)), 'styles: logged');
+  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown && pas.styles.why === 'drawn, input quiet, idle' &&
+     pas.by === 'frame' && pas.drawn === pas.shown,
+     'styles: the perf-after line has its time and why, and how the page was shown ' + JSON.stringify(pas && { s: pas.styles, by: pas.by, drawn: pas.drawn }));
+  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms; drawn, input quiet, idle\)$/.test(m)),
+     'styles: logged');
 
   // F-014 round 2: the style gallery waits for the document to be on screen. Several calls during the open: one build,
   // the last call's, once the page is idle after 'ready'; none before 'ready'; without an idle callback, a timer
@@ -521,6 +531,78 @@ async function editorFrameTests() {
   await until(() => t.ui().join() === 'loaded,ready');
   await tick(1300);
   ok(sn.length === 0 && !t.logs().some((m) => m.indexOf('styles:') === 0), 'styles: nothing asked, nothing built');
+
+  // F-014 round 3: the user's input in the editor frame is watched on the way down (capture, passive: nothing changes)
+  t = loadEditor(cfg);
+  ok(['keydown', 'beforeinput', 'compositionupdate', 'pointerdown', 'touchstart', 'touchmove', 'wheel'].every((k) =>
+     t.inputs[k] && t.inputs[k].length === 1 && t.inputs[k][0][1].capture === true && t.inputs[k][0][1].passive === true),
+     'input: keys, IME text, taps and scrolling are watched (capture, passive) ' + JSON.stringify(Object.keys(t.inputs)));
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(Object.keys(t.inputs).length === 0, 'input: not in the top frame');
+  // the style gallery builds when (1) a frame of the page was drawn, (2) the input is quiet for 1 s, (3) the page is idle
+  const stylesHarness = async (o) => {
+    const tt = loadEditor(cfg);
+    const frames = [];
+    if (o.heldFrames) tt.window.requestAnimationFrame = (fn) => { frames.push(fn); };
+    tt.window.requestIdleCallback = (fn) => setTimeout(fn, o.idleMs || 5);
+    const built = [];
+    function GApi() {}
+    GApi.prototype.GenerateStyles = function () { built.push(tt.clock.t); };
+    tt.window.Asc = { asc_docs_api: GApi };
+    await tt.H.openFile();
+    new GApi().GenerateStyles();
+    tt.H.command('ready', '');
+    if (o.tapAtLoaded) tt.input('pointerdown');
+    tt.dom.skeleton = false; tt.dom.pages = 2;
+    await until(() => tt.ui().join() === 'loaded,ready', 3000);
+    const draw = () => { while (frames.length) frames.shift()(); };
+    return { tt, built, draw, styleLog: () => tt.logs().filter((m) => m.indexOf('styles:') === 0) };
+  };
+  // 'ready' by the 1 s timer (no frame drawn yet: a cold page has just joined the window): said so; the gallery waits
+  // for the frame
+  let sh = await stylesHarness({ heldFrames: true });
+  ok(sh.tt.logs().some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 2; by the 1 s timer: no frame drawn yet\)$/.test(m)),
+     'ready by the timer: logged as such ' + JSON.stringify(sh.tt.logs().filter((m) => m.indexOf('shown') === 0)));
+  const ptm = sh.tt.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(ptm && ptm.by === 'timer' && !('drawn' in ptm.marks), 'ready by the timer: the profile line says so ' + JSON.stringify(ptm && { by: ptm.by, marks: ptm.marks }));
+  await tick(400);
+  ok(sh.built.length === 0, 'styles: not before a frame of the page is drawn');
+  sh.draw();
+  await until(() => sh.built.length > 0, 3000);
+  ok(sh.built.length === 1 && sh.styleLog().length === 1 && /\(\d+ ms; drawn, input quiet, idle\)$/.test(sh.styleLog()[0]),
+     'styles: built once a frame of the page was drawn ' + JSON.stringify(sh.styleLog()));
+  await until(() => sh.tt.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
+  const pat = sh.tt.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pat && pat.by === 'timer' && typeof pat.drawn === 'number', 'ready by the timer: the perf-after line has the path and the frame ' +
+     JSON.stringify(pat && { by: pat.by, drawn: pat.drawn, shown: pat.shown }));
+  // the user taps and types right after 'ready': the gallery waits until the input has been quiet for 1 s
+  sh = await stylesHarness({ tapAtLoaded: true });
+  await tick(300);
+  ok(sh.built.length === 0, 'styles: not right after a tap');
+  sh.tt.clock.t += 500; sh.tt.input('keydown'); sh.tt.input('beforeinput');
+  sh.tt.clock.t += 900;
+  await tick(400);
+  ok(sh.built.length === 0, 'styles: not while the user types (a key 900 ms ago)');
+  sh.tt.clock.t += 200;
+  await until(() => sh.built.length > 0, 2000);
+  ok(sh.built.length === 1 && /\(\d+ ms; drawn, input quiet, idle\)$/.test(sh.styleLog()[0] || ''),
+     'styles: built once the input was quiet for 1 s ' + JSON.stringify(sh.styleLog()));
+  // input while it waits for the idle moment: it waits for quiet again
+  sh = await stylesHarness({ idleMs: 300 });
+  await tick(100);
+  sh.tt.input('keydown');
+  await tick(500);
+  ok(sh.built.length === 0, 'styles: a key while it waited for an idle moment -> not built');
+  sh.tt.clock.t += 1100;
+  await until(() => sh.built.length > 0, 3000);
+  ok(sh.built.length === 1, 'styles: ... built once the input was quiet again');
+  // never a drawn frame (the page went behind another screen), or input without a pause: built 8 s after 'ready' anyway
+  sh = await stylesHarness({ heldFrames: true });
+  await tick(300);
+  sh.tt.clock.t += 8000;
+  await until(() => sh.built.length > 0, 2000);
+  ok(sh.built.length === 1 && /\(\d+ ms; at the 8000 ms limit\)$/.test(sh.styleLog()[0] || ''),
+     'styles: at most 8 s after ready ' + JSON.stringify(sh.styleLog()));
   // spreadsheets and presentations: untouched (Writer only)
   t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
   const sx = [];
