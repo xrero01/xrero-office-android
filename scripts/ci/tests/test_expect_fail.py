@@ -279,6 +279,32 @@ class ExpectFail(unittest.TestCase):
         ok, problems = s.verdict(r'EngineSpikeTest#g$', 'Process crashed')
         self.assertTrue(ok, problems)
 
+    def test_planned_kill_runs_are_not_failures(self):
+        # LifecycleKillTest phase 1 ends in the SIGKILL its own test makes ("Process crashed." by design); the engine
+        # script keeps such a run as instrument-<case>.plannedkill.txt (crash_guard.py skips it). Every engine /
+        # build proof on API 36 has them: they must not count as unannounced failures (proof runs 47874953105,
+        # 47873731138, 47872974222 were refused for exactly these four)
+        leg_a, ups_a = EMU[0][0], EMU[0][2]
+        s = Scenario()
+        stack = 'java.lang.AssertionError: F-011: the editor closed\n\tat com.xrero.office.engine.LifecycleTest.h0(LifecycleTest.kt:1)'
+        s.files({f'{ups_a[0]}/instrument-lifecycle.txt': r_output([
+            ('com.xrero.office.engine.LifecycleTest', 'a', 0, ''),
+            ('com.xrero.office.engine.LifecycleTest', 'h0', -2, stack)])})
+        for case in ('kill-1s', 'swipe-300'):
+            s.files({f'{ups_a[0]}/instrument-{case}.plannedkill.txt': r_output(
+                [('com.xrero.office.engine.LifecycleKillTest', 'a1', 0, '')],
+                crash_in=('com.xrero.office.engine.LifecycleKillTest', 'a1'))})
+        s.add_job(leg_a, ['Engine spike on the emulator'])
+        ok, problems = s.verdict(r'LifecycleTest#h0$', 'F-011: ')
+        self.assertTrue(ok, problems)
+        # the same crash in a run that is NOT a planned kill is still an unannounced failure
+        s.files({f'{ups_a[0]}/instrument-kill-1s.txt': r_output(
+            [('com.xrero.office.engine.LifecycleKillTest', 'a1', 0, '')],
+            crash_in=('com.xrero.office.engine.LifecycleKillTest', 'a1'))})
+        ok, problems = s.verdict(r'LifecycleTest#h0$', 'F-011: ')
+        self.assertFalse(ok)
+        self.assertTrue(any('LifecycleKillTest#a1 failed but was not announced' in p for p in problems), problems)
+
     def test_test_step_failed_without_a_parsed_failure(self):
         s = Scenario()
         self.unit_fail(s)

@@ -28,8 +28,9 @@ PASS only if all of these hold:
     ANY module, or a unit-test task that died without failing tests, means "failed differently": FAIL. (A Gradle step
     covers every module of settings.gradle.kts: the proof uploads every module's test results and reports.)
 Parsed: JUnit XML (**/test-results/**/*.xml), `am instrument -r` output (instrument*.txt; *.system-crash.txt is
-ignored - the repeat is authoritative; "Process crashed" is a failure of the test that was running), plain
-`am instrument` output ("N) method(fq.Class)").
+ignored - the repeat is authoritative; so is *.plannedkill.txt - a LifecycleKillTest run that ended in the SIGKILL its
+own test made after writing that it reached it, run-engine-tests.sh, as crash_guard.py skips it; "Process crashed" is
+a failure of the test that was running), plain `am instrument` output ("N) method(fq.Class)").
 """
 import argparse
 import glob
@@ -175,7 +176,9 @@ def parse_leg_dir(d, leg):
         rel = os.path.relpath(p, d).replace(os.sep, '/')
         parse_junit(p, leg, rel.split('/build/test-results/')[0] if '/build/test-results/' in rel else None)
     for p in sorted(glob.glob(os.path.join(d, '**', 'instrument*.txt'), recursive=True)):
-        if p.endswith('.system-crash.txt'):
+        # a system crash's first output (the repeat is authoritative); a run that ended in its own test's planned
+        # SIGKILL (LifecycleKillTest phase 1: "Process crashed." by design, crash_guard.py skips it too)
+        if p.endswith('.system-crash.txt') or p.endswith('.plannedkill.txt'):
             continue
         text = pathlib.Path(p).read_text(encoding='utf-8', errors='replace')
         if 'INSTRUMENTATION_STATUS' in text:
