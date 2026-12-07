@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xr  # noqa: E402
 from xr import (PKG, say, sh, key, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
                 reset_display, airplane, editor_on_top, words_in, docx_paragraphs, main_guard, hard_reset_app,
-                meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH)
+                meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH, STALE_RX)
 
 FX = {}
 
@@ -278,6 +278,7 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     run.info(S, f"{label}: the editor input keeps the focus across one switch each way", f"after {a[0]}: {f1}; after {b[0]}: {f2}")
     wk = words(prefix, 48)
     focus_counter(run, guard)
+    m = run.log.mark()
     t = Toggler(kind=kind).start()
     for i in range(0, len(wk), 6):
         type_text(" ".join(wk[i:i + 6]) + " ")
@@ -285,16 +286,20 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
             run.shot(f"s2-typing-while-{prefix}")
     n = t.stop()
     time.sleep(3)
+    # key events Android's input dispatcher dropped before any app got them (waited > 10 s): named apart, never an app loss
+    stale = len(run.log.grep(STALE_RX, m))
     fc = focus_counter(run, False if guard else None)
     run.info(S, f"{label}: focus round trips while typing",
              f"#editor_sdk.focus() calls {fc.get('sdk')}, skipped by the guard {fc.get('skip')}, "
              f"#area_id blurs (= keyboard input restarts) {fc.get('blur')}; {fc.get('err') or ''}")
     kept, p = on_screen(run, wk)
     mw = [w for w in wk if w not in kept]
-    run.check(S, f"typing during {n} {label} switches (every 1.5 s): the typed words are in the document",
-              len(mw) <= 2,
-              f"{len(mw)} of {len(wk)} words missing: {' '.join(mw[:24])} ({baseline}); focus after: {p.get('focus')}; "
-              f"probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{prefix}")
+    # every word (F-011: 48/48): the old allowance of 2 missing words was the stale drops of `input text` batches
+    run.check(S, f"typing during {n} {label} switches (every 1.5 s): every typed word is in the document",
+              not mw,
+              f"{len(wk) - len(mw)}/{len(wk)} words; missing: {' '.join(mw[:24]) or 'none'} ({baseline}); key events "
+              f"Android dropped as stale (> 10 s old, never delivered to the app): {stale}; focus after: "
+              f"{p.get('focus')}; probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{prefix}")
     if mw:
         paras, _ = run.probe_words()
         frags = [x for x in " ".join(paras or []).split() if x.lower().startswith(prefix) and x.lower() not in wk]
@@ -331,8 +336,10 @@ def s2_config(run):
     run.check(S, "control (no switching): every typed word reaches the document", len(kept_c) == len(wc),
               f"{len(kept_c)}/{len(wc)} typed words on screen; probe err={p.get('err')}", shot_name="s2-control-typed")
     # A: typing while switching, one switch kind at a time (rotation, window size = fold, dark mode), so that a loss
-    # is attributed; the key-event typing itself drops about 1 key in 400 on this emulator (the control and the
-    # scenario 3 preconditions), so up to 2 missing words of 48 count as the typing baseline, not as the switch.
+    # is attributed; every one of the 48 words must arrive. (Until F-011 up to 2 missing words counted as "the
+    # key-event typing's own loss": that loss was Android dropping the stale tail of one `input text` call - one
+    # event time for ~84 key events - while Gboard rebuilt its keyboard; type_text now stamps each key itself and the
+    # stale drops are counted per phase.)
     # Rotation and window size are typed twice: with the soft keyboard (Gboard) up, and with no input method enabled
     # (the key events then go straight to the page): a loss only with the keyboard up is the input method's restart,
     # not the app's.

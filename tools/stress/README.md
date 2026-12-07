@@ -22,7 +22,11 @@ How the harness drives the app:
   low-memory killer does (SIGKILL).
 - Home starts with the debug-only `XR_TEST_SESSION` extra (no xrero.com account). That session lives in memory only, so
   after a process kill the Home under the editor shows the account wall: expected in debug, not a product defect.
-- Typing: `adb shell input text` (key events through the input system) after a real tap on the page. Closing with
+- Typing: `adb shell input keyevent <code> ...` (key events through the input system, each stamped when it is sent, as
+  a hardware keyboard stamps a key when it is pressed) after a real tap on the page. Not `input text`: one call gives
+  all its key events ONE time, and Android drops a key event older than 10 s as stale ("Dropped event because it is
+  stale", InputDispatcher) before any app sees it - with Gboard rebuilding its keyboard at every rotation that cut the
+  tails of 6-word calls (F-011, run 47776422829). Scenario 2 counts those stale drops per phase. Closing with
   Back: with the soft keyboard up, Android's first Back only takes the keyboard down; the harness sends a second Back
   when the editor did not log its save request.
 - Don't keep activities is switched through Developer options on the Settings screen (the switch calls

@@ -122,10 +122,26 @@ def key(code):
     sh(f"input keyevent {code}")
 
 
+# key codes of the characters the harness types (android.view.KeyEvent): a-z, 0-9, space
+KEYCODES = {**{chr(ord("a") + i): 29 + i for i in range(26)}, **{str(i): 7 + i for i in range(10)}, " ": 62}
+
+STALE_RX = r"InputDispatcher.*Dropped event because it is stale"
+
+
 def type_text(text):
-    """types ASCII words as key events through the input system (spaces as %s)"""
-    safe = re.sub(r"[^A-Za-z0-9 ]", "", text).replace(" ", "%s")
-    sh(f"input text '{safe}'", timeout=120)
+    """types ASCII words as key events through the input system, EACH key stamped when it is sent - the way a hardware
+    keyboard stamps a key when it is pressed. One `input keyevent` call per text: every key gets its own event time
+    there, while one `input text` call gives ALL its key events the call's time, and Android's input dispatcher drops a
+    key event that waited more than 10 s as stale before any app sees it - the whole tail of a long call when the
+    input method is slow (F-011: stress run 47776422829 lost exactly those tails, 395 stale drops). Capitals (and
+    anything outside a-z 0-9 space) still go through `input text`."""
+    safe = re.sub(r"[^A-Za-z0-9 ]", "", text)
+    if not safe:
+        return
+    if all(c in KEYCODES for c in safe):
+        sh("input keyevent " + " ".join(str(KEYCODES[c]) for c in safe), timeout=180)
+    else:
+        sh(f"input text '{safe.replace(' ', '%s')}'", timeout=120)
 
 
 def top_activity():
