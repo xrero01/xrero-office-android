@@ -16,7 +16,9 @@ Scenarios (the track's numbering):
   6 leaks      N open/close cycles (docx, xlsx, pptx, pdf); PSS / Java heap / Activities / WebViews every 10 cycles
   7 network    airplane mode and an unreachable server (REJECT / DROP) on the account wall's sign-in and create
                account, mid-request rotation, signed-in paths offline, one made-up sign-in online as the control
-Exit 1 when any check FAILED or a scenario raised (ERROR); SKIP never counts as a pass.
+Exit 1 when any check FAILED, a scenario raised (ERROR) or the app could not be installed (said at once, before any
+scenario). SKIP and BLOCKED never count as a pass: BLOCKED = an editor scenario on an image whose WebView is below
+the app's minimum (the WebView gate's TOO_OLD), where the app must show its update screen instead (checked).
 """
 import argparse
 import json
@@ -73,15 +75,19 @@ def doc_ok(data):
         return None, f"{e.__class__.__name__}: {e}"
 
 
-def editor_or_skip(run, S, st, v):
-    """True when the editor is ready; else records why (too-old WebView = the update screen) and returns False"""
+def editor_or_blocked(run, S, st, v):
+    """True when the editor is ready; else records why and returns False. A WebView below the app's minimum (the
+    gate's TOO_OLD) makes the scenario BLOCKED (as the matrix does: the emulator image, not the app) and the app must
+    show its "Update Android System WebView" screen - a missing screen is a FAIL. BLOCKED is never a pass."""
     if st == "ready":
         run.info(S, "editor ready", f"{v} ms")
         return True
     if st == "too-old":
-        run.record(S, "editor not runnable on this emulator", "SKIP",
-                   f"the emulator's Android System WebView is below the app's minimum; the update screen shows ({v})",
-                   [s for s in [run.shot(f"{S}-update-webview-screen")] if s])
+        shown, detail = run.update_screen()
+        run.check(S, "the app shows its 'Update Android System WebView' screen instead of the editor", shown,
+                  f"{v}; {detail}", shot_name=f"{S}-update-webview-screen")
+        run.record(S, "editor scenario", "BLOCKED",
+                   f"the emulator's Android System WebView is below the app's minimum ({v}): the editor cannot run here")
         return False
     run.check(S, "editor opens", False, str(v))
     return False
@@ -114,9 +120,12 @@ def s1_monkey(run, seeds, total, throttle):
     run.launch_home()
     run.place(fx("blank.docx"), "monkey.docx")
     st, v = run.open_editor("monkey.docx")
-    editor = editor_or_skip(run, S, st, v)
+    editor = editor_or_blocked(run, S, st, v)
     if not editor:
-        run.info(S, "monkey runs on the update-WebView screen (the editor cannot run here)")
+        # "monkey with the editor open" cannot run without the editor: no seeds on the update screen (on API 29 that
+        # stalled input dispatch - 0 of 2000 events per seed, runs 47776422829 / 47570813008 - and said nothing about
+        # the editor)
+        return
     injected_total = 0
     closed_by_monkey = 0
     for k, seed in enumerate(seeds):
@@ -133,6 +142,9 @@ def s1_monkey(run, seeds, total, throttle):
         out = sh(f"monkey -p {PKG} -s {seed} --pct-syskeys 0 --pct-appswitch 0 --throttle {throttle} "
                  f"--monitor-native-crashes -v -v {per}", timeout=int(per * throttle / 1000 * 4) + 900)
         dt = time.time() - t0
+        left = xr.kill_monkey()
+        if left:
+            out += f"\n// harness: adb gave up on this seed; the device-side monkey (pid {' '.join(left)}) was killed\n"
         with open(os.path.join(run.out, f"monkey-seed-{seed}.txt"), "w", encoding="utf-8") as f:
             f.write(out)
         mi = re.search(r"Events injected: (\d+)", out)
@@ -309,7 +321,7 @@ def s2_config(run):
     run.launch_home()
     run.place(fx("blank.docx"), "s2.docx")
     st, v = run.open_editor("s2.docx")
-    if not editor_or_skip(run, S, st, v):
+    if not editor_or_blocked(run, S, st, v):
         # the update screen under the same switching: no crash
         m = run.log.mark()
         t = Toggler().start()
@@ -458,7 +470,7 @@ def _s3_background(run, mode):
     name = f"s3-{mode}.docx"
     run.place(fx("blank.docx"), name)
     st, v = run.open_editor(name)
-    editor = editor_or_skip(run, S, st, v)
+    editor = editor_or_blocked(run, S, st, v)
     typed = words(re.sub(r"[^a-z]", "", mode)[:4] + "x", 40)
     ws = typed
     if editor:
@@ -543,7 +555,8 @@ def _s3_background(run, mode):
     fparas, ferr = doc_ok(file_after_bg)
     m2 = run.log.mark()
     sh(f"am start -W {LAUNCH}", timeout=120)
-    line = run.log.wait(r"XrEditor.*(ready in \d+ ms|-> too old)", m2, 300)
+    # the editor's "ready" (or its / the WebView gate's too-old answer: then the update screen comes back)
+    line = run.log.wait(xr.OPEN_RX, m2, 300)
     time.sleep(3)
     on_top = editor_on_top()
     shot = run.shot(f"s3-{mode}-after-return")
@@ -588,7 +601,7 @@ def s4_renderer(run, how):
     run.place(fx("reading_6p.docx"), name)
     orig = docx_paragraphs(open(fx("reading_6p.docx"), "rb").read())
     st, v = run.open_editor(name)
-    if not editor_or_skip(run, S, st, v):
+    if not editor_or_blocked(run, S, st, v):
         return
     ok, p = run.focus_editor()
     type_words(words("rnd", 12))
@@ -706,7 +719,7 @@ def s5_lowram(run):
         run.add_series("lowram", {"doc": name, "state": st, "open_s": round(dt, 1), "app_pss_kb": app.get("pss_kb"),
                                   "renderer_pss_kb": rend, "avail_kb": sys_mem().get("MemAvailable"), "lmk": len(lmk)})
         if st == "too-old":
-            editor_or_skip(run, S, st, v)
+            editor_or_blocked(run, S, st, v)
             continue
         run.check(S, f"opens on a {mem.get('MemTotal', 0) // 1024} MB device", st == "ready",
                   f"{st} {v} after {dt:.0f} s; app PSS {app.get('pss_kb')} KB, renderer PSS {rend} KB; "
@@ -784,7 +797,11 @@ def s6_leaks(run, cycles):
         name = docs[(i - 1) % len(docs)]
         st, v = run.open_editor(name, timeout=300)
         if st == "too-old":
-            too_old = True
+            # open/close cycles of the editor cannot run on this image: BLOCKED (with the update-screen check), and
+            # no 200 cycles of the update screen
+            editor_or_blocked(run, S, st, v)
+            run.close_editor_back(120)
+            return
         elif st == "ready":
             open_ms.append(v)
         else:
@@ -1027,7 +1044,7 @@ def s7_network(run):
               shot_name="s7-home-offline")
     run.place(fx("blank.docx"), "s7.docx")
     st, v = run.open_editor("s7.docx")
-    if editor_or_skip(run, S, st, v):
+    if editor_or_blocked(run, S, st, v):
         ok, p = run.focus_editor()
         type_words(words("off", 8))
         time.sleep(2)
@@ -1071,12 +1088,19 @@ def main():
         FX[f] = os.path.join(a.fixtures, f)
     os.makedirs(a.out, exist_ok=True)
     run = xr.Run(a.out, a.api, a.suite)
-    run.setup(a.apk)
+    try:
+        run.setup(a.apk)
+    except xr.InstallFailed as e:
+        # loud and at once: no scenario can run without the app (results.json has the FAIL row, device.json the
+        # adb answers)
+        print(f"::error title=stress {a.suite} API {a.api}: the app is not installed::{str(e)[:1500]}", flush=True)
+        sys.exit(1)
     only = set(x for x in a.only.split(",") if x)
 
     def want(k):
         return not only or k in only
 
+    gone = None
     try:
         if a.suite == "monkey":
             s1_monkey(run, [int(s) for s in a.seeds.split(",") if s], a.events, a.throttle)
@@ -1095,6 +1119,8 @@ def main():
             s6_leaks(run, a.cycles)
         elif a.suite == "network":
             s7_network(run)
+    except xr.InstallFailed as e:
+        gone = e                          # recorded as ERROR by main_guard; the remaining scenarios are not run
     finally:
         try:
             iptables("-D", "DROP")
@@ -1104,11 +1130,17 @@ def main():
         except Exception:  # noqa: BLE001
             pass
         run.collect()
+    if gone is not None:
+        print(f"::error title=stress {a.suite} API {a.api}: the app is not installed::{str(gone)[:1500]}", flush=True)
     bad = [r for r in run.results if r["status"] in ("FAIL", "ERROR")]
-    print(f"\n{a.suite} API {a.api}: {len(run.results)} records, {len(bad)} FAIL/ERROR")
+    blocked = [r for r in run.results if r["status"] == "BLOCKED"]
+    print(f"\n{a.suite} API {a.api}: {len(run.results)} records, {len(bad)} FAIL/ERROR, {len(blocked)} BLOCKED "
+          "(the emulator cannot run the editor: never a pass)")
     for r in bad:
         print(f"  {r['status']} {r['scenario']} / {r['check']}: {r['detail'][:300]}")
-    sys.exit(1 if bad else 0)
+    for r in blocked:
+        print(f"  BLOCKED {r['scenario']}: {r['detail'][:200]}")
+    sys.exit(1 if bad or gone is not None else 0)
 
 
 if __name__ == "__main__":

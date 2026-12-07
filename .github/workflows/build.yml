@@ -137,6 +137,9 @@ jobs:
       - name: Matrix verdict step - a crashed / failed cell fails its emulator job (matrix/test_summarize.py, F-029)
         run: python3 -m unittest discover -s matrix -p "test_*.py" -v
 
+      - name: Stress harness self-test - WebView gate TOO_OLD = BLOCKED + update screen, a failed install stops (tools/stress)
+        run: python3 -m unittest discover -s tools/stress -p "test_*.py" -v
+
       - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
         run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
 
