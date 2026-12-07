@@ -163,6 +163,9 @@ workflows separately there. Check a commit with
    failed differently (a build, lint, install or download failure in any module is "failed differently" = red). The
    run title says `EXPECTED-FAIL proof`; green.py never counts such a run as evidence of green. Refused (red) on main
    and integrate/**: run a proof on its own branch (proof/*, fix/*, ci/*).
+   engine.yml only: `-f suites='gate cold'` runs only those engine suites in the proof (scripts/engine/run-engine-tests.sh
+   `XR_ENGINE_SUITES`; check_engine.py `--subset`), so a proof of one cold-open test is not made red by another
+   suite's known flake. Refused on a normal run (a narrowed run is never evidence of green).
 5. Never cancel or rerun runs you did not start; no `gh run watch`; poll at most every 10 minutes; download only the
    logs you need (`gh run view --log-failed`, the jobs API).
 6. **"Is commit X green?"** = `python3 scripts/ci/green.py X` (below), not a hand-read `gh run list`.
