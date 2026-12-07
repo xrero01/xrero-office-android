@@ -152,11 +152,39 @@ class RealUserFlowTest {
         else "the document was NOT on screen within 180 s")
     }
 
-    /** the status bar's page indicator ("Page X of Y") and the X in it */
+    /**
+     * The WEB status bar's page label ("Page X of Y") and the X in it. The reading view hides that bar (html.xr-read):
+     * for what the user sees there, see [visibleIndicator].
+     */
     private fun pill(ed: Ed): Pair<String, Int> {
         val t = (try { ed.js(Probes.PILL) } catch (e: AssertionError) { null })?.toString().orEmpty()
         return t to (Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1)
     }
+
+    /** a page indicator as read: its text, the page in it (-1 none), where it was read */
+    private data class Indicator(val text: String, val page: Int, val source: String)
+
+    /**
+     * The page indicator the USER sees: the reading view's native capsule (tag xr-read-page, content description
+     * "Page X of Y", text "X / Y"), else the web status bar's label only while that bar is visible. In the reading
+     * view the web bar is hidden (html.xr-read) and its label keeps the caret's page: real-user run 47776416885
+     * (main 47fad63) read "Page 1 of 200" from it for B3.3 while the screenshot of the same row shows the capsule
+     * "200 / 200". The capsule fades 1.5 s after the page stops (ReadingChrome.PageCapsule): read it at once.
+     */
+    private fun visibleIndicator(ed: Ed, waitMs: Long = 1_500): Indicator {
+        var cap = ""
+        poll(waitMs, 100) {
+            cap = try { Ui.nativeTag("xr-read-page").orEmpty() } catch (e: Exception) { "" }
+            cap.isNotEmpty()
+        }
+        if (cap.isNotEmpty()) return Indicator(cap, firstNumber(cap), "the reading view's page capsule (xr-read-page)")
+        val w = try { ed.jsJson(Probes.PILL_SEEN) } catch (e: AssertionError) { JSONObject() }
+        val t = w.optString("text")
+        return if (w.optBoolean("visible")) Indicator(t, firstNumber(t), "the web status bar's label (visible)")
+        else Indicator("", -1, "no page indicator on screen (the web status bar is hidden; its label says '$t')")
+    }
+
+    private fun firstNumber(t: String): Int = Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1
 
     /** the emulator renders with a software GPU (run-real-user.sh passes `-e gpu <emulator -gpu mode>`) */
     private val softwareGpu: Boolean
@@ -344,6 +372,10 @@ class RealUserFlowTest {
             if (stuck >= 6) break
         }
         val scrollMs = now() - ts
+        // the page indicator as the user sees it, read before anything else (the capsule fades 1.5 s after the page stops)
+        var indicator = visibleIndicator(ed)
+        var indicatorPage = p.optInt("page")
+        var indicatorShot = Report.shot("page-indicator-after-scroll")
         val gfxRaw = Kit.shell("dumpsys gfxinfo $PKG")
         Report.keep("gfxinfo-scroll.txt", gfxRaw)
         val g = gfx(gfxRaw)
@@ -366,10 +398,20 @@ class RealUserFlowTest {
                 "${if (swipes > 0) scrollMs / swipes else 0} ms per swipe. The system Settings list on this emulator: " +
                 "${cal.optInt("frames")} frames, janky ${cal.optDouble("jankyPct", -1.0)}%, p50 ${cal.optInt("p50Ms")} ms, " +
                 "p90 ${cal.optInt("p90Ms")} ms")
-        val (pillText, pillPage) = pill(ed)
+        var nudged = ""
+        if (indicator.page <= 0) {
+            // gone before it was read (a slow screenshot): a short drag back shows it again, the page on screen is re-read
+            ed.nudgeBack()
+            indicator = visibleIndicator(ed)
+            indicatorPage = page(ed).optInt("page")
+            indicatorShot = Report.shot("page-indicator-after-nudge")
+            nudged = " (read again after a short drag back)"
+        }
+        val (webText, _) = pill(ed)
         Report.step("B3.3", "the page indicator shows the page on screen after scrolling",
-            if (pillPage > 0 && abs(pillPage - p.optInt("page")) <= 1) "PASS" else "FAIL",
-            "indicator '$pillText', page on screen ${p.optInt("page")}", shots = listOf(Report.shot("page-indicator-after-scroll")))
+            if (indicator.page > 0 && abs(indicator.page - indicatorPage) <= 1) "PASS" else "FAIL",
+            "indicator '${indicator.text}' from ${indicator.source}$nudged, page on screen $indicatorPage; the web " +
+                "status bar's label (hidden in the reading view) says '$webText'", shots = listOf(indicatorShot))
         memRow("B3.2", "memory after scrolling 200 pages")
 
         // B4: find a word (the editor's search; first match, then Find next twice)

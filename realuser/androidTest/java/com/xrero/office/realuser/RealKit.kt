@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
@@ -241,34 +242,102 @@ object Ui {
     }
 
     /**
+     * The text (content description first) of the app's NATIVE node with the test tag [tag] (Compose
+     * testTagsAsResourceId), "" when it is up without one, null when it is not on screen. The tree is walked directly
+     * with the WebView's page skipped: a UiAutomator By-query walks the editor page's whole tree and waits for idle
+     * first, which can take longer than the reading view's page capsule stays up (1.5 s after the page stops).
+     */
+    fun nativeTag(tag: String): String? {
+        val ua = Kit.inst.uiAutomation
+        val roots = (try { ua.windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() })
+            .ifEmpty { listOfNotNull(ua.rootInActiveWindow) }
+        fun label(n: AccessibilityNodeInfo): String? =
+            listOfNotNull(n.contentDescription?.toString(), n.text?.toString()).firstOrNull { it.isNotBlank() }
+        fun walk(n: AccessibilityNodeInfo?, depth: Int): String? {
+            if (n == null || depth > 60) return null
+            if (n.className?.toString() == "android.webkit.WebView") return null
+            if (n.viewIdResourceName == tag && n.isVisibleToUser) {
+                label(n)?.let { return it }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { c -> label(c)?.let { return it } }
+                return ""
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        for (r in roots) walk(r, 0)?.let { return it }
+        return null
+    }
+
+    /** DocumentsUI's action-mode title while a row is selected ("1 selected") */
+    private val SELECTED: Pattern = Pattern.compile("^[0-9]+ selected$")
+
+    private fun selected(): Boolean = try {
+        dev.hasObject(By.text(SELECTED))
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
      * "Open with" on the selected file: long-press, the overflow menu (More options), Open with, then "Xrero Office"
      * in the system chooser (and "Just once" if the resolver asks). Falls back to a plain tap when the menu has no
      * Open with. Returns how the app was reached ("open-with" | "tap" | null when no Xrero Office target showed).
+     *
+     * The long-press selection must hold until the menu is open: DocumentsUI reloads the listing when the shared
+     * storage changes, and a reload drops the selection. Real-user run 47776416885 (API 36 phone, A2.2): the
+     * long-press at 08:16:53.206 started the action mode (.607), MediaProvider's boot scan of external_primary ended
+     * (.558, "Content updated" x10), the reloaded listing had "No active selection" and the action mode finished
+     * (.982); More options then showed the folder's menu (New window, New folder, ...) without Open with, and the old
+     * fallback's second Back left Downloads, so the plain tap found no row. Now a menu without Open with (the folder's
+     * menu: the selection was dropped) closes and the long-press is done again (up to 3 times), Back is only pressed
+     * while a selection ("N selected") is up, and the log says whether the selection held. run-real-user.sh also waits
+     * for that scan before the tests.
      */
     fun openWith(row: UiObject2, name: String, log: StringBuilder, shotPrefix: String, shots: MutableList<String>): String? {
-        try {
-            row.longClick()
-        } catch (e: StaleObjectException) {
-            (find(text(name), 3_000) ?: return null).longClick()
-        }
-        sleep(800)
-        val more = find(re("more options|المزيد من الخيارات"), 5_000, desc = true)
         var how: String? = null
-        if (more != null && clickFresh(re("more options|المزيد من الخيارات"), 5_000, desc = true)) {
+        for (attempt in 1..3) {
+            val r = if (attempt == 1) row else (find(text(name), 5_000) ?: break)
+            try {
+                r.longClick()
+            } catch (e: StaleObjectException) {
+                (find(text(name), 3_000) ?: return null).longClick()
+            }
+            // the action mode's "1 selected", then a moment for a reload of the listing to drop it (logged)
+            val on = poll(3_000, 200) { selected() }
+            sleep(800)
+            if (attempt > 1 || !on || !selected()) log.append("attempt $attempt: selection shown=$on, held=${selected()}. ")
+            if (find(re("more options|المزيد من الخيارات"), 5_000, desc = true) == null ||
+                !clickFresh(re("more options|المزيد من الخيارات"), 5_000, desc = true)) {
+                log.append("attempt $attempt: no 'More options' after the long-press. ")
+                if (selected()) dev.pressBack()
+                sleep(500)
+                continue
+            }
             val ow = find(re("^open with$|^فتح باستخدام$"), 5_000)
             if (ow != null) {
                 shots += Report.shot("$shotPrefix-menu")
                 if (!clickFresh(re("^open with$|^فتح باستخدام$"), 5_000)) return null
                 how = "open-with"
-            } else {
-                log.append("no 'Open with' in the menu: ${dump().take(400)}. ")
-                dev.pressBack()
+                break
             }
-        } else log.append("no 'More options' after the long-press. ")
-        if (how == null) {
-            dev.pressBack()
+            log.append("attempt $attempt: no 'Open with' in the menu (selection still up: ${selected()}): " +
+                "${dump().take(400)}. ")
+            shots += Report.shot("$shotPrefix-menu-$attempt")
+            dev.pressBack()  // the menu
             sleep(500)
-            if (!clickFresh(text(name), 3_000)) return null
+            if (selected()) {
+                dev.pressBack()  // the selection, so the next long-press starts a new one
+                sleep(500)
+            }
+        }
+        if (how == null) {
+            if (selected()) {
+                dev.pressBack()
+                sleep(500)
+            }
+            if (!clickFresh(text(name), 3_000)) {
+                log.append("no row '$name' for a plain tap: ${dump().take(400)}. ")
+                return null
+            }
             how = "tap"
         }
         val target = find(text("Xrero Office"), 12_000)
@@ -417,6 +486,13 @@ class Ed(val activity: EditorActivity, val how: String) {
         Kit.shell("input tap ${(r.left + r.width() * fx).toInt()} ${(r.top + r.height() * fy).toInt()}")
     }
 
+    /** a short finger drag down over the page (scrolls the document back a little): the reading view's capsule shows */
+    fun nudgeBack() {
+        val r = webRect()
+        val x = r.left + r.width() / 2
+        Kit.shell("input swipe $x ${r.top + (r.height() * 0.40).toInt()} $x ${r.top + (r.height() * 0.48).toInt()} 250")
+    }
+
     /** a finger swipe up over the page (scrolls the document down) */
     fun swipeUp(durationMs: Int = 300) {
         val r = webRect()
@@ -484,6 +560,12 @@ object Probes {
     /** the status bar's page pill ("Page X of Y", web-apps #label-pages; the phone pill is the same label restyled) */
     const val PILL = "var l=document.querySelector('#statusbar #label-pages')||document.getElementById('label-pages');" +
         "return l?String(l.textContent||'').trim():'';"
+
+    /** the web status bar's page label and whether it is visible at all (the reading view hides the bar) */
+    const val PILL_SEEN = "var l=document.querySelector('#statusbar #label-pages')||document.getElementById('label-pages');" +
+        "if(!l)return JSON.stringify({text:'',visible:false});var r=l.getBoundingClientRect(),cs=getComputedStyle(l);" +
+        "return JSON.stringify({text:String(l.textContent||'').trim(),visible:!!l.offsetParent&&r.width>0&&r.height>0&&" +
+        "cs.visibility!=='hidden'&&cs.display!=='none'});"
 
     /**
      * TEST-ONLY injection of the fix proposed for the page pill (web/xr-host.js): after every scroll of the page view,

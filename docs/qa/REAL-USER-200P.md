@@ -29,8 +29,10 @@ tests main's head). Runs 1-3 below were made on the branch `test/real-user` agai
   200 pages counted, page count, memory; B1.5 a search right away (while the pages are still being laid out, as a user
   who searches at once); scroll every page with finger swipes (`input swipe`), a screenshot every 20th page, frame
   stats (`dumpsys gfxinfo`, next to the same swipes on the system Settings list of the same emulator; on the
-  software-GPU CI emulator the numbers are reported, not judged); B3.3 the status bar's "Page X of Y" against the page
-  on screen; a Find control on screen; find "Zanzibar" (3 matches: pages 30, 120, 180, with Find next);
+  software-GPU CI emulator the numbers are reported, not judged); B3.3 the page indicator the user SEES against the page
+  on screen: the reading view's page capsule (`xr-read-page`, read at once: it fades 1.5 s after the page stops), else
+  the web status bar's "Page X of Y" only while that bar is visible (the reading view hides it; until test/harness-r2
+  B3.3 read that hidden label); a Find control on screen; find "Zanzibar" (3 matches: pages 30, 120, 180, with Find next);
   fix "recieve" -> "receive" on page 50 through the keyboard (test keyboard replaying Gboard's InputConnection calls);
   Bold on an Arabic phrase on page 75; End + type " approved" in a table cell on page 100; Save (time); Back; reopen
   from Home's Recent; every edit checked again in the engine; B12 the page indicator again, then with the fix proposed
