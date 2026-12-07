@@ -1,5 +1,6 @@
 package com.xrero.office.engine
 
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -22,8 +23,9 @@ import org.junit.runner.RunWith
  *
  * A cold process (its own `am instrument` call), a new English Word document, the test keyboard (ScriptIme). The moment
  * of "ready" is caught on the main thread (every 5 ms); 200 ms later the editor is tapped as a user would (the tap of
- * EngineSpikeTest's focusEditor, up to 3 taps), then KEYS letters are typed one at a time, each once the one before is
- * in the document and at least GAP_MS after it was sent. Recorded (engine-results-first-key.json): ready -> tap, tap ->
+ * EngineSpikeTest's focusEditor, up to 3 taps), then KEYS letters are typed one at a time (ScriptIme commitText, sent
+ * without waiting for the keyboard's report), each once the one before is in the document and at least GAP_MS after
+ * it was sent. Recorded (engine-results-first-key.json): ready -> tap, tap ->
  * input focused with the keyboard connected (focusMs), per key: when it was sent (ms after ready) and sent -> in the
  * engine's document (WORD_PROBE, the probe itself queues behind the page's main-thread tasks as the key does), the
  * editor log's open / on-screen / shown / styles / perf-after lines.
@@ -90,7 +92,7 @@ class FirstKeyTest {
             var typed = ""
             for (i in 0 until KEYS) {
                 val sentAt = rel()
-                Ime.run(JSONArray().put(JSONArray().put("commitText").put("x").put(1)), 0)
+                sendKey("x")
                 typed += "x"
                 var inDoc = -1L
                 var last = ""
@@ -128,6 +130,20 @@ class FirstKeyTest {
 
     private fun firstParagraph(p: JSONObject): String = p.optJSONArray("paras")?.optString(0) ?: ""
 
+    /**
+     * One key through the test keyboard (ScriptIme commitText), NOT waiting for its report: Ime.run answers 300 ms
+     * after the last call (ScriptIme keeps recording the editor's selection updates), which floored every key at
+     * ~305 ms in perf-fix 47893555103. The broadcast reaches the keyboard's process in a few ms; the key's time is
+     * measured from here to the document holding it.
+     */
+    private fun sendKey(text: String) {
+        val i = Intent(ScriptIme.ACTION_RUN).setPackage(Kit.inst.context.packageName)
+            .putExtra("token", "first-key-${SystemClock.uptimeMillis()}")
+            .putExtra("steps", JSONArray().put(JSONArray().put("commitText").put(text).put(1)).toString())
+            .putExtra("delay", 0)
+        Kit.app.sendBroadcast(i)
+    }
+
     /** the moment the engine says "ready" (elapsedRealtime), seen on the main thread every 5 ms */
     private class ReadyWatch : Runnable {
         private val main = Handler(Looper.getMainLooper())
@@ -161,6 +177,6 @@ class FirstKeyTest {
         const val TAP_AFTER_MS = 200L
         const val GAP_MS = 150L
         const val KEY_MAX_MS = 10_000L
-        const val AFTER_TYPING_MS = 3_500L
+        const val AFTER_TYPING_MS = 5_000L
     }
 }
