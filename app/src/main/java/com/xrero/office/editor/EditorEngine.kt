@@ -504,15 +504,15 @@ class EditorEngine(
 
     /**
      * Debug builds only (CI, M3): a slow device, on purpose (WebView IO thread). Every font file waits
-     * [debugFontDelayMs] (the document is open before its fonts are), and every request of the page waits
-     * [debugAssetDripMs], one request at a time (a load that keeps making progress, slowly).
+     * [debugFontDelayMs] (the document is open before its fonts are), or the font files come one at a time,
+     * [debugFontDripMs] apart (an open that keeps making progress, slowly).
      */
     private fun debugSlowRoute(url: Uri) {
-        if (url.host != AssetRoutes.HOST) return
+        if (url.host != AssetRoutes.HOST || !(url.path ?: "").startsWith("/app/fonts/")) return
         val font = debugFontDelayMs
-        if (font > 0 && (url.path ?: "").startsWith("/app/fonts/")) Thread.sleep(font)
-        val drip = debugAssetDripMs
-        if (drip > 0) synchronized(DRIP) { Thread.sleep(drip) }
+        if (font > 0) Thread.sleep(font)
+        val drip = debugFontDripMs
+        if (drip > 0) synchronized(DRIP) { Thread.sleep(drip); debugFontsDripped++ }
     }
 
     // ------------------------------------------------------------------------------------------- bridge commands
@@ -1324,11 +1324,16 @@ class EditorEngine(
         @Volatile
         var debugFontDelayMs = 0L
         /**
-         * Debug builds only (CI): every request of the page waits this long first, one request at a time - a load that
-         * keeps making progress, slowly, as on a busy device (M3).
+         * Debug builds only (CI): the font files the page reads come one at a time, this long apart - an open that
+         * keeps making progress, slowly, as on a busy device (M3). Only the fonts: the page's scripts must still come
+         * within the 60 s xr-host.js patches the engine for (patchEngine, 2400 x 25 ms) - build run 47890810509, a drip
+         * on every request: sdk-all.js came after 90 s, the page stalled for good (a reload is right for that page).
          */
         @Volatile
-        var debugAssetDripMs = 0L
+        var debugFontDripMs = 0L
+        /** Debug builds only (CI): the font files answered after [debugFontDripMs] (EngineSpikeTest#u notes it) */
+        @Volatile
+        var debugFontsDripped = 0
         private val DRIP = Any()
         private const val CLOSED = "the editor has closed"
         /** idle seconds after which the IO thread ends (a new write starts it again) */

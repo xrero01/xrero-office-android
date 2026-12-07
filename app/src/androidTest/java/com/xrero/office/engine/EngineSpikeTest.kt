@@ -970,14 +970,17 @@ class EngineSpikeTest {
      * M3: the page that ended in that error was the THIRD load of the open. The watchdog had reloaded the editor twice,
      * 40 s after each start, while its resources were still arriving (the spreadsheet opened before it needed 52 s and
      * the same two reloads; its profile: 217 resources over 39 s of boot). A load that keeps making progress must not
-     * be reloaded: here every request of the page waits [ASSET_DRIP_MS], one at a time
-     * ([EditorEngine.debugAssetDripMs]), so the open takes well over 40 s while something arrives all the time. It must
-     * end ready, in its first load.
+     * be reloaded: here the page's font files come one at a time, [FONT_DRIP_MS] apart ([EditorEngine.debugFontDripMs]),
+     * so the open takes well over 40 s while a font arrives every few seconds. It must end ready, in its first load.
+     * (Build run 47890810509 held EVERY request of the page instead: sdk-all.js came after 90 s, past the 60 s xr-host.js
+     * patches the engine for, and that page stalled for good - a page that no longer makes progress is reloaded,
+     * rightly. The fonts come after the engine is patched.)
      */
     @Test
     fun u_aSlowButProgressingOpenIsNotReloaded() {
         val f = Kit.blank(OfficeKind.WORD, "en", "xr-slow-open")
-        EditorEngine.debugAssetDripMs = ASSET_DRIP_MS
+        EditorEngine.debugFontsDripped = 0
+        EditorEngine.debugFontDripMs = FONT_DRIP_MS
         try {
             val d = Kit.open(f, "en")
             try {
@@ -989,11 +992,12 @@ class EngineSpikeTest {
                         reload != null || e.ready
                     }
                 }
-                EditorEngine.debugAssetDripMs = 0
+                EditorEngine.debugFontDripMs = 0
                 val ms = d.main { e.openMs }
                 val loads = d.main { e.loads }
                 Results.put("slowOpen.openMs", ms)
                 Results.put("slowOpen.loads", loads)
+                Results.put("slowOpen.fontsDripped", EditorEngine.debugFontsDripped)
                 Results.put("slowOpen.reload", reload ?: "none")
                 assertNull("M3: the page was reloaded while it was still loading: $reload", reload)
                 assertEquals("M3: the page was reloaded while it was still loading (loads)", 1, loads)
@@ -1003,7 +1007,7 @@ class EngineSpikeTest {
                 d.close()
             }
         } finally {
-            EditorEngine.debugAssetDripMs = 0
+            EditorEngine.debugFontDripMs = 0
         }
     }
 
@@ -1044,9 +1048,13 @@ class EngineSpikeTest {
         val ENGINE_ERROR = Regex("^error: Uncaught|^engine error id=|changesError")
         /** #t: a thumbnail the engine failed to draw (xr-host.js __xrSlideThumbs: 'slide thumb <i> <error>') */
         val THUMB_FAILED = Regex("^slide thumb \\d+ ")
-        /** #u: every request of the page waits this long, one at a time (about 240 requests until "ready") */
-        const val ASSET_DRIP_MS = 400L
-        /** #u: the longest the slow open may take (the drip alone is about 100 s) */
+        /**
+         * #u: the page's font files come one at a time, this long apart: a blank Word document reads about 10-20 of them
+         * (its open's profile: 15 requests), so they alone take about 60-120 s - over the 40 s, within LoadWatchdog's
+         * 3 min
+         */
+        const val FONT_DRIP_MS = 6000L
+        /** #u: the longest the slow open may take */
         const val SLOW_OPEN_LIMIT_MS = 240_000L
 
         /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
