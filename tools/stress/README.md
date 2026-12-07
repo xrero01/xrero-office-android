@@ -37,8 +37,28 @@ How the harness drives the app:
   soft keyboard up, then rotation / window size again with feat/engine a66cd65's focus guard injected into the
   editor frame through DevTools (A/B on the same build; removed afterwards), then with no input method enabled. Each
   phase logs how many times web-apps called `#editor_sdk.focus()` and how often sdkjs' hidden text field `#area_id`
-  lost the focus (each loss restarts the keyboard's input connection). Word checks count a word anywhere in the
-  file: a focus tap puts the caret where it lands, so later words can sit before earlier ones.
+  lost the focus (each loss restarts the keyboard's input connection). After every focusing tap the caret is put at
+  the document's end through the page (sdkjs `MoveCursorToEndPos`, test setup): a tap leaves it where it lands, and in
+  run 47887590715 'nkr000' went in after the 'c' of 'cfd045' ('cnkr000'), which the old exact-word check called lost.
+  Word checks now say how each typed word arrived: as typed, inside a longer token (next to text that was already
+  there - the caret was elsewhere, reported apart and failed as a harness defect - or glued to another typed word: a
+  SPACE key lost, counted as a loss) or not at all (lost).
+- The 'no input method' phases disable every input method AND the package of any input method Android makes current
+  again (it re-enables the system's default keyboard when none is left: in run 47887590715 Gboard was back 0.2 s after
+  `ime disable` and decoded those phases' keys); `pm enable` + `ime enable` + `ime set` restore it. Such a phase is
+  INVALID (never PASS; the job fails) when an input method was current and running before or after it or decoded a
+  key in it.
+- The input method's side of every typing phase is logged from logcat: edits the keyboard made on an input connection
+  the app had already replaced (Android drops them: `RemoteInputConnectionImpl: commitText on inactive
+  InputConnection` - text lost before it reached the page), system configuration changes vs the keyboard's resets
+  for them (how far behind it is), its 500 ms waits on the editor's answers and Android's 2500 ms 'Timeout waiting for
+  IME' fallbacks (the key then reaches the page AND later the keyboard commits it too: a doubled key).
+  `dumpsys input_method` is kept under `ime/` at the taps and after saving; its StartInput history says when and why
+  (reason=...) the system started a new input connection for the editor.
+- Right after the longest switching phase the keyboard is furthest behind; 'a tap right after the switching' then taps
+  the page and types 12 words at once (stress 47887590715 phase B lost sav0a / sav0b that way).
+- Saving while switching reads every save's file back; after Back, every word typed in B and C (sav*, fin*) must be in
+  the saved file (before, only the words that were on screen were checked).
 - The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they
   submit with the keyboard's Go key and record the app's own log line of the answer next to the message shown.
 - Checks read the editor through its DevTools page (debug WebView): the document's paragraphs, the input focus,
@@ -47,9 +67,10 @@ How the harness drives the app:
 - The API 29 emulator image ships Android System WebView 74 (the app needs 105+): there the editor shows the
   update screen, so the editor scenarios record SKIP and the stress runs on that screen and on Home. SKIP is never a pass.
 
-Output per job: `out/api<N>-<suite>/results.json` (every check with PASS / FAIL / ERROR / SKIP / INFO, details,
+Output per job: `out/api<N>-<suite>/results.json` (every check with PASS / FAIL / ERROR / INVALID / SKIP / INFO, details,
 screenshots), `shots/*.png`, `logcat.txt` (main, system, crash, events), `logcat-crash.txt`, `dropbox.txt`,
-`anr-tombstones.txt`, `fatal-lines.txt`, saved documents under `docs/`, monkey transcripts. The `report` job merges
+`anr-tombstones.txt`, `fatal-lines.txt`, saved documents under `docs/`, `ime/*.txt` (`dumpsys input_method`), monkey
+transcripts. The `report` job merges
 all jobs into `stress-summary.md` + `stress-failures.json` (artifact `stress-report`).
 
 Local run against a connected emulator (google_apis image): `python3 tools/stress/make_fixtures.py --subject <subject

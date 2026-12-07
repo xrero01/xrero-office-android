@@ -16,7 +16,8 @@ Scenarios (the track's numbering):
   6 leaks      N open/close cycles (docx, xlsx, pptx, pdf); PSS / Java heap / Activities / WebViews every 10 cycles
   7 network    airplane mode and an unreachable server (REJECT / DROP) on the account wall's sign-in and create
                account, mid-request rotation, signed-in paths offline, one made-up sign-in online as the control
-Exit 1 when any check FAILED or a scenario raised (ERROR); SKIP never counts as a pass.
+Exit 1 when any check FAILED, a phase was INVALID (it did not test what it says, e.g. an input method decoded keys in
+a 'no input method' phase) or a scenario raised (ERROR); SKIP never counts as a pass.
 """
 import argparse
 import json
@@ -29,9 +30,10 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xr  # noqa: E402
-from xr import (PKG, say, sh, key, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
+from xr import (PKG, say, sh, key, tap, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
                 reset_display, airplane, editor_on_top, words_in, docx_paragraphs, main_guard, hard_reset_app,
-                meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH, STALE_RX)
+                meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH, STALE_RX, ime_ids, ime_current,
+                ime_active, IME_DECODE_RX)
 
 FX = {}
 
@@ -61,6 +63,37 @@ def miss(expected, paras):
         else:
             out.append(w)
     return out
+
+
+def classify(expected, paras):
+    """the typed words [expected] in the document's text: (as typed, [(word, token)] inside a longer token, lost).
+    A word inside a longer token did arrive: either the caret stood inside text that was there already ('cnkr000' =
+    the 'c' of 'cfd045' + 'nkr000': stress 47887590715, the focus tap left the caret after that c) - placement, not a
+    loss - or a SPACE key was lost between typed words ('sav0asav0b': every part is a typed word, see glued())."""
+    have = Counter(words_in(lower_paras(paras)))
+    intact, rest = [], []
+    for w in low(expected):
+        if have[w] > 0:
+            have[w] -= 1
+            intact.append(w)
+        else:
+            rest.append(w)
+    left = [t for t, n in have.items() if n > 0]
+    merged, lost = [], []
+    for w in rest:
+        tok = next((t for t in left if w in t and t != w), None)
+        if tok:
+            merged.append((w, tok))
+        else:
+            lost.append(w)
+    return intact, merged, lost
+
+
+def glued(merged, typed):
+    """the merged words whose token is made of typed words only: a SPACE key was lost there (a key loss)"""
+    alt = "|".join(re.escape(w) for w in sorted(set(low(typed)), key=len, reverse=True))
+    rx = re.compile(f"(?:{alt})+") if alt else None
+    return [(w, t) for w, t in merged if rx and rx.fullmatch(t)]
 
 
 def doc_ok(data):
@@ -226,19 +259,52 @@ class Toggler:
         return len(self.done)
 
 
+IME_OFF = {"ids": [], "pkgs": []}
+
+
 def ime_off():
-    """disables every enabled input method (the emulator's Gboard); returns their ids for ime_on"""
-    ids = [x.strip() for x in sh("ime list -s").splitlines() if "/" in x]
+    """no input method at all for the next phases: every enabled one disabled - and, because Android enables the
+    system's default keyboard again when none is left (stress 47887590715: `ime disable` ended Gboard at 18:39:36.597,
+    Android started it again at 18:39:36.807 and it decoded the 'no input method' phases' keys), the package of every
+    input method Android makes current again is disabled too (pm disable-user; ime_on enables it again). Returns (ids,
+    packages, verified): verified = no current input method and none enabled."""
+    ids = ime_ids()
     for i in ids:
         sh(f"ime disable {i}")
-    return ids
+    pkgs = []
+    for _ in range(5):
+        time.sleep(3)
+        cur = ime_current()
+        if not cur:
+            break
+        p = cur.split("/")[0]
+        if p in pkgs:
+            break
+        sh(f"pm disable-user --user 0 {p}")
+        pkgs.append(p)
+    IME_OFF["ids"], IME_OFF["pkgs"] = ids, pkgs
+    time.sleep(2)
+    return ids, pkgs, not ime_active() and not ime_ids()
 
 
-def ime_on(ids):
+def ime_on(ids=None, pkgs=None):
+    """undoes ime_off: the packages enabled, the input methods enabled, the first one made current; True once it is
+    current and its process runs (the keyboard is bound again)"""
+    ids = IME_OFF["ids"] if ids is None else ids
+    pkgs = IME_OFF["pkgs"] if pkgs is None else pkgs
+    for p in pkgs:
+        sh(f"pm enable --user 0 {p}")
     for i in ids:
         sh(f"ime enable {i}")
     if ids:
         sh(f"ime set {ids[0]}")
+    IME_OFF["ids"], IME_OFF["pkgs"] = [], []
+    for _ in range(30):
+        if not ids or (ime_current() == ids[0] and pid(ids[0].split("/")[0])):
+            time.sleep(3)          # the keyboard binds to the editor window and creates its session
+            return True
+        time.sleep(1)
+    return False
 
 
 # Focus round-trip counter inside the editor frame (diagnostic only, the page's own behaviour is unchanged while
@@ -246,16 +312,17 @@ def ime_on(ids):
 # such blur makes Chromium end the keyboard's composition and restart its input connection (feat/engine a66cd65).
 # guard=true applies the same skip as feat/engine's xr-bridge-android.js focus guard (A/B on the subject build).
 FOCUS_COUNTER = ("var D=document,H=window.HTMLElement;if(!window.__xrS&&H){var S=window.__xrS={guard:false,sdk:0,skip:0,"
-                 "blur:0};var nf=H.prototype.focus;H.prototype.focus=function(){if(this&&this.id==='editor_sdk'){S.sdk++;"
+                 "blur:0,foc:0};var nf=H.prototype.focus;H.prototype.focus=function(){if(this&&this.id==='editor_sdk'){S.sdk++;"
                  "var ae=D.activeElement;if(S.guard&&ae&&ae!==this&&ae.id==='area_id'){S.skip++;return;}}"
                  "return nf.apply(this,arguments);};D.addEventListener('blur',function(e){if(e.target&&e.target.id"
-                 "==='area_id')S.blur++;},true);}var X=window.__xrS;if(!X)return JSON.stringify({err:'no HTMLElement'});")
+                 "==='area_id')S.blur++;},true);D.addEventListener('focus',function(e){if(e.target&&e.target.id"
+                 "==='area_id')S.foc++;},true);}var X=window.__xrS;if(!X)return JSON.stringify({err:'no HTMLElement'});")
 
 
 def focus_counter(run, guard=None):
     """installs the counter once; returns its counts and resets them; guard True/False switches the A/B skip"""
     js = (FOCUS_COUNTER + ("" if guard is None else f"X.guard={'true' if guard else 'false'};")
-          + "var r=JSON.stringify(X);X.sdk=0;X.skip=0;X.blur=0;return r;")
+          + "var r=JSON.stringify(X);X.sdk=0;X.skip=0;X.blur=0;X.foc=0;return r;")
     v, err = run.cdp.frame(js)
     if err:
         return {"err": err}
@@ -266,7 +333,9 @@ def focus_counter(run, guard=None):
 
 
 def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
-    """one switch, the editor's focus after it, then 48 words typed while [kind] switches run every 1.5 s"""
+    """one switch, the editor's focus after it, then 48 words typed while [kind] switches run every 1.5 s. ime=False:
+    the phase is valid only when no input method is current before and after it and none decoded a key in it
+    (stress 47887590715's 'no input method' phases ran with Gboard: INVALID, never PASS)"""
     label = f"{kind}{'' if ime else ' (no input method)'}{' + focus guard injected' if guard else ''}"
     a, b = [x for x in Toggler.ACTS if x[0] in Toggler.KINDS[kind]]
     a[1]()
@@ -279,6 +348,7 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     wk = words(prefix, 48)
     focus_counter(run, guard)
     m = run.log.mark()
+    ime_before = ime_active()
     t = Toggler(kind=kind).start()
     for i in range(0, len(wk), 6):
         type_text(" ".join(wk[i:i + 6]) + " ")
@@ -289,22 +359,92 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     # key events Android's input dispatcher dropped before any app got them (waited > 10 s): named apart, never an app loss
     stale = len(run.log.grep(STALE_RX, m))
     fc = focus_counter(run, False if guard else None)
+    d = run.ime_diag(m)
+    ime_after = ime_active()
+    decoded = len(run.log.grep(IME_DECODE_RX, m))
     run.info(S, f"{label}: focus round trips while typing",
              f"#editor_sdk.focus() calls {fc.get('sdk')}, skipped by the guard {fc.get('skip')}, "
-             f"#area_id blurs (= keyboard input restarts) {fc.get('blur')}; {fc.get('err') or ''}")
-    kept, p = on_screen(run, wk)
-    mw = [w for w in wk if w not in kept]
-    # every word (F-011: 48/48): the old allowance of 2 missing words was the stale drops of `input text` batches
-    run.check(S, f"typing during {n} {label} switches (every 1.5 s): every typed word is in the document",
-              not mw,
-              f"{len(wk) - len(mw)}/{len(wk)} words; missing: {' '.join(mw[:24]) or 'none'} ({baseline}); key events "
-              f"Android dropped as stale (> 10 s old, never delivered to the app): {stale}; focus after: "
-              f"{p.get('focus')}; probe err={p.get('err')}", shot_name=f"s2-after-typing-while-{prefix}")
-    if mw:
-        paras, _ = run.probe_words()
+             f"#area_id blurs (= keyboard input restarts) {fc.get('blur')}, focus events {fc.get('foc')}; "
+             f"{fc.get('err') or ''}; input method: {json.dumps(d)}", data=d)
+    paras, p = run.probe_words()
+    intact, merged, lost = classify(wk, paras)
+    space_lost = glued(merged, wk)
+    placed = [x for x in merged if x not in space_lost]
+    gone = lost + [w for w, _ in space_lost]
+    detail = (f"{len(wk) - len(gone)}/{len(wk)} words arrived ({len(intact)} as typed, {len(placed)} next to text "
+              f"that was there already); lost: {' '.join(lost[:24]) or 'none'}"
+              + (f"; SPACE lost between: {' '.join(t for _, t in space_lost[:8])}" if space_lost else "")
+              + f" ({baseline}); key events Android dropped as stale (> 10 s old, never delivered to the app): {stale}; "
+              f"edits the keyboard made on a replaced input connection (dropped by Android): {d['inactive_edits']}; "
+              f"'Timeout waiting for IME' fallbacks: {d['ime_timeouts_2500ms']}; focus after: {p.get('focus')}; "
+              f"probe err={p.get('err')}")
+    check = f"typing during {n} {label} switches (every 1.5 s): every typed word is in the document"
+    if not ime and (ime_before or ime_after or decoded):
+        run.record(S, check, "INVALID",
+                   f"an input method was active, so this phase says nothing about typing without one: current before "
+                   f"'{ime_before or 'none'}', after '{ime_after or 'none'}', its key decodes in the phase {decoded}; "
+                   + detail, [x for x in [run.shot(f"s2-after-typing-while-{prefix}")] if x])
+    else:
+        run.check(S, check, not gone, detail, shot_name=f"s2-after-typing-while-{prefix}")
+    # a word glued to text that was already there arrived, but the caret was not where the harness typed (a focus tap
+    # inside a word): the harness puts the caret at the end after every focusing tap, so this must not happen
+    run.check(S, f"{label}: every typed word stands alone (the caret was at the document's end)", not placed,
+              " ".join(f"{w}->{t}" for w, t in placed[:12]) or "all")
+    if gone or merged:
         frags = [x for x in " ".join(paras or []).split() if x.lower().startswith(prefix) and x.lower() not in wk]
-        run.info(S, f"{label}: mangled typed tokens (keys lost inside or across words)", " ".join(frags[:20]))
+        run.info(S, f"{label}: mangled typed tokens (keys lost, doubled or glued inside or across words)",
+                 " ".join(frags[:20]) + (f" | Android's 2500 ms 'Timeout waiting for IME' fallback in this phase "
+                                         f"{d['ime_timeouts_2500ms']}x: the key went to the page and, later, through "
+                                         f"the keyboard as well (a doubled key)" if d["ime_timeouts_2500ms"] else ""))
     return wk
+
+
+def webview_line():
+    """the editor WebView's line of the view hierarchy (View.toString flags; the 2nd group starts with F when it has
+    Android's focus)"""
+    out = sh("dumpsys activity top", timeout=60)
+    return next((ln.strip()[:140] for ln in out.splitlines() if "android.webkit.WebView{" in ln), "no WebView line")
+
+
+def lag_tap(run, S, since):
+    """F-011, stress 47887590715 phase B: a tap on the page while the keyboard (Gboard) is still working through
+    the configuration changes the switching before it queued (each reset waits on the editor's answers). The tap gives
+    the page a new input connection; until the keyboard takes it, every key it commits goes to its old connection and
+    Android drops it ('commitText on inactive InputConnection'). Measured right after a switching phase: how far behind
+    the keyboard is, what started a new input connection (StartInput history: reason), and whether 12 words typed at
+    once after the tap arrive."""
+    d0 = run.ime_diag(since)
+    behind = d0["sys_config_changes"] - d0["ime_config_resets"]
+    wl = words("lag", 12)
+    focus_counter(run, None)
+    view_before = webview_line()
+    m = run.log.mark()
+    w, h = screen_size()
+    tap(w * 0.5, h * 0.35)
+    end = run.caret_to_end()
+    for i in range(0, len(wl), 6):
+        type_text(" ".join(wl[i:i + 6]) + " ")
+    time.sleep(6)
+    fc = focus_counter(run, None)
+    fc["webview_before"], fc["webview_after"] = view_before, webview_line()
+    d = run.ime_diag(m)
+    hist = run.start_inputs("after-lag-tap")
+    paras, p = run.probe_words()
+    intact, merged, lost = classify(wl, paras)
+    gone = lost + [x for x, _ in glued(merged, wl)]
+    run.info(S, "tap while the keyboard catches up: the system's and the keyboard's side",
+             json.dumps({"keyboard_behind_by_config_changes": behind, "before_tap": d0, "after_tap": d, "caret_to_end": end,
+                         "page_focus_events": fc, "start_inputs_for_the_app_last_8": hist[-8:]})[:3000],
+             data={"behind": behind, "after_tap": d, "start_inputs": hist[-16:], "focus": fc})
+    run.check(S, f"a tap right after the switching (the keyboard {behind} configuration changes behind): every word "
+                 f"typed at once after it is in the document",
+              not gone,
+              f"{len(wl) - len(gone)}/{len(wl)} words; lost: {' '.join(gone) or 'none'}; edits the keyboard made on a "
+              f"replaced input connection (dropped by Android): {d['inactive_edits']} {d['inactive_edit_calls']} "
+              f"({d['inactive_from']} .. {d['inactive_to']}); new input connections for the app (StartInput history, "
+              f"last 4): {hist[-4:]}" + ("" if behind > 0 else "; the keyboard had caught up - the race was not set up"),
+              shot_name="s2-after-lag-tap")
+    return wl
 
 
 @main_guard
@@ -324,7 +464,7 @@ def s2_config(run):
         run.check(S, f"update-WebView screen survives {n} rotate/fold/dark switches", not fat and pid() is not None,
                   f"fatal lines {len(fat)}", shot_name="s2-update-screen-after-switching")
         return
-    ok, p = run.focus_editor()
+    ok, p = run.focus_editor(end=True)
     run.check(S, "a tap gives the editor input the focus", ok, json.dumps(p)[:300])
     m0 = run.log.mark()
     app_pid = pid()
@@ -348,24 +488,37 @@ def s2_config(run):
         ws += typing_phase(run, S, kind, "cf" + kind[0], f"control without switching: {len(kept_c)}/{len(wc)}")
     # A/B: the same keyboard phases with feat/engine a66cd65's focus guard injected into this build's editor frame
     # (removed again after them): when the loss goes away the cause is the page's focus round trip, not the keyboard
+    mg = run.log.mark()
     for kind in ("rotate", "fold"):
         ws += typing_phase(run, S, kind, "cg" + kind[0], f"control without switching: {len(kept_c)}/{len(wc)}",
                            guard=True)
-    ids = ime_off()
-    run.info(S, "input methods disabled for the next phases", " ".join(ids) or "none listed")
-    run.focus_editor()
+    # right after the longest switching (the keyboard is then furthest behind): a tap and typing at once
+    ws += lag_tap(run, S, mg)
+    ids, pkgs, off = ime_off()
+    run.info(S, "input methods disabled for the next phases",
+             f"disabled: {' '.join(ids) or 'none listed'}; packages disabled because Android made them current again: "
+             f"{' '.join(pkgs) or 'none'}; no input method now: {off} (current '{ime_current() or 'none'}', able to take keys "
+             f"'{ime_active() or 'none'}')")
+    run.focus_editor(end=True)
     try:
         for kind in ("rotate", "fold"):
             ws += typing_phase(run, S, kind, "nk" + kind[0], "no input method", ime=False)
     finally:
-        ime_on(ids)
-    run.focus_editor()
+        on = ime_on()
+    run.info(S, "input methods enabled again", f"current '{ime_current() or 'none'}', the keyboard bound: {on}")
+    ok, p = run.focus_editor(end=True)
+    run.info(S, "the tap before saving while switching (caret to the end)", json.dumps(p)[:300])
+    run.info(S, "new input connections for the app after that tap (StartInput history, last 6)",
+             str(run.start_inputs("after-tap-before-B")[-6:]))
     reload_lines = run.log.grep(r"XrEditor.*load #([2-9]|\d\d)", m0)
     run.check(S, "no editor reload while switching (undo and selection kept)", not reload_lines,
               " | ".join(x.split("XrEditor", 1)[-1][:140] for x in reload_lines[:3]))
     theme = run.log.grep(r"XrEditor.*appearance (dark|light)", m0)
     run.info(S, "theme sync lines", f"{len(theme)}: " + " | ".join(x.split("XrEditor", 1)[-1][:60] for x in theme[:6]))
-    # B: saving while switching
+    # B: saving while switching (every 1.0 s, all six switches) - each save's file is read back: which of the words
+    # typed so far it holds (a word still on its way through the keyboard reaches the next save; the strict check is
+    # the final file below)
+    mB = run.log.mark()
     t = Toggler(every=1.0).start()
     saved = 0
     extra = []
@@ -378,8 +531,16 @@ def s2_config(run):
         line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m, 180)
         if line and "saved to the document" in line:
             saved += 1
+        fp, ferr = doc_ok(run.pull_doc("s2.docx"))
+        held = [w for w in extra if w not in miss(extra, fp or [])]
         run.record(S, f"save {k + 1} while switching", "PASS" if line and "saved to" in line else "FAIL",
-                   f"request={r}; {line.split('XrEditor', 1)[-1] if line else 'no save line in 180 s'}")
+                   f"request={r}; {line.split('XrEditor', 1)[-1] if line else 'no save line in 180 s'}; this file holds "
+                   f"{len(held)}/{len(extra)} of the words typed in B so far ({ferr or 'docx ok'}); missing now: "
+                   f"{' '.join(w for w in extra if w not in held) or 'none'}")
+    dB = run.ime_diag(mB)
+    run.info(S, "saving while switching: the input method's side", json.dumps(dB), data=dB)
+    run.info(S, "new input connections for the app during B (StartInput history, last 6)",
+             str(run.start_inputs("after-B")[-6:]))
     # C: Back while switching - the file must hold what was on screen right before Back
     w3 = ["fin001", "fin002", "fin003"]
     type_text(" ".join(w3) + " ")
@@ -398,6 +559,24 @@ def s2_config(run):
               f"closed={closed}; last save: {line.split('XrEditor', 1)[-1] if line else 'none'}; docx: {err or 'ok'}; "
               f"on screen before Back {len(shown)}/{len(all_typed)} typed words; {len(mw)} of them missing from the file: "
               f"{' '.join(mw[:20])}", shot_name="s2-after-back")
+    # every word typed in B and C (sav*, fin*) must be in the saved file - not only the ones that reached the screen
+    # (stress 47887590715: sav0a / sav0b never reached the page, and the on-screen check above passed)
+    bc = extra + w3
+    i2, m2, l2 = classify(bc, paras or [])
+    sp2 = glued(m2, bc)
+    g2 = l2 + [w for w, _ in sp2]
+    dBC = run.ime_diag(mB)
+    run.check(S, f"saving + Back while switching: every word typed in B and C ({len(bc)}) is in the saved .docx",
+              err is None and not g2,
+              f"{len(bc) - len(g2)}/{len(bc)} in the file ({len(i2)} as typed, {len(m2) - len(sp2)} next to other text); "
+              f"lost: {' '.join(g2) or 'none'}; never on screen: {' '.join(w for w in g2 if w not in low(shown)) or 'none'}; "
+              f"edits the keyboard made on a replaced input connection in B + C (dropped by Android): "
+              f"{dBC['inactive_edits']} {dBC['inactive_edit_calls']} ({dBC['inactive_from']} .. {dBC['inactive_to']}); "
+              f"docx: {err or 'ok'}")
+    ia, ma, la = classify(all_typed, paras or [])
+    run.info(S, "every word typed in scenario 2 vs the saved .docx",
+             f"{len(all_typed)} typed: {len(ia)} as typed, {len(ma)} inside a longer token "
+             f"({' '.join(f'{w}->{t}' for w, t in ma[:10])}), {len(la)} not in the file: {' '.join(la[:30]) or 'none'}")
     fat = run.fatals(m0)
     run.check(S, "no FATAL / ANR, same app process", not fat and (pid() in (app_pid, None)),
               f"fatal lines {len(fat)}: {' | '.join(fat[:3])}")
@@ -1104,6 +1283,11 @@ def main():
             s7_network(run)
     finally:
         try:
+            if IME_OFF["ids"] or IME_OFF["pkgs"]:
+                ime_on()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             iptables("-D", "DROP")
             iptables("-D", "REJECT")
             airplane(False)
@@ -1111,8 +1295,8 @@ def main():
         except Exception:  # noqa: BLE001
             pass
         run.collect()
-    bad = [r for r in run.results if r["status"] in ("FAIL", "ERROR")]
-    print(f"\n{a.suite} API {a.api}: {len(run.results)} records, {len(bad)} FAIL/ERROR")
+    bad = [r for r in run.results if r["status"] in ("FAIL", "ERROR", "INVALID")]
+    print(f"\n{a.suite} API {a.api}: {len(run.results)} records, {len(bad)} FAIL/ERROR/INVALID")
     for r in bad:
         print(f"  {r['status']} {r['scenario']} / {r['check']}: {r['detail'][:300]}")
     sys.exit(1 if bad else 0)
