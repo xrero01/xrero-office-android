@@ -106,7 +106,38 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         if (deaths.size > deathsAtStart) throw GboardDied("$step: ${deaths.last().trim().takeLast(140)}")
     }
 
+    /**
+     * One editor, run once more when ANOTHER app's "isn't responding" dialog came up while it ran and a step of it
+     * failed (Recorder.step records such a step INFRA): api34-tablet (run of main 47fad63) had "Pixel Launcher isn't
+     * responding" cover Gboard in a cell, and type / caret / keyboard-field FAILED although the app was fine. The first
+     * attempt is set aside (cell.json "retired"); when the dialog comes up again in the second attempt, that attempt's
+     * FAIL steps are recorded INFRA (never a PASS, never the app's FAIL). The app's own crash / ANR is the "app/crash-anr"
+     * step, which always FAILs.
+     */
     fun editor(kind: String, attempt: Int = 1) {
+        val anrsBefore = Kit.foreignAnrs.size
+        if (editorAttempt(kind, attempt)) return  // already ran once more (Gboard's process was killed)
+        val seen = Kit.foreignAnrs.drop(anrsBefore)
+        val infraSteps = rec.count(kind, INFRA)
+        if ((seen.isEmpty() && infraSteps == 0) || !rec.hasProblems(kind)) return
+        val what = (if (seen.isEmpty()) "a dialog the harness could not close" else seen.distinct().joinToString(" | ")).take(400)
+        if (attempt == 1) {
+            rec.retire(kind, "another app's 'isn't responding' system dialog came up during $kind (${seen.size} closed by " +
+                "the harness, $infraSteps step(s) INFRA): $what")
+            rec.step(kind, "environment-retry", INFO, "another app's 'isn't responding' system dialog covered the screen " +
+                "during $kind and steps failed ($what): this editor's steps so far are set aside (cell.json 'retired') " +
+                "and it runs once more with a new document", screenshot = false)
+            Kit.sleep(3000)
+            Kit.dismissForeignAnr()
+            editor(kind, 2)
+        } else {
+            rec.infra(kind, "another app's 'isn't responding' system dialog came up during the second attempt of $kind " +
+                "too ($what)")
+        }
+    }
+
+    /** one attempt at [kind]; true when it already ran the editor once more itself (Gboard's process was killed) */
+    private fun editorAttempt(kind: String, attempt: Int): Boolean {
         deathsAtStart = Kit.gboardDeaths().size
         val ext = Names.EXT.getValue(kind)
         Kit.dismissForeignAnr()
@@ -150,9 +181,9 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         }
         if (ed == null) {
             rec.step(kind, "open", FAIL, "the EditorActivity did not come up (screen ${Kit.resumedName()})")
-            return
+            return false
         }
-        if (!openAndCheck(kind, ed)) return
+        if (!openAndCheck(kind, ed)) return false
         val expected = try {
             typeAndBold(kind, ed)
         } catch (e: GboardDied) {
@@ -165,14 +196,15 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                     "it runs once more with a new document", screenshot = false)
                 Kit.sleep(5000)  // Gboard's process comes back with the next focus
                 editor(kind, 2)
-            } else {
-                rec.step(kind, "type", BLOCKED, "the system killed Gboard's process again during the keyboard steps: ${e.message}")
+                return true
             }
-            return
-        } ?: run { Editors.closeWithBack(ed); return }
+            rec.step(kind, "type", BLOCKED, "the system killed Gboard's process again during the keyboard steps: ${e.message}")
+            return false
+        } ?: run { Editors.closeWithBack(ed); return false }
         if (fold && kind == "word") foldAndOpen(kind, ed, expected)
         save(kind, ed, file, expected)
         reopen(kind, file, expected)
+        return false
     }
 
     /**
@@ -570,8 +602,8 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                 (if (teardown.isNotEmpty()) "; renderer exits after an editor closed (Chromium log only): ${teardown.size}" else ""),
             screenshot = false)
         if (Kit.foreignAnrs.isNotEmpty()) {
-            rec.info("other-app-anr", "the harness pressed Wait on ${Kit.foreignAnrs.size} system dialog(s) of other apps: " +
-                Kit.foreignAnrs.distinct().joinToString(" | "))
+            rec.info("other-app-anr", "the harness closed ${Kit.foreignAnrs.size} 'isn't responding' system dialog(s) of " +
+                "other apps (INFRA, not the app): " + Kit.foreignAnrs.distinct().joinToString(" | "))
         }
     }
 }

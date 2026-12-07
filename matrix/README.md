@@ -164,10 +164,17 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
 - **System restart:** if the emulator's system_server restarts (seen: its watchdog killing a hung GNSS HAL), the
   suite's log is kept as `instrument-<suite>-syscrash-<try>.txt`, the job waits until the activity and package
   managers answer again, and the suite runs once more.
-- **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is pressed
-  away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr. The
-  check runs inside every wait (at most once a second), before every focus tap, before typing and in Gboard's settings:
-  in run 47602505034 the launcher's dialog came back four times over the foldables' first sub-cell.
+- **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is closed
+  with its "Close app" button ("Wait" only when there is none, and always for System UI / the system process) and
+  recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are never touched and FAIL the cell through
+  `crash-anr`. The check runs inside every wait (at most once a second), before every focus tap, before typing and in
+  Gboard's settings: in run 47602505034 the launcher's dialog came back four times over the foldables' first sub-cell,
+  and on api34-tablet (main 47fad63) pressing Wait 37 / 60 times per cell never got rid of it.
+  A step that FAILS while such a dialog is up, or after the harness closed one since the previous step, is recorded
+  **INFRA** (the dialog covered the app or Gboard; the step's own FAIL text is kept in its detail). An editor with such
+  a step runs once more with a new document (the first attempt is kept under `retired`); if the dialog comes back in
+  the second attempt, that attempt's FAIL steps are INFRA too. The setup's keyboard read (`keyboard-field`) is done
+  once more the same way.
 - **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
   Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
   steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under
@@ -197,6 +204,8 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
 - **Run:** the artifact `matrix-report` (`MATRIX-REPORT.md`, `matrix-results.json`) and the run summary.
 - **Verdicts:**
   - A cell is **FAIL** if any step failed or an instrumentation crashed.
+  - It is **INFRA** if nothing failed but a step failed under ANOTHER app's "isn't responding" dialog (see "Other
+    apps' dialogs"): never a PASS, never the app's FAIL. The app's own crash / ANR is always FAIL.
   - It is **BLOCKED** if a step could not run for an environment reason (for example the emulator image's WebView is below the editors' minimum) and nothing failed.
   - Otherwise it is **PASS**.
   - INFO steps are evidence only.
