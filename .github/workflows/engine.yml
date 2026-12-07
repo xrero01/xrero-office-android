@@ -156,9 +156,9 @@ jobs:
           df -h /
 
       - name: Engine spike on the emulator
-        # PROOF BRANCH ONLY (never merged): #m then #n (the order of run 47715397950) and the new #p, before the fix
+        # PROOF BRANCH ONLY (never merged): the new #q before the fix of Back while a document opens in a pre-warmed page
         env:
-          ENGINE_ONLY: com.xrero.office.engine.EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost,com.xrero.office.engine.EngineSpikeTest#n_typingSafetyInAPreWarmedEditor,com.xrero.office.engine.EngineSpikeTest#p_thePreWarmedHomeWaitsForTheEditorPageBeforeIt
+          ENGINE_ONLY: com.xrero.office.engine.EngineSpikeTest#q_backWhileTheDocumentOpensInAPreWarmedPageLeaves
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}

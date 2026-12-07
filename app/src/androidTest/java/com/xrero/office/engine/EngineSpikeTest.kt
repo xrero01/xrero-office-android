@@ -233,6 +233,54 @@ class EngineSpikeTest {
         }
     }
 
+    /**
+     * Back while the document still opens in a pre-warmed page (sdkjs has booted, the page has no document yet): the
+     * editor leaves - nothing in it can be unsaved. ui run 47720113773 (AccountWallDeviceTest, a file opened behind the
+     * wall): the close's save reached the page's save entry, which threw ("Cannot read properties of undefined (reading
+     * 'asc_Save')"), and the editor stayed open with "Couldn't save". A cold page has no save entry yet ("no save entry",
+     * NoEditor: it left); the warm page has one before it has a document.
+     */
+    @Test
+    fun q_backWhileTheDocumentOpensInAPreWarmedPageLeaves() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-warm-back")
+        val home = Kit.warmHome("en")
+        try {
+            val d = Kit.open(f, "en")
+            try {
+                val e = d.engine()
+                var adopted = false
+                var opening = false
+                var chrome = false
+                d.main {
+                    adopted = e.adopted
+                    opening = !e.ready && e.loadedMs < 0          // checked in the same main-thread turn as the Back
+                    chrome = it.chromeSession != null
+                    it.onBackPressedDispatcher.onBackPressed()
+                }
+                Results.put("warmBack.adopted", adopted)
+                Results.put("warmBack.backWhileOpening", opening)
+                assertTrue("the editor took the warm page (${EditorWarmup.lastLog})", adopted)
+                assertTrue("the chrome is there (Back goes through its save-then-leave)", chrome)
+                assertTrue("Back came while the document was still opening", opening)
+                var problem: Any? = null
+                try {
+                    Kit.waitFor("the editor left after Back", 20_000, 200) {
+                        d.main { a -> problem = a.chromeSession?.saveProblem; a.isFinishing || a.isDestroyed }
+                    }
+                } finally {
+                    Results.put("warmBack.log", JSONArray(d.main { e.logSnapshot() }.takeLast(12)))
+                    Results.put("warmBack.saveProblem", problem?.toString() ?: "none")
+                }
+                assertEquals("no save problem", null, problem)
+                assertTrue("the file is untouched", f.isFile && f.length() > 0)
+            } finally {
+                d.close()
+            }
+        } finally {
+            Kit.closeHome(home)
+        }
+    }
+
     private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
