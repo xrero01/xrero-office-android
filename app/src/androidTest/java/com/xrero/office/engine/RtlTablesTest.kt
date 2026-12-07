@@ -270,6 +270,18 @@ class RtlTablesTest {
                 val parts = seq.getJSONArray("parts")
                 for (i in 0 until parts.length()) {
                     if (i == parts.length() - 1) {
+                        // Bold only once the editor has typed everything before it (the keyboard's report comes back
+                        // before the editor has typed the last calls: a Bold that lands mid-sentence was seen in the
+                        // fails-before run 47883520120, tablet, where " the lazy dog." came out non-bold)
+                        val before = typed.dropLast(1) + ""
+                        var got = JSONObject()
+                        runCatching {
+                            Kit.waitFor("the text before Bold in the cell", 20_000, 300) {
+                                got = d.jsJson(WHERE_PROBE)
+                                paras(got) == before
+                            }
+                        }
+                        Results.put("layout.beforeBold", got)
                         val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
                         expect(r == "ok", "Bold toggle: $r")
                     }
