@@ -10,7 +10,9 @@ run-name: ${{ inputs.expect == 'fail' && format('engine EXPECTED-FAIL proof - {0
 #   gh workflow run engine.yml --ref <branch>      gh workflow run build.yml --ref <branch> -f modules=engine
 # A proof that must fail as announced: -f expect=fail -f expect_failing='<fq.Class#method regex>' [-f expect_reason=..]
 # (docs/qa/CI-NOTIFICATIONS.md; the run is green only when exactly those tests failed and nothing else did, in any
-# module; refused on main and integrate/**).
+# module; refused on main and integrate/**). A proof of one engine run can narrow the emulator runs with
+# -f suites='gate cold' (XR_ENGINE_SUITES of scripts/engine/run-engine-tests.sh; check_engine.py then checks that subset):
+# the full suite's planned kills, quarantined test and known flakes are no part of such a proof. Refused on a normal run.
 # No secrets, debug builds only (+ an unsigned release bundle for its size).
 on:
   workflow_dispatch:
@@ -26,6 +28,10 @@ on:
         default: ""
       expect_reason:
         description: "expect=fail: a regex every matched failure's message or stack must contain (empty = any)"
+        type: string
+        default: ""
+      suites:
+        description: "expect=fail only: the engine runs of the proof (run-engine-tests.sh XR_ENGINE_SUITES, e.g. 'gate cold'); empty = every run. Refused on a normal run"
         type: string
         default: ""
   # build.yml calls it with no inputs: inputs.expect is empty there, so a called run is always a normal run
@@ -64,6 +70,18 @@ jobs:
                 exit 1
               fi ;;
           esac
+
+      # a run of part of the engine suite must never read as a green engine run (scripts/ci/green.py counts a
+      # standalone engine dispatch): -f suites is for expect=fail proofs only
+      - name: Narrowed engine runs only in an expect=fail proof
+        env:
+          EXPECT: ${{ inputs.expect }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          if [ -n "$SUITES" ] && [ "$EXPECT" != "fail" ]; then
+            echo "::error::-f suites='$SUITES' runs only part of the engine suite: allowed in an expect=fail proof only"
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
 
@@ -201,6 +219,9 @@ jobs:
 
       - name: Engine spike on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # an expect=fail proof may narrow the runs (-f suites); empty = every run (run-engine-tests.sh's default)
+          XR_ENGINE_SUITES: ${{ inputs.expect == 'fail' && inputs.suites || '' }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -219,7 +240,9 @@ jobs:
         run: |
           set +e
           pip install --quiet pypdf
-          python3 scripts/engine/check_engine.py out/api${{ matrix.api }} --md out/api${{ matrix.api }}/check.md; RC=$?
+          SUITES="${{ inputs.expect == 'fail' && inputs.suites || '' }}"
+          SUBSET=""; [ -n "$SUITES" ] && SUBSET="--subset $(echo $SUITES | tr ' ' ',')"
+          python3 scripts/engine/check_engine.py out/api${{ matrix.api }} --md out/api${{ matrix.api }}/check.md $SUBSET; RC=$?
           [ -f out/api${{ matrix.api }}/check.md ] && cat out/api${{ matrix.api }}/check.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 
