@@ -2,7 +2,7 @@
 
 Generated from `listing.json` by `check_listing_lengths.py --write-md` (do not edit by hand). Nothing was entered in Play Console. The owner pastes each block into **Grow users > Store presence > Main store listing** (Arabic: "Manage translations" > Arabic, then the same fields).
 
-Counts (Play limits): App name 13/30; Short description 73/80; Full description 1690/4000; What's new (release notes) 169/500; Full description + Scan bullet 1740/4000.
+Counts (Play limits): App name 13/30; Short description 73/80; Full description 1771/4000; What's new (release notes) 169/500; Full description + Scan bullet 1821/4000.
 
 ## App name
 
@@ -19,7 +19,7 @@ Counts (Play limits): App name 13/30; Short description 73/80; Full description 
 ## Full description
 
 ```text
-يلزم حساب إكسريرو مجاني. سجّل الدخول أو أنشئ حسابك في الشاشة الأولى. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com، ويمكنك حذفه من داخل التطبيق في أي وقت.
+يلزم حساب إكسريرو مجاني. سجّل الدخول أو أنشئ حسابك في الشاشة الأولى. ونحتفظ لحسابك على xrero.com باسمك وبريدك الإلكتروني وبتجزئة أحادية الاتجاه لكلمة المرور (وتذكر سياسة الخصوصية كل ما نحتفظ به)، ويمكنك حذف الحساب من داخل التطبيق في أي وقت.
 
 إكسريرو أوفيس تطبيق مكتبي مجاني للمستندات وجداول البيانات والعروض التقديمية وملفات PDF، مصمَّم للعربية أولًا، وبلا إعلانات.
 
