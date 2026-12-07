@@ -59,7 +59,8 @@ ADAPTED = {
     "scripts/assemble_web.sh": "Android: the output folder is the 'editors' install-time asset pack "
                                "(editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; "
                                "scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep "
-                               "w:bidiVisual through save).",
+                               "w:bidiVisual through save); scripts/patch_rtl_table_layout.py applied and verified "
+                               "(F-005 part 2: right-to-left tables drawn mirrored).",
 }
 
 

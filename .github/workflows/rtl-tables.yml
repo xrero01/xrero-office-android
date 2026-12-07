@@ -14,6 +14,14 @@ name: rtl-tables
 #             direction Word gives it (scripts/engine/table_direction.py --kept: own flag, else the table style chain).
 #             validate.py's tables-kept counts direct w:bidiVisual only and cannot see a table that turns right-to-left
 #             through its style.
+#   LAYOUT (F-005 part 2, scripts/patch_rtl_table_layout.py) - right-to-left tables DRAWN mirrored, as Word lays them
+#             out, and every table action on that picture (scripts/engine/rtl_table_layout_check.js on
+#             scripts/engine/make_rtl_layout_corpus.py's documents; Node Playwright of the same version as the Python one):
+#             FIX: every check passes (order, pixels, taps, keys, column selection, insert, resize, typing safety in a
+#             cell); LAYOUT-CONTROL (FIX's word/sdk-all.js without part 2 - its recorded input, so part 2 is the only
+#             difference): the order and pixel checks must FAIL; and every left-to-right document (ltr_layout.docx, the
+#             English gallery templates with tables, the corpus files without a right-to-left table) must be drawn
+#             byte-identically by both engines.
 # No secrets, no signing, nothing published.
 on:
   workflow_dispatch:
@@ -90,6 +98,7 @@ jobs:
           set -euo pipefail
           bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
           python3 scripts/patch_rtl_tables.py --verify editors/src/main/assets/web/editors
+          python3 scripts/patch_rtl_table_layout.py --verify editors/src/main/assets/web/editors
           node scripts/engine/rtl_tables_sdk_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
           node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
 
@@ -101,6 +110,7 @@ jobs:
           unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/word/sdk-all.js > out/control-assets/web/editors/sdkjs/word/sdk-all.js
           python3 scripts/patch_field_ap_ios.py out/control-assets/web/editors
           if python3 scripts/patch_rtl_tables.py --verify out/control-assets/web/editors; then echo "::error::control still has the fix"; exit 1; fi
+          if python3 scripts/patch_rtl_table_layout.py --verify out/control-assets/web/editors; then echo "::error::control still has the layout fix"; exit 1; fi
           node scripts/engine/rtl_tables_sdk_test.js out/control-assets/web/editors/sdkjs/word/sdk-all.js --expect-defect
           diff -rq editors/src/main/assets/web out/control-assets/web || true
 
@@ -113,6 +123,31 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -q playwright "python-docx>=1.2.0" openpyxl python-pptx pypdf reportlab
           "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps chromium > /dev/null
           "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE 'playwright|docx|openpyxl|pptx|pypdf|reportlab'
+
+      - name: F-005 part 2 - LAYOUT-CONTROL engine (FIX without scripts/patch_rtl_table_layout.py), layout corpus, Node Playwright
+        run: |
+          set -euo pipefail
+          mkdir -p out/layout-control/editors/sdkjs/word
+          cp out/control-assets/web/editors/sdkjs/word/sdk-all.js out/layout-control/editors/sdkjs/word/sdk-all.js
+          python3 scripts/patch_rtl_tables.py out/layout-control/editors
+          python3 scripts/patch_rtl_tables.py --verify out/layout-control/editors
+          if python3 scripts/patch_rtl_table_layout.py --verify out/layout-control/editors; then echo "::error::the layout control has the layout fix"; exit 1; fi
+          # the layout control is the input patch_rtl_table_layout.py recorded, and FIX is exactly its output
+          python3 - <<'PY'
+          import hashlib, importlib.util
+          spec = importlib.util.spec_from_file_location("layout", "scripts/patch_rtl_table_layout.py")
+          L = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(L)
+          h = lambda f: hashlib.sha256(open(f, "rb").read()).hexdigest()
+          ctl, fix = h("out/layout-control/editors/sdkjs/word/sdk-all.js"), h("editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js")
+          print("LAYOUT-CONTROL %s -> FIX %s (recorded: %s)" % (ctl, fix, L.KNOWN.get(ctl)))
+          assert L.KNOWN.get(ctl) == fix, "FIX is not the layout control + scripts/patch_rtl_table_layout.py only"
+          PY
+          python3 scripts/engine/make_rtl_layout_corpus.py out/layout/corpus
+          PWV=$(python -c "import importlib.metadata as m; print(m.version('playwright'))")
+          npm install --silent --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" "playwright-core@$PWV"
+          echo "XR_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
+          echo "Node playwright-core $PWV (the Python playwright's version: the same Chromium build)"
 
       - name: Golden corpus (+ the F-005 direction file; + the control's two right-to-left table files)
         run: |
@@ -140,13 +175,13 @@ jobs:
           print("META=" + json.dumps({
               "run_url": "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]),
               "commit": os.environ["GITHUB_SHA"][:12], "bridge": "this checkout", "suite": os.environ.get("ROUNDTRIP_SRC", ""),
-              "editors": "%s (%s) + scripts/patch_rtl_tables.py" % (os.environ["EDITORS_ASSET"], os.environ["EDITORS_SHA256"][:16])}))
+              "editors": "%s (%s) + scripts/patch_rtl_tables.py + scripts/patch_rtl_table_layout.py" % (os.environ["EDITORS_ASSET"], os.environ["EDITORS_SHA256"][:16])}))
           PY
 
       - name: CONTROL - open, type, save, reopen with the unpatched engine (the two right-to-left table files)
         run: |
           set -uo pipefail
-          META_C=$(python3 -c 'import json, os; m = json.loads(os.environ["META"]); m["editors"] = m["editors"].replace("+ scripts/patch_rtl_tables.py", "- CONTROL: word/sdk-all.js without the fix"); print(json.dumps(m))')
+          META_C=$(python3 -c 'import json, os; m = json.loads(os.environ["META"]); m["editors"] = m["editors"].replace("+ scripts/patch_rtl_tables.py + scripts/patch_rtl_table_layout.py", "- CONTROL: word/sdk-all.js without the fix"); print(json.dumps(m))')
           python scripts/roundtrip/run_roundtrip.py --web out/control-assets/web --corpus out/roundtrip/corpus-control \
             --out out/roundtrip/control --bridge web-android/xr-bridge-android.js --meta "$META_C"
 
@@ -206,11 +241,46 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
+      - name: F-005 part 2 - FIX draws right-to-left tables mirrored and every table action works on that picture
+        id: layoutfix
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          node scripts/engine/rtl_table_layout_check.js check --web editors/src/main/assets/web --corpus out/layout/corpus \
+            --out out/layout/fix --expect fix
+
+      - name: F-005 part 2 - LAYOUT-CONTROL (no part 2) fails the order and pixel checks - the checks see the defect
+        id: layoutcontrol
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          node scripts/engine/rtl_table_layout_check.js check --web editors/src/main/assets/web \
+            --sdk out/layout-control/editors/sdkjs/word/sdk-all.js --corpus out/layout/corpus --out out/layout/control --expect defect
+
+      - name: F-005 part 2 - left-to-right documents drawn byte-identically with and without part 2
+        id: layoutsame
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import glob, subprocess, sys, zipfile
+          def rtl_tables(f):
+              z = zipfile.ZipFile(f)
+              return b"<w:tbl>" in z.read("word/document.xml") and any(
+                  b"bidiVisual" in z.read(n) for n in z.namelist() if n.endswith(".xml"))
+          docs = ["out/layout/corpus/ltr_layout.docx"] + sorted(glob.glob("web/templates/en/gallery/*.docx"))
+          docs += sorted(f for f in glob.glob("out/roundtrip/corpus/*.docx") if not rtl_tables(f))
+          print("left-to-right documents:", docs)
+          sys.exit(subprocess.run(["node", "scripts/engine/rtl_table_layout_check.js", "same", "--web", "editors/src/main/assets/web",
+                                   "--sdk-a", "editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js",
+                                   "--sdk-b", "out/layout-control/editors/sdkjs/word/sdk-all.js", "--out", "out/layout/same"] + docs).returncode)
+          PY
+
       - name: Report
         if: ${{ always() }}
         run: |
           {
-            echo "## FIX (shipped web folder, scripts/patch_rtl_tables.py applied)"
+            echo "## FIX (shipped web folder, scripts/patch_rtl_tables.py + patch_rtl_table_layout.py applied)"
             [ -f out/roundtrip/run/report.md ] && sed -n '1,40p' out/roundtrip/run/report.md || echo "no report"
             echo
             echo "## FIX - table directions (scripts/engine/table_direction.py --kept)"
@@ -218,6 +288,16 @@ jobs:
             echo
             echo "## CONTROL (word/sdk-all.js of the pinned package, no fix)"
             [ -f out/roundtrip/control/report.md ] && sed -n '1,30p' out/roundtrip/control/report.md || echo "no report"
+            echo
+            echo "## F-005 part 2 - layout (scripts/engine/rtl_table_layout_check.js): FIX, LAYOUT-CONTROL, left-to-right unchanged"
+            python3 - <<'PY' || true
+          import glob, json
+          for f in sorted(glob.glob("out/layout/*/results-*.json")):
+              r = json.load(open(f, encoding="utf-8"))
+              bad = [c["group"] + " / " + c["name"] for c in r["checks"] if not c["ok"]]
+              print("- `%s`: %s - %d checks, %d failed%s" % (f, "expectation holds" if r["ok"] else "EXPECTATION FAILS",
+                    len(r["checks"]), len(bad), (": " + "; ".join(bad[:12])) if bad else ""))
+          PY
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Artifact (corpus, saved files, screenshots, results, reports of both runs)
@@ -227,15 +307,19 @@ jobs:
           name: rtl-tables-roundtrip
           path: |
             out/roundtrip/
+            out/layout/
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Gate (FIX every file PASS and every table keeps its direction; CONTROL shows F-005 and nothing else)
+      - name: Gate (FIX every file PASS, every table keeps its direction, drawn mirrored; CONTROLs show F-005 and nothing else)
         if: ${{ always() }}
         run: |
           set -euo pipefail
           test "${{ steps.validate.outcome }}" = "success" || { echo "::error::FIX run: not every file PASS"; exit 1; }
           test "${{ steps.directions.outcome }}" = "success" || { echo "::error::FIX run: a table changed direction in a save (out/roundtrip/run/directions.txt)"; exit 1; }
+          test "${{ steps.layoutfix.outcome }}" = "success" || { echo "::error::F-005 part 2: a layout check failed on FIX (out/layout/fix/results-check-fix.json)"; exit 1; }
+          test "${{ steps.layoutcontrol.outcome }}" = "success" || { echo "::error::F-005 part 2: the layout control did not show the defect (out/layout/control)"; exit 1; }
+          test "${{ steps.layoutsame.outcome }}" = "success" || { echo "::error::F-005 part 2: a left-to-right document is drawn differently, or the engines are not fixed / unfixed (out/layout/same)"; exit 1; }
           python3 - <<'PY'
           import json, os, sys
           rep = json.load(open("out/roundtrip/control/report.json", encoding="utf-8"))

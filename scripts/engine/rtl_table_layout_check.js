@@ -33,7 +33,8 @@
  *
  *   node rtl_table_layout_check.js same --web <assets/web> --sdk-a <sdk-all.js> --sdk-b <sdk-all.js> --out <dir> <docx>...
  *       every page of every document drawn by the two engines (DrawPage into a canvas, 4 px/mm) must be the same
- *       PNG bytes: the left-to-right drawing is unchanged by the fix.
+ *       PNG bytes: the left-to-right drawing is unchanged by the fix. A must be the fixed engine and B the one without
+ *       the fix (window.__xrRtlLayout "1" in A only), or the comparison proves nothing and fails.
  *
  * Results: <out>/results.json, <out>/*.png (page images, screenshots). Exit 0 = the expectation holds.
  * Playwright: XR_PLAYWRIGHT = the module path (default "playwright-core", then "playwright"); XR_CHROME = an optional
@@ -600,12 +601,16 @@ async function same(o, docs) {
     for (const d of docs) {
       const name = path.basename(d);
       const lang = /[؀-ۿ]|_ar\b|_ar\.|rtl|arabic|bidi/i.test(name) ? 'ar' : 'en';
-      const pages = [];
+      const pages = [], marks = [];
       for (const sdk of [o['sdk-a'], o['sdk-b']]) {
         const r = await open(browser, d, { web: o.web, sdk, lang });
+        marks.push(r.ready ? await call(r.page, 'return window.__xrRtlLayout || null;') : 'not ready');
         pages.push(r.ready ? await call(r.page, RENDER_ALL) : []);
         await r.ctx.close();
       }
+      // the comparison means something only if A really is the fixed engine and B the one without the fix
+      res.check('engines', name + ': engine A has the layout fix, engine B has not (window.__xrRtlLayout)',
+        marks[0] === '1' && marks[1] !== '1', marks);
       const h = pages.map(ps => ps.map(u => crypto.createHash('sha256').update(u).digest('hex').slice(0, 16)));
       const ok = h[0].length > 0 && JSON.stringify(h[0]) === JSON.stringify(h[1]);
       if (!ok) h.forEach((hs, k) => pages[k].forEach((u, i) => fs.writeFileSync(path.join(o.out, name + '-' + 'ab'[k] + '-p' + (i + 1) + '.png'), Buffer.from(u.split(',')[1], 'base64'))));
@@ -645,7 +650,8 @@ async function same(o, docs) {
     if (!a['sdk-a'] || !a['sdk-b'] || !a._.length) { console.error('same needs --sdk-a, --sdk-b and documents'); process.exit(2); }
     res = await same(a, a._);
     ok = res.failed().length === 0;
-    console.log(ok ? 'left-to-right drawing unchanged: ' + res.checks.length + ' document(s) identical' : res.failed().length + ' document(s) drawn differently');
+    console.log(ok ? 'left-to-right drawing unchanged: ' + a._.length + ' document(s) drawn identically by the fixed engine and the one without the fix'
+      : res.failed().length + ' of ' + res.checks.length + ' checks FAIL (a document drawn differently, or the engines are not fixed / unfixed)');
   }
   fs.writeFileSync(path.join(a.out, 'results-' + mode + (a.expect ? '-' + a.expect : '') + '.json'),
     JSON.stringify({ mode, expect: a.expect || null, ok, sdk: a.sdk || null, checks: res.checks }, null, 1));
