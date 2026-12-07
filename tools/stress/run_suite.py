@@ -33,7 +33,7 @@ import xr  # noqa: E402
 from xr import (PKG, say, sh, key, tap, type_text, pid, renderer_pids, set_rotation, set_night, set_fold,  # noqa: E402
                 reset_display, airplane, editor_on_top, words_in, docx_paragraphs, main_guard, hard_reset_app,
                 meminfo, gc, sys_mem, uia_dump, uia_find, uia_tap, screen_size, LAUNCH, STALE_RX, ime_ids, ime_current,
-                ime_active, IME_DECODE_RX)
+                ime_active, ime_shown, IME_DECODE_RX)
 
 FX = {}
 
@@ -87,6 +87,20 @@ def classify(expected, paras):
         else:
             lost.append(w)
     return intact, merged, lost
+
+
+def doubled(word, token):
+    """[token] is [word] with keys typed twice - every extra character repeats the one before it ('cff004' arrived as
+    'cff0044': stress 47914165196, fold with Gboard) - an extra key, not a loss and not the caret's place"""
+    if len(token) <= len(word):
+        return False
+    i = 0
+    for j, c in enumerate(token):
+        if i < len(word) and c == word[i]:
+            i += 1
+        elif not (j > 0 and c == token[j - 1]):
+            return False
+    return i == len(word)
 
 
 def glued(merged, typed):
@@ -349,11 +363,17 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     focus_counter(run, guard)
     m = run.log.mark()
     ime_before = ime_active()
+    st0 = input_stats(run)
     t = Toggler(kind=kind).start()
-    for i in range(0, len(wk), 6):
+    for bi, i in enumerate(range(0, len(wk), 6)):
         type_text(" ".join(wk[i:i + 6]) + " ")
         if i == 24:
             run.shot(f"s2-typing-while-{prefix}")
+        # the same switching for every phase: at least 2 switches per 6 words (16 in all). Without an input method
+        # the keys go in at once - stress 47914165196's 'no input method' phases saw only 1 and 3 switches
+        until = time.time() + 20
+        while len(t.done) < 2 * (bi + 1) and time.time() < until:
+            time.sleep(0.2)
     n = t.stop()
     time.sleep(3)
     # key events Android's input dispatcher dropped before any app got them (waited > 10 s): named apart, never an app loss
@@ -366,18 +386,20 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
              f"#editor_sdk.focus() calls {fc.get('sdk')}, skipped by the guard {fc.get('skip')}, "
              f"#area_id blurs (= keyboard input restarts) {fc.get('blur')}, focus events {fc.get('foc')}; "
              f"{fc.get('err') or ''}; input method: {json.dumps(d)}", data=d)
+    st = stats_delta(st0, input_stats(run))
     paras, p = run.probe_words()
     intact, merged, lost = classify(wk, paras)
     space_lost = glued(merged, wk)
-    placed = [x for x in merged if x not in space_lost]
+    twice = [x for x in merged if x not in space_lost and doubled(*x)]
+    placed = [x for x in merged if x not in space_lost and x not in twice]
     gone = lost + [w for w, _ in space_lost]
-    detail = (f"{len(wk) - len(gone)}/{len(wk)} words arrived ({len(intact)} as typed, {len(placed)} next to text "
-              f"that was there already); lost: {' '.join(lost[:24]) or 'none'}"
+    detail = (f"{len(wk) - len(gone)}/{len(wk)} words arrived ({len(intact)} as typed, {len(twice)} with a key typed "
+              f"twice, {len(placed)} next to text that was there already); lost: {' '.join(lost[:24]) or 'none'}"
               + (f"; SPACE lost between: {' '.join(t for _, t in space_lost[:8])}" if space_lost else "")
               + f" ({baseline}); key events Android dropped as stale (> 10 s old, never delivered to the app): {stale}; "
               f"edits the keyboard made on a replaced input connection (dropped by Android): {d['inactive_edits']}; "
-              f"'Timeout waiting for IME' fallbacks: {d['ime_timeouts_2500ms']}; focus after: {p.get('focus')}; "
-              f"probe err={p.get('err')}")
+              f"'Timeout waiting for IME' fallbacks: {d['ime_timeouts_2500ms']}; the keyboard's process not answering "
+              f"/ killed: {d['ime_deaths'] or 'no'}; focus after: {p.get('focus')}; probe err={p.get('err')}")
     check = f"typing during {n} {label} switches (every 1.5 s): every typed word is in the document"
     if not ime and (ime_before or ime_after or decoded):
         run.record(S, check, "INVALID",
@@ -390,6 +412,13 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     # inside a word): the harness puts the caret at the end after every focusing tap, so this must not happen
     run.check(S, f"{label}: every typed word stands alone (the caret was at the document's end)", not placed,
               " ".join(f"{w}->{t}" for w, t in placed[:12]) or "all")
+    # an extra character is a typing defect of its own (the word did arrive): named with what the phase shows of the
+    # keyboard and of the page's input layer (xr-android-input.js counters: corrections, recompositions, held keys)
+    run.check(S, f"{label}: no key typed twice", not twice,
+              (" ".join(f"{w}->{t}" for w, t in twice[:12]) or "none") + f"; 'Timeout waiting for IME' fallbacks "
+              f"{d['ime_timeouts_2500ms']}, the keyboard's process not answering / killed: {d['ime_deaths'] or 'no'}, "
+              f"edits on a replaced connection {d['inactive_edits']}, the keyboard's 500 ms waits {d['ime_500ms_waits']}; "
+              f"page input layer in this phase: {json.dumps(st)}", data={"stats": st, "ime": d})
     if gone or merged:
         frags = [x for x in " ".join(paras or []).split() if x.lower().startswith(prefix) and x.lower() not in wk]
         run.info(S, f"{label}: mangled typed tokens (keys lost, doubled or glued inside or across words)",
@@ -399,6 +428,113 @@ def typing_phase(run, S, kind, prefix, baseline, ime=True, guard=False):
     return wk
 
 
+def input_stats(run):
+    """the page's Android input layer counters (web-android/xr-android-input.js window.__xrAndroidInput.stats)"""
+    v, err = run.cdp.frame("var X=window.__xrAndroidInput;return JSON.stringify(X?X.stats:{err:'no input layer'});")
+    try:
+        return json.loads(v) if not err and v else {"err": err}
+    except (TypeError, ValueError):
+        return {"err": str(v)[:80]}
+
+
+def stats_delta(a, b):
+    """the counters that changed between two input_stats reads (lastError when it changed)"""
+    out = {k: b[k] - a.get(k, 0) for k in b if isinstance(b.get(k), int) and b[k] != a.get(k, 0)}
+    if b.get("lastError") and b.get("lastError") != a.get("lastError"):
+        out["lastError"] = b["lastError"]
+    return out
+
+
+# Tap trace (diagnostic, the page unchanged): every pointer / touch / mouse / click / focus / blur / composition event
+# the editor frame sees (target, the focused element then, whether its default was prevented once dispatched), every
+# focus() / blur() call with its caller, and the hidden field's readonly flips - what a tap does to the editor input
+TAP_TRACE = ("var D=document,W=window;if(!W.__xrT){var T=W.__xrT=[];var id=function(n){return n?(n.id?'#'+n.id:"
+             "String(n.nodeName||'?').toLowerCase()):'-';};var now=function(){return Math.round(performance.now());};"
+             "var rec=function(o){if(T.length<300)T.push(o);};"
+             "['pointerdown','pointerup','touchstart','touchend','mousedown','mouseup','click','focus','blur',"
+             "'compositionstart','compositionend'].forEach(function(ty){D.addEventListener(ty,function(e){"
+             "rec({t:now(),e:ty,tg:id(e.target),ae:id(D.activeElement),rt:id(e.relatedTarget)});},true);"
+             "if(!/focus|blur|composition/.test(ty))W.addEventListener(ty,function(e){rec({t:now(),e:ty+'.done',"
+             "dp:e.defaultPrevented});},false);});var H=W.HTMLElement.prototype;['focus','blur'].forEach(function(m){"
+             "var o=H[m];H[m]=function(){rec({t:now(),e:m+'()',tg:id(this),ae:id(D.activeElement),st:String((new Error())"
+             ".stack||'').split('\\n').slice(2,6).map(function(x){return x.trim().slice(0,90);}).join(' < ')});"
+             "return o.apply(this,arguments);};});var a=D.getElementById('area_id');if(a&&W.MutationObserver)"
+             "new MutationObserver(function(ms){ms.forEach(function(x){rec({t:now(),e:'attr '+x.attributeName,"
+             "v:a.getAttribute(x.attributeName)});});}).observe(a,{attributes:true,attributeFilter:['readonly',"
+             "'disabled']});}")
+
+
+def tap_trace(run, take=False):
+    """installs the trace once and empties it; take=True returns what it holds"""
+    v, err = run.cdp.frame(TAP_TRACE + ("var r=JSON.stringify(W.__xrT);W.__xrT.length=0;return r;" if take
+                                        else "W.__xrT.length=0;return '[]';"))
+    try:
+        return json.loads(v) if not err and v else [{"err": err}]
+    except (TypeError, ValueError):
+        return [{"err": str(v)[:80]}]
+
+
+# A/B candidate (diagnostic, injected and removed by the harness - not the product): a touch tap's compatibility
+# mousedown, whose default action moves the focus from the hidden field (#area_id) to the editor area, gets its default
+# prevented while the field has the focus - the way sdkjs's own mouse handler already treats a mouse button (HtmlPage
+# onMouseDown: preventDefault). If the field keeps the focus, Chromium has no focus change to restart the keyboard's
+# input connection for.
+KEEP_FOCUS = ("var X=window.__xrMD;if(!X){X=window.__xrMD={n:0,on:false,f:function(e){var Y=window.__xrMD,"
+              "ae=document.activeElement,s=document.getElementById('editor_sdk');if(!Y.on||!ae||ae.id!=='area_id'||"
+              "e.target===ae||!s||!s.contains(e.target))return;e.preventDefault();Y.n++;}};"
+              "document.addEventListener('mousedown',X.f,true);}")
+
+
+def keep_focus(run, on):
+    v, err = run.cdp.frame(KEEP_FOCUS + f"X.on={'true' if on else 'false'};return String(X.n);")
+    return v if not err else err
+
+
+def new_inputs(before, after):
+    """the StartInput entries of [after] that [before] did not have (by time)"""
+    last = before[-1][0] if before else ""
+    return [x for x in after if x[0] > last]
+
+
+def trace_text(tr):
+    """a compact line per trace entry, times relative to the first"""
+    if not tr or "t" not in tr[0]:
+        return json.dumps(tr)[:400]
+    t0 = tr[0]["t"]
+    return " | ".join(f"+{x.get('t', 0) - t0} {x.get('e')} " + " ".join(f"{k}={x[k]}" for k in ("tg", "ae", "rt", "dp", "v", "st")
+                                                                     if k in x and x[k] not in ("-", None, ""))
+                      for x in tr)[:2600]
+
+
+def tap_show(run, S, candidate):
+    """with the keyboard hidden first (Back while it is shown: the keyboard takes that Back), one tap on the page: does
+    the keyboard come up, and does the tap start a new input connection? candidate = KEEP_FOCUS injected"""
+    label = "candidate injected (the tap's mousedown keeps the focus)" if candidate else "the page as it is"
+    keep_focus(run, candidate)
+    hid = None
+    if ime_shown():
+        key("KEYCODE_BACK")
+        time.sleep(2)
+        hid = ime_shown() is False
+    on_top = editor_on_top()
+    before = run.start_inputs(f"before-tap-show-{'cand' if candidate else 'plain'}")
+    tap_trace(run)
+    w, h = screen_size()
+    tap(w * 0.5, h * 0.35)
+    time.sleep(3)
+    tr = tap_trace(run, take=True)
+    shown = ime_shown()
+    new = new_inputs(before, run.start_inputs(f"after-tap-show-{'cand' if candidate else 'plain'}"))
+    n = keep_focus(run, False)
+    run.info(S, f"a tap with the keyboard hidden ({label}): keyboard shown after it, new input connections",
+             f"keyboard hidden before the tap: {hid} (editor still on top: {on_top}); shown after it: {shown}; new "
+             f"input connections: {new}; "
+             f"mousedowns kept: {n if candidate else '-'}; page events: {trace_text(tr)}",
+             data={"hidden_before": hid, "shown_after": shown, "new_inputs": new, "trace": tr[:120]},
+             shot_name=f"s2-tap-show-{'cand' if candidate else 'plain'}")
+    return shown, new
+
+
 def webview_line():
     """the editor WebView's line of the view hierarchy (View.toString flags; the 2nd group starts with F when it has
     Android's focus)"""
@@ -406,17 +542,24 @@ def webview_line():
     return next((ln.strip()[:140] for ln in out.splitlines() if "android.webkit.WebView{" in ln), "no WebView line")
 
 
-def lag_tap(run, S, since):
+def lag_tap(run, S, since, candidate=False, prefix="lag"):
     """F-011, stress 47887590715 phase B: a tap on the page while the keyboard (Gboard) is still working through
-    the configuration changes the switching before it queued (each reset waits on the editor's answers). The tap gives
-    the page a new input connection; until the keyboard takes it, every key it commits goes to its old connection and
-    Android drops it ('commitText on inactive InputConnection'). Measured right after a switching phase: how far behind
-    the keyboard is, what started a new input connection (StartInput history: reason), and whether 12 words typed at
-    once after the tap arrive."""
+    the configuration changes the switching before it queued (each reset waits on the editor's answers). Stress
+    47914165196 isolated it: the tap made the page's WebView restart the keyboard's input connection (StartInput
+    APP_CALLED_RESTART_INPUT_API 121 ms after the touch; the hidden field #area_id lost and got the focus once on the
+    tap); the keyboard, 6 configuration changes behind, kept committing to its old connection until it reached that
+    StartInput, and Android dropped all 12 words ('commitText on inactive InputConnection'). Measured right after a
+    switching phase: how far behind the keyboard is, what the tap did in the page (event trace), which input
+    connections started (StartInput: reason), whether the keyboard is shown, and whether 12 words typed at once after
+    the tap arrive. candidate=True: the same with KEEP_FOCUS injected (A/B, not the product: INFO only)."""
     d0 = run.ime_diag(since)
     behind = d0["sys_config_changes"] - d0["ime_config_resets"]
-    wl = words("lag", 12)
+    wl = words(prefix, 12)
+    keep_focus(run, candidate)
     focus_counter(run, None)
+    tap_trace(run)
+    shown0 = ime_shown()
+    before = run.start_inputs(f"before-{prefix}-tap")
     view_before = webview_line()
     m = run.log.mark()
     w, h = screen_size()
@@ -425,25 +568,36 @@ def lag_tap(run, S, since):
     for i in range(0, len(wl), 6):
         type_text(" ".join(wl[i:i + 6]) + " ")
     time.sleep(6)
+    tr = tap_trace(run, take=True)
     fc = focus_counter(run, None)
     fc["webview_before"], fc["webview_after"] = view_before, webview_line()
+    kept = keep_focus(run, False)
     d = run.ime_diag(m)
-    hist = run.start_inputs("after-lag-tap")
+    new = new_inputs(before, run.start_inputs(f"after-{prefix}-tap"))
+    shown1 = ime_shown()
     paras, p = run.probe_words()
     intact, merged, lost = classify(wl, paras)
     gone = lost + [x for x, _ in glued(merged, wl)]
-    run.info(S, "tap while the keyboard catches up: the system's and the keyboard's side",
+    what = "candidate injected - the tap's mousedown keeps the focus" if candidate else "the page as it is"
+    run.info(S, f"tap while the keyboard catches up ({what}): the system's, the keyboard's and the page's side",
              json.dumps({"keyboard_behind_by_config_changes": behind, "before_tap": d0, "after_tap": d, "caret_to_end": end,
-                         "page_focus_events": fc, "start_inputs_for_the_app_last_8": hist[-8:]})[:3000],
-             data={"behind": behind, "after_tap": d, "start_inputs": hist[-16:], "focus": fc})
-    run.check(S, f"a tap right after the switching (the keyboard {behind} configuration changes behind): every word "
-                 f"typed at once after it is in the document",
-              not gone,
-              f"{len(wl) - len(gone)}/{len(wl)} words; lost: {' '.join(gone) or 'none'}; edits the keyboard made on a "
+                         "page_focus_events": fc, "mousedowns_kept": kept if candidate else None,
+                         "keyboard_shown_before_after": [shown0, shown1], "new_input_connections": new})[:3000]
+             + " || page events: " + trace_text(tr),
+             data={"behind": behind, "after_tap": d, "new_inputs": new, "focus": fc, "trace": tr[:200],
+                   "shown": [shown0, shown1]})
+    detail = (f"{len(wl) - len(gone)}/{len(wl)} words; lost: {' '.join(gone) or 'none'}; edits the keyboard made on a "
               f"replaced input connection (dropped by Android): {d['inactive_edits']} {d['inactive_edit_calls']} "
-              f"({d['inactive_from']} .. {d['inactive_to']}); new input connections for the app (StartInput history, "
-              f"last 4): {hist[-4:]}" + ("" if behind > 0 else "; the keyboard had caught up - the race was not set up"),
-              shot_name="s2-after-lag-tap")
+              f"({d['inactive_from']} .. {d['inactive_to']}); new input connections for the app after the tap "
+              f"(StartInput): {new or 'none'}" + ("" if behind > 0 else "; the keyboard had caught up - the race was "
+                                                 "not set up"))
+    name = (f"a tap right after the switching (the keyboard {behind} configuration changes behind): every word typed "
+            f"at once after it is in the document")
+    if candidate:
+        run.info(S, name + f" [{what}]", ("ALL ARRIVED: " if not gone else "LOST: ") + detail,
+                 shot_name=f"s2-after-{prefix}-tap")
+    else:
+        run.check(S, name, not gone, detail, shot_name=f"s2-after-{prefix}-tap")
     return wl
 
 
@@ -494,6 +648,16 @@ def s2_config(run):
                            guard=True)
     # right after the longest switching (the keyboard is then furthest behind): a tap and typing at once
     ws += lag_tap(run, S, mg)
+    # does a tap bring the keyboard up, and restart its connection, with the page as it is and with the candidate?
+    tap_show(run, S, False)
+    tap_show(run, S, True)
+    run.caret_to_end()
+    # the same lag again (fold switching, no typing), then the tap with the candidate injected
+    mg2 = run.log.mark()
+    t = Toggler(kind="fold").start()
+    time.sleep(45)
+    run.info(S, "fold switching again before the candidate's lag tap", f"{t.stop()} switches")
+    ws += lag_tap(run, S, mg2, candidate=True, prefix="lgc")
     ids, pkgs, off = ime_off()
     run.info(S, "input methods disabled for the next phases",
              f"disabled: {' '.join(ids) or 'none listed'}; packages disabled because Android made them current again: "

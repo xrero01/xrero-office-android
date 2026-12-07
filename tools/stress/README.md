@@ -42,7 +42,10 @@ How the harness drives the app:
   run 47887590715 'nkr000' went in after the 'c' of 'cfd045' ('cnkr000'), which the old exact-word check called lost.
   Word checks now say how each typed word arrived: as typed, inside a longer token (next to text that was already
   there - the caret was elsewhere, reported apart and failed as a harness defect - or glued to another typed word: a
-  SPACE key lost, counted as a loss) or not at all (lost).
+  SPACE key lost, counted as a loss), with a key typed twice ('cff004' as 'cff0044': its own failed check, 'no key
+  typed twice', with the phase's keyboard and page-input-layer counters) or not at all (lost). Every typing phase
+  waits for at least 2 switches per 6 words (16 in all): without an input method the keys go in at once and run
+  47914165196's 'no input method' phases saw only 1 and 3 switches.
 - The 'no input method' phases disable every input method AND the package of any input method Android makes current
   again (it re-enables the system's default keyboard when none is left: in run 47887590715 Gboard was back 0.2 s after
   `ime disable` and decoded those phases' keys); `pm enable` + `ime enable` + `ime set` restore it. Such a phase is
@@ -56,7 +59,15 @@ How the harness drives the app:
   `dumpsys input_method` is kept under `ime/` at the taps and after saving; its StartInput history says when and why
   (reason=...) the system started a new input connection for the editor.
 - Right after the longest switching phase the keyboard is furthest behind; 'a tap right after the switching' then taps
-  the page and types 12 words at once (stress 47887590715 phase B lost sav0a / sav0b that way).
+  the page and types 12 words at once (stress 47887590715 phase B lost sav0a / sav0b that way; run 47914165196 lost
+  all 12: the tap made the WebView restart the input connection, StartInput APP_CALLED_RESTART_INPUT_API, while the
+  keyboard was 6 configuration changes behind). The step records the page's events on the tap (pointer / touch /
+  mouse / click / focus / blur / composition, whether each default was prevented, every focus() / blur() call with
+  its caller, the hidden field's readonly flips), the StartInput entries after the tap and whether the keyboard is
+  shown. Then, diagnostic A/B (the product is not changed): a tap with the keyboard hidden first, with the page as it
+  is and with a candidate injected that prevents the default of a touch tap's mousedown while `#area_id` has the
+  focus (does the keyboard still come up, does the tap still restart the connection?), and, after 45 s of fold
+  switching, the lag tap again with that candidate (INFO only).
 - Saving while switching reads every save's file back; after Back, every word typed in B and C (sav*, fin*) must be in
   the saved file (before, only the words that were on screen were checked).
 - The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they

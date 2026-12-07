@@ -142,6 +142,9 @@ IME_CFG_RX = r"GoogleInputMethodService\.onConfigurationChanged\(\):\d+ onConfig
 IME_WAIT_RX = r"InputConnectionWrapper\.waitForInputConnectionFutureInternal\(\)"
 IME_TIMEOUT_RX = r"InputMethodManager: Timeout waiting for IME to handle input event"
 IME_DECODE_RX = r"GoogleInputMethodService\.|intention=DECODE"
+# the keyboard's process not answering / killed / dead (system_server events): Android then finishes the keys it had
+# not answered as unhandled, so the page types them too - and the keyboard may have committed some already
+IME_DEATH_RX = r"I (am_anr|am_kill|am_proc_died)\s*: \[[^\]]*inputmethod"
 
 
 def ime_ids():
@@ -159,6 +162,12 @@ def ime_active():
     """the current input method's id when it can take keys (its process runs), else ''"""
     cur = ime_current()
     return cur if cur and pid(cur.split("/")[0]) else ""
+
+
+def ime_shown():
+    """True when the system shows the input method's window (dumpsys input_method mInputShown), None if not read"""
+    m = re.search(r"mInputShown=(true|false)", sh("dumpsys input_method", timeout=90))
+    return None if not m else m.group(1) == "true"
 
 
 def type_text(text):
@@ -791,7 +800,9 @@ class Run:
                 "sys_config_changes": len(self.log.grep(SYS_CFG_RX, since)),
                 "ime_config_resets": len(self.log.grep(IME_CFG_RX, since)),
                 "ime_500ms_waits": len(self.log.grep(IME_WAIT_RX, since)),
-                "ime_timeouts_2500ms": len(self.log.grep(IME_TIMEOUT_RX, since))}
+                "ime_timeouts_2500ms": len(self.log.grep(IME_TIMEOUT_RX, since)),
+                "ime_deaths": [ln[6:18] + " " + ln.split(":", 3)[-1].strip()[:70] for ln in
+                               self.log.grep(IME_DEATH_RX, since)][:6]}
 
     def start_inputs(self, label):
         """`dumpsys input_method` (kept as ime/<n>-<label>.txt) and its StartInput history: every input connection
