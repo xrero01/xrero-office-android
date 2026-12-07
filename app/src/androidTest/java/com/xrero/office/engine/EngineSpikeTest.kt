@@ -10,6 +10,7 @@ import androidx.test.runner.lifecycle.Stage
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.EditorActivity
 import com.xrero.office.editor.EditorDocument
+import com.xrero.office.editor.EditorEngine
 import com.xrero.office.editor.EditorSessions
 import com.xrero.office.editor.EditorWarmup
 import com.xrero.office.editor.OfficeKind
@@ -241,12 +242,15 @@ class EngineSpikeTest {
      * "Couldn't save". That moment of the boot cannot be hit on time, so the page is put into it for the Back: its api
      * hidden (window.Asc, window.editor) and its save entry throwing that same error, then all put back. Before the fix
      * this fails with the save problem (proof branch proof/rc3-warm-after-editor); a booted page with no document yet
-     * said "unmodified" and left (run 47723275167).
+     * said "unmodified" and left (run 47723275167). The page's read of the document is held 6 s
+     * ([EditorEngine.debugOpenDelayMs]) so the Back always comes while the document opens: on the API 36 tablet of
+     * build run 47726403425 the warm page had it 756 ms after the open, before the Back.
      */
     @Test
     fun q_backWhileTheDocumentOpensInAPreWarmedPageLeaves() {
         val f = Kit.blank(OfficeKind.WORD, "en", "xr-warm-back")
         val home = Kit.warmHome("en")
+        EditorEngine.debugOpenDelayMs = OPEN_HELD_MS
         try {
             val d = Kit.open(f, "en")
             try {
@@ -290,6 +294,7 @@ class EngineSpikeTest {
                 d.close()
             }
         } finally {
+            EditorEngine.debugOpenDelayMs = 0
             Kit.closeHome(home)
         }
     }
@@ -915,6 +920,8 @@ class EngineSpikeTest {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
 
+        /** EngineSpikeTest#q: how long the page's read of the document is held, so the Back comes while it opens */
+        const val OPEN_HELD_MS = 6_000L
         /**
          * #q: the editor frame as in the middle of sdkjs's boot (ui run 47720113773): no editor api yet (window.Asc,
          * window.editor), and sdkjs's save entry there already, throwing what it threw then. [BOOTED_AGAIN] puts it back.

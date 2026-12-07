@@ -488,7 +488,13 @@ class EditorEngine(
 
     /** /xr-io/<kind>/<token> (WebView IO thread): the open document, streamed; a picked picture (once). */
     private fun ioOpen(kind: String, token: String): Pair<String, InputStream>? = when (kind) {
-        "open" -> if (token == openToken) document.kind.mime to document.open(activity.contentResolver) else null
+        "open" -> if (token == openToken) {
+            val delay = if (BuildConfig.DEBUG) debugOpenDelayMs else 0L
+            if (delay > 0) Thread.sleep(delay)          // debug builds only (CI): a slow provider - the page is still opening
+            document.kind.mime to document.open(activity.contentResolver)
+        } else {
+            null
+        }
         "pick" -> picks.remove(token)?.let { it.first to ByteArrayInputStream(it.second) }
         "recover" -> restore?.takeIf { token.isNotEmpty() && token == recoverToken }?.let { "application/octet-stream" to it.bin.inputStream() }
         else -> null
@@ -1284,6 +1290,12 @@ class EditorEngine(
         /** Debug builds only (CI): every write of the document waits this long first, as on a slow storage. */
         @Volatile
         var debugWriteDelayMs = 0L
+        /**
+         * Debug builds only (CI): the page's read of the open document (/xr-io/open) waits this long first, as on a
+         * slow provider - the editor stays "opening" (no "loaded", no "ready") that long (EngineSpikeTest#q).
+         */
+        @Volatile
+        var debugOpenDelayMs = 0L
         private const val CLOSED = "the editor has closed"
         /** idle seconds after which the IO thread ends (a new write starts it again) */
         private const val IO_IDLE_S = 10L
