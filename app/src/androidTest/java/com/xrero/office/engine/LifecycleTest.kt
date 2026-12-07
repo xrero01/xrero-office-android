@@ -10,6 +10,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.ViewTreeObserver
+import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -666,6 +667,77 @@ class LifecycleTest {
             }
         } finally {
             runCatching { Kit.inst.setInTouchMode(true) }
+        }
+    }
+
+    // --------------------------------------------- (h3) F-011: a tap on the focused page keeps the keyboard's connection
+
+    /**
+     * (h3) F-011, the loss in the stress run's phase B (run 47887590715: sav0a and sav0b; run 47914165196: 12 of 12
+     * words typed right after one tap on the page). A tap on the page while the editor's hidden text field already has
+     * the focus must keep the keyboard's input connection. Chromium follows the touch with a compatibility mousedown
+     * whose default action moved the focus to #editor_sdk; sdkjs put it straight back on its hidden field, and Chromium
+     * restarted the keyboard's connection for that "new" focus (StartInput APP_CALLED_RESTART_INPUT_API ~120 ms after
+     * every tap, run 47922753733). A keyboard still busy with its own resets (Gboard after a rotation or a fold) then
+     * committed the next words to the replaced connection and Android dropped them ("commitText on inactive
+     * InputConnection"). Here: 3 taps with the keyboard up and one with it hidden - the test keyboard's onStartInput
+     * count must not grow, the hidden keyboard comes back with the tap (as on iOS), the focus stays in the editor's
+     * input and a word typed after the taps reaches the document after the first one, nothing doubled.
+     */
+    @Test
+    fun h3_aTapOnTheFocusedPageKeepsTheKeyboardConnection() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-tap-ic")
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            Life.focusEditor(d)
+            Life.commit(d, "life-tap-ic-1", "Before")
+            Life.waitFirstParagraph(d, "Before")
+            Thread.sleep(2000)                                      // the first focus's own connection calls are over
+            val start = Ime.ping().optInt("startInputs")
+            val counts = ArrayList<Int>()
+            repeat(3) {
+                d.tap(0.5f, 0.35f)
+                Thread.sleep(1500)
+                counts += Ime.ping().optInt("startInputs")
+            }
+            // the keyboard hidden by the app's own call (as the keyboard's own Back does), then a tap must bring it back
+            d.main { a ->
+                a.getSystemService(InputMethodManager::class.java)
+                    .hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+            }
+            val hidden = runCatching {
+                Kit.waitFor("the test keyboard hidden", 10_000, 200) { !Ime.ping().optBoolean("shown") }
+            }.isSuccess
+            var shown = false
+            if (hidden) {
+                d.tap(0.5f, 0.35f)
+                runCatching {
+                    Kit.waitFor("the keyboard back with the tap", 10_000, 200) { Ime.ping().optBoolean("shown").also { shown = it } }
+                }
+                Thread.sleep(1500)
+                counts += Ime.ping().optInt("startInputs")
+            }
+            val probe = d.jsJson(Doc.WORD_PROBE)
+            val rep = Life.ime("life-tap-ic-2", JSONArray().put(JSONArray().put("commitText").put(" After").put(1)))
+            var words = emptyList<String>()
+            runCatching {
+                Kit.waitFor("the word typed after the taps", 20_000, 300) { words = Life.words(d); "After" in words }
+            }
+            Results.put("tapIc", JSONObject().put("startInputs", start).put("afterEachTap", JSONArray(counts))
+                .put("hidden", hidden).put("shownAfterTap", shown).put("focus", probe.optBoolean("focus"))
+                .put("words", JSONArray(words)).put("ime", Ime.ping()))
+            Kit.screenshot("life-tap-ic")
+            d.save()
+            val saved = Life.docxText(d.keepFile("xr-life-tap-ic.docx"))
+            assertTrue("a tap on the focused page started a new keyboard connection: onStartInput $start -> $counts " +
+                "after each of ${counts.size} taps", counts.all { it == start })
+            assertTrue("the test keyboard could not be hidden by the app", hidden)
+            assertTrue("the hidden keyboard did not come back with a tap: ${Ime.ping()}", shown)
+            assertTrue("the editor's input lost the focus after the taps: $probe", probe.optBoolean("focus"))
+            assertTrue("keyboard replay failed: $rep".take(600), rep.optBoolean("ok"))
+            assertEquals("the words after the taps (none lost, none doubled)", listOf("Before", "After"), words)
+            assertEquals("the saved file", "Before After", saved)
         }
     }
 
