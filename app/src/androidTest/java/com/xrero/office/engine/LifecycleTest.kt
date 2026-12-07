@@ -55,11 +55,12 @@ import kotlin.concurrent.thread
  *      there would drop them - sdkjs ignores input during a long action). i2: the same in Arabic;
  *  (j) leaving again while a save of the first leave still runs: the edit made in between reaches the file;
  *  (k) Back while a long save runs (longer than the chrome's 10 s wait): the latest edit reaches the file.
- * (f) and (g) run LAST in this class (x_ / y_, NAME_ASCENDING): their rotate / fold storm (`wm size`) can leave the
- * launcher's Taskbar window over the app, and from then on every tap the test injects is dropped ("Dropping injected
- * event from ... Taskbar") - (i)'s focus tap never reached the editor and its keyboard-Paste control failed (engine
- * run 47731794661 attempts 1-4, build run 47726403425; the same drops right after (g) already in engine run
- * 47715397950). Nothing in this class runs after them; (h) has its own instrumentation run.
+ * (f) and (g) run LAST in this class (x_ / y_, NAME_ASCENDING): after their rotate / fold storm (`wm size`) the
+ * launcher's Taskbar window could stay over the app and every tap the test injected was dropped ("Dropping injected
+ * event from ... Taskbar": i2, i, j, k in engine runs 47715397950 and 47731794661) - no test that taps runs after
+ * them now; (h) has its own instrumentation run. That was NOT why (i)'s keyboard-Paste control failed: it failed
+ * again with no dropped tap (engine run 47745308618); the control now waits for the editor's first seconds after the
+ * open and says what it saw when it fails.
  * The process death itself (SIGKILL 1 s after Home, Recents swipes) is LifecycleKillTest, in two instrumentation runs.
  */
 @RunWith(AndroidJUnit4::class)
@@ -572,6 +573,11 @@ class LifecycleTest {
         Kit.open(f, lang).use { d ->
             d.waitReady()
             Life.focusEditor(d)
+            // the control waits until the page's first 3 s after it was shown are over ("perf-after": in engine run
+            // 47745308618 (i2) the control's Paste came in them - 19 main-thread tasks, 2.5 s - and never arrived)
+            // and sdkjs is in no long action (it drops a paste during one: clipboard_base.js _private_onpaste)
+            runCatching { Kit.waitFor("the page's first 3 s after the open over", 20_000, 200) { d.log().any { it.startsWith("perf-after") } } }
+            runCatching { Kit.waitFor("sdkjs in no long action", 10_000, 200) { d.js(Life.IDLE_JS) == "free" } }
             // the control, before any leave: the keyboard's Paste reaches this editor at all
             Life.clip(pasted)
             val r0 = Life.ime(
@@ -587,6 +593,20 @@ class LifecycleTest {
                     first == listOf(pasted)
                 }
             }.isSuccess
+            if (!pasteWorks) {
+                // what the editor's side looked like when its Paste did not arrive (for the next diagnosis)
+                val seen = runCatching {
+                    var clipText: String? = null
+                    Kit.inst.runOnMainSync {
+                        clipText = Kit.app.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
+                    }
+                    "window focus ${d.main { it.hasWindowFocus() }}, page focus ${d.jsJson(Doc.WORD_PROBE).optBoolean("focus")}, " +
+                        "sdkjs ${d.js(Life.IDLE_JS)}, clipboard '$clipText', keyboard ${Ime.ping()}, " +
+                        "editor log ${d.log().takeLast(6)}"
+                }.getOrElse { "(not read: $it)" }
+                Log.i(Kit.TAG, "$name: the control's Paste did not arrive: $seen")
+                Results.put("$key.controlMissed", seen)
+            }
             assertTrue("control: the keyboard's Paste does not reach the editor on this device (no leave yet): $first", pasteWorks)
             val from = d.log().size
             // a save started by the leave (round 1: at top-resumed lost) blocks the editor's input until it ends; its
@@ -773,6 +793,9 @@ object Life {
         }
         assertTrue("the editor's input never got the keyboard: ${Ime.ping()} / ${d.jsJson(Doc.WORD_PROBE)}", ok)
     }
+
+    /** 'free' | 'busy' (sdkjs in a long action) | 'no api' - in the editor frame */
+    const val IDLE_JS = "var a=window.__xrApi;return a&&a.isLongAction?(a.isLongAction()?'busy':'free'):'no api';"
 
     /** the clipboard holds [text] as plain text (the instrumentation runs in the app's process, in front) */
     fun clip(text: String) {
