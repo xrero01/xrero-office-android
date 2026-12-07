@@ -41,7 +41,7 @@ DISPATCH_ONLY = {
     'perf.yml': 'macrobenchmarks + baseline profile (four emulator rows)',
     'web-roundtrip.yml': 'golden corpus round trip in Chromium',
     'release.yml': 'builds and (pre-)releases the bundle; started by hand from main only',
-    'perf-fix.yml': "fix/perf's own before/after proof (PRE-FIX vs HEAD of that branch); runs on pushes to fix/perf only",
+    'perf-fix.yml': "fix/perf's own before/after proof (PRE-FIX vs HEAD of that branch); dispatch only since it reached main",
 }
 PR_PATHS_ALLOW = {'store-graphics.yml', 'rtl-tables.yml'}
 BUILD_PUSH = {'branches': ['main', 'integrate/**']}

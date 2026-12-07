@@ -15,17 +15,8 @@ name: crash
 # No secrets, no signing, debug builds only.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "app/src/main/java/com/xrero/office/editor/**"
-      - "app/src/main/java/com/xrero/office/bridge/**"
-      - "app/src/androidTest/java/com/xrero/office/engine/CloseCrashTest.kt"
-      - "web-android/**"
-      - "scripts/ci/crash_guard.py"
-      - "scripts/ci/run-crash-tests.sh"
-      - "scripts/ci/collect-crash-logs.sh"
-      - ".github/workflows/crash.yml"
+  # called by build.yml on every push to main / integrate/** (docs/qa/CI-NOTIFICATIONS.md)
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,7 +25,7 @@ env:
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 concurrency:
-  group: crash-${{ github.ref }}
+  group: ${{ github.workflow == 'crash' && format('crash-{0}', github.ref) || format('crash-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:

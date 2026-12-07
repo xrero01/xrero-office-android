@@ -542,7 +542,7 @@ jobs:
     env:
       # every module workflow (workflow_call); scripts/ci/check_triggers.py keeps ALL = the call jobs below = the
       # workflow_call files
-      ALL: "engine ui files ime editor-chrome scan webview-gate qa-gates-selftest"
+      ALL: "engine ui files ime editor-chrome scan webview-gate qa-gates-selftest crash rtl-tables"
       EVENT: ${{ github.event_name }}
       WANT: ${{ inputs.modules }}
       EXPECT: ${{ inputs.expect }}
@@ -681,3 +681,13 @@ jobs:
             --artifacts proof --md "$RUNNER_TEMP/verdict.md"; RC=$?
           [ -f "$RUNNER_TEMP/verdict.md" ] && cat "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY"
           exit $RC
+
+  crash:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' crash ')
+    uses: ./.github/workflows/crash.yml
+
+  rtl-tables:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' rtl-tables ')
+    uses: ./.github/workflows/rtl-tables.yml
