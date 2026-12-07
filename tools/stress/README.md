@@ -64,10 +64,13 @@ How the harness drives the app:
   keyboard was 6 configuration changes behind). The step records the page's events on the tap (pointer / touch /
   mouse / click / focus / blur / composition, whether each default was prevented, every focus() / blur() call with
   its caller, the hidden field's readonly flips), the StartInput entries after the tap and whether the keyboard is
-  shown. Then, diagnostic A/B (the product is not changed): a tap with the keyboard hidden first, with the page as it
-  is and with a candidate injected that prevents the default of a touch tap's mousedown while `#area_id` has the
-  focus (does the keyboard still come up, does the tap still restart the connection?), and, after 45 s of fold
-  switching, the lag tap again with that candidate (INFO only).
+  shown. Run 47922753733 tried the fix as an A/B injected through DevTools (a touch tap's compatibility mousedown
+  moved the focus from `#area_id` to `#editor_sdk` - its default was not prevented - and sdkjs moved it back: that
+  round trip is the restart): with its default prevented the keyboard still came up and no connection started. The
+  fix is now the product's (xr-bridge-android.js, the tap guard; engine test LifecycleTest#h3), and the step checks
+  it: 'a tap on the focused page' - once with the keyboard up, once with it hidden by Back - must leave the keyboard
+  up and start no StartInput APP_CALLED_RESTART_INPUT_API; then, after 45 s of fold switching, the lag tap again
+  ('lg2' words).
 - Saving while switching reads every save's file back; after Back, every word typed in B and C (sav*, fin*) must be in
   the saved file (before, only the words that were on screen were checked).
 - The account wall has no Back handler (by design: Back leaves the app), so the wall attempts never press Back; they

@@ -474,22 +474,6 @@ def tap_trace(run, take=False):
         return [{"err": str(v)[:80]}]
 
 
-# A/B candidate (diagnostic, injected and removed by the harness - not the product): a touch tap's compatibility
-# mousedown, whose default action moves the focus from the hidden field (#area_id) to the editor area, gets its default
-# prevented while the field has the focus - the way sdkjs's own mouse handler already treats a mouse button (HtmlPage
-# onMouseDown: preventDefault). If the field keeps the focus, Chromium has no focus change to restart the keyboard's
-# input connection for.
-KEEP_FOCUS = ("var X=window.__xrMD;if(!X){X=window.__xrMD={n:0,on:false,f:function(e){var Y=window.__xrMD,"
-              "ae=document.activeElement,s=document.getElementById('editor_sdk');if(!Y.on||!ae||ae.id!=='area_id'||"
-              "e.target===ae||!s||!s.contains(e.target))return;e.preventDefault();Y.n++;}};"
-              "document.addEventListener('mousedown',X.f,true);}")
-
-
-def keep_focus(run, on):
-    v, err = run.cdp.frame(KEEP_FOCUS + f"X.on={'true' if on else 'false'};return String(X.n);")
-    return v if not err else err
-
-
 def new_inputs(before, after):
     """the StartInput entries of [after] that [before] did not have (by time)"""
     last = before[-1][0] if before else ""
@@ -506,33 +490,40 @@ def trace_text(tr):
                       for x in tr)[:2600]
 
 
-def tap_show(run, S, candidate):
-    """with the keyboard hidden first (Back while it is shown: the keyboard takes that Back), one tap on the page: does
-    the keyboard come up, and does the tap start a new input connection? candidate = KEEP_FOCUS injected"""
-    label = "candidate injected (the tap's mousedown keeps the focus)" if candidate else "the page as it is"
-    keep_focus(run, candidate)
-    hid = None
-    if ime_shown():
-        key("KEYCODE_BACK")
-        time.sleep(2)
-        hid = ime_shown() is False
-    on_top = editor_on_top()
-    before = run.start_inputs(f"before-tap-show-{'cand' if candidate else 'plain'}")
-    tap_trace(run)
+def tap_keeps(run, S):
+    """F-011: a tap on the page while the editor's input has the focus - first with the keyboard as the lag tap left
+    it (up), then with it hidden (Back while it is shown: the keyboard takes that Back). After each tap the keyboard must
+    be up and no new input connection may start for the app (StartInput APP_CALLED_RESTART_INPUT_API). Before
+    xr-bridge-android.js's tap guard every such tap restarted it ~120 ms after the touch (the tap's compatibility
+    mousedown moved the focus from #area_id to #editor_sdk and sdkjs moved it back: runs 47914165196, 47922753733)."""
     w, h = screen_size()
-    tap(w * 0.5, h * 0.35)
-    time.sleep(3)
-    tr = tap_trace(run, take=True)
-    shown = ime_shown()
-    new = new_inputs(before, run.start_inputs(f"after-tap-show-{'cand' if candidate else 'plain'}"))
-    n = keep_focus(run, False)
-    run.info(S, f"a tap with the keyboard hidden ({label}): keyboard shown after it, new input connections",
-             f"keyboard hidden before the tap: {hid} (editor still on top: {on_top}); shown after it: {shown}; new "
-             f"input connections: {new}; "
-             f"mousedowns kept: {n if candidate else '-'}; page events: {trace_text(tr)}",
-             data={"hidden_before": hid, "shown_after": shown, "new_inputs": new, "trace": tr[:120]},
-             shot_name=f"s2-tap-show-{'cand' if candidate else 'plain'}")
-    return shown, new
+    out = []
+    for state in ("as left", "hidden"):
+        hid = None
+        if state == "hidden" and ime_shown():
+            key("KEYCODE_BACK")
+            time.sleep(2)
+            hid = ime_shown() is False
+        on_top = editor_on_top()
+        tag = "up" if state == "as left" else "hidden"
+        before = run.start_inputs(f"before-tap-{tag}")
+        tap_trace(run)
+        shown0 = ime_shown()
+        tap(w * 0.5, h * 0.35)
+        time.sleep(3)
+        tr = tap_trace(run, take=True)
+        shown = ime_shown()
+        new = new_inputs(before, run.start_inputs(f"after-tap-{tag}"))
+        app_new = [x for x in new if x[1] == "APP_CALLED_RESTART_INPUT_API"]
+        run.check(S, f"a tap on the focused page (keyboard {state}): the keyboard is up after it and no new input "
+                     f"connection starts for the app", bool(shown) and not app_new,
+                  f"keyboard shown before the tap: {shown0}" + (f" (hidden by Back: {hid})" if state == "hidden" else "")
+                  + f"; shown after it: {shown}; editor still on top: {on_top}; new input connections: {new or 'none'}; "
+                  f"page events: {trace_text(tr)}",
+                  data={"hidden_before": hid, "shown": [shown0, shown], "new_inputs": new, "trace": tr[:120]},
+                  shot_name=f"s2-tap-{tag}")
+        out.append((shown, new))
+    return out
 
 
 def webview_line():
@@ -542,7 +533,7 @@ def webview_line():
     return next((ln.strip()[:140] for ln in out.splitlines() if "android.webkit.WebView{" in ln), "no WebView line")
 
 
-def lag_tap(run, S, since, candidate=False, prefix="lag"):
+def lag_tap(run, S, since, prefix="lag"):
     """F-011, stress 47887590715 phase B: a tap on the page while the keyboard (Gboard) is still working through
     the configuration changes the switching before it queued (each reset waits on the editor's answers). Stress
     47914165196 isolated it: the tap made the page's WebView restart the keyboard's input connection (StartInput
@@ -551,11 +542,11 @@ def lag_tap(run, S, since, candidate=False, prefix="lag"):
     StartInput, and Android dropped all 12 words ('commitText on inactive InputConnection'). Measured right after a
     switching phase: how far behind the keyboard is, what the tap did in the page (event trace), which input
     connections started (StartInput: reason), whether the keyboard is shown, and whether 12 words typed at once after
-    the tap arrive. candidate=True: the same with KEEP_FOCUS injected (A/B, not the product: INFO only)."""
+    the tap arrive. The tap guard in xr-bridge-android.js (this branch) keeps the focus on #area_id, so the tap starts no
+    new connection: a StartInput APP_CALLED_RESTART_INPUT_API after it is reported with the words."""
     d0 = run.ime_diag(since)
     behind = d0["sys_config_changes"] - d0["ime_config_resets"]
     wl = words(prefix, 12)
-    keep_focus(run, candidate)
     focus_counter(run, None)
     tap_trace(run)
     shown0 = ime_shown()
@@ -571,17 +562,15 @@ def lag_tap(run, S, since, candidate=False, prefix="lag"):
     tr = tap_trace(run, take=True)
     fc = focus_counter(run, None)
     fc["webview_before"], fc["webview_after"] = view_before, webview_line()
-    kept = keep_focus(run, False)
     d = run.ime_diag(m)
     new = new_inputs(before, run.start_inputs(f"after-{prefix}-tap"))
     shown1 = ime_shown()
     paras, p = run.probe_words()
     intact, merged, lost = classify(wl, paras)
     gone = lost + [x for x, _ in glued(merged, wl)]
-    what = "candidate injected - the tap's mousedown keeps the focus" if candidate else "the page as it is"
-    run.info(S, f"tap while the keyboard catches up ({what}): the system's, the keyboard's and the page's side",
+    run.info(S, f"tap while the keyboard catches up ({prefix}): the system's, the keyboard's and the page's side",
              json.dumps({"keyboard_behind_by_config_changes": behind, "before_tap": d0, "after_tap": d, "caret_to_end": end,
-                         "page_focus_events": fc, "mousedowns_kept": kept if candidate else None,
+                         "page_focus_events": fc,
                          "keyboard_shown_before_after": [shown0, shown1], "new_input_connections": new})[:3000]
              + " || page events: " + trace_text(tr),
              data={"behind": behind, "after_tap": d, "new_inputs": new, "focus": fc, "trace": tr[:200],
@@ -593,11 +582,8 @@ def lag_tap(run, S, since, candidate=False, prefix="lag"):
                                                  "not set up"))
     name = (f"a tap right after the switching (the keyboard {behind} configuration changes behind): every word typed "
             f"at once after it is in the document")
-    if candidate:
-        run.info(S, name + f" [{what}]", ("ALL ARRIVED: " if not gone else "LOST: ") + detail,
-                 shot_name=f"s2-after-{prefix}-tap")
-    else:
-        run.check(S, name, not gone, detail, shot_name=f"s2-after-{prefix}-tap")
+    run.check(S, name + ("" if prefix == "lag" else " (again, after fold switching)"), not gone, detail,
+              shot_name=f"s2-after-{prefix}-tap")
     return wl
 
 
@@ -648,16 +634,15 @@ def s2_config(run):
                            guard=True)
     # right after the longest switching (the keyboard is then furthest behind): a tap and typing at once
     ws += lag_tap(run, S, mg)
-    # does a tap bring the keyboard up, and restart its connection, with the page as it is and with the candidate?
-    tap_show(run, S, False)
-    tap_show(run, S, True)
+    # a tap on the focused page with the keyboard up and with it hidden: the keyboard up after it, no new connection
+    tap_keeps(run, S)
     run.caret_to_end()
-    # the same lag again (fold switching, no typing), then the tap with the candidate injected
+    # the same lag again (fold switching, no typing), then the tap and the 12 words again
     mg2 = run.log.mark()
     t = Toggler(kind="fold").start()
     time.sleep(45)
-    run.info(S, "fold switching again before the candidate's lag tap", f"{t.stop()} switches")
-    ws += lag_tap(run, S, mg2, candidate=True, prefix="lgc")
+    run.info(S, "fold switching again before the second lag tap", f"{t.stop()} switches")
+    ws += lag_tap(run, S, mg2, prefix="lg2")
     ids, pkgs, off = ime_off()
     run.info(S, "input methods disabled for the next phases",
              f"disabled: {' '.join(ids) or 'none listed'}; packages disabled because Android made them current again: "

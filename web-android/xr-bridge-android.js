@@ -59,6 +59,37 @@
     }
   } catch (e) {}
 
+  // Android (F-011, stress runs 47887590715 / 47914165196 / 47922753733): the same round trip, started by a TAP on the
+  // page while the hidden field (#area_id) has the focus. Chromium follows the touch with a compatibility mousedown
+  // whose default action (sdkjs's Android touch path does not prevent it) moves the focus to #editor_sdk; sdkjs's
+  // document focus listener puts it straight back on #area_id, and Chromium restarts the keyboard's input connection
+  // for that "new" editable focus (StartInput APP_CALLED_RESTART_INPUT_API ~120 ms after every tap). A keyboard still
+  // working through its own resets (a rotation, a fold) then committed the next words to the replaced connection and
+  // Android dropped them ("commitText on inactive InputConnection": 12 of 12 words after one tap in 47914165196).
+  // When the hidden field already has the focus that focus move is skipped (the mousedown's default only - sdkjs still
+  // gets the event, and a tap still opens the keyboard); a tap on a control that takes the focus itself, a tap outside
+  // #editor_sdk, or any other focus is untouched. Never per keystroke: once per mousedown.
+  try {
+    var MD = window.document;
+    if (MD && typeof MD.addEventListener === 'function') {
+      var takesFocus = function (el, root) {
+        for (; el && el !== root; el = el.parentElement) {
+          var t = el.tagName;
+          if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || t === 'BUTTON' || t === 'A' || t === 'IFRAME' ||
+              el.isContentEditable || el.tabIndex >= 0) return true;
+        }
+        return false;
+      };
+      MD.addEventListener('mousedown', function (e) {
+        var ae = MD.activeElement;
+        if (!ae || ae.id !== 'area_id' || e.target === ae) return;
+        var sdk = MD.getElementById('editor_sdk');
+        if (!sdk || !sdk.contains(e.target) || takesFocus(e.target, sdk)) return;
+        e.preventDefault();
+      }, true);
+    }
+  } catch (e) {}
+
   // Android: every save of the page ends in DesktopOfflineAppDocumentEndSave(code) inside the editor frame (xr-host.js
   // LocalFileSave: 0 = this file written, 1 = a Save As / Export copy or a cancelled Save As - not this file -, 2 = the
   // converter or the app's write failed). sdkjs assigns it as window["DesktopOfflineAppDocumentEndSave"] = function
