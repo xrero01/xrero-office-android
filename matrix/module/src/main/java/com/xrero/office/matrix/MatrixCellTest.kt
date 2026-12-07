@@ -193,6 +193,10 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         val expected = try {
             typeAndBold(kind, ed)
         } catch (e: GboardDied) {
+            // keyboard-up, whose record ends scriptedAnr's hold, was never recorded: without this the scripted dialog
+            // stayed up until the 120 s hold ran out (run 47937270701, attempt 2: Gboard died at 23:06:32, the dialog
+            // was closed at 23:08:05, after this Back)
+            Kit.holdDismissUntil = 0L
             Editors.closeWithBack(ed)
             if (attempt == 1) {
                 rec.retire(kind, "the system killed Gboard's process during $kind (${e.message}); Play services " +
