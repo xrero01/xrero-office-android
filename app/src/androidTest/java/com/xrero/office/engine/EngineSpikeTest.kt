@@ -202,6 +202,37 @@ class EngineSpikeTest {
         if (!g.canOpenEditor) assertNotNull("the real gate holds this WebView: no warm page", now)
     }
 
+    /**
+     * The kit's pre-warmed Home (Kit.warmHome, #n) right after an editor. No warm page starts while an editor page is
+     * there (EditorWarmup.start), and a closed editor keeps its page until its last save ended (fix/lifecycle). Run
+     * 47715397950: #n came right after #m, whose editor page was still saving - the warm page did not start, Home
+     * stayed open, and the next round's launch of Home waited its 45 s for a new activity ("Could not launch intent").
+     * Here the editor before is still open when Home comes and closes 3 s later: Home waits for its page, then warms up.
+     */
+    @Test
+    fun p_thePreWarmedHomeWaitsForTheEditorPageBeforeIt() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-warm-after")
+        val d = Kit.open(f, "en")
+        d.waitReady()
+        val closer = Thread {
+            Thread.sleep(3_000)
+            d.close()
+        }
+        closer.start()
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val home = Kit.warmHome("en")
+        try {
+            Results.put("warmAfterEditor.ms", android.os.SystemClock.elapsedRealtime() - t0)
+            Results.put("warmAfterEditor.log", EditorWarmup.lastLog)
+            var st = ""
+            Kit.inst.runOnMainSync { st = EditorWarmup.state() }
+            assertEquals("the warm page booted once the editor before it was gone", "booted", st)
+        } finally {
+            Kit.closeHome(home)
+            closer.join(40_000)
+        }
+    }
+
     private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)

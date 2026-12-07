@@ -156,6 +156,9 @@ jobs:
           df -h /
 
       - name: Engine spike on the emulator
+        # PROOF BRANCH ONLY (never merged): #m then #n (the order of run 47715397950) and the new #p, before the fix
+        env:
+          ENGINE_ONLY: com.xrero.office.engine.EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost,com.xrero.office.engine.EngineSpikeTest#n_typingSafetyInAPreWarmedEditor,com.xrero.office.engine.EngineSpikeTest#p_thePreWarmedHomeWaitsForTheEditorPageBeforeIt
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
