@@ -156,6 +156,9 @@ jobs:
           df -h /
 
       - name: Engine spike on the emulator
+        # PROOF BRANCH ONLY (never merged): where LifecycleTest (i)'s control Paste is lost
+        env:
+          ENGINE_ONLY: com.xrero.office.engine.LifecycleTest#z_proofKeyboardPasteRepeated
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}

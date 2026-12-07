@@ -682,6 +682,72 @@ class LifecycleTest {
         }
     }
 
+    // ------------------------------------------- PROOF BRANCH ONLY (never merged): where (i)'s control Paste is lost
+
+    /**
+     * PROOF BRANCH ONLY: the (i) control's exact steps in 8 fresh editors (en / ar in turn), then a second Paste in the
+     * same editor; the editor frame's paste events (capture, with the text the clipboardData gave) and sdkjs' clipboard
+     * and font-loader state are recorded, so the next diagnosis knows whether the WebView fired no paste, fired one
+     * with no text, or sdkjs received it and did not insert it.
+     */
+    @Test
+    fun z_proofKeyboardPasteRepeated() {
+        val rows = JSONArray()
+        var firstOk = 0
+        var secondOk = 0
+        for (n in 1..8) {
+            val lang = if (n % 2 == 0) "ar" else "en"
+            val pasted = if (lang == "ar") "ملصق" else "Pasted7"
+            val f = Kit.blank(OfficeKind.WORD, lang, "xr-life-pp$n")
+            Ime.select()
+            Kit.open(f, lang).use { d ->
+                d.waitReady()
+                Life.focusEditor(d)
+                runCatching { Kit.waitFor("perf-after", 20_000, 200) { d.log().any { it.startsWith("perf-after") } } }
+                runCatching { Kit.waitFor("free", 10_000, 200) { d.js(Life.IDLE_JS) == "free" } }
+                d.js(PP_INSTALL)
+                val pre = d.js(PP_SNAP_CALL)
+                Life.clip(pasted)
+                val sent1 = System.currentTimeMillis()
+                val r0 = Life.ime(
+                    "pp$n-a",
+                    JSONArray().put(JSONArray().put("paste")).put(JSONArray().put("wait").put(400))
+                        .put(JSONArray().put("commitText").put(" ").put(1)),
+                )
+                var w1 = emptyList<String>()
+                val ok1 = runCatching { Kit.waitFor("first paste", 15_000, 200) { w1 = Life.words(d); w1.contains(pasted) } }.isSuccess
+                val ev1 = d.js(PP_TAKE)
+                Thread.sleep(2000)
+                val second = pasted + "2"
+                Life.clip(second)
+                val sent2 = System.currentTimeMillis()
+                val r1 = Life.ime(
+                    "pp$n-b",
+                    JSONArray().put(JSONArray().put("paste")).put(JSONArray().put("wait").put(400))
+                        .put(JSONArray().put("commitText").put(" ").put(1)),
+                )
+                var w2 = emptyList<String>()
+                val ok2 = runCatching { Kit.waitFor("second paste", 15_000, 200) { w2 = Life.words(d); w2.contains(second) } }.isSuccess
+                val ev2 = d.js(PP_TAKE)
+                if (ok1) firstOk++
+                if (ok2) secondOk++
+                val row = JSONObject().put("n", n).put("lang", lang).put("first", ok1).put("second", ok2)
+                    .put("sent1", sent1).put("sent2", sent2).put("pre", pre).put("ev1", ev1).put("ev2", ev2)
+                    .put("w1", JSONArray(w1)).put("w2", JSONArray(w2))
+                    .put("ime1", r0.optJSONArray("calls")).put("ime2", r1.optJSONArray("calls"))
+                    .put("log", JSONArray(d.log().takeLast(8)))
+                rows.put(row)
+                Log.i(Kit.TAG, "pasteproof $n ($lang): first=$ok1 second=$ok2 sent1=$sent1 sent2=$sent2 pre=$pre")
+                Log.i(Kit.TAG, "pasteproof $n ev1=$ev1")
+                Log.i(Kit.TAG, "pasteproof $n ev2=$ev2 w1=$w1 w2=$w2")
+                File(Kit.out, "pasteproof-$n.json").writeText(row.toString(1))
+            }
+        }
+        Results.put("pasteproof", JSONObject().put("first", firstOk).put("second", secondOk).put("rows", rows))
+        Log.i(Kit.TAG, "pasteproof: first pastes arrived $firstOk of 8, second pastes $secondOk of 8")
+        assertEquals("first pastes that arrived (of 8)", 8, firstOk)
+    }
+
     // ------------------------------------------------------------- (j) leaving again while the save still runs
 
     @Test
@@ -772,6 +838,31 @@ class LifecycleTest {
 }
 
 /** The lifecycle tests' helpers (the spike test's own are private to it). */
+/** PROOF BRANCH ONLY: the editor frame's state for the paste diagnosis (a function body returning JSON text) */
+private const val PP_SNAP = "var o={};" +
+    "try{var C=window.AscCommon&&AscCommon.g_clipboardBase;o.clip=C?Object.keys(C).filter(function(k){var t=typeof C[k];return t==='boolean'||t==='number';}).map(function(k){return k+'='+C[k];}).join(' '):'none';}catch(e){o.clip='err '+e;}" +
+    "try{var L=window.AscCommon&&AscCommon.g_font_loader;o.fl=L?Object.keys(L).map(function(k){var v=L[k],t=typeof v;return (t==='boolean'||t==='number')?k+'='+v:(Array.isArray(v)?k+'#'+v.length:null);}).filter(function(x){return x;}).join(' '):'none';}catch(e){o.fl='err '+e;}" +
+    "try{var F=window.AscFonts&&AscFonts.CFontFileLoader&&AscFonts.CFontFileLoader.prototype.LoadFontAsync;o.loader=F?(F.__xr?'xr':'sdkjs'):'none';}catch(e){o.loader='err';}" +
+    "try{var a=window.__xrApi;o.long=a&&a.isLongAction?a.isLongAction():null;o.focus=a&&a.asc_IsFocus?a.asc_IsFocus():null;}catch(e){o.apiErr=String(e);}" +
+    "try{var ae=document.activeElement;o.ae=ae?(ae.id||ae.nodeName):null;o.hf=document.hasFocus();var tae=window.top.document.activeElement;o.topAe=tae?(tae.id||tae.nodeName):null;o.topHf=window.top.document.hasFocus();}catch(e){o.aeErr=String(e);}" +
+    "return JSON.stringify(o);"
+
+/** PROOF BRANCH ONLY: capture listeners for paste in the editor frame (and the top page), each event with a snapshot */
+private const val PP_INSTALL = "window.__xrPPsnap=function(){" + PP_SNAP + "};" +
+    "if(!window.__xrPPon){window.__xrPPon=1;window.__xrPD=[];" +
+    "document.addEventListener('paste',function(e){var t='',ty='';try{t=e.clipboardData?e.clipboardData.getData('text/plain'):'(no clipboardData)';ty=e.clipboardData?Array.prototype.slice.call(e.clipboardData.types).join(','):'';}catch(x){t='err '+x;}" +
+    "window.__xrPD.push({ev:'paste',at:Date.now(),types:ty,txt:String(t).slice(0,24),tgt:e.target?(e.target.id||e.target.nodeName):null,trusted:e.isTrusted,s:window.__xrPPsnap()});" +
+    "setTimeout(function(){window.__xrPD.push({ev:'+150',at:Date.now(),dp:e.defaultPrevented,s:window.__xrPPsnap()});},150);" +
+    "setTimeout(function(){window.__xrPD.push({ev:'+3000',at:Date.now(),s:window.__xrPPsnap()});},3000);},true);" +
+    "window.addEventListener('paste',function(e){window.__xrPD.push({ev:'paste-bubble-window',at:Date.now(),dp:e.defaultPrevented});},false);" +
+    "document.addEventListener('beforeinput',function(e){if(String(e.inputType).indexOf('aste')>=0)window.__xrPD.push({ev:'beforeinput',at:Date.now(),it:e.inputType});},true);" +
+    "try{if(window.top!==window)window.top.document.addEventListener('paste',function(e){window.__xrPD.push({ev:'paste-top',at:Date.now(),tgt:e.target?(e.target.id||e.target.nodeName):null});},true);}catch(x){window.__xrPD.push({ev:'top-err',m:String(x)});}" +
+    "}return 'ok';"
+
+private const val PP_SNAP_CALL = "return window.__xrPPsnap?window.__xrPPsnap():'no snap';"
+
+private const val PP_TAKE = "var p=window.__xrPD||[];window.__xrPD=[];return JSON.stringify(p);"
+
 object Life {
     /** taps the page and waits until the editor's input has the focus and the test keyboard is connected */
     fun focusEditor(d: Doc) {
