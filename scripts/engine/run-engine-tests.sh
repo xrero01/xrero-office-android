@@ -17,8 +17,8 @@
 #   7. LifecycleTest              - F-002: a snapshot of the unsaved edits when the screen loses the front (no save
 #                                   there), the full save at ON_STOP, surviving the activity being re-created or
 #                                   finished under it, a composing word, back from Overview at once, leaving again /
-#                                   Back during a save, typing through rotate / fold; #h (Gboard, F-011 open)
-#                                   QUARANTINED on its own
+#                                   Back during a save, typing through rotate / fold, a keyboard's keys with no tap
+#                                   first (F-011); #h (Gboard, F-011) in its own run
 #   8. LifecycleKillTest          - the process SIGKILLed at a planned moment by the test itself (1.0 s after Home;
 #                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened), one run each, then one
 #                                   run of a new process: the reopened editor shows the text, a save puts it in the file
@@ -173,18 +173,13 @@ else
     L=com.xrero.office.engine.LifecycleTest
     adb shell am force-stop $PKG
     run lifecycle -e class $L -e notClass "$L#h_gboardKeyEventsThroughRotation"
-    # QUARANTINED, reported but not gating: F-011 with Gboard is OPEN (docs/qa/FINDINGS-LEDGER.md F-011). The run of
-    # 47647234783 found the path: a SPACE / ENTER key-up that reaches the focused Compose back button of the top bar
-    # (ClickableNode.onClickKeyUpEvent < EditorActivity.dispatchKeyEvent) closes the editor. The test is a real
-    # assertion and records the close diagnostics; its result is kept in instrument-lifecycle-gboard.txt and
-    # quarantine.txt.
+    # F-011 with Gboard (LifecycleTest#h), GATING since fix/rotation-input: Gboard's key events with no tap on the page
+    # first, through a rotate / fold storm. Its own instrumentation run, because its storm (`wm size`) can leave the
+    # launcher's Taskbar over the app and drop the taps of a test after it. Until that fix a SPACE / ENTER key-up
+    # reached the top bar's focused Back button (ClickableNode.onClickKeyUpEvent < EditorActivity.dispatchKeyEvent,
+    # run 47647234783) and closed the editor.
     adb shell am force-stop $PKG
-    KEEP_BAD=$BAD
     run lifecycle-gboard -e class "$L#h_gboardKeyEventsThroughRotation"
-    if [ "$BAD" != "$KEEP_BAD" ]; then
-      echo "   QUARANTINED FAIL (F-011 open, not gating): lifecycle-gboard" | tee -a "$OUT/quarantine.txt"
-      BAD=$KEEP_BAD
-    fi
   fi
   if has kill; then
     # F-002, end to end: each phase-1 case ends with the test SIGKILLing the app process at the planned moment, so its
