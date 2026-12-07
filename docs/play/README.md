@@ -40,7 +40,7 @@ The privacy section and the delete-account page are approved for publishing once
 (table in `privacy/privacy-xrero-office-EN-AR.md`, section 4). The publish kit reads that table: P3, P4 and P5 for
 every run, and also P2 and P9 for the real publish.
 
-| Gate | Who | State on 6 Dec 2026 |
+| Gate | Who | State on 7 Dec 2026 |
 |---|---|---|
 | P1 text approval | Owner | Approved (section 4 + `/office/delete-account`, EN/AR), subject to P4 and P5 |
 | P2 Windows gates of the reviewed Windows text | Owner | **Open:** his answer is needed on G2 (old DigitalOcean droplet, snapshots and droplet backups destroyed, or the copy named under "Where the data is kept"), G4 (accept that the no-newsletter sentence rests on practice until the bulk-send guard is built) and G6 (accept the static evidence instead of a Windows 21.0 network capture). The real publish stops until this row says Closed or Accepted with a date |
@@ -49,4 +49,4 @@ every run, and also P2 and P9 for the real publish.
 | P5 Android sentences against the real app | Engineering | **Closed** (`main` d93e4c4 = prerelease `android-21.0-dev1`, code + CI screenshots of runs 47586005408 / 47586005437 / 47586005354) |
 | P6 iPhone/iPad version wording | Engineering | OK as written |
 | P7, P8 delete page live in the same publish | Engineering | Done by the publish itself (one run, backup, automatic rollback) |
-| P9 full-site deploy guard | Website (owner or website session) | **Open:** `website-deploy/site_redesign-followup/deploy_site.guard.diff` is not applied to `site_redesign/src/deploy/deploy_site.sh`; without it the next full-site deploy removes section 4 and `/office/delete-account`. The real publish stops until this row says Closed with a date and the guard lines are in `deploy_site.sh` |
+| P9 full-site deploy guard | Website (owner or website session) | **Closed 7 Dec 2026:** `website-deploy/site_redesign-followup/deploy_site.guard.diff` is applied to `site_redesign/src/deploy/deploy_site.sh`, so the next full-site deploy stops until its build carries section 4, both delete pages, their script and the 4 map lines (porting them is the website session's step) |

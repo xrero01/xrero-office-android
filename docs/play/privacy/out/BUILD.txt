@@ -1,5 +1,5 @@
 # built by tools/build_privacy_pages.py --date 2026-12-06 (deterministic: same inputs -> same bytes)
-# input md: privacy-xrero-office-EN-AR.md sha256 1789af815ed5b727fc02b707b05deabd6f84d200e0c10516f845f5e3b39eccd7
+# input md: privacy-xrero-office-EN-AR.md sha256 fea8535fbc012e6aff63e129b6fb9bb7db81fb47cfeacc2343c368b1e649e3aa
 # server path                                   md5 (gate)                        sha256                                                            bytes
 live  /var/www/xrero-site/pages/en/privacy.html     93b53e8313a680c0aab4a99da1f71d97  b116709b48a91a5c99b4acfb4b2548fdf3f4d11dc0d47f544fc960c2eff63c00  184716
 live  /var/www/xrero-site/pages/ar/privacy.html     9af9bf98a04046f180ce90752848fd83  253a56d36102238c6266032b312c001ab63ebcddb1a667c55864d51b3f0a428e  199172
