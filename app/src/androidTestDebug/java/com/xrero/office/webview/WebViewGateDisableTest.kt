@@ -1,5 +1,6 @@
 package com.xrero.office.webview
 
+import android.os.SystemClock
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -33,6 +34,17 @@ import org.junit.runner.RunWith
  * could not tell "turned off" without trying to load the provider (the package manager does not show it to the app),
  * turning it on again from here would kill this test process: then the test stops after the screen, and
  * run-gate-tests.sh turns the WebView on again between the two instrumentation runs.
+ *
+ * Android 16's WebViewUpdateService turns the only provider back on BY ITSELF ("No provider available for all users,
+ * trying to install and enable", 0.2-2.5 s after the disable on the API 36 image), the gate sees it and opens the
+ * editor: this process has then loaded the WebView, and the old test's `pm enable` (DEFAULT -> ENABLED, a package
+ * change) killed it. webview-gate API 36: 47650363818 and 47715423676 "Process crashed" after the editor opened under
+ * the screen; 47674625084 the system was back before the gate's first look (READY, WebView loaded), the assertion
+ * failed and the @After's `pm enable` killed the process; 47762446123 passed only because its `pm enable` came before
+ * the gate's re-check. So the gate is asked at once after the disable, the test waits for the system's own re-enable
+ * (at most [SYSTEM_ON_MS]: the same path in every run) and turns the WebView on only when the package manager still
+ * says it is off, with `pm default-state` (the state the system sets: no change and no kill if the system got there
+ * first).
  */
 @RunWith(AndroidJUnit4::class)
 class WebViewGateDisableTest {
@@ -44,8 +56,17 @@ class WebViewGateDisableTest {
 
     @After
     fun turnBackOn() {
-        turnedOff?.let { GateKit.shell("pm enable $it") }
+        turnedOff?.let { if (packageManagerSays(it) == "disabled") GateKit.shell("pm default-state --user 0 $it") }
         WebViewGate.recheckMs = 2_000L
+    }
+
+    private fun waitFor(ms: Long, cond: () -> Boolean): Boolean {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            if (cond()) return true
+            Thread.sleep(250)
+        }
+        return cond()
     }
 
     private fun packageManagerSays(pkg: String): String =
@@ -68,10 +89,21 @@ class WebViewGateDisableTest {
         GateKit.record(t, "pmDisable", off)
         assumeTrue("the shell could not turn $pkg off: $off", off.contains("disabled"))
         turnedOff = pkg
-        GateKit.record(t, "webviewupdateWhileOff", GateKit.updateService())
-        GateKit.record(t, "packageManagerWhileOff", packageManagerSays(pkg))
+        // the gate's view at once: the system may turn the WebView back on within 0.2 s (run 47674625084)
         val during = WebViewGate.check(app)
+        val pmAfterCheck = packageManagerSays(pkg)
         GateKit.record(t, "statusWhileOff", during.describe())
+        GateKit.record(t, "packageManagerWhileOff", pmAfterCheck)
+        GateKit.record(t, "webviewupdateWhileOff", GateKit.updateService())
+        if (during.canOpenEditor && pmAfterCheck == "enabled") {
+            // the system turned it back on before the gate looked (run 47674625084: 0.21 s after the disable): the
+            // gate was right to pass, and this process has loaded the WebView now, so it cannot be turned off again
+            // from here (a package change kills a process that loaded it). Nothing about the screen can be seen in
+            // this run: said so, never a pass.
+            turnedOff = null
+            GateKit.record(t, "afterOn", "not run: the system turned the WebView back on before the gate's first look")
+            assumeTrue("the system turned $pkg back on before the gate's first look: ${during.describe()}", false)
+        }
         assertFalse("a turned-off WebView must never open the editor: ${during.describe()}", during.canOpenEditor)
         // "WebView failed to load" = the gate had to try the provider: this process now depends on that package
         val triedToLoad = during.verdict == WebViewGate.Verdict.UNAVAILABLE && during.packageName != null &&
@@ -82,8 +114,16 @@ class WebViewGateDisableTest {
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use {
             compose.waitUntil(15_000) { has(WebViewGateTags.SCREEN) }
             GateKit.screenshot("real-webview-off")
-            assertFalse(has(EDITOR_TAG))
-            assertEquals(before, editorOpens.get())
+            // the screen holds while the WebView is off: the editor read FIRST, then the package manager (the system
+            // only ever turns it back on, so "disabled" after the read means it was off at the read too)
+            val opensAtScreen = editorOpens.get()
+            val editorAtScreen = has(EDITOR_TAG)
+            val pmAtScreen = packageManagerSays(pkg)
+            GateKit.record(t, "packageManagerAtScreen", pmAtScreen)
+            if (pmAtScreen != "enabled") {
+                assertFalse("the editor opened while the WebView is turned off", editorAtScreen)
+                assertEquals(before, opensAtScreen)
+            }
             if (triedToLoad) {
                 // turning it on from here would get this process killed by Android: run-gate-tests.sh does it next
                 turnedOff = null
@@ -91,8 +131,14 @@ class WebViewGateDisableTest {
                 return
             }
 
-            val on = GateKit.shell("pm enable $pkg")
-            GateKit.record(t, "pmEnable", on)
+            val systemOn = waitFor(SYSTEM_ON_MS) { packageManagerSays(pkg) == "enabled" }
+            if (systemOn) {
+                GateKit.record(t, "pmEnable", "not needed: the system turned the WebView back on by itself " +
+                    "(WebViewUpdateService: no provider for all users -> install and enable)")
+            } else {
+                val on = GateKit.shell("pm default-state --user 0 $pkg")
+                GateKit.record(t, "pmEnable", on)
+            }
             turnedOff = null
             if (major >= WebViewGate.MIN_MAJOR) {
                 // no tap, no lifecycle change: the screen's own re-check sees the WebView back and opens the editor
@@ -112,5 +158,10 @@ class WebViewGateDisableTest {
             }
             GateKit.record(t, "statusAfterOn", WebViewGate.check(app).describe())
         }
+    }
+
+    companion object {
+        /** how long the test waits for the system to turn the WebView back on by itself before doing it */
+        const val SYSTEM_ON_MS = 10_000L
     }
 }

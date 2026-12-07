@@ -7,6 +7,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
 
 /** One node of the keyboard's window as UiAutomator sees it (a key, a suggestion, a toolbar icon or a container). */
 data class Key(
@@ -250,6 +251,9 @@ object Gboard {
      * Adds the Arabic keyboard in Gboard's own settings screen (Languages > Add keyboard > Arabic > Done), driven with
      * real touches. Used only when the system's language list did not give Gboard an Arabic layout. Returns a log.
      */
+    /** a text field's class (EditText, a SearchView's AutoCompleteTextView) */
+    private val EDIT: Pattern = Pattern.compile(".*(EditText|AutoComplete).*")
+
     fun addArabicInSettings(rec: Recorder): String {
         val log = StringBuilder()
         val d = Kit.device
@@ -264,10 +268,10 @@ object Gboard {
             }
             d.wait(Until.hasObject(By.pkg(PKG)), 8000)
             Kit.sleep(1500)
-            Kit.dismissForeignAnr()?.let { log.append("pressed Wait on '$it'; ") }
+            Kit.dismissForeignAnr()?.let { log.append("closed another app's dialog '$it'; ") }
             rec.shot("gboard-settings")
             fun clickText(vararg names: String): Boolean {
-                Kit.dismissForeignAnr()?.let { log.append("pressed Wait on '$it'; ") }
+                Kit.dismissForeignAnr()?.let { log.append("closed another app's dialog '$it'; ") }
                 for (n in names) {
                     val o = d.findObject(By.text(n)) ?: d.findObject(By.textContains(n)) ?: d.findObject(By.desc(n))
                     if (o != null) {
@@ -282,22 +286,66 @@ object Gboard {
             }
             clickText("Languages", "اللغات", "Language", "اللغة")
             rec.shot("gboard-languages")
-            clickText("ADD KEYBOARD", "Add keyboard", "إضافة لوحة مفاتيح", "إضافة لوحة المفاتيح")
-            rec.shot("gboard-add")
+            val addKeyboard = arrayOf("ADD KEYBOARD", "Add keyboard", "إضافة لوحة مفاتيح", "إضافة لوحة المفاتيح")
+            clickText(*addKeyboard)
             val names = listOf("Arabic", "العربية")
-            var target: UiObject2? = names.firstNotNullOfOrNull { d.findObject(By.text(it)) }
-            if (target == null) {
-                val list = d.findObject(By.scrollable(true))
-                for (n in names) {
-                    target = list?.let {
-                        try {
-                            it.scrollUntil(Direction.DOWN, Until.findObject(By.text(n)))
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
-                    if (target != null) break
+            // a language row, never the search field the name was typed into
+            fun arabic(): UiObject2? = names.firstNotNullOfOrNull { n ->
+                d.findObjects(By.text(n)).firstOrNull { !EDIT.matcher(it.className ?: "").matches() }
+            }
+            // the language list: on a tablet Settings is two-pane and the left pane (Languages, Preferences, ...) is
+            // scrollable too, so take the right-most scrollable
+            fun list(): UiObject2? = try {
+                d.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.left }
+            } catch (e: Exception) {
+                null
+            }
+            var target: UiObject2? = null
+            for (round in 1..2) {
+                if (round == 2) {
+                    // the list never showed Arabic: leave the screen and open it once more
+                    d.pressBack()
+                    Kit.sleep(1500)
+                    clickText(*addKeyboard)
                 }
+                // Gboard fills the "Add keyboard" list in from its language data AFTER the screen is up: on a fresh
+                // image that takes seconds (api36-tablet-en-light-1.0 of the matrix on main 47fad63: 1.5 s after the
+                // click the screenshot shows the title, the search field and an EMPTY list, and "Arabic not in the
+                // list" was logged). Arabic sorts near the top, so it shows once the list is in.
+                val t0 = System.currentTimeMillis()
+                Kit.waitUntil(30_000, 500) { arabic() != null }
+                log.append("round $round: Arabic ${if (arabic() != null) "shown" else "not shown"} after " +
+                    "${System.currentTimeMillis() - t0} ms; ")
+                rec.shot("gboard-add-$round")
+                target = arabic()
+                if (target == null) {
+                    val l = list()
+                    for (n in names) {
+                        target = l?.let {
+                            try {
+                                it.scrollUntil(Direction.DOWN, Until.findObject(By.text(n)))
+                            } catch (e: Exception) {
+                                null
+                            }
+                        }
+                        if (target != null) break
+                    }
+                }
+                if (target == null) {
+                    // the screen's own "Search language" field: type the name and take the row it leaves
+                    val search = d.findObject(By.clazz(EDIT))
+                        ?: d.findObject(By.text("Search language")) ?: d.findObject(By.desc("Search"))
+                    if (search != null) {
+                        search.click()
+                        Kit.sleep(800)
+                        val field = d.findObject(By.clazz(EDIT))
+                        field?.text = "Arabic"
+                        Kit.waitUntil(8000, 400) { arabic() != null }
+                        target = arabic()
+                        log.append("searched 'Arabic' (field ${field != null}): ${if (target != null) "found" else "not found"}; ")
+                    }
+                }
+                if (target != null) break
             }
             if (target == null) {
                 log.append("Arabic not in the list; ")
