@@ -137,6 +137,9 @@ jobs:
       - name: Matrix verdict step - a crashed / failed cell fails its emulator job (matrix/test_summarize.py, F-029)
         run: python3 -m unittest discover -s matrix -p "test_*.py" -v
 
+      - name: Matrix verdict rules on the JVM - only FAILs after another app's ANR dialog are INFRA, never the keyboard's / WebView's (matrix/jvm-test)
+        run: bash matrix/jvm-test/run.sh
+
       - name: Stress harness self-test - WebView gate TOO_OLD = BLOCKED + update screen, a failed install stops (tools/stress)
         run: python3 -m unittest discover -s tools/stress -p "test_*.py" -v
 

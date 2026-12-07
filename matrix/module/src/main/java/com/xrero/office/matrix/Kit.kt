@@ -254,41 +254,86 @@ object Kit {
     /** "isn't responding" dialogs of OTHER apps the harness closed, for the record ("<dialog> (<button>)") */
     val foreignAnrs = ArrayList<String>()
 
+    /**
+     * "isn't responding" dialogs of the ACTIVE KEYBOARD or the WEBVIEW PROVIDER the harness pressed Wait on, for the
+     * record: never INFRA (Verdicts NEAR - the app's input connection or page can be what hangs them)
+     */
+    val nearAnrs = ArrayList<String>()
+
     /** every system dialog the harness closed, with when (elapsedRealtime): the verdict rules read it (Verdicts) */
     val closedDialogs: MutableList<Closed> = java.util.Collections.synchronizedList(ArrayList<Closed>())
 
-    /** [t] (a systemDialog() text) is an "isn't responding" dialog of ANOTHER app - never this app's own */
-    fun isForeignAnr(t: String?): Boolean = Verdicts.classify(t) == Dialog.FOREIGN
+    /**
+     * The labels of the active keyboard (settings default_input_method) and of the WebView provider on this device, as
+     * their "isn't responding" dialogs name them (Verdicts NEAR; Verdicts.DEFAULT_NEAR covers Gboard and Android System
+     * WebView when a label cannot be read). Read once per instrumentation.
+     */
+    val nearLabels: List<String> by lazy {
+        val pm = app.packageManager
+        fun label(pkg: String): String? = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Throwable) {
+            null
+        }
+        val out = ArrayList<String>()
+        val ime = shell("settings get secure default_input_method").trim().substringBefore('/')
+        if (ime.isNotEmpty() && ime != "null") label(ime)?.let { out += it }
+        label(Gboard.PKG)?.let { out += it }
+        try {
+            WebView.getCurrentWebViewPackage()?.applicationInfo?.loadLabel(pm)?.toString()?.let { out += it }
+        } catch (e: Throwable) {
+        }
+        val labels = out.map { it.trim() }.filter { it.length >= 3 && !it.contains("Xrero", ignoreCase = true) }.distinct()
+        Log.i(TAG, "keyboard / WebView labels (their ANR dialogs are never INFRA): $labels + ${Verdicts.DEFAULT_NEAR}")
+        labels
+    }
+
+    /** [t] (a systemDialog() text) as Verdicts sees it on this device */
+    fun dialogKind(t: String?): Dialog = Verdicts.classify(t, nearLabels)
+
+    /** [t] (a systemDialog() text) is an "isn't responding" dialog of ANOTHER app - never this app's own, the keyboard's or the WebView's */
+    fun isForeignAnr(t: String?): Boolean = dialogKind(t) == Dialog.FOREIGN
 
     /**
      * A system "<app> isn't responding" dialog for ANOTHER app (seen: "Pixel Launcher isn't responding" on fresh API 34
-     * and 35 images) sits over the app and hides its screen from the test: close it and say so. "Close app" ends the
-     * hung process (Android starts the launcher again by itself); "Wait" (only when there is no Close button) keeps it,
-     * and then the dialog comes back: on api34-tablet (run of main 47fad63) Wait was pressed 60 times in one cell while
-     * the dialog kept covering Gboard. The app's own ANR / crash dialog is never touched (crashes() FAILs the cell on
-     * it); the steps that failed while another app's dialog was up are recorded INFRA (Recorder.step).
+     * and 35 images) sits over the app and hides its screen from the test: close it and say so (returns its text).
+     * "Close app" ends the hung process (Android starts the launcher again by itself); "Wait" (only when there is no
+     * Close button) keeps it, and then the dialog comes back: on api34-tablet (run of main 47fad63) Wait was pressed 60
+     * times in one cell while the dialog kept covering Gboard. The steps that failed while another app's dialog was up
+     * are recorded INFRA (Recorder.step / Verdicts).
+     * The ACTIVE KEYBOARD's or the WEBVIEW's own dialog gets "Wait" so the run goes on, is listed in [nearAnrs] and
+     * returns null: the steps under it stay FAIL (the app's input connection can be what hangs the keyboard). The app's
+     * own ANR / crash dialog is never touched (crashes() FAILs the cell on it).
      */
     fun dismissForeignAnr(): String? {
         val t = systemDialog() ?: return null
-        if (!isForeignAnr(t)) return null
+        val kind = dialogKind(t)
+        if (kind != Dialog.FOREIGN && kind != Dialog.NEAR) return null
         return try {
             val nodes = Tree.roots("android").flatMap { Tree.nodes(it) }
             fun button(vararg labels: String): AccessibilityNodeInfo? = nodes.firstOrNull { n ->
                 val l = (n.text ?: "").toString().trim()
                 n.isVisibleToUser && labels.any { l.equals(it, ignoreCase = true) }
             }
-            // never "Close app" on the system's own processes (that restarts the device's UI / the whole system)
+            // never "Close app" on the system's own processes (that restarts the device's UI / the whole system), nor
+            // on the keyboard / WebView (their hang is evidence)
             val system = t.contains("System UI") || t.contains("Process system") || t.contains("واجهة مستخدم النظام")
-            val close = if (system) null else button("Close app", "إغلاق التطبيق")
+            val close = if (system || kind == Dialog.NEAR) null else button("Close app", "إغلاق التطبيق")
             val pick = close ?: button("Wait", "انتظار") ?: return null
             val how = if (close != null) "Close app" else "Wait"
             val r = Tree.bounds(pick)
             device.click(r.centerX(), r.centerY())
             sleep(1000)
-            foreignAnrs += "$t ($how)"
             closedDialogs += Closed(SystemClock.elapsedRealtime(), t, how)
-            Log.i(TAG, "pressed $how on a system dialog of another app: $t")
-            t
+            if (kind == Dialog.NEAR) {
+                nearAnrs += "$t ($how)"
+                Log.w(TAG, "pressed $how on the keyboard's / WebView's own 'isn't responding' dialog (kept FAIL): $t")
+                null
+            } else {
+                foreignAnrs += "$t ($how)"
+                Log.i(TAG, "pressed $how on a system dialog of another app: $t")
+                t
+            }
         } catch (e: Exception) {
             null
         }
@@ -382,6 +427,7 @@ class Recorder(val cell: String, val suite: String) {
         clock = { SystemClock.elapsedRealtime() },
         dialogNow = { Kit.systemDialog() },
         closed = { synchronized(Kit.closedDialogs) { Kit.closedDialogs.toList() } },
+        near = { Kit.nearLabels },
     )
 
     /** the JSON rows of [book]'s steps, same order */

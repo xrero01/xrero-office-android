@@ -173,8 +173,13 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   A step that FAILS while such a dialog is up, or after the harness closed one since the previous step, is recorded
   **INFRA** (the dialog covered the app or Gboard; the step's own FAIL text is kept in its detail). An editor with such
   a step runs once more with a new document (the first attempt is kept under `retired`); if the dialog comes back in
-  the second attempt, that attempt's FAIL steps are INFRA too. The setup's keyboard read (`keyboard-field`) is done
-  once more the same way.
+  the second attempt, that attempt's FAIL steps recorded AT OR AFTER the dialog first came up are INFRA too - a FAIL
+  before it stays the app's FAIL. The setup's keyboard read (`keyboard-field`) is done once more the same way.
+  The ACTIVE KEYBOARD's (Gboard) and the WEBVIEW PROVIDER's own "isn't responding" dialogs are NOT another app's: the
+  keyboard waits on the app's input connection, so the app can be what hangs it. The harness presses Wait on them so
+  the run goes on (`keyboard-webview-anr`, INFO), and every step under or after them stays FAIL, with a note. The rules
+  are in `module/.../Verdicts.kt` (plain Kotlin) and are tested on the JVM with a fake clock and fake dialogs:
+  `bash matrix/jvm-test/run.sh` (build.yml, checks).
 - **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
   Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
   steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under

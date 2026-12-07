@@ -111,8 +111,9 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
      * failed (Recorder.step records such a step INFRA): api34-tablet (run of main 47fad63) had "Pixel Launcher isn't
      * responding" cover Gboard in a cell, and type / caret / keyboard-field FAILED although the app was fine. The first
      * attempt is set aside (cell.json "retired"); when the dialog comes up again in the second attempt, that attempt's
-     * FAIL steps are recorded INFRA (never a PASS, never the app's FAIL). The app's own crash / ANR is the "app/crash-anr"
-     * step, which always FAILs.
+     * FAIL steps recorded at or after the dialog first came up are recorded INFRA (never a PASS; a FAIL before the dialog
+     * stays the app's FAIL - Verdicts.infra). The active keyboard's / the WebView's own dialog never counts here
+     * (Verdicts NEAR). The app's own crash / ANR is the "app/crash-anr" step, which always FAILs.
      */
     fun editor(kind: String, attempt: Int = 1) {
         val anrsBefore = Kit.foreignAnrs.size
@@ -605,6 +606,11 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         if (Kit.foreignAnrs.isNotEmpty()) {
             rec.info("other-app-anr", "the harness closed ${Kit.foreignAnrs.size} 'isn't responding' system dialog(s) of " +
                 "other apps (INFRA, not the app): " + Kit.foreignAnrs.distinct().joinToString(" | "))
+        }
+        if (Kit.nearAnrs.isNotEmpty()) {
+            rec.info("keyboard-webview-anr", "the harness pressed Wait on ${Kit.nearAnrs.size} 'isn't responding' dialog(s) " +
+                "of the active keyboard / the WebView (the steps under them stay FAIL - the app's input connection can be " +
+                "what hangs them): " + Kit.nearAnrs.distinct().joinToString(" | "))
         }
     }
 }
