@@ -190,6 +190,16 @@ class RealUserFlowTest {
 
     private fun count(ed: Ed, text: String): Int = (ed.js(Probes.count(text)) as? Number)?.toInt() ?: -1
 
+    /**
+     * Home's Recent row of [file] - the button a user taps: on a phone the whole row, on a tablet the file's card. Its
+     * accessibility label starts with the file's name ("real-200p, Document (.docx), In another app · 7:08 PM";
+     * HomeScreen RecentRow / GridItem), and it has no text of its own: a text search finds no row on a phone and, on a
+     * tablet, only the name under the card, which does not open the file (run 47884478505: A4 and B10 phone found no
+     * row while the screenshots show them; B10 tablet tapped the name and nothing opened in 90 s).
+     */
+    private fun recentRow(file: String): androidx.test.uiautomator.BySelector =
+        androidx.test.uiautomator.By.descStartsWith(file.substringBeforeLast('.') + ", ").clickable(true)
+
     private fun memRow(id: String, title: String): JSONObject {
         val m = memory()
         Report.metric("memory.$id", m)
@@ -271,11 +281,21 @@ class RealUserFlowTest {
         // Recent on Home: every document opened above should be listed
         Kit.shell("am start -W -n $PKG/.MainActivity")
         poll(15_000) { activities().any { it.javaClass.simpleName == "MainActivity" } }
+        Ui.dev.wait(androidx.test.uiautomator.Until.hasObject(recentRow(PPTX)), 8_000)
         sleep(1500)
-        val listed = listOf(DOCX, XLSX, PPTX).filter { Ui.dev.hasObject(androidx.test.uiautomator.By.textContains(it.substringBeforeLast('.'))) }
+        val all = listOf(DOCX, XLSX, PPTX)
+        val listed = all.filter { Ui.dev.hasObject(recentRow(it)) }.toMutableList()
         val s = Report.shot("home-recent")
+        if (listed.size < all.size) {
+            // the oldest row may sit below the fold of a small screen: scroll Home once, as a user would
+            val x = Ui.dev.displayWidth / 2
+            Ui.dev.swipe(x, Ui.dev.displayHeight * 3 / 4, x, Ui.dev.displayHeight / 3, 20)
+            sleep(800)
+            all.filterTo(listed) { it !in listed && Ui.dev.hasObject(recentRow(it)) }
+        }
         Report.step("A4", "Home's Recent lists the documents opened with Open with",
-            if (listed.size == 3) "PASS" else "FAIL", "listed: $listed of [$DOCX, $XLSX, $PPTX]", shots = listOf(s))
+            if (listed.size == 3) "PASS" else "FAIL", "listed: ${all.filter { it in listed }} of [$DOCX, $XLSX, $PPTX]" +
+                (if (listed.size < 3) "; screen: ${Ui.dump().take(700)}" else ""), shots = listOf(s))
         end()
     }
 
@@ -449,7 +469,7 @@ class RealUserFlowTest {
         Kit.shell("am start -W -n $PKG/.MainActivity")
         poll(15_000) { activities().any { it.javaClass.simpleName == "MainActivity" } }
         sleep(1500)
-        val row = Ui.dev.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textContains("real-200p")), 8_000)
+        val row = Ui.dev.wait(androidx.test.uiautomator.Until.findObject(recentRow(DOCX)), 8_000)
         var reopened: Ed? = null
         val tr = now()
         if (row != null) {
@@ -458,7 +478,7 @@ class RealUserFlowTest {
         }
         val sr = Report.shot("reopen-from-recent")
         Report.step("B10", "reopen from Recent", if (reopened != null) "PASS" else "FAIL",
-            if (row == null) "'real-200p' is not in Home's Recent. In front: ${inFront()}"
+            if (row == null) "'real-200p' is not in Home's Recent. In front: ${inFront()}; screen: ${Ui.dump().take(700)}"
             else if (reopened == null) "the Recent row opened ${inFront()}, not the editor with $DOCX" else "ready in ${now() - tr} ms",
             now() - tr, listOf(sr))
         if (reopened == null) {
