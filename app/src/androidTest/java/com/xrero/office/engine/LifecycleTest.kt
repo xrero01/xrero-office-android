@@ -29,6 +29,8 @@ import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -58,9 +60,9 @@ import kotlin.concurrent.thread
  * (f) and (g) run LAST in this class (x_ / y_, NAME_ASCENDING): after their rotate / fold storm (`wm size`) the
  * launcher's Taskbar window could stay over the app and every tap the test injected was dropped ("Dropping injected
  * event from ... Taskbar": i2, i, j, k in engine runs 47715397950 and 47731794661) - no test that taps runs after
- * them now; (h) has its own instrumentation run. That was NOT why (i)'s keyboard-Paste control failed: it failed
- * again with no dropped tap (engine run 47745308618); the control now waits for the editor's first seconds after the
- * open and says what it saw when it fails.
+ * them now; (h) has its own instrumentation run. That was NOT why (i)'s keyboard-Paste control failed: the Paste came
+ * before the system had told the app of the clip the test had just set, and the WebView's paste event then carried an
+ * EMPTY text (proof runs 47757387994 / 47760129631) - Life.clip now waits for that clip-changed callback.
  * The process death itself (SIGKILL 1 s after Home, Recents swipes) is LifecycleKillTest, in two instrumentation runs.
  */
 @RunWith(AndroidJUnit4::class)
@@ -573,13 +575,11 @@ class LifecycleTest {
         Kit.open(f, lang).use { d ->
             d.waitReady()
             Life.focusEditor(d)
-            // the control waits until the page's first 3 s after it was shown are over ("perf-after": in engine run
-            // 47745308618 (i2) the control's Paste came in them - 19 main-thread tasks, 2.5 s - and never arrived)
-            // and sdkjs is in no long action (it drops a paste during one: clipboard_base.js _private_onpaste)
-            runCatching { Kit.waitFor("the page's first 3 s after the open over", 20_000, 200) { d.log().any { it.startsWith("perf-after") } } }
+            // sdkjs in no long action (it drops a paste during one: clipboard_base.js _private_onpaste)
             runCatching { Kit.waitFor("sdkjs in no long action", 10_000, 200) { d.js(Life.IDLE_JS) == "free" } }
-            // the control, before any leave: the keyboard's Paste reaches this editor at all
-            Life.clip(pasted)
+            // the control, before any leave: the keyboard's Paste reaches this editor at all (Life.clip returns only
+            // once the app was told of the new clip - a Paste before that pastes an empty text)
+            val clipMs = Life.clip(pasted)
             val r0 = Life.ime(
                 "$name-paste0",
                 JSONArray().put(JSONArray().put("paste")).put(JSONArray().put("wait").put(400))
@@ -601,7 +601,7 @@ class LifecycleTest {
                         clipText = Kit.app.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
                     }
                     "window focus ${d.main { it.hasWindowFocus() }}, page focus ${d.jsJson(Doc.WORD_PROBE).optBoolean("focus")}, " +
-                        "sdkjs ${d.js(Life.IDLE_JS)}, clipboard '$clipText', keyboard ${Ime.ping()}, " +
+                        "sdkjs ${d.js(Life.IDLE_JS)}, clipboard '$clipText' (clip-changed callback after $clipMs ms), keyboard ${Ime.ping()}, " +
                         "editor log ${d.log().takeLast(6)}"
                 }.getOrElse { "(not read: $it)" }
                 Log.i(Kit.TAG, "$name: the control's Paste did not arrive: $seen")
@@ -797,12 +797,32 @@ object Life {
     /** 'free' | 'busy' (sdkjs in a long action) | 'no api' - in the editor frame */
     const val IDLE_JS = "var a=window.__xrApi;return a&&a.isLongAction?(a.isLongAction()?'busy':'free'):'no api';"
 
-    /** the clipboard holds [text] as plain text (the instrumentation runs in the app's process, in front) */
-    fun clip(text: String) {
+    /**
+     * the clipboard holds [text] as plain text (the instrumentation runs in the app's process, in front) AND the app has
+     * been told so. The WebView's own view of the clipboard moves on only when the system's clip-changed callback reaches
+     * the app's main thread: a keyboard Paste that comes before that gets a paste event whose text is EMPTY (types
+     * "text/plain", getData '') and sdkjs pastes nothing - proof run 47757387994: 8 of 16 Pastes sent at once after
+     * setPrimaryClip, every one with an empty paste event. A user copies seconds before pasting; the test now waits for
+     * that callback (its own listener runs after the WebView's, on the same main thread) and a short settle.
+     * Returns the ms until the callback came, -1 when it did not come in 5 s.
+     */
+    fun clip(text: String): Long {
+        val cm = Kit.app.getSystemService(ClipboardManager::class.java)
+        val told = CountDownLatch(1)
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { told.countDown() }
+        val t0 = SystemClock.elapsedRealtime()
         Kit.inst.runOnMainSync {
-            Kit.app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("xr-test", text))
+            cm.addPrimaryClipChangedListener(listener)
+            cm.setPrimaryClip(ClipData.newPlainText("xr-test", text))
         }
+        val ms = if (told.await(5, TimeUnit.SECONDS)) SystemClock.elapsedRealtime() - t0 else -1L
+        Kit.inst.runOnMainSync { cm.removePrimaryClipChangedListener(listener) }
+        Thread.sleep(CLIP_SETTLE_MS)
+        return ms
     }
+
+    /** after the clip-changed callback: the WebView's own handling of it (a native call on the main thread) is over */
+    const val CLIP_SETTLE_MS = 300L
 
     /** sleeps until SystemClock.elapsedRealtime() reaches [at] (10 ms steps: a planned moment, never later by more) */
     fun waitUntil(at: Long) {
