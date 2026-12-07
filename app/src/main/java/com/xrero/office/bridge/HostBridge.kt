@@ -1,6 +1,7 @@
 package com.xrero.office.bridge
 
 import android.util.Base64
+import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
@@ -18,9 +19,15 @@ import org.json.JSONObject
  *   save {name} + bytes     write the document            -> answer true | error
  *   export {name} + bytes   a Save As / Export copy       -> answer true | error
  *   media {name} + bytes    a picture of the document     -> answer true
+ *   snapshot {name} + bytes the editor's own bytes of the unsaved edits (Android only, F-002: kept so that they
+ *                           outlive the process; EditorEngine.snapshot)  -> answer true | error
  *   pick {filter}           a picture for the document    -> answer {name, url} | null (the page fetches url)
  *   ui {c, p}               editor events (ready, modified, state, title, close, copied, paste, saveas, ...)
  *   log {m}                 a line for the editor log
+ *   clip {text, html}       Android only: the editors' Copy / Cut for the system clipboard (navigator.clipboard
+ *                           .write / writeText in the app's frames, xr-bridge-android.js)  -> answer true | error
+ *   warm                    Android only, a pre-warmed editor page (EditorWarmup, finding F-014): the document it
+ *                           opens -> answer {title, open} when an editor screen takes the page over | null
  *
  * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
  * messages followed by the command itself.
@@ -32,9 +39,16 @@ class HostBridge(private val host: Host) {
         fun save(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun export(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun media(name: String, bytes: ByteArray)
+        /** F-002: the unsaved edits as the editor's own bytes, to keep on disk; `done(null)` once they are kept */
+        fun snapshot(name: String, bytes: ByteArray, done: (error: String?) -> Unit) = done("snapshots are not kept here")
         fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
         fun ui(c: String, p: String)
         fun log(m: String)
+        /** writes [text] (+ [html], may be empty) to the system clipboard; error = why not */
+        fun clip(text: String, html: String, done: (error: String?) -> Unit)
+
+        /** A pre-warmed page asks for its document ([EditorWarmup]); every other page never asks: no document. */
+        fun warm(done: (answer: JSONObject?) -> Unit) = done(null)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
@@ -49,7 +63,22 @@ class HostBridge(private val host: Host) {
         return true
     }
 
+    /**
+     * One message of the page. This runs INSIDE the WebView's own message callback, so nothing may leave it (F-029): an
+     * exception thrown out of here is not an ordinary crash - on WebView 109 / 113 Chromium aborts the whole process
+     * ([FATAL:jni_android.cc], a SIGTRAP tombstone), on newer WebViews it is an uncaught FATAL EXCEPTION. A command
+     * whose handler throws is answered with the error and logged as "bridge: UNCAUGHT" (the CI crash guard fails on
+     * that line: the handler is still a bug to fix, but never one that ends the app).
+     */
     private fun onMessage(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
+        try {
+            receive(message, reply)
+        } catch (e: Exception) {
+            uncaught(reply, 0, "message", e)
+        }
+    }
+
+    private fun receive(message: WebMessageCompat, reply: JavaScriptReplyProxy) {
         if (message.type == WebMessageCompat.TYPE_STRING) {
             text(message.data ?: return, reply)
             return
@@ -70,10 +99,23 @@ class HostBridge(private val host: Host) {
     private fun text(s: String, reply: JavaScriptReplyProxy) {
         val o = try { JSONObject(s) } catch (e: JSONException) { return }
         val id = o.optInt("id", 0)
-        when (o.optString("cmd")) {
+        val cmd = o.optString("cmd")
+        try {
+            command(o, id, cmd, reply)
+        } catch (e: Exception) {
+            uncaught(reply, id, cmd, e)
+        }
+    }
+
+    private fun command(o: JSONObject, id: Int, cmd: String, reply: JavaScriptReplyProxy) {
+        when (cmd) {
             "ui" -> host.ui(o.optString("c"), o.optString("p"))
             "log" -> host.log(o.optString("m"))
             "pick" -> host.pick(o.optString("filter")) { answer(reply, id, it ?: JSONObject.NULL) }
+            "clip" -> host.clip(o.optString("text"), o.optString("html")) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
+            }
+            "warm" -> host.warm { answer(reply, id, it ?: JSONObject.NULL) }
             "chunk" -> {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)
@@ -81,7 +123,7 @@ class HostBridge(private val host: Host) {
                 val parts = chunks.getOrPut(key(reply, id)) { arrayOfNulls(n) }
                 if (parts.size == n) parts[i] = o.optString("data")
             }
-            "save", "export", "media" -> {
+            "save", "export", "media", "snapshot" -> {
                 val parts = chunks.remove(key(reply, id))
                 if (parts == null || parts.any { it == null }) {
                     fail(reply, id, "incomplete transfer")
@@ -101,6 +143,14 @@ class HostBridge(private val host: Host) {
 
     private fun withBytes(head: JSONObject, bytes: ByteArray, reply: JavaScriptReplyProxy) {
         val id = head.optInt("id", 0)
+        try {
+            commandWithBytes(head, id, bytes, reply)
+        } catch (e: Exception) {
+            uncaught(reply, id, head.optString("cmd"), e)
+        }
+    }
+
+    private fun commandWithBytes(head: JSONObject, id: Int, bytes: ByteArray, reply: JavaScriptReplyProxy) {
         val name = head.optString("name")
         if (head.has("size") && head.optInt("size", -1) != bytes.size) {
             fail(reply, id, "size mismatch: ${bytes.size} of ${head.optInt("size", -1)} bytes")
@@ -116,6 +166,9 @@ class HostBridge(private val host: Host) {
             "media" -> {
                 host.media(name, bytes)
                 answer(reply, id, true)
+            }
+            "snapshot" -> if (bytes.isEmpty()) fail(reply, id, "no data") else host.snapshot(name, bytes) { err ->
+                if (err == null) answer(reply, id, true) else fail(reply, id, err)
             }
             else -> fail(reply, id, "unknown command")
         }
@@ -143,9 +196,24 @@ class HostBridge(private val host: Host) {
         }
     }
 
+    /** A command handler threw (a bug): logged loudly, the page gets the error instead of a dead app. Never throws. */
+    private fun uncaught(reply: JavaScriptReplyProxy, id: Int, cmd: String, e: Exception) {
+        val line = "bridge: UNCAUGHT in '$cmd' (message $id): $e"
+        try {
+            host.log(line)
+        } catch (ignored: Exception) {
+        }
+        try {
+            Log.e(TAG, line, e)                     // release builds too (the engine's own log is debug-only)
+        } catch (ignored: RuntimeException) {       // JVM unit tests: android.util.Log is a stub
+        }
+        if (id > 0) post(reply, JSONObject().put("id", id).put("ok", false).put("error", e.toString()).toString())
+    }
+
     companion object {
         /** window.xrNative in the editor's frames (the iOS name is webkit.messageHandlers.xr) */
         const val JS_OBJECT = "xrNative"
+        private const val TAG = "XrBridge"
     }
 }
 

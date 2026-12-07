@@ -67,7 +67,8 @@ object Env {
         if (version != Target.CONTRACT_VERSION) {
             return "the editor does not implement the perf trace contract v${Target.CONTRACT_VERSION} yet " +
                 "(manifest meta-data ${Target.META_CONTRACT} = $version): it emits no ${Target.EDITOR_READY} / " +
-                "${Target.EDITOR_LOAD} / ${Target.EDITOR_WEBVIEW} trace sections and no reportFullyDrawn, so a release " +
+                "${Target.EDITOR_LOAD} / ${Target.EDITOR_LOADED} / ${Target.EDITOR_WEBVIEW} trace sections and no " +
+                "reportFullyDrawn, so a release " +
                 "build shows no 'ready' to measure (docs/perf/PERF.md, Integration)"
         }
         if (!rooted()) {
@@ -109,6 +110,20 @@ object Env {
             "am start -W -n ${Target.PACKAGE}/${Target.EDITOR_ACTIVITY} " +
                 "--es ${Target.EXTRA_FILE} $path --es ${Target.EXTRA_LANG} $lang --ez ${Target.EXTRA_TEST_SESSION} true"
         )
+    }
+
+    /** Starts the app the user's way: its launcher activity (the account wall / Home), signed in with the test session. */
+    fun launchHome(): String =
+        su("am start -W -n ${Target.PACKAGE}/${Target.MAIN_ACTIVITY} --ez ${Target.EXTRA_TEST_SESSION} true")
+
+    /** app + WebView renderer PSS in kB now (null = that process is not running): what the app holds on Home */
+    fun memoryNow(): JSONObject {
+        val app = pidOf(Target.PACKAGE)?.let { pssKb(it) }
+        val renderers = rendererPids().mapNotNull { pssKb(it) }
+        return JSONObject()
+            .put("appPssKb", app ?: JSONObject.NULL)
+            .put("rendererPssKb", if (renderers.isEmpty()) JSONObject.NULL else renderers.sum())
+            .put("renderers", renderers.size)
     }
 
     /**

@@ -10,17 +10,21 @@ import androidx.test.runner.lifecycle.Stage
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.EditorActivity
 import com.xrero.office.editor.EditorDocument
+import com.xrero.office.editor.EditorEngine
 import com.xrero.office.editor.EditorSessions
+import com.xrero.office.editor.EditorWarmup
 import com.xrero.office.editor.OfficeKind
 import com.xrero.office.files.DocumentSession
 import com.xrero.office.files.FileRef
 import com.xrero.office.files.OfficeFormats
 import com.xrero.office.files.Origin
 import com.xrero.office.ime.ImeInstrumentation
+import com.xrero.office.webview.WebViewGate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -135,15 +139,187 @@ class EngineSpikeTest {
         assertTrue("typing-safety ($lang) failed in ${failures.size} of $rounds rounds:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
-    private fun typingRound(lang: String, round: Int) {
+    /**
+     * Finding F-014 (round 2): the same typing-safety round in a PRE-WARMED editor - the Word page loaded behind Home
+     * before the document was chosen (EditorWarmup) and taken over by the editor screen - in English and in Arabic
+     * (xr-typing-<lang>-warm.docx, checked by scripts/engine/check_engine.py like every round): ASCII + Arabic
+     * sentence, 5x Enter, Bold, Select All, the saved file. The editor must really have taken the warm page.
+     */
+    @Test
+    fun n_typingSafetyInAPreWarmedEditor() {
+        val failures = ArrayList<String>()
+        for (lang in listOf("en", "ar")) {
+            try {
+                typingRound(lang, 1, warm = true)
+            } catch (e: AssertionError) {
+                failures += "$lang: ${e.message}"
+            }
+        }
+        Results.put("typing.warm.failed", JSONArray(failures))
+        assertTrue("typing-safety in a pre-warmed editor failed:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /**
+     * F-014 round 2 + main's WebView gate (WebViewGate, a45fead / e81185b): the pre-warmed Word page behind Home loads
+     * the WebView only when the editor itself would. A WebView the gate holds - too old, turned off, or changed a
+     * moment ago (loading it right then gets the process killed on API 36) - is never loaded for it. The gate is
+     * scripted here (WebViewGate.checker, as the gate's own device tests do). Before this, EditorWarmup.blocked asked
+     * WebViewFeature / WebViewSupport directly and let the page start with the gate saying "just changed".
+     */
+    @Test
+    fun o_thePreWarmedPageFollowsTheWebViewGate() {
+        val real = WebViewGate.checker
+        fun scripted(verdict: WebViewGate.Verdict, reason: String, retry: Long? = null) = WebViewGate.Status(
+            verdict, WebViewGate.PLAY_WEBVIEW, "136.0.7103.125", 136, reason, retry,
+        )
+        val other: String?
+        val why: String?
+        val tooOld: String?
+        try {
+            // what else stops a warm page on this device (memory, battery saver, the engine's own WebView check)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.READY, "scripted: passes") }
+            other = EditorWarmup.blocked(Kit.app)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.UNAVAILABLE, "WebView just changed, loading it in a moment", WebViewGate.SETTLE_MS) }
+            why = EditorWarmup.blocked(Kit.app)
+            WebViewGate.checker = { scripted(WebViewGate.Verdict.TOO_OLD, "older than ${WebViewGate.MIN_MAJOR}") }
+            tooOld = EditorWarmup.blocked(Kit.app)
+        } finally {
+            WebViewGate.checker = real
+        }
+        Results.put("warmGate.otherwise", other ?: "none")
+        Results.put("warmGate.justChanged", why ?: "none")
+        Results.put("warmGate.tooOld", tooOld ?: "none")
+        assertNotNull("the warm page must wait for a WebView that just changed (gate UNAVAILABLE)", why)
+        assertNotNull("the warm page must not load a WebView the gate calls too old", tooOld)
+        if (other == null) {
+            // nothing else stops it here (the API 36 images): it is the gate's answer that does
+            assertTrue("the gate's reason ($why)", why!!.startsWith("WebView gate: UNAVAILABLE"))
+            assertTrue("the gate's reason ($tooOld)", tooOld!!.startsWith("WebView gate: TOO_OLD"))
+        }
+        // the real gate: a WebView it holds stops the warm page too
+        val g = WebViewGate.check(Kit.app)
+        val now = EditorWarmup.blocked(Kit.app)
+        Results.put("warmGate.real", "${g.describe()} -> ${now ?: "may start"}")
+        if (!g.canOpenEditor) assertNotNull("the real gate holds this WebView: no warm page", now)
+    }
+
+    /**
+     * The kit's pre-warmed Home (Kit.warmHome, #n) right after an editor. No warm page starts while an editor page is
+     * there (EditorWarmup.start), and a closed editor keeps its page until its last save ended (fix/lifecycle). Run
+     * 47715397950: #n came right after #m, whose editor page was still saving - the warm page did not start, Home
+     * stayed open, and the next round's launch of Home waited its 45 s for a new activity ("Could not launch intent").
+     * Here the editor before is still open when Home comes and closes 3 s later: Home waits for its page, then warms up.
+     */
+    @Test
+    fun p_thePreWarmedHomeWaitsForTheEditorPageBeforeIt() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-warm-after")
+        val d = Kit.open(f, "en")
+        d.waitReady()
+        val closer = Thread {
+            Thread.sleep(3_000)
+            d.close()
+        }
+        closer.start()
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val home = Kit.warmHome("en")
+        try {
+            Results.put("warmAfterEditor.ms", android.os.SystemClock.elapsedRealtime() - t0)
+            Results.put("warmAfterEditor.log", EditorWarmup.lastLog)
+            var st = ""
+            Kit.inst.runOnMainSync { st = EditorWarmup.state() }
+            assertEquals("the warm page booted once the editor before it was gone", "booted", st)
+        } finally {
+            Kit.closeHome(home)
+            closer.join(40_000)
+        }
+    }
+
+    /**
+     * Back while the document still opens in a pre-warmed page: the editor leaves - nothing in it can be unsaved, and
+     * the page is not asked to save. ui run 47720113773 (AccountWallDeviceTest, a file opened behind the wall, the warm
+     * page taken while sdkjs still booted): the close's save reached sdkjs's save entry before sdkjs had made its editor
+     * api, the entry threw ("Cannot read properties of undefined (reading 'asc_Save')") and the editor stayed open with
+     * "Couldn't save". That moment of the boot cannot be hit on time, so the page is put into it for the Back: its api
+     * hidden (window.Asc, window.editor) and its save entry throwing that same error, then all put back. Before the fix
+     * this fails with the save problem (proof branch proof/rc3-warm-after-editor); a booted page with no document yet
+     * said "unmodified" and left (run 47723275167). The page's read of the document is held 6 s
+     * ([EditorEngine.debugOpenDelayMs]) so the Back always comes while the document opens: on the API 36 tablet of
+     * build run 47726403425 the warm page had it 756 ms after the open, before the Back.
+     */
+    @Test
+    fun q_backWhileTheDocumentOpensInAPreWarmedPageLeaves() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-warm-back")
+        val home = Kit.warmHome("en")
+        EditorEngine.debugOpenDelayMs = OPEN_HELD_MS
+        try {
+            val d = Kit.open(f, "en")
+            try {
+                val e = d.engine()
+                var adopted = false
+                var opening = false
+                var chrome = false
+                var booting = "?"
+                var restored = "?"
+                d.main {
+                    adopted = e.adopted
+                    chrome = it.chromeSession != null
+                    e.call(BOOTING_SDKJS) { v, err -> booting = (v ?: err).toString() }
+                }
+                Kit.waitFor("the page put into sdkjs's boot", 10_000, 20) { d.main { booting != "?" } }
+                d.main {
+                    opening = !e.ready && e.loadedMs < 0          // checked in the same main-thread turn as the Back
+                    // the page's scripts run in this order: the Back's save (if it asks the page), then back to normal
+                    it.onBackPressedDispatcher.onBackPressed()
+                    e.call(BOOTED_AGAIN) { v, err -> restored = (v ?: err).toString() }
+                }
+                Results.put("warmBack.adopted", adopted)
+                Results.put("warmBack.backWhileOpening", opening)
+                assertTrue("the editor took the warm page (${EditorWarmup.lastLog})", adopted)
+                assertTrue("the chrome is there (Back goes through its save-then-leave)", chrome)
+                assertEquals("the page was put into sdkjs's boot for the Back", "booting", d.main { booting })
+                assertTrue("Back came while the document was still opening", opening)
+                var problem: Any? = null
+                try {
+                    Kit.waitFor("the editor left after Back", 20_000, 200) {
+                        d.main { a -> problem = a.chromeSession?.saveProblem; a.isFinishing || a.isDestroyed }
+                    }
+                } finally {
+                    Results.put("warmBack.log", JSONArray(d.main { e.logSnapshot() }.takeLast(12)))
+                    Results.put("warmBack.saveProblem", problem?.toString() ?: "none")
+                    Results.put("warmBack.page", "$booting / $restored")
+                }
+                assertEquals("no save problem", null, problem)
+                assertTrue("the file is untouched", f.isFile && f.length() > 0)
+            } finally {
+                d.close()
+            }
+        } finally {
+            EditorEngine.debugOpenDelayMs = 0
+            Kit.closeHome(home)
+        }
+    }
+
+    private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val tag = if (round == 1) lang else "$lang-r$round"
+        val tag = if (warm) "$lang-warm" else if (round == 1) lang else "$lang-r$round"
         val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
+        val home = if (warm) Kit.warmHome(lang) else null
+        try {
+            typingIn(f, lang, tag, name, seq, delay, warm)
+        } finally {
+            home?.let { Kit.closeHome(it) }
+        }
+    }
+
+    private fun typingIn(f: File, lang: String, tag: String, name: String, seq: JSONObject, delay: Int, warm: Boolean) {
         Kit.open(f, lang).use { d ->
             d.waitReady()
+            val adopted = d.main { it.engine!!.adopted }
+            Results.put("typing.$tag.prewarmed", adopted)
+            if (warm) assertTrue("the editor took over the pre-warmed page (${EditorWarmup.lastLog})", adopted)
             // the Android keyboard layer (web-android/xr-android-input.js) is loaded by EditorEngine into the editor
             var layer: Any? = null
             runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
@@ -743,6 +919,18 @@ class EngineSpikeTest {
     companion object {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
+
+        /** EngineSpikeTest#q: how long the page's read of the document is held, so the Back comes while it opens */
+        const val OPEN_HELD_MS = 6_000L
+        /**
+         * #q: the editor frame as in the middle of sdkjs's boot (ui run 47720113773): no editor api yet (window.Asc,
+         * window.editor), and sdkjs's save entry there already, throwing what it threw then. [BOOTED_AGAIN] puts it back.
+         */
+        const val BOOTING_SDKJS = "var w=window;if(!w.__xrBoot)w.__xrBoot={asc:w.Asc,ed:w.editor,save:w.DesktopOfflineAppDocumentStartSave};" +
+            "w.Asc=undefined;w.editor=undefined;w.DesktopOfflineAppDocumentStartSave=function(){" +
+            "throw new TypeError(\"Cannot read properties of undefined (reading 'asc_Save')\");};return 'booting';"
+        const val BOOTED_AGAIN = "var w=window,b=w.__xrBoot;if(!b)return 'nothing to restore';w.Asc=b.asc;w.editor=b.ed;" +
+            "w.DesktopOfflineAppDocumentStartSave=b.save;delete w.__xrBoot;return 'restored';"
 
         /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
         const val LAYER_JS = "var X=window.__xrAndroidInput;return X?(X.installed?'installed':'present'):'missing';"

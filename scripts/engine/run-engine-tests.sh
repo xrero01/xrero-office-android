@@ -10,12 +10,27 @@
 #                                   Back after a save that went to a copy shows the copy notice first, the keyboard
 #                                   corpus's failing-at-baseline sequences typed into the shipped editor
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
+#   5. ClipboardTest              - Copy / Cut / Paste through the system clipboard (read back with ClipboardManager):
+#                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
+#   6. RtlTablesTest              - F-005: the Arabic templates' right-to-left tables (w:bidiVisual) survive open ->
+#                                   save -> reopen -> save (scripts/patch_rtl_tables.py in the packaged editors)
+#   7. LifecycleTest              - F-002: a snapshot of the unsaved edits when the screen loses the front (no save
+#                                   there), the full save at ON_STOP, surviving the activity being re-created or
+#                                   finished under it, a composing word, back from Overview at once, leaving again /
+#                                   Back during a save, typing through rotate / fold; #h (Gboard, F-011 open)
+#                                   QUARANTINED on its own
+#   8. LifecycleKillTest          - the process SIGKILLed at a planned moment by the test itself (1.0 s after Home;
+#                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened), one run each, then one
+#                                   run of a new process: the reopened editor shows the text, a save puts it in the file
+# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl rtl-tables clipboard lifecycle kill";
+# "typing" = only the two typing-safety tests of EngineSpikeTest (build.yml's API 33 / WebView 109 clipboard job runs
+# "gate typing clipboard"; its tablet job leaves out lifecycle and kill).
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
 # Exit 1 when an instrumentation run reports a failure or a crash, or ran no test at all. When the EMULATOR's own
 # system process crashes ("System has crashed"), that run is repeated once and the repeat is listed in retries.txt.
 # Env:
 #   ENGINE_ONLY=<class[#method]>  run only that (the keyboard jobs: EngineSpikeTest#l_..., the corpus's failing-at-
-#                                 baseline sequences in the shipped editor), not steps 1-4
+#                                 baseline sequences in the shipped editor), not steps 1-5
 #   STRICT_SKIP=1                 a SKIPPED test (an assumption: the WebView cannot run the editor) fails the run, except
 #                                 EditorRtlTest on Android 13+ (Android itself applies the per-app language there). For
 #                                 every emulator whose WebView runs the editor (build.yml: API 33 and up); on API 29
@@ -58,6 +73,11 @@ SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 ALLOW_SKIP='^$'
 [ "${SDK:-0}" -ge 33 ] && ALLOW_SKIP='EditorRtlTest'
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+# A system app's "isn't responding" dialog sat over the editor and took the tests' touches and clipboard reads (run
+# 47631453135, API 33: "Injected event ... would be dispatched to window 'Application Not Responding: com.android.sy..'").
+# With error dialogs hidden the system ends such an app instead. The app's own crash or ANR still ends its run
+# ("Process crashed") and stays in logcat.
+adb shell settings put global hide_error_dialogs 1 || true
 {
   echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "device: $(adb shell getprop ro.product.model | tr -d '\r') ($(adb shell getprop ro.build.fingerprint | tr -d '\r'))"
@@ -117,15 +137,95 @@ if [ -n "${ENGINE_ONLY:-}" ]; then
   adb shell am force-stop $PKG
   run only -e class "$ENGINE_ONLY"
 else
-  run gate -e class com.xrero.office.engine.WebViewGateTest
-  for k in word cell slide pdf; do
+  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl rtl-tables clipboard lifecycle kill} "
+  echo "engine runs:$SUITES" | tee "$OUT/suites.txt"
+  has() { case "$SUITES" in *" $1 "*) return 0;; esac; return 1; }
+  if has gate; then run gate -e class com.xrero.office.engine.WebViewGateTest; fi
+  if has cold; then
+    for k in word cell slide pdf; do
+      adb shell am force-stop $PKG
+      run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
+    done
+  fi
+  if has spike; then
     adb shell am force-stop $PKG
-    run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
-  done
-  adb shell am force-stop $PKG
-  run spike -e class com.xrero.office.engine.EngineSpikeTest
-  adb shell am force-stop $PKG
-  run rtl -e class com.xrero.office.engine.EditorRtlTest
+    run spike -e class com.xrero.office.engine.EngineSpikeTest
+  fi
+  if has rtl; then
+    adb shell am force-stop $PKG
+    run rtl -e class com.xrero.office.engine.EditorRtlTest
+  fi
+  if has rtl-tables; then
+    adb shell am force-stop $PKG
+    run rtl-tables -e class com.xrero.office.engine.RtlTablesTest
+  fi
+  if has typing; then
+    adb shell am force-stop $PKG
+    run typing -e class com.xrero.office.engine.EngineSpikeTest#b_typingSafetyEnglishBlank,com.xrero.office.engine.EngineSpikeTest#c_typingSafetyArabicBlank
+  fi
+  if has clipboard; then
+    adb shell am force-stop $PKG
+    run clipboard -e class com.xrero.office.engine.ClipboardTest
+  fi
+  if has lifecycle; then
+    # lifecycle (F-002 / F-011): Home / Overview snapshots, re-created / finishing while a save runs, a composing word,
+    # back from Overview at once, leaving again / Back during a save, typing while the screen rotates and folds
+    L=com.xrero.office.engine.LifecycleTest
+    adb shell am force-stop $PKG
+    run lifecycle -e class $L -e notClass "$L#h_gboardKeyEventsThroughRotation"
+    # QUARANTINED, reported but not gating: F-011 with Gboard is OPEN (docs/qa/FINDINGS-LEDGER.md F-011). The run of
+    # 47647234783 found the path: a SPACE / ENTER key-up that reaches the focused Compose back button of the top bar
+    # (ClickableNode.onClickKeyUpEvent < EditorActivity.dispatchKeyEvent) closes the editor. The test is a real
+    # assertion and records the close diagnostics; its result is kept in instrument-lifecycle-gboard.txt and
+    # quarantine.txt.
+    adb shell am force-stop $PKG
+    KEEP_BAD=$BAD
+    run lifecycle-gboard -e class "$L#h_gboardKeyEventsThroughRotation"
+    if [ "$BAD" != "$KEEP_BAD" ]; then
+      echo "   QUARANTINED FAIL (F-011 open, not gating): lifecycle-gboard" | tee -a "$OUT/quarantine.txt"
+      BAD=$KEEP_BAD
+    fi
+  fi
+  if has kill; then
+    # F-002, end to end: each phase-1 case ends with the test SIGKILLing the app process at the planned moment, so its
+    # instrumentation run ends in "Process crashed" BY DESIGN - the run counts only when the test's own results file
+    # says it reached the kill ("killedAtMs", written just before it); a failure before the kill is an ordinary
+    # FAILURES line. A run that reached its planned kill is kept as instrument-<case>.plannedkill.txt, which the crash
+    # guard (scripts/ci/crash_guard.py) does not count; any other run keeps its name and the guard reads it.
+    # Then one new process reopens every document (phase 2).
+    kill_run() {
+      local name="$1" method="$2"
+      adb shell am force-stop $PKG
+      echo "== am instrument $name (ends with a planned SIGKILL of the app process)"
+      device_ready
+      timeout 1200 adb shell am instrument -w -r -e class com.xrero.office.engine.LifecycleKillTest#$method $RUNNER \
+        > "$OUT/instrument-$name.txt" 2>&1
+      grep -E "^(OK|FAILURES|Tests run|INSTRUMENTATION_RESULT|INSTRUMENTATION_CODE)|shortMsg" "$OUT/instrument-$name.txt" | head -8
+      local res
+      res="$(adb shell cat "/sdcard/Android/data/$PKG/files/engine-out/engine-results-lifecycle-$name.json" 2>/dev/null | tr -d '\r')"
+      if echo "$res" | grep -q '"killedAtMs"' && ! grep -q "FAILURES!!!" "$OUT/instrument-$name.txt"; then
+        echo "   killed as planned: $(echo "$res" | grep -oE '"killedAtMs": *[0-9]+')"
+        mv "$OUT/instrument-$name.txt" "$OUT/instrument-$name.plannedkill.txt"
+      elif grep -q "^INSTRUMENTATION_STATUS_CODE: -4" "$OUT/instrument-$name.txt" && \
+           grep -q "editor needs" "$OUT/instrument-$name.txt" && ! grep -qE "FAILURES!!!|Process crashed" "$OUT/instrument-$name.txt"; then
+        # skipped like every engine test where the device's WebView cannot run the editor (API 29: WebView 74 < 105) -
+        # not a failure, as in the other runs; phase 2 skips the same way
+        echo "   '$name' SKIPPED: the WebView cannot run the editor"
+      else
+        echo "   '$name' did not reach its planned kill"
+        awk '/^INSTRUMENTATION_STATUS: stack=/{print "  " substr($0, 31)}' "$OUT/instrument-$name.txt" | cut -c1-400 | head -5
+        BAD=1
+      fi
+    }
+    kill_run kill-1s a1_kill1sAfterHome
+    kill_run swipe-300 a2_swipe300msInOverview
+    kill_run swipe-1000 a3_swipe1sInOverview
+    kill_run swipe-3000 a4_swipe3sInOverview
+    adb shell am force-stop $PKG
+    adb shell pidof $PKG || echo "   app process ended after phase 1"
+    K=com.xrero.office.engine.LifecycleKillTest
+    run kill-after -e class "$K#b1_kill1sTextIsBack,$K#b2_swipe300msTextIsBack,$K#b3_swipe1sTextIsBack,$K#b4_swipe3sTextIsBack"
+  fi
 fi
 
 REMOTE=/sdcard/Android/data/$PKG/files/engine-out

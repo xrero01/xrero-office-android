@@ -1,0 +1,5 @@
+12-06 02:10:01.100   570   570 I ActivityManager: Start proc 4321:com.xrero.office/u0a174 for top-activity {com.xrero.office/com.xrero.office.MainActivity}
+12-06 02:10:30.200   570  8082 E ActivityManager: ANR in com.xrero.office (com.xrero.office/.editor.EditorActivity)
+12-06 02:10:30.200   570  8082 E ActivityManager: PID: 4321
+12-06 02:10:30.200   570  8082 E ActivityManager: Reason: Input dispatching timed out (com.xrero.office/com.xrero.office.editor.EditorActivity is not responding. Waited 5000ms for KeyEvent)
+12-06 02:10:31.000  4400  4400 I XrEditor: bridge: UNCAUGHT in 'save': java.lang.IllegalStateException: boom

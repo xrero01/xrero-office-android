@@ -8,6 +8,9 @@ package com.xrero.office.benchmark
 object Target {
     const val PACKAGE = "com.xrero.office"
 
+    /** the launcher activity: the account wall or Home (where the editor page is pre-warmed, fix/perf F-014) */
+    const val MAIN_ACTIVITY = "com.xrero.office.MainActivity"
+
     // the editor screen (feat/engine: app/.../editor/EditorActivity.kt) - not exported, started as root on the CI image
     const val EDITOR_ACTIVITY = "com.xrero.office.editor.EditorActivity"
     const val EXTRA_FILE = "com.xrero.office.extra.FILE"
@@ -22,11 +25,12 @@ object Target {
     // EditorEngine's log tag (EditorEngine.TAG): read only for the CI diagnostic phase rows, never for a verdict
     const val EDITOR_LOG_TAG = "XrEditor"
 
-    // trace contract v1 (docs/perf/trace-contract.json)
-    const val CONTRACT_VERSION = 1
+    // trace contract v2 (docs/perf/trace-contract.json): v1 + XR.editor.loaded, and "ready" = on screen (F-017)
+    const val CONTRACT_VERSION = 2
     const val META_CONTRACT = "com.xrero.office.perf.TRACE_CONTRACT"
     const val EDITOR_READY = "XR.editor.ready"
     const val EDITOR_LOAD = "XR.editor.load"
+    const val EDITOR_LOADED = "XR.editor.loaded"
     const val EDITOR_WEBVIEW = "XR.editor.webview"
 
     // documents pushed by scripts/perf/run-perf.sh

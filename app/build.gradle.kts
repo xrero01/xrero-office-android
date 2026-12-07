@@ -170,6 +170,8 @@ dependencies {
     implementation(project(":scan")) // Scan to PDF (no scanner unless built with -Pxr.scan.mlkit=true)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    // the real org.json for JVM tests of the bridge (android.jar only has stubs that throw)
+    testImplementation("org.json:json:20240303")
     // instrumented tests: the engine spike (M1; ActivityScenario + AndroidJUnitRunner, the test keyboard ScriptIme uses
     // framework APIs only), the account wall / Home on real emulators (M2/M3, Compose test) and the WebView gate
     // device tests (app/src/androidTestDebug/.../webview: debug only, they drive the debug probe activity)

@@ -19,6 +19,8 @@ APP = os.path.join(ROOT, "app", "src", "main", "java", "com", "xrero", "office",
 BENCH = os.path.join(ROOT, "benchmark", "src", "main", "java", "com", "xrero", "office", "benchmark", "Target.kt")
 MANIFEST = os.path.join(ROOT, "app", "src", "main", "AndroidManifest.xml")
 EDITOR_DIR = os.path.join(ROOT, "app", "src", "main", "java", "com", "xrero", "office", "editor")
+# the PerfTrace calls the editor makes when it declares the marker (v2 added editorLoaded)
+CALLS = ("editorCreated", "webView", "pageLoad", "editorLoaded", "editorReady")
 
 
 def consts(path):
@@ -51,12 +53,14 @@ def main():
         for f in os.listdir(EDITOR_DIR):
             if f.endswith(".kt"):
                 t = open(os.path.join(EDITOR_DIR, f), encoding="utf-8").read()
-                for fn in ("editorCreated", "webView", "pageLoad", "editorReady"):
+                for fn in CALLS:
                     if re.search(r"PerfTrace\.%s\b" % fn, t):
                         calls[fn] = f
-    if marker and len(calls) < 4:
-        bad.append("AndroidManifest.xml declares %s but the editor calls only %s of PerfTrace.editorCreated / webView / "
-                   "pageLoad / editorReady" % (c["manifest_marker"]["name"], sorted(calls) or "none"))
+    if marker and len(calls) < len(CALLS):
+        bad.append("AndroidManifest.xml declares %s but the editor calls only %s of PerfTrace.%s"
+                   % (c["manifest_marker"]["name"], sorted(calls) or "none", " / ".join(CALLS)))
+    if marker and ('android:value="%d"' % c["version"]) not in manifest.split(c["manifest_marker"]["name"], 1)[1][:80]:
+        bad.append("AndroidManifest.xml: %s is not android:value=\"%d\"" % (c["manifest_marker"]["name"], c["version"]))
     if calls and not marker:
         print("note: the editor calls PerfTrace (%s) but the manifest has no %s yet: the editor benchmarks still skip"
               % (sorted(calls), c["manifest_marker"]["name"]))

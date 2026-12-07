@@ -3,6 +3,7 @@ package com.xrero.office.editor.chrome
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -233,6 +234,14 @@ class EditorChromeSession(
      * in [copyNotice] before the editor goes: a snackbar would go away with the screen.
      */
     fun close(leave: () -> Unit) {
+        // F-011 diagnostics: who asked to close (Back, the page's own close, a waiting document) - in the editor log
+        // (Compose's own key / click frames too: run 47643565157 showed a close from a key event that was not Back)
+        controller.log("close requested (t=${SystemClock.elapsedRealtime()}): " + Throwable().stackTrace.drop(1)
+            .filter {
+                it.className.startsWith("com.xrero") || it.className.startsWith("androidx.activity") ||
+                    it.className.startsWith("androidx.compose.foundation") || it.className.startsWith("androidx.compose.ui.input.key")
+            }
+            .take(14).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" })
         if (copyNotice != null) { acknowledgeCopy(showInFiles = false); return }   // Back over the notice = OK
         if (closing) {
             // Back again while the save runs: one close at a time; after "Keep waiting" Back asks again at once

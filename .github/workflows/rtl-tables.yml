@@ -1,0 +1,256 @@
+name: rtl-tables
+# F-005 gate: right-to-left Word tables (w:bidiVisual) survive open -> type -> save -> reopen in the web layer exactly
+# as the APK ships it. Runs the web round-trip suite (scripts/roundtrip/*: in this checkout once feat/web-roundtrip is
+# on main, else taken from the branch named by roundtrip_ref) twice on one runner, Playwright Chromium with Android phone
+# emulation, the editors served like WebViewAssetLoader, the host bridge mocked like the app:
+#   FIX     - the web folder as scripts/assemble_web.sh builds it for the asset pack (scripts/patch_rtl_tables.py
+#             applied): EVERY corpus file must PASS (19 of 19), the two right-to-left table files included;
+#   CONTROL - the same folder with word/sdk-all.js put back to the pinned package's own (patch_field_ap_ios.py
+#             re-applied, so the RTL fix is the only difference): rtl_table.docx and rw_template_minutes_ar.docx must
+#             still FAIL on tables-kept / hook:tables-kept and on nothing else - the suite can see the defect.
+#   DIRECTIONS (round 2) - the FIX corpus also holds rtl_table_direction_mix.docx (scripts/engine/
+#             make_rtl_direction_corpus.py: minutes.docx with table 1 right-to-left only through the default table
+#             style and table 2 <w:bidiVisual w:val="0"/>); in BOTH saves of EVERY .docx every table must keep the
+#             direction Word gives it (scripts/engine/table_direction.py --kept: own flag, else the table style chain).
+#             validate.py's tables-kept counts direct w:bidiVisual only and cannot see a table that turns right-to-left
+#             through its style.
+# No secrets, no signing, nothing published.
+on:
+  workflow_dispatch:
+    inputs:
+      roundtrip_ref:
+        description: "Branch that provides scripts/roundtrip/* when this checkout has none"
+        required: false
+        default: "feat/web-roundtrip"
+  # main and the integration branches (build.yml runs there too), and by hand
+  push:
+    branches: [main, "integrate/**"]
+  # a pull request that changes the editors pin, the assembly or the fix
+  pull_request:
+    paths:
+      - scripts/patch_rtl_tables.py
+      - scripts/assemble_web.sh
+      - scripts/editors.lock
+      - scripts/engine/rtl_tables_sdk_test.js
+      - scripts/engine/rtl_tables_direction_test.js
+      - scripts/engine/table_direction.py
+      - scripts/engine/make_rtl_direction_corpus.py
+      - .github/workflows/rtl-tables.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rtl-tables-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roundtrip:
+    name: Right-to-left tables - web round trip, fixed vs. unpatched editors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ROUNDTRIP_REF: ${{ github.event.inputs.roundtrip_ref || 'feat/web-roundtrip' }}
+      RTL_FILES: rtl_table.docx,rw_template_minutes_ar.docx
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package and check its size and SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+
+      - name: The round-trip suite (scripts/roundtrip)
+        run: |
+          set -euo pipefail
+          if [ -f scripts/roundtrip/run_roundtrip.py ]; then
+            echo "ROUNDTRIP_SRC=this checkout ($(git rev-parse --short HEAD))" >> "$GITHUB_ENV"
+          else
+            git fetch -q --depth=1 origin "$ROUNDTRIP_REF"
+            mkdir -p scripts/roundtrip
+            for f in make_corpus.py run_roundtrip.py validate.py; do git show "FETCH_HEAD:scripts/roundtrip/$f" > "scripts/roundtrip/$f"; done
+            echo "ROUNDTRIP_SRC=$ROUNDTRIP_REF @ $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
+          sha256sum scripts/roundtrip/*.py web-android/xr-bridge-android.js
+
+      - name: FIX web folder (scripts/assemble_web.sh, as for the asset pack) + the fix's gates
+        run: |
+          set -euo pipefail
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          python3 scripts/patch_rtl_tables.py --verify editors/src/main/assets/web/editors
+          node scripts/engine/rtl_tables_sdk_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+          node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+
+      - name: CONTROL web folder (the same, word/sdk-all.js without the fix)
+        run: |
+          set -euo pipefail
+          mkdir -p out/control-assets   # the suite serves /app/<path> from <dir of --web>/web/<path>: the folder must be called web
+          cp -a editors/src/main/assets/web out/control-assets/web
+          unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/word/sdk-all.js > out/control-assets/web/editors/sdkjs/word/sdk-all.js
+          python3 scripts/patch_field_ap_ios.py out/control-assets/web/editors
+          if python3 scripts/patch_rtl_tables.py --verify out/control-assets/web/editors; then echo "::error::control still has the fix"; exit 1; fi
+          node scripts/engine/rtl_tables_sdk_test.js out/control-assets/web/editors/sdkjs/word/sdk-all.js --expect-defect
+          diff -rq editors/src/main/assets/web out/control-assets/web || true
+
+      - name: Python tools and Playwright Chromium (installed in this job only)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install -q playwright "python-docx>=1.2.0" openpyxl python-pptx pypdf reportlab
+          "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps chromium > /dev/null
+          "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE 'playwright|docx|openpyxl|pptx|pypdf|reportlab'
+
+      - name: Golden corpus (+ the F-005 direction file; + the control's two right-to-left table files)
+        run: |
+          set -euo pipefail
+          python scripts/roundtrip/make_corpus.py out/roundtrip/corpus
+          python scripts/engine/make_rtl_direction_corpus.py out/roundtrip/corpus
+          python - <<'PY'
+          import json, os, shutil
+          src, dst = "out/roundtrip/corpus", "out/roundtrip/corpus-control"
+          keep = os.environ["RTL_FILES"].split(",")
+          m = json.load(open(os.path.join(src, "manifest.json"), encoding="utf-8"))
+          m["files"] = [e for e in m["files"] if e["name"] in keep]
+          assert sorted(e["name"] for e in m["files"]) == sorted(keep), m["files"]
+          os.makedirs(dst, exist_ok=True)
+          for e in m["files"]:
+              shutil.copy(os.path.join(src, e["name"]), os.path.join(dst, e["name"]))
+          json.dump(m, open(os.path.join(dst, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+          print("control corpus:", [e["name"] for e in m["files"]])
+          PY
+
+      - name: Meta
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os
+          print("META=" + json.dumps({
+              "run_url": "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]),
+              "commit": os.environ["GITHUB_SHA"][:12], "bridge": "this checkout", "suite": os.environ.get("ROUNDTRIP_SRC", ""),
+              "editors": "%s (%s) + scripts/patch_rtl_tables.py" % (os.environ["EDITORS_ASSET"], os.environ["EDITORS_SHA256"][:16])}))
+          PY
+
+      - name: CONTROL - open, type, save, reopen with the unpatched engine (the two right-to-left table files)
+        run: |
+          set -uo pipefail
+          META_C=$(python3 -c 'import json, os; m = json.loads(os.environ["META"]); m["editors"] = m["editors"].replace("+ scripts/patch_rtl_tables.py", "- CONTROL: word/sdk-all.js without the fix"); print(json.dumps(m))')
+          python scripts/roundtrip/run_roundtrip.py --web out/control-assets/web --corpus out/roundtrip/corpus-control \
+            --out out/roundtrip/control --bridge web-android/xr-bridge-android.js --meta "$META_C"
+
+      - name: CONTROL - validate (expected to fail on tables-kept only)
+        id: control
+        if: ${{ always() }}
+        continue-on-error: true
+        run: python scripts/roundtrip/validate.py out/roundtrip/corpus-control out/roundtrip/control
+
+      - name: FIX - open, type, save, reopen with the shipped (fixed) engine (every corpus file)
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          python scripts/roundtrip/run_roundtrip.py --web editors/src/main/assets/web --corpus out/roundtrip/corpus \
+            --out out/roundtrip/run --bridge web-android/xr-bridge-android.js --meta "$META"
+
+      - name: FIX - validate (python-docx / openpyxl / python-pptx / pypdf)
+        id: validate
+        if: ${{ always() }}
+        continue-on-error: true
+        run: python scripts/roundtrip/validate.py out/roundtrip/corpus out/roundtrip/run
+
+      - name: FIX - every table keeps the direction Word gives it, in both saves of every .docx (table_direction.py)
+        id: directions
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          python3 - <<'PY' | tee out/roundtrip/run/directions.txt
+          import json, os, subprocess, sys
+          corpus, run = "out/roundtrip/corpus", "out/roundtrip/run"
+          m = json.load(open(os.path.join(corpus, "manifest.json"), encoding="utf-8"))
+          bad = n = 0
+          for e in m["files"]:
+              if not e["name"].endswith(".docx"):
+                  continue
+              orig = os.path.join(corpus, e["name"])
+              for sub in ("saved-hook", "saved"):
+                  f = os.path.join(run, sub, e["name"])
+                  if not os.path.exists(f):
+                      print("FAIL  %s/%s: no saved file" % (sub, e["name"]))
+                      bad += 1
+                      continue
+                  r = subprocess.run([sys.executable, "scripts/engine/table_direction.py", "--kept", orig, f],
+                                     capture_output=True, text=True)
+                  print((r.stdout + r.stderr).strip())
+                  n += 1
+                  bad += r.returncode != 0
+          mix = os.path.join(corpus, "rtl_table_direction_mix.docx")
+          for sub in ("saved-hook", "saved"):
+              f = os.path.join(run, sub, "rtl_table_direction_mix.docx")
+              if os.path.exists(f):
+                  print("info  %s/rtl_table_direction_mix.docx:" % sub)
+                  print(subprocess.run([sys.executable, "scripts/engine/table_direction.py", f], capture_output=True,
+                                       text=True).stdout.strip())
+          print("table directions: %d saved .docx checked, %d with a table whose direction changed or not saved" % (n, bad))
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Report
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## FIX (shipped web folder, scripts/patch_rtl_tables.py applied)"
+            [ -f out/roundtrip/run/report.md ] && sed -n '1,40p' out/roundtrip/run/report.md || echo "no report"
+            echo
+            echo "## FIX - table directions (scripts/engine/table_direction.py --kept)"
+            [ -f out/roundtrip/run/directions.txt ] && sed -n '1,80p' out/roundtrip/run/directions.txt || echo "not run"
+            echo
+            echo "## CONTROL (word/sdk-all.js of the pinned package, no fix)"
+            [ -f out/roundtrip/control/report.md ] && sed -n '1,30p' out/roundtrip/control/report.md || echo "no report"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Artifact (corpus, saved files, screenshots, results, reports of both runs)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rtl-tables-roundtrip
+          path: |
+            out/roundtrip/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Gate (FIX every file PASS and every table keeps its direction; CONTROL shows F-005 and nothing else)
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          test "${{ steps.validate.outcome }}" = "success" || { echo "::error::FIX run: not every file PASS"; exit 1; }
+          test "${{ steps.directions.outcome }}" = "success" || { echo "::error::FIX run: a table changed direction in a save (out/roundtrip/run/directions.txt)"; exit 1; }
+          python3 - <<'PY'
+          import json, os, sys
+          rep = json.load(open("out/roundtrip/control/report.json", encoding="utf-8"))
+          want = {"tables-kept", "hook:tables-kept"}
+          ok = True
+          for x in rep["files"]:
+              failed = {c["check"] for c in x["checks"] if c["status"] == "FAIL"}
+              detail = [c["detail"] for c in x["checks"] if c["check"] == "tables-kept"]
+              print("CONTROL %s: %s, failed %s %s" % (x["name"], x["result"], sorted(failed), detail))
+              ok &= x["result"] == "FAIL" and failed == want
+          if len(rep["files"]) != len(os.environ["RTL_FILES"].split(",")):
+              ok = False
+          if not ok:
+              print("::error::the unpatched control did not show exactly the F-005 failure (tables-kept): the suite or the pin changed")
+              sys.exit(1)
+          print("CONTROL shows F-005 (right-to-left tables lost on save) and only that; FIX keeps them: gate PASS")
+          PY

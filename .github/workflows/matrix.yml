@@ -227,7 +227,8 @@ jobs:
           disable-animations: true
           # a phone has no hardware keyboard: the on-screen Gboard is the keyboard
           pre-emulator-launch-script: bash matrix/avd-config.sh
-          script: bash matrix/run-device.sh apks/app-debug.apk apks/xr-matrix.apk out "${{ matrix.id }}" "${{ needs.plan.outputs.subcells }}" "${{ needs.plan.outputs.kinds }}" "${{ needs.plan.outputs.keyboard }}"
+          # then (F-029) the crash buffer + the system dropbox at the job's end: a crash between or after cells is seen too
+          script: bash matrix/run-device.sh apks/app-debug.apk apks/xr-matrix.apk out "${{ matrix.id }}" "${{ needs.plan.outputs.subcells }}" "${{ needs.plan.outputs.kinds }}" "${{ needs.plan.outputs.keyboard }}"; RC=$?; bash scripts/ci/collect-crash-logs.sh "out/job-end-${{ matrix.id }}"; exit $RC
 
       - name: PASS / FAIL of this emulator
         if: ${{ always() }}
@@ -240,6 +241,20 @@ jobs:
           # a cell that crashed or failed fails this job (F-029: run 47590027980 had 13 crashed cells in green jobs);
           # the artifact below is still uploaded (always())
           python3 matrix/summarize.py out --title "${{ matrix.id }} (${{ matrix.device }})" --json "out/${{ matrix.id }}-summary.json" --fail-on CRASH,FAIL >> "$GITHUB_STEP_SUMMARY"
+
+      # F-029: the dry-run and main matrices stayed green while the app process died in up to 21 cells. Any crash,
+      # native abort / tombstone or ANR of com.xrero.office - in a cell's logcat-all.txt, the job-end crash buffer and
+      # dropbox, or an instrumentation's "Process crashed" (attempts set aside as -envkill- / -syscrash- excepted: the
+      # system killed the app there) - FAILS this emulator job (scripts/ci/crash_guard.py, its findings in the summary).
+      - name: Crash / ANR guard - this emulator fails when the app crashed, aborted or hung
+        if: ${{ always() }}
+        run: |
+          set +e
+          python3 scripts/ci/crash_guard.py out --title "Crash / ANR guard: ${{ matrix.id }} (${{ matrix.device }})" \
+            --md "out/crash-guard-${{ matrix.id }}.md" --json "out/crash-guard-${{ matrix.id }}.json"
+          RC=$?
+          cat "out/crash-guard-${{ matrix.id }}.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+          exit $RC
 
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
@@ -269,6 +284,9 @@ jobs:
           { echo "App under test: $(head -2 results/subject.txt 2>/dev/null | tr '\n' ' ')"; echo; } > MATRIX-REPORT.md
           python3 matrix/summarize.py results --title "Device + keyboard matrix" --md body.md --json matrix-results.json > /dev/null
           cat body.md >> MATRIX-REPORT.md
+          # every emulator's crash / ANR findings in one list (each emulator job already failed on its own)
+          python3 scripts/ci/crash_guard.py results --title "App crash / ANR guard (all emulators)" --md crash.md --json crash-guard.json > /dev/null
+          { echo; cat crash.md; } >> MATRIX-REPORT.md
           cat MATRIX-REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
@@ -277,4 +295,5 @@ jobs:
           path: |
             MATRIX-REPORT.md
             matrix-results.json
+            crash-guard.json
           retention-days: 30

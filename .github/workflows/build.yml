@@ -10,16 +10,23 @@ run-name: ${{ inputs.expect == 'fail' && format('build EXPECTED-FAIL proof - {0}
 #              release's R8, debug-signed, with the test session) as a bundletool --local-testing APK set
 #   emulator - API 36 (target) + API 29 (minSdk) phones and an API 36 tablet: the engine suite (open + save through
 #              x2t, typing safety EN / AR through the test keyboard with the Android keyboard layer, renderer loss,
-#              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12) and
-#              the UI + wiring suite (the account wall in front of Home, Open with and the Home screen shortcuts;
-#              Home -> the real editor); the keyboard corpus (every sequence x its Gboard / Samsung / Samsung
-#              without prediction / AOSP / SwiftKey models, in a test page running the app's own bridge) on API 36 +
-#              33, REQUIRED with the layer on (the run with the layer off is reported only), and REQUIRED there too:
-#              every sequence that fails at baseline typed into the SHIPPED editor (EngineSpikeTest#l); the ciRelease
-#              APK set on API 36 (WebView gate, cold Word + PDF open, one typing-safety round)
+#              ON_STOP save, rotation / dark / resize, a failed save, Back, process death, RTL on Android 10-12, Copy /
+#              Cut / Paste through the system clipboard) and the UI + wiring suite (the account wall in front of Home,
+#              Open with and the Home screen shortcuts; Home -> the real editor); the keyboard corpus (every sequence x
+#              its Gboard / Samsung / Samsung without prediction / AOSP / SwiftKey models, in a test page running the
+#              app's own bridge) on API 36 + 33, REQUIRED with the layer on (the run with the layer off is reported
+#              only), and REQUIRED there too: every sequence that fails at baseline typed into the SHIPPED editor
+#              (EngineSpikeTest#l); API 33 = the oldest WebView the editor runs on (109, within the 105-109 range that
+#              refuses the web clipboard): typing safety + the clipboard test; the ciRelease APK set on API 36
+#              (WebView gate, cold Word + PDF open, one typing-safety round)
 #              A SKIPPED test fails every job whose WebView runs the editor (STRICT_SKIP, API 33 and up; Android 13+
 #              skips only the Android 10-12 RTL test). API 29's image has WebView 74 < 105: the editor cannot run there,
 #              every editor test is skipped and the job summary says that Android 10-12 editor behaviour is UNVERIFIED.
+#   F-005    - checks: scripts/patch_rtl_tables.py's unit tests, x2t carries w:bidiVisual (and cannot write w:val="0"),
+#              the direction tools; apk: the fix is in the packaged word/sdk-all.js, its table reader / writer keep the
+#              flag (the unpatched file must not), and each table is saved with its effective direction, table styles
+#              without it, new tables with the owner decision's (rtl_tables_direction_test.js); emulator: the Arabic
+#              templates' right-to-left tables through save -> reopen -> save (RtlTablesTest)
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 # ONE run per push (docs/qa/CI-NOTIFICATIONS.md): on a push to main or integrate/** this same run also calls every
 # module workflow (job "modules" -> engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest; their
@@ -97,6 +104,9 @@ jobs:
       - name: Strings - EN + AR files match the table (scripts/ui/gen_strings.py)
         run: python3 scripts/ui/gen_strings.py --verify
 
+      - name: Crash / ANR guard of the emulator jobs (scripts/ci/crash_guard.py) on real device-matrix log excerpts
+        run: python3 scripts/ci/test_crash_guard.py
+
       - name: Strings gate + G-promise (tools/release, tools/qa) on every module of this tree
         run: |
           set -euo pipefail
@@ -126,6 +136,17 @@ jobs:
 
       - name: Matrix verdict step - a crashed / failed cell fails its emulator job (matrix/test_summarize.py, F-029)
         run: python3 -m unittest discover -s matrix -p "test_*.py" -v
+
+      - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
+        run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
+
+      - name: F-005 right-to-left tables - the patch script's unit tests + x2t carries w:bidiVisual both ways
+        run: |
+          set -euo pipefail
+          python3 scripts/test_patch_rtl_tables.py
+          node scripts/engine/x2t_bidi_visual_test.js vendor/x2t-wasm/x2t.js web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/cv.docx
+          python3 scripts/engine/make_rtl_direction_corpus.py "$RUNNER_TEMP/f005-direction-corpus"
+          python3 scripts/engine/table_direction.py --kept web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/minutes.docx
 
       - uses: actions/setup-java@v6
         with:
@@ -241,6 +262,26 @@ jobs:
 
       - name: Engine contract (every editor internal xr-host.js relies on is in the packaged editors)
         run: python3 scripts/check_contract.py web/xr-contract.json editors/src/main/assets/web/editors
+
+      - name: F-005 fix installed - right-to-left tables (w:bidiVisual) kept by the packaged Word engine
+        # scripts/patch_rtl_tables.py (run by assemble_web.sh) must be in word/sdk-all.js; the engine's own table
+        # reader / writer / CTablePr, cut from the packaged file, keep the flag (scripts/engine/rtl_tables_sdk_test.js);
+        # the same test on the unpatched file from the pinned package must still show the defect (the test can fail)
+        run: |
+          set -euo pipefail
+          SDK=editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+          python3 scripts/patch_rtl_tables.py --verify editors/src/main/assets/web/editors
+          node --check "$SDK"
+          node scripts/engine/rtl_tables_sdk_test.js "$SDK"
+          unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/word/sdk-all.js > "$RUNNER_TEMP/sdk-all.unpatched.js"
+          node scripts/engine/rtl_tables_sdk_test.js "$RUNNER_TEMP/sdk-all.unpatched.js" --expect-defect
+
+      - name: F-005 part 1 - each table saved with its effective direction; table styles without it; new tables
+        # x2t cannot write w:val="0": the packaged writer must give each table its effective direction (own flag, else
+        # its table style chain) as its own flag and never write it for a table style; Insert table / Convert text to
+        # table give a new table the owner decision's direction (scripts/engine/rtl_tables_direction_test.js)
+        id: f005direction
+        run: node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
 
       - uses: actions/setup-java@v6
         with:
@@ -382,14 +423,20 @@ jobs:
         include:
           - { api: 36, profile: pixel_6, suite: app, strict: "1", name: "API 36 phone (engine + UI + wiring)" }
           - { api: 29, profile: pixel_6, suite: app, strict: "0", name: "API 29 phone (engine + UI + wiring)" }
-          - { api: 36, profile: pixel_tablet, suite: app, strict: "1", name: "API 36 tablet (engine + UI + wiring)" }
+          # the tablet runs the engine suites without the lifecycle / kill runs (F-002: proven on the phone profile)
+          - { api: 36, profile: pixel_tablet, suite: app, strict: "1", engines: "gate cold spike rtl rtl-tables clipboard", name: "API 36 tablet (engine + UI + wiring)" }
           - { api: 36, profile: pixel_6, suite: keyboard, strict: "1", name: "API 36 keyboard corpus (layer on = gate)" }
           - { api: 33, profile: pixel_6, suite: keyboard, strict: "1", name: "API 33 keyboard corpus (layer on = gate)" }
+          # google_apis API 33 image = Android System WebView 109.0.5414.123, inside the 105-109 range that refuses
+          # the web clipboard: Copy / Cut / Paste (F-004, F-012) + typing safety EN / AR (scripts/ci/emulator-run.sh)
+          - { api: 33, profile: pixel_6, suite: clipboard, strict: "1", name: "API 33 clipboard + typing (WebView 109)" }
           - { api: 36, profile: pixel_6, suite: ci-release, strict: "1", name: "API 36 ciRelease (R8 build)" }
     env:
       OUT: out/${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
       # a SKIPPED engine test is a failure where the WebView runs the editor (scripts/engine/run-engine-tests.sh)
       STRICT_SKIP: ${{ matrix.strict }}
+      # the engine runs of the app suite (scripts/engine/run-engine-tests.sh); empty = its default, every run
+      XR_ENGINE_SUITES: ${{ matrix.engines }}
     steps:
       - uses: actions/checkout@v7
 
@@ -454,11 +501,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Independent check of the saved files (scripts/engine/check_engine.py)
-        if: ${{ always() && matrix.suite == 'app' }}
+        if: ${{ always() && (matrix.suite == 'app' || matrix.suite == 'clipboard') }}
         run: |
           set +e
           pip install --quiet pypdf
-          python3 scripts/engine/check_engine.py "$OUT/engine" --md "$OUT/check.md"; RC=$?
+          python3 scripts/engine/check_engine.py "$OUT/engine" --md "$OUT/check.md" \
+            ${{ matrix.suite == 'clipboard' && '--subset typing,clipboard' || '' }}; RC=$?
           [ -f "$OUT/check.md" ] && cat "$OUT/check.md" >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 

@@ -125,6 +125,7 @@ def main():
             continue
         row(what + " - XR.editor.ready", test, fmt(m), "<= 5000 ms", "PASS" if m["median"] <= EDITOR_TARGET else "FAIL")
         for key, label in (("editorLoadFirstMs", "XR.editor.load (loadUrl -> ready)"),
+                           ("editorLoadedFirstMs", "XR.editor.loaded (loadUrl -> the engine has the document)"),
                            ("editorWebViewFirstMs", "XR.editor.webview (WebView creation)")):
             if key in b["metrics"]:
                 row("&nbsp;&nbsp;" + label, test, fmt(b["metrics"][key]), "-", "reported")
