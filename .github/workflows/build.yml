@@ -143,8 +143,11 @@ jobs:
       - name: Stress harness self-test - WebView gate TOO_OLD = BLOCKED + update screen, a failed install stops (tools/stress)
         run: python3 -m unittest discover -s tools/stress -p "test_*.py" -v
 
-      - name: Real-user run script self-test - the tests start after MediaProvider's boot scan (scripts/realuser, A2.2)
+      - name: Real-user run script + report self-tests - the tests start after MediaProvider's boot scan (A2.2), a known failure is XFAIL, never a pass (scripts/realuser)
         run: python3 -m unittest discover -s scripts/realuser -p "test_*.py" -v
+
+      - name: Real-user known-failure rows on the JVM - B3.4 is XFAIL while F-015 reproduces, FAIL once it does not (realuser/jvm-test)
+        run: bash realuser/jvm-test/run.sh
 
       - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
         run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v

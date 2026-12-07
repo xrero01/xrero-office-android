@@ -234,8 +234,9 @@ test, not main. Their results are in `TEST-RESULTS-2026-12-05.md`; re-run them o
 4. The four harnesses on main, defaults pointing at main:
    - stress `lifecycle`: scenario 2 (rotate / fold typing, F-011) and scenario 3 (`kill-1s`, `dka`, `dka-switch`,
      `recents-swipe`, F-002) show no data loss;
-   - real-user: A (Open with + Recent, F-003 / F-008), B1.5 (Find, F-016), B3.3 (page pill, F-015), B4.0 and C
-     (Find on the phone and Share, F-009);
+   - real-user: A (Open with + Recent, F-003 / F-008), B1.5 (Find, F-016), B3.4 (the page label in edit mode, F-015:
+     XFAIL while it reproduces, FAIL "no longer reproduces" once fixed - B3.3 reads the reading view's capsule and does
+     not test F-015), B4.0 and C (Find on the phone and Share, F-009);
    - matrix: no "Process crashed" cell (F-029) and the foldable rows run (pixel_fold profile fixed in 3ec5e80);
    - web-roundtrip: `rtl_table.docx` and `rw_template_minutes_ar.docx` keep `bidiVisual` once F-005 is fixed in sdkjs.
 5. The debug APK's assets have no `C:/Users/` string (F-023).

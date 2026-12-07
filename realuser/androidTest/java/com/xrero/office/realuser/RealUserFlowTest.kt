@@ -186,6 +186,28 @@ class RealUserFlowTest {
 
     private fun firstNumber(t: String): Int = Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1
 
+    /**
+     * B3.4 - F-015 where the user meets it: in EDIT mode (after Edit, B4.9) the web status bar is shown (xr-host.js
+     * hides it only under html.xr-read) with its "Page X of Y" label. A finger scrolls the view away from the caret
+     * (Find left it on page 180; toward page 1 from the second half, else toward the end), then the label is read while
+     * the bar is visible. F-015 is OPEN (the label follows the caret): the row is XFAIL, never a PASS, so the reading
+     * view's B3.3 (the native capsule, which shows the right page) cannot close F-015; when the label follows the page
+     * on screen the row FAILS until F-015 is closed in the ledger (Known.f015). Read only: nothing is typed, the caret
+     * does not move.
+     */
+    private fun pageLabelInEditMode(ed: Ed) {
+        val before = page(ed).optInt("page", -1)
+        val back = before > PAGES / 2
+        repeat(6) { if (back) ed.swipeDown(300) else ed.swipeUp(300); sleep(150) }
+        sleep(1200)
+        val onScreen = page(ed).optInt("page", -1)
+        val w = try { ed.jsJson(Probes.PILL_SEEN) } catch (e: AssertionError) { JSONObject() }
+        val s = Report.shot("page-label-edit-mode")
+        val row = Known.f015(w.optString("text"), w.optBoolean("visible"), before, onScreen)
+        Report.step("B3.4", "edit mode: the web status bar's page label after a finger scroll (known failure F-015)",
+            row.status, row.detail, shots = listOf(s))
+    }
+
     /** the emulator renders with a software GPU (run-real-user.sh passes `-e gpu <emulator -gpu mode>`) */
     private val softwareGpu: Boolean
         get() = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("gpu", "").let {
@@ -435,6 +457,7 @@ class RealUserFlowTest {
 
         // B5: fix the typo on page 50 through the keyboard (first Edit: the document opened in the reading view)
         tapEdit("B4.9")
+        pageLabelInEditMode(ed)
         try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         Report.step("B5.0", "the editor takes the keyboard (tap on the page)", if (focused) "PASS" else "FAIL",

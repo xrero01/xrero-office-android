@@ -500,6 +500,13 @@ class Ed(val activity: EditorActivity, val how: String) {
         Kit.shell("input swipe $x ${r.top + (r.height() * 0.80).toInt()} $x ${r.top + (r.height() * 0.22).toInt()} $durationMs")
     }
 
+    /** a finger swipe down over the page (scrolls the document back up, toward page 1) */
+    fun swipeDown(durationMs: Int = 300) {
+        val r = webRect()
+        val x = r.left + r.width() / 2
+        Kit.shell("input swipe $x ${r.top + (r.height() * 0.22).toInt()} $x ${r.top + (r.height() * 0.80).toInt()} $durationMs")
+    }
+
     /**
      * Taps the page until the editor's own input has the focus and the test keyboard is connected. The test keyboard
      * (ScriptIme, the test APK's process) sometimes does not answer its first ping (run 47573914428, phone): it is
