@@ -331,6 +331,60 @@ class ExpectFail(unittest.TestCase):
         self.assertEqual(list(leg.failed), ['com.xrero.office.ui.WallTest#noWayPast'])
         self.assertIn('Home was reachable', leg.failed['com.xrero.office.ui.WallTest#noWayPast'])
 
+    def spike_leg(self, s, extra):
+        """engine.yml proof: EngineSpikeTest#r_ fails (F-015) in the first emulator leg, + extra files of that leg."""
+        leg_a, ups_a = EMU[0][0], EMU[0][2]
+        stack = 'java.lang.AssertionError: F-015: the label says 1\n\tat com.xrero.office.engine.EngineSpikeTest.r_(EngineSpikeTest.kt:1)'
+        s.files({f'{ups_a[0]}/instrument-spike.txt': r_output([
+            ('com.xrero.office.engine.EngineSpikeTest', 'a', 0, ''),
+            ('com.xrero.office.engine.EngineSpikeTest', 'r_', -2, stack)])})
+        s.files({f'{ups_a[0]}/{k}': v for k, v in extra.items()})
+        s.add_job(leg_a, ['Engine spike on the emulator'])
+        return ups_a[0]
+
+    def test_a_planned_kill_is_not_a_crash(self):
+        # scripts/engine/run-engine-tests.sh kill_run: a LifecycleKillTest phase-1 run ends in "Process crashed" BY
+        # DESIGN; it is kept as instrument-<case>.plannedkill.txt only once the test wrote that it reached its planned
+        # SIGKILL (scripts/ci/crash_guard.py skips it too) - proofs 47874471620 and 47874953105 counted it as a failure
+        kill = ('com.xrero.office.engine.LifecycleKillTest', 'a1_kill1sAfterHome')
+        s = Scenario()
+        up = self.spike_leg(s, {'instrument-kill-1s.plannedkill.txt': r_output([kill + (0, '')], crash_in=kill)})
+        ok, problems = s.verdict(r'EngineSpikeTest#r_', 'F-015')
+        self.assertTrue(ok, problems)
+        # a kill run that did NOT reach its planned kill keeps its name: its crash is a failure of the test
+        os.rename(pathlib.Path(s.dir) / up / 'instrument-kill-1s.plannedkill.txt', pathlib.Path(s.dir) / up / 'instrument-kill-1s.txt')
+        ok, problems = s.verdict(r'EngineSpikeTest#r_', 'F-015')
+        self.assertFalse(ok)
+        self.assertTrue(any('LifecycleKillTest#a1_kill1sAfterHome failed but was not announced' in p for p in problems), problems)
+
+    def test_a_quarantined_failure_counts_only_when_announced(self):
+        # run-engine-tests.sh quarantines a run of a known open defect (F-011, h_gboardKeyEventsThroughRotation): a
+        # normal run does not fail on it, so neither does a proof of something else; a proof that announces it counts it
+        gboard = 'java.lang.AssertionError: the editor closed while the key events were typed\n\tat com.xrero.office.engine.LifecycleTest.h(LifecycleTest.kt:1)'
+        run = r_output([('com.xrero.office.engine.LifecycleTest', 'h_gboardKeyEventsThroughRotation', -2, gboard)])
+        quarantine = '   QUARANTINED FAIL (F-011 open, not gating): lifecycle-gboard\n'
+        s = Scenario()
+        self.spike_leg(s, {'instrument-lifecycle-gboard.txt': run, 'quarantine.txt': quarantine})
+        ok, problems = s.verdict(r'EngineSpikeTest#r_', 'F-015')
+        self.assertTrue(ok, problems)
+        ok, problems = s.verdict(r'EngineSpikeTest#r_,LifecycleTest#h_gboardKeyEventsThroughRotation$', 'F-015|editor closed')
+        self.assertTrue(ok, problems)
+        ok, problems = s.verdict(r'EngineSpikeTest#r_,LifecycleTest#h_gboardKeyEventsThroughRotation$', 'F-015')
+        self.assertFalse(ok)
+        self.assertTrue(any('h_gboardKeyEventsThroughRotation failed for another reason' in p for p in problems), problems)
+        # the quarantine names one run: the same failure in a run it does not name counts
+        s = Scenario()
+        self.spike_leg(s, {'instrument-lifecycle-gboard.txt': run, 'quarantine.txt': quarantine.replace('lifecycle-gboard', 'lifecycle-other')})
+        ok, problems = s.verdict(r'EngineSpikeTest#r_', 'F-015')
+        self.assertFalse(ok)
+        self.assertTrue(any('h_gboardKeyEventsThroughRotation failed but was not announced' in p for p in problems), problems)
+        # the verdict lists what it did not count
+        s = Scenario()
+        self.spike_leg(s, {'instrument-lifecycle-gboard.txt': run, 'quarantine.txt': quarantine})
+        ok, problems, lines = expect_fail.verdict(s.wf, s.jobs, s.dir, r'EngineSpikeTest#r_', 'F-015')
+        md = expect_fail.markdown(ok, problems, lines, r'EngineSpikeTest#r_', 'F-015')
+        self.assertIn('LifecycleTest#h_gboardKeyEventsThroughRotation (F-011 open, not gating)', md)
+
     def build_scenario(self, more=()):
         """build.yml proof: ProofTest#fails in :app through the checks job's Gradle unit-test step."""
         s = Scenario(BUILD)
