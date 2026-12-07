@@ -71,8 +71,42 @@ adb shell rm -rf $DEV_OUT
 adb logcat -c || true
 
 BAD=0
+# The device's CPU time from /proc/stat, "<idle+iowait> <total>" (clock ticks, all CPUs).
+cpu_ticks() {
+  adb shell cat /proc/stat 2>/dev/null | tr -d '\r' | awk '/^cpu /{t=0; for (i=2; i<=NF; i++) t+=$i; print $5+$6, t; exit}'
+}
+# quiet <name>: wait until the emulator has settled - its CPUs at least QUIET_IDLE % idle in two 5 s windows in a row,
+# at most QUIET_MAX_S - before a cold-start / cold-open measurement. Right after the emulator booted and the ~300 MB
+# app was installed, the system's own post-boot work (system_server, GMS, the launcher, messaging, settings,
+# kcompactd ...) takes most of the 2 vCPUs for minutes: perf run 47776439248 (branch / normal) started the
+# baseline-profile launches 84 s after the emulator was up, in that window (the F-014 investigation of its traces:
+# other processes 3.0-5.4 s of CPU per launch, the device idle a median 30 ms), then the no-profile launches on a
+# calmer device, and its gate compared the two (2377 vs 1620 ms) - the emulator's start-up, not the profile. The
+# samples go to quiet-<name>.txt (report.py prints them with the row).
+QUIET_IDLE="${QUIET_IDLE:-80}"; QUIET_MAX_S="${QUIET_MAX_S:-600}"; QUIET_STEP_S="${QUIET_STEP_S:-5}"
+quiet() {
+  local name="$1" t0 ok=0 a b idle samples=""
+  t0=$(date +%s)
+  a=$(cpu_ticks)
+  while [ $(( $(date +%s) - t0 )) -lt "$QUIET_MAX_S" ]; do
+    sleep "$QUIET_STEP_S"
+    b=$(cpu_ticks)
+    idle=$(echo "$a $b" | awk '{dt=$4-$2; print (dt > 0) ? int(100 * ($3-$1) / dt) : 0}')
+    samples="$samples $idle"
+    a="$b"
+    if [ "$idle" -ge "$QUIET_IDLE" ]; then ok=$((ok + 1)); else ok=0; fi
+    [ "$ok" -ge 2 ] && break
+  done
+  if [ "$ok" -ge 2 ]; then
+    echo "quiet before $name: yes after $(( $(date +%s) - t0 )) s (idle % per 5 s:$samples)" | tee "$OUT/quiet-$name.txt"
+  else
+    echo "quiet before $name: NO - not $QUIET_IDLE % idle within $QUIET_MAX_S s (idle % per 5 s:$samples); measured anyway" | tee "$OUT/quiet-$name.txt"
+  fi
+}
 run() {
   local name="$1"; shift
+  local c0 c1
+  c0=$(cpu_ticks)
   echo "== am instrument $name ($*)"
   # created by the shell first, as the Android Gradle plugin does for additionalTestOutputDir
   adb shell mkdir -p $DEV_OUT/$name
@@ -87,12 +121,23 @@ run() {
     "$OUT/instrument-$name.txt" | head -40
   if grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|shortMsg=" "$OUT/instrument-$name.txt"; then BAD=1; fi
   if ! grep -qE "^OK \(|^Tests run:" "$OUT/instrument-$name.txt"; then echo "   (no test result line)"; BAD=1; fi
+  c1=$(cpu_ticks)
+  echo "$c0 $c1" | awk -v n="$name" '{dt=$4-$2; if (dt > 0) printf "device idle during %s: %d %% (app included)\n", n, 100 * ($3-$1) / dt}' \
+    | tee -a "$OUT/quiet-$name.txt"
 }
 
 if [ "$MODE" = profile ]; then
   run profile -e androidx.benchmark.enabledRules BaselineProfile -e class $TPKG.BaselineProfileGenerator
 else
-  run startup -e androidx.benchmark.enabledRules Macrobenchmark -e class $TPKG.StartupBenchmark
+  # one compilation state per run, each on a settled device (quiet, above); after the baseline-profile run, what ART
+  # compiled the app with (report.py: "speed-profile" = the profile was applied)
+  quiet startup-bp
+  run startup-bp -e androidx.benchmark.enabledRules Macrobenchmark -e class $TPKG.StartupBenchmark#coldStartToHomeBaselineProfile
+  adb shell dumpsys package dexopt 2>/dev/null | tr -d '\r' | grep -A6 "^ *\[$PKG\]" > "$OUT/dexopt-startup-bp.txt" || true
+  head -8 "$OUT/dexopt-startup-bp.txt"
+  quiet startup-none
+  run startup-none -e androidx.benchmark.enabledRules Macrobenchmark -e class $TPKG.StartupBenchmark#coldStartToHomeNoProfile
+  quiet editor
   run editor -e androidx.benchmark.enabledRules Macrobenchmark -e class $TPKG.EditorBenchmark
   adb shell am force-stop $PKG
   run memory -e class $TPKG.MemoryOpenTest

@@ -11,6 +11,9 @@ name: perf-fix
 #                 throws", measured in run 47643695452: 5590 / 5985 ms normal, 8436 / 8976 ms 2 GB), so round 2 (the
 #                 pre-warmed editor behind Home, the style gallery after the first paint) is measured against it. The
 #                 benchmark APK (HEAD's) has the cold opens and the opens from Home for both builds.
+#                 -f base=<commit or branch> compares HEAD with that commit instead (round 3: base=main). Then
+#                 scripts/perf/trace_draws.py reads the first cold open's Perfetto trace of every run: the app's
+#                 RenderThread frames and the WebView's draws before / after the engine has the document (diagnostics).
 #
 # Both builds of a pair get the runner-only CI test session + editor-log diagnostic of scripts/perf/engine_trace_preview.py
 # (never committed). No baseline profile is generated here (both builds equal: -e xr.profile optional); the profile
@@ -18,6 +21,11 @@ name: perf-fix
 # <branch>. No secrets.
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: "A/B base: a commit SHA or a branch name (empty = round 1's head, fix(ready): the bridge's screen check never throws)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -51,15 +59,22 @@ jobs:
           python3 scripts/perf/ab_report.py --self-test
           for s in scripts/perf/*.sh; do bash -n "$s"; done
 
-      - name: The commits compared (before fix(F-017) / head for the ready signal, round 1's head / head for the A/B)
+      - name: The commits compared (before fix(F-017) / head for the ready signal, base / head for the A/B)
         id: commits
+        env:
+          BASE_IN: ${{ inputs.base }}
         run: |
           set -euo pipefail
           FIX=$(git log --format=%H --grep='^fix(F-017)' -1 HEAD)
           [ -n "$FIX" ] || { echo "no fix(F-017) commit on this branch"; exit 1; }
           PRE=$(git rev-parse "$FIX^")
-          BASE=$(git log --format=%H --grep="^fix(ready): the bridge's screen check never throws" -1 HEAD)
-          [ -n "$BASE" ] || { echo "no round-1 head (fix(ready): the bridge's screen check never throws) on this branch"; exit 1; }
+          if [ -n "$BASE_IN" ]; then
+            BASE=$(git rev-parse --verify -q "$BASE_IN^{commit}" || git rev-parse --verify -q "origin/$BASE_IN^{commit}" || true)
+            [ -n "$BASE" ] || { echo "base '$BASE_IN': no such commit or branch"; exit 1; }
+          else
+            BASE=$(git log --format=%H --grep="^fix(ready): the bridge's screen check never throws" -1 HEAD)
+            [ -n "$BASE" ] || { echo "no round-1 head (fix(ready): the bridge's screen check never throws) on this branch"; exit 1; }
+          fi
           echo "fix=$FIX" >> "$GITHUB_OUTPUT"
           echo "pre=$PRE" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
@@ -131,7 +146,7 @@ jobs:
           done
           ls -l apks
 
-      - name: benchmarkRelease APKs (HEAD and BASE = round 1's head) + the benchmark APK, CI test session + log diagnostic
+      - name: benchmarkRelease APKs (HEAD and BASE) + the benchmark APK, CI test session + log diagnostic
         if: matrix.what == 'bench'
         run: |
           set -uo pipefail
@@ -229,7 +244,7 @@ jobs:
           retention-days: 14
 
   ab:
-    name: Before/after ${{ matrix.profile }} (base = round 1's head, head)
+    name: Before/after ${{ matrix.profile }} (base, head)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -282,6 +297,15 @@ jobs:
           python3 scripts/perf/ab_report.py out/ab --a base --b head --title "${{ matrix.profile }} (${{ matrix.ram }} RAM)" \
             --md out/ab/report.md --json out/ab/report.json
           [ -f out/ab/report.md ] && cat out/ab/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Where the CPU went in the first cold opens (Perfetto traces, diagnostics only)
+        if: ${{ always() }}
+        run: |
+          set +e
+          python3 -m pip install --quiet perfetto || echo "pip install perfetto failed: not analysed"
+          python3 scripts/perf/trace_draws.py out/ab --md out/ab/trace-draws.md
+          [ -f out/ab/trace-draws.md ] && cat out/ab/trace-draws.md >> "$GITHUB_STEP_SUMMARY"
           exit 0
 
       - uses: actions/upload-artifact@v7
