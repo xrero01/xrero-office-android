@@ -85,19 +85,34 @@ object Kit {
     fun warmHome(lang: String): MainActivity {
         val i = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("XR_TEST_SESSION", true)
         val home = inst.startActivitySync(i) as MainActivity
-        var started = false
-        inst.runOnMainSync {
-            EditorWarmup.unschedule()                            // Home's own (app-language) page: this test picks the language
-            EditorWarmup.release("test: a page for $lang")
-            started = EditorWarmup.start(home, lang)
+        try {
+            // no warm page starts while an editor page is there (EditorWarmup.start), and a closed editor keeps its page
+            // until its last save ended (at most 30 s): the editor of the test before may still be saving (run
+            // 47715397950, EngineSpikeTest#n right after #m - its page went 1.9 s after #m's editor was destroyed)
+            waitFor("the editor pages before this Home are gone", 45_000, 200) {
+                var n = 0
+                inst.runOnMainSync { n = EditorWarmup.openEditors() }
+                n == 0
+            }
+            var started = false
+            inst.runOnMainSync {
+                EditorWarmup.unschedule()                        // Home's own (app-language) page: this test picks the language
+                EditorWarmup.release("test: a page for $lang")
+                started = EditorWarmup.start(home, lang)
+            }
+            if (!started) throw AssertionError("the pre-warmed page did not start: ${EditorWarmup.lastLog}")
+            waitFor("the pre-warmed page booted (sdkjs waits for its document)", 180_000, 250) {
+                var st = ""
+                inst.runOnMainSync { st = EditorWarmup.state() }
+                st == "booted"
+            }
+            return home
+        } catch (t: Throwable) {
+            // Home goes with the failure: left open, the next warmHome's start reaches it as a new intent - no new
+            // activity, and startActivitySync waits its 45 s for one, hiding this failure behind its own (47715397950)
+            closeHome(home)
+            throw t
         }
-        if (!started) throw AssertionError("the pre-warmed page did not start: ${EditorWarmup.lastLog}")
-        waitFor("the pre-warmed page booted (sdkjs waits for its document)", 180_000, 250) {
-            var st = ""
-            inst.runOnMainSync { st = EditorWarmup.state() }
-            st == "booted"
-        }
-        return home
     }
 
     fun closeHome(home: MainActivity) {

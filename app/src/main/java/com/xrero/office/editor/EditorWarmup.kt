@@ -91,6 +91,12 @@ object EditorWarmup {
     /** for tests and the log: the key of the page waiting now, or null */
     fun key(): Key? = warm?.key
 
+    /**
+     * for tests: the editor engines that exist now. A closed editor counts until its page is gone, and that page stays
+     * while its last save still runs (at most EditorEngine's 30 s): no warm page starts before (see [start]).
+     */
+    fun openEditors(): Int = editors
+
     // ------------------------------------------------------------------------------------------- Home's side
 
     /** Home is on screen (MainActivity.onResume): a warm page starts [START_DELAY_MS] later, when allowed. */
@@ -150,7 +156,12 @@ object EditorWarmup {
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun start(activity: ComponentActivity, lang: String): Boolean {
-        if (warm != null || editors > 0) return false
+        if (warm != null || editors > 0) {
+            // said in the log (run 47715397950: the test's "did not start" had no reason - an editor closed just before
+            // was still saving, its page still there)
+            log("not started: " + if (warm != null) "a warm page is there already" else "$editors editor page(s) still there")
+            return false
+        }
         blocked(activity)?.let {
             log("not started: $it")
             return false

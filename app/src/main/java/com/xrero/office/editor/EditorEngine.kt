@@ -825,6 +825,15 @@ class EditorEngine(
             done?.invoke(SaveOutcome.NoEditor)
             return
         }
+        if (!ready && loadedMs < 0) {
+            // the page has no document yet (it opens): nothing of it can be unsaved, and it must not be asked - a
+            // pre-warmed page has its save entry before it has a document, and that threw ("reading 'asc_Save'"): Back
+            // while a document opened kept the editor open with "Couldn't save" (ui run 47720113773). A cold page has
+            // no save entry yet ("no save entry": NoEditor), so this is the answer a cold page gave.
+            log("save: the page has no document yet - nothing to save")
+            done?.invoke(SaveOutcome.NoEditor)
+            return
+        }
         // the waiter is in the list before the page can answer, so a fast save cannot end unseen
         var answered = false
         val waiter: ((SaveOutcome) -> Unit)? = done?.let { d -> { o: SaveOutcome -> if (!answered) { answered = true; d(o) } } }
