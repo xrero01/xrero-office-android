@@ -123,6 +123,8 @@ class EditorEngine(
     /** the first page was a pre-warmed one ([EditorWarmup], finding F-014): loaded behind Home, taken over here */
     var adopted = false
         private set
+    /** that pre-warmed page: its host and context point at this editor until [finishDestroy] lets go of them */
+    private var warmPage: EditorWarmup.Warm? = null
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -350,6 +352,7 @@ class EditorEngine(
         container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         web = w
         adopted = true
+        warmPage = warm
         removeScripts()
         scripts += warm.scripts
         reloads = 0
@@ -1253,17 +1256,28 @@ class EditorEngine(
         saveWaiters.clear()
         removeScripts()
         web?.let { destroyWebView(it) }
+        // a pre-warmed page's host and context pointed at this editor: they let go of it with the page
+        warmPage?.let {
+            it.host.detach()
+            it.context.baseContext = activity.applicationContext
+        }
+        warmPage = null
         log("editor closed")
         // [afterDestroy] closes the files-layer session the writes go through: only once the IO thread finished what
-        // it still has (a write that outlived the grace period), at most [IO_DRAIN_MS] later
+        // it still has (a write that outlived the grace period), at most [IO_DRAIN_MS] later. Whichever of the two
+        // posts runs first takes the other one off the main thread's queue: the delayed fallback, left there, held
+        // [then] - and through it the destroyed activity - for 15 s after every close (stress leaks, run 47776422829)
         val then = afterDestroy
         afterDestroy = null
         if (then != null) {
-            var ran = false
-            val once = Runnable {
-                if (!ran) {
-                    ran = true
-                    then()
+            val once = object : Runnable {
+                var ran = false
+                override fun run() {
+                    main.removeCallbacks(this)
+                    if (!ran) {
+                        ran = true
+                        then()
+                    }
                 }
             }
             if (background("closing") { main.post(once) }) main.postDelayed(once, IO_DRAIN_MS) else once.run()
