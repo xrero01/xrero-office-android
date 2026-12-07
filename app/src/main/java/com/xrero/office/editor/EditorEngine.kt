@@ -382,8 +382,10 @@ class EditorEngine(
     }
 
     private val client = object : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            routes.intercept(request.url)
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (BuildConfig.DEBUG) debugSlowRoute(request.url)
+            return routes.intercept(request.url)
+        }
 
         // the page never leaves the app's own host (a document's links are M4: opened outside, after a question)
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -498,6 +500,19 @@ class EditorEngine(
         "pick" -> picks.remove(token)?.let { it.first to ByteArrayInputStream(it.second) }
         "recover" -> restore?.takeIf { token.isNotEmpty() && token == recoverToken }?.let { "application/octet-stream" to it.bin.inputStream() }
         else -> null
+    }
+
+    /**
+     * Debug builds only (CI, M3): a slow device, on purpose (WebView IO thread). Every font file waits
+     * [debugFontDelayMs] (the document is open before its fonts are), and every request of the page waits
+     * [debugAssetDripMs], one request at a time (a load that keeps making progress, slowly).
+     */
+    private fun debugSlowRoute(url: Uri) {
+        if (url.host != AssetRoutes.HOST) return
+        val font = debugFontDelayMs
+        if (font > 0 && (url.path ?: "").startsWith("/app/fonts/")) Thread.sleep(font)
+        val drip = debugAssetDripMs
+        if (drip > 0) synchronized(DRIP) { Thread.sleep(drip) }
     }
 
     // ------------------------------------------------------------------------------------------- bridge commands
@@ -1305,6 +1320,16 @@ class EditorEngine(
          */
         @Volatile
         var debugOpenDelayMs = 0L
+        /** Debug builds only (CI): every font file the page reads (/app/fonts/<id>) waits this long first (M3). */
+        @Volatile
+        var debugFontDelayMs = 0L
+        /**
+         * Debug builds only (CI): every request of the page waits this long first, one request at a time - a load that
+         * keeps making progress, slowly, as on a busy device (M3).
+         */
+        @Volatile
+        var debugAssetDripMs = 0L
+        private val DRIP = Any()
         private const val CLOSED = "the editor has closed"
         /** idle seconds after which the IO thread ends (a new write starts it again) */
         private const val IO_IDLE_S = 10L
