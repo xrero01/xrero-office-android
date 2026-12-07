@@ -6,9 +6,10 @@ this repository's agents uses the owner's account, so every red run is an e-mail
 
 **Plainly: only the owner's setting (section 1, Email off) brings the Actions e-mails to 0.** The CI change on this
 branch (section 2) removes only the e-mails that come from pushes to main / integrate/** and from Maven Central 429s:
-about **5-15 % of today's e-mails** (section 0), and only once it has landed on main (section 6): until then it changes
-nothing for the owner. The rest come from agents' dispatches and from pushes to their own branches, which only the
-agents' own rules (section 3) or the owner's setting can stop.
+about **5-15 % of the e-mails of 6 Dec** (section 0). **It is on main since 7 Dec 2026** (landed by section 6 as one
+commit, `git log --grep 'one push = one run' origin/main`): main and every branch cut from main or merged with main
+since then have the **new layout** (section 3). The rest come from agents' dispatches and from pushes to their own
+branches, which only the agents' own rules (section 3) or the owner's setting can stop.
 
 ## 0. Where the e-mails came from (measured)
 
@@ -55,11 +56,11 @@ not from agents whose prompts cannot change any more. Arabic, for the owner:
 Whether GitHub counts a *cancelled* run as "failed" for that filter is not documented; with Email off it does not
 matter.
 
-## 2. What changed in CI (branch ci/quiet-notifications)
+## 2. What changed in CI (branch ci/quiet-notifications, on main since 7 Dec 2026)
 
 | Before | Now |
 |---|---|
-| A push to main started up to 10 runs (build + every module whose paths matched; 11 with crash.yml) | **1 run**: `build`. Its job `modules` calls every module workflow inside the same run; their jobs show as `engine / Engine spike API 36`, `ui / ...`, ... |
+| A push to main started up to 10 runs (build + every module whose paths matched; 11 with crash.yml, 12 with rtl-tables.yml) | **1 run**: `build`. Its job `modules` calls every module workflow inside the same run (engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, crash, rtl-tables); their jobs show as `engine / Engine spike API 36`, `ui / ...`, `crash / ...`, ... |
 | A push to integrate/** ran build only | build **and every module**, in the same one run (no path filter: nothing is skipped) |
 | Modules ran on main only when their paths changed | every module on every push to main / integrate/** (a superset) |
 | A dispatch of build on a ref cancelled the push run of that ref (same concurrency group) and the other way round | a dispatch has its own group per `modules` / `expect` input; pushes still supersede older pushes |
@@ -89,14 +90,14 @@ announced test that passes) ended red, its verdict naming all three.
 Not solved here, stated as limits:
 
 - the e-mails of section 0 that do not come from main / integrate pushes or from 429s;
-- every branch without this layout keeps its own workflow copies. On 6 Dec that is every branch of the running
-  release-candidate workflow: main a21af5e, integrate/rc3 fc4222a, fix/*, proof/*. Their build.yml has a bare
-  `workflow_dispatch:`, so `-f modules=...` or `-f expect=...` there answers HTTP 422, and their module workflows start
-  on a push to main only (with paths), never on a push to integrate/** (section 3 says how agents work there). The
-  push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml (fix/rtl-tables, integrate/**) fire on their own
-  branches until they are merged and converted. On integrate/rc3 (0e83f0d and fc4222a, 6 Dec) rtl-tables.yml already
-  has push [main, "integrate/**"] (no paths), so every rc3 push starts 2 runs there (build + rtl-tables: 47702082105 +
-  47702082077 at 21:09Z, 47708663285 + 47708663423 at 22:12Z) until Land converts it;
+- every branch without this layout keeps its own workflow copies: a branch last based on a main from before Land
+  (7 Dec 2026), e.g. integrate/rc1-rc3, fix/*, proof/*, feat/*, test/*, until it merges origin/main. Its build.yml has
+  a bare `workflow_dispatch:`, so `-f modules=...` or `-f expect=...` there answers HTTP 422, and its module workflows
+  start on a push to main only (with paths), never on a push to integrate/** (section 3 says how agents work there).
+  The push triggers of perf-fix.yml (fix/perf) and rtl-tables.yml (fix/rtl-tables, integrate/**) still fire on those
+  old branches (on integrate/rc3 up to 47fad63 every push started 2 runs: build + rtl-tables, e.g. 47702082105 +
+  47702082077 at 6 Dec 21:09Z); on main both are converted (crash.yml and rtl-tables.yml are build modules,
+  perf-fix.yml is dispatch-only);
 - every heavy-suite dispatch is its own run by design;
 - **a run superseded by a newer push to the same ref ends "cancelled"** (`cancel-in-progress: true` kept for push).
   GitHub's notification settings cover cancelled runs too, so with "Email" for all runs every superseded push is one
@@ -117,27 +118,29 @@ a branch whose build.yml has this branch's `modules` input (and calls every modu
 
     git fetch origin && git show origin/<branch>:.github/workflows/build.yml | grep -q '^      modules:' && echo new || echo old
 
-On 6 Dec 2026 every branch of the running release-candidate (RC) workflow answers **old**: main a21af5e,
-integrate/rc3 fc4222a, fix/crash, fix/perf and the other fix/* and proof/* branches. There build.yml has a bare
-`workflow_dispatch:` (`-f modules=...` and `-f expect=...` answer HTTP 422), and the module workflows (engine, ui,
-files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash on integrate/rc3) start on a push to main
-only, never on a push to integrate/**. Today only ci/quiet-notifications and its proof branch
-ci/quiet-notifications-proof answer **new** (checked over every origin branch); another branch does only after Land
-(section 6) has reached it, or when it was cut from main after Land.
+**Since Land (7 Dec 2026) main answers new**, and so does every branch cut from main or merged with origin/main since
+then. A branch last based on an older main answers **old** (on 7 Dec: integrate/rc1-rc3 - rc3 at 47fad63 is the last
+pre-Land main -, fix/*, proof/*, feat/*, test/*, docs/*). There build.yml has a bare `workflow_dispatch:`
+(`-f modules=...` and `-f expect=...` answer HTTP 422), and the module workflows (engine, ui, files, ime,
+editor-chrome, scan, webview-gate, qa-gates-selftest, crash) start on a push to main only, never on a push to
+integrate/**. **First choice: merge origin/main into such a branch**: it then has the new layout (a conflict in
+.github/workflows: keep main's triggers and both sides' steps; a workflow the branch adds with a push trigger on main /
+integrate/** is converted by rule 7, or ci-hygiene turns build red).
 
-**Integrators, old layout (every RC branch until Land):** keep dispatching every module workflow by its file name on
-the integration branch, **once per module per integration round**, after the round's last push:
+**Integrators, old layout (a branch that has not merged main since Land; the RC branches until 7 Dec):** keep
+dispatching every module workflow by its file name on the integration branch, **once per module per integration
+round**, after the round's last push:
 `gh workflow run engine.yml --ref integrate/rcN`, and the same for ui, files, ime, editor-chrome, scan, webview-gate,
 qa-gates-selftest and (where it exists) crash. A push to integrate/** runs build only there (plus rtl-tables on
 integrate/rc3). Without those dispatches the modules do not run before main is fast-forwarded: on integrate/rc3
 0e83f0d only build, rtl-tables, crash and web-roundtrip ran, and `green.py 0e83f0d` answers NO-EVIDENCE for
 editor-chrome, engine, files, ime, qa-gates-selftest, scan, ui and webview-gate. Only rules 1, 3 and 5 apply here.
 (green.py, rule 6, can read an old-layout commit too - it then looks for the push runs and the dispatches by name of
-build and of every workflow whose push could fire on main at that commit - but until Land it exists on this branch
-only.)
+build and of every workflow whose push could fire on main at that commit; it is on main since Land.)
 
-**Integrators, new layout (after Land):** push the integration branch; its single `build` run includes every module as
-`<module> / <job>` jobs. Do not dispatch module workflows separately there. Check a commit with
+**Integrators, new layout (main and every branch based on it since Land - the current layout):** push the
+integration branch; its single `build` run includes every module as `<module> / <job>` jobs. Do not dispatch module
+workflows separately there. Check a commit with
 `python3 scripts/ci/green.py <sha>` (section 4), not with `gh run list --workflow <module>.yml`.
 
 1. **One push = one run (old layout: one push = build + the module workflows its paths start on main).** Push to
@@ -209,9 +212,15 @@ main / integrate/** only; section 0 has every source.
 | | runs per push to main | runs per push to integrate/** | worst case e-mails per such push ("Email" + only failed) | with section 1 |
 |---|---|---|---|---|
 | before (a21af5e, 6 Dec 18:51Z) | 10 (11 once crash.yml lands) | 1 + about 10 dispatches per integration round | 10-11 | 0 |
-| now | 1 (2 when store/graphics/** changes) | 1 (all modules inside) | 1 | 0 |
+| now (main since Land, 7 Dec 2026) | 1 (2 when store/graphics/** changes) | 1 (all modules inside) | 1 | 0 |
 
 ## 6. Landing this branch on main (checklist)
+
+**Done on 7 Dec 2026**, exactly as below: pre-flight on ci/quiet-notifications (main 47fad63 merged in, crash.yml and
+rtl-tables.yml converted, one `build -f modules=all` dispatch green by green.py on the tested commit T), then one land
+commit S with T's tree and the then main as its only parent, pushed as a fast-forward. S's message names T and the
+green build run (`git log --grep 'one push = one run' origin/main`); undo = 3.4 with that S. The checklist stays as the
+recipe for the next change of this kind.
 
 Every push to main and to integrate/** then runs all modules (63 jobs, one of them the skipped expect-verdict, in run
 47693177460: 19:43Z-20:30Z; crash's 4 legs and rtl-tables' 1 more after step 2.2), and module results live in the build

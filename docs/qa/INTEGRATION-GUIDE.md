@@ -28,20 +28,22 @@ its `build` run to be green, then go on. A red step is fixed on the integration 
 rule: no new features beyond iOS 21.0 parity.
 
 CI on integrate/** and main (docs/qa/CI-NOTIFICATIONS.md section 3). First check the layout of the integration branch:
-`git show origin/<branch>:.github/workflows/build.yml | grep -q '^      modules:'` succeeds only once
-ci/quiet-notifications has landed on it (new layout).
+`git show origin/<branch>:.github/workflows/build.yml | grep -q '^      modules:'` succeeds on main since
+ci/quiet-notifications landed (7 Dec 2026) and on every branch cut from main or merged with origin/main since then
+(new layout, the current one). First choice for an old-layout integration branch: merge origin/main into it.
 
-- **Old layout** (every branch of the release-candidate workflow on 6 Dec 2026, main a21af5e and integrate/rc3 fc4222a
-  included): a push to integrate/** runs `build` only (plus rtl-tables on integrate/rc3). After the round's last push,
-  dispatch every module workflow by its file name on the integration branch, once per module per round (engine, ui,
-  files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash where it exists), and check that each is
-  green on the exact commit before main is fast-forwarded. `-f modules` and `-f expect` do not exist there (HTTP 422).
-- **New layout** (after Land): the push's single `build` run includes every module as `<module> / <job>` jobs (engine,
-  ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and every module converted at Land). Do not
-  dispatch module workflows separately on integrate/**: that duplicates runs and red-run e-mails to the owner. Check the
-  exact commit with `python3 scripts/ci/green.py <sha>` (exit 0 = build and every module green on that sha, with the
-  run and job ids it relied on). Planned failing proofs: `-f expect=fail` on the proof's own branch, never on
-  integrate/**.
+- **Old layout** (a branch last based on a main from before 7 Dec 2026 that has not merged origin/main since, e.g.
+  integrate/rc3 up to 47fad63): a push to integrate/** runs `build` only (plus rtl-tables on integrate/rc3). After the
+  round's last push, dispatch every module workflow by its file name on the integration branch, once per module per
+  round (engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest, and crash where it exists), and
+  check that each is green on the exact commit before main is fast-forwarded. `-f modules` and `-f expect` do not exist
+  there (HTTP 422).
+- **New layout** (main since 7 Dec 2026, and every branch based on it): the push's single `build` run includes every
+  module as `<module> / <job>` jobs (engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest,
+  crash, rtl-tables). Do not dispatch module workflows separately on integrate/**: that duplicates runs and red-run
+  e-mails to the owner. Check the exact commit with `python3 scripts/ci/green.py <sha>` (exit 0 = build and every
+  module green on that sha, with the run and job ids it relied on). Planned failing proofs: `-f expect=fail` on the
+  proof's own branch, never on integrate/**.
 
 | # | Branch @ head | What it brings | Trial merge (chained) | After the merge |
 |---|---|---|---|---|
@@ -175,9 +177,10 @@ crashes, and `setup-gboard-?.txt` needs a file name without `?` (the api36-table
 Done in integrate/rc2 (6 Dec 2026): every workflow above, plus stress, matrix and real-user, now tests the commit the
 run was started on unless an input names another ref (`perf` lost its `engine` row and `ENGINE_REF`, `web-roundtrip`
 lost `bridge_ref`: both pieces are in main). Heavy suites (perf, web-roundtrip, real-user, stress, matrix) run on
-demand only; the module gates (engine, ui, ime, webview-gate) run on demand and on a push to main that touches their
-paths (once ci/quiet-notifications has landed: on every push to main / integrate/**, inside that push's `build` run). The file name was already fixed on test/matrix (`Kit.attach` + a rename in the workflow); the job now fails on
-a CRASH or FAIL cell (`summarize.py --fail-on`, tested by `matrix/test_summarize.py` in build.yml).
+demand only; the module gates (engine, ui, ime, webview-gate, ...) run on demand and, since ci/quiet-notifications
+landed on 7 Dec 2026, on every push to main / integrate/** inside that push's `build` run (before: on a push to main
+that touched their paths). The file name was already fixed on test/matrix (`Kit.attach` + a rename in the workflow);
+the job now fails on a CRASH or FAIL cell (`summarize.py --fail-on`, tested by `matrix/test_summarize.py` in build.yml).
 
 ## 5. What the dry-run learned (integration/dryrun-1, 5 Dec 2026)
 
@@ -220,10 +223,10 @@ test, not main. Their results are in `TEST-RESULTS-2026-12-05.md`; re-run them o
 
 ## 6. After the last step: checks on main
 
-1. `python3 scripts/ci/green.py <main sha>` GREEN. New layout: main's push `build` run, with every module inside it
-   as `<module> / <job>` jobs (files, editor-chrome, ime, webview-gate, ...; do not dispatch them separately). Old
-   layout (before Land): build plus each module workflow's own run on that sha (its push run, or a dispatch by name
-   where the push's paths did not start it). In both: `perf` (dispatch-only: `gh workflow run perf.yml --ref main`)
+1. `python3 scripts/ci/green.py <main sha>` GREEN. New layout (main since 7 Dec 2026): main's push `build` run, with
+   every module inside it as `<module> / <job>` jobs (files, editor-chrome, ime, webview-gate, crash, rtl-tables, ...;
+   do not dispatch them separately). Old layout (a main sha from before 7 Dec 2026): build plus each module
+   workflow's own run on that sha (its push run, or a dispatch by name where the push's paths did not start it). In both: `perf` (dispatch-only: `gh workflow run perf.yml --ref main`)
    green on that sha. See docs/qa/CI-NOTIFICATIONS.md sections 3 and 4.
 2. `tools/qa/check_tags.py` PASS for app, ui, editor-chrome and files (and qa-tests).
 3. `release.yml` with `emulator_smoke=true`: the ciRelease (R8) APK opens a blank document and the editor is on
