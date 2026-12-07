@@ -19,9 +19,12 @@ name: rtl-tables
 #             scripts/engine/make_rtl_layout_corpus.py's documents; Node Playwright of the same version as the Python one):
 #             FIX: every check passes (order, pixels, taps, keys, column selection, insert, resize, typing safety in a
 #             cell); LAYOUT-CONTROL (FIX's word/sdk-all.js without part 2 - its recorded input, so part 2 is the only
-#             difference): the order and pixel checks must FAIL; and every left-to-right document (ltr_layout.docx, the
-#             English gallery templates with tables, the corpus files without a right-to-left table) must be drawn
-#             byte-identically by both engines.
+#             difference): the order and pixel checks must FAIL; CELL-BOUNDS-CONTROL (FIX's word/sdk-all.js with only its
+#             cell-bounds edit undone = the round-1 engine, sdk-all.js 2fa3ea24): a picture in a right-to-left cell
+#             (rtl_picture.docx) must be cut off and not selectable at its visual left part (the 3 picture checks FAIL,
+#             every picture-setup check passes); and every left-to-right document (ltr_layout.docx, ltr_picture.docx -
+#             pictures in table cells -, the English gallery templates with tables, the corpus files without a
+#             right-to-left table) must be drawn byte-identically by both engines.
 # No secrets, no signing, nothing published.
 on:
   workflow_dispatch:
@@ -268,6 +271,36 @@ jobs:
           node scripts/engine/rtl_table_layout_check.js check --web editors/src/main/assets/web \
             --sdk out/layout-control/editors/sdkjs/word/sdk-all.js --corpus out/layout/corpus --out out/layout/control --expect defect
 
+      - name: F-005 part 2 - CELL-BOUNDS-CONTROL (FIX without the cell-bounds edit) cuts off a picture in a right-to-left cell
+        id: cellboundscontrol
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # FIX's own word/sdk-all.js with only the cell-bounds edit undone (CTableCell.GetPageBounds logical again)
+          python3 - editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js out/cellbounds-control/editors/sdkjs/word/sdk-all.js <<'PY'
+          import importlib.util, os, sys
+          spec = importlib.util.spec_from_file_location("layout", "scripts/patch_rtl_table_layout.py")
+          L = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(L)
+          src, dst = sys.argv[1], sys.argv[2]
+          s = L.read(src)
+          nl = L.newline(s)
+          _, anchor, repl, count = next(e for e in L.EDITS if e[0] == "cell-bounds")
+          anchor, repl = anchor.replace(L.LF, nl), repl.replace(L.LF, nl)
+          assert L.markers(s) == L.expected() and s.count(repl) == count, "FIX does not hold every layout edit"
+          s = s.replace(repl, anchor)
+          m, want = L.markers(s), dict(L.expected(), **{"cell-bounds": 0})
+          assert m == want and s.count(anchor) == count, ("not FIX minus the cell-bounds edit", m)
+          os.makedirs(os.path.dirname(dst), exist_ok=True)
+          with open(dst, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+              f.write(s)
+          print("CELL-BOUNDS-CONTROL word/sdk-all.js: FIX %s without the cell-bounds edit -> %s" % (L.sha(L.read(src)), L.sha(s)))
+          PY
+          node scripts/engine/rtl_table_layout_check.js check --web editors/src/main/assets/web \
+            --sdk out/cellbounds-control/editors/sdkjs/word/sdk-all.js --corpus out/layout/corpus --out out/layout/cellbounds-control \
+            --expect picture-defect --only picture
+
       - name: F-005 part 2 - left-to-right documents drawn byte-identically with and without part 2
         id: layoutsame
         if: ${{ always() }}
@@ -279,7 +312,7 @@ jobs:
               z = zipfile.ZipFile(f)
               return b"<w:tbl>" in z.read("word/document.xml") and any(
                   b"bidiVisual" in z.read(n) for n in z.namelist() if n.endswith(".xml"))
-          docs = ["out/layout/corpus/ltr_layout.docx"] + sorted(glob.glob("web/templates/en/gallery/*.docx"))
+          docs = ["out/layout/corpus/ltr_layout.docx", "out/layout/corpus/ltr_picture.docx"] + sorted(glob.glob("web/templates/en/gallery/*.docx"))
           docs += sorted(f for f in glob.glob("out/roundtrip/corpus/*.docx") if not rtl_tables(f))
           print("left-to-right documents:", docs)
           sys.exit(subprocess.run(["node", "scripts/engine/rtl_table_layout_check.js", "same", "--web", "editors/src/main/assets/web",
@@ -300,7 +333,7 @@ jobs:
             echo "## CONTROL (word/sdk-all.js of the pinned package, no fix)"
             [ -f out/roundtrip/control/report.md ] && sed -n '1,30p' out/roundtrip/control/report.md || echo "no report"
             echo
-            echo "## F-005 part 2 - layout (scripts/engine/rtl_table_layout_check.js): FIX, LAYOUT-CONTROL, left-to-right unchanged"
+            echo "## F-005 part 2 - layout (scripts/engine/rtl_table_layout_check.js): FIX, LAYOUT-CONTROL, CELL-BOUNDS-CONTROL, left-to-right unchanged"
             python3 - <<'PY' || true
           import glob, json
           for f in sorted(glob.glob("out/layout/*/results-*.json")):
@@ -331,6 +364,7 @@ jobs:
           test "${{ steps.layoutsetup.outcome }}" = "success" || { echo "::error::F-005 part 2: the layout control / corpus / Node Playwright setup failed"; exit 1; }
           test "${{ steps.layoutfix.outcome }}" = "success" || { echo "::error::F-005 part 2: a layout check failed on FIX (out/layout/fix/results-check-fix.json)"; exit 1; }
           test "${{ steps.layoutcontrol.outcome }}" = "success" || { echo "::error::F-005 part 2: the layout control did not show the defect (out/layout/control)"; exit 1; }
+          test "${{ steps.cellboundscontrol.outcome }}" = "success" || { echo "::error::F-005 part 2: the cell-bounds control did not show exactly the cut-off picture (out/layout/cellbounds-control)"; exit 1; }
           test "${{ steps.layoutsame.outcome }}" = "success" || { echo "::error::F-005 part 2: a left-to-right document is drawn differently, or the engines are not fixed / unfixed (out/layout/same)"; exit 1; }
           python3 - <<'PY'
           import json, os, sys

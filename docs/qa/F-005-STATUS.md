@@ -12,7 +12,8 @@ branch cannot change the ledger branch, so the proposed text is here.
   the left. Land `fix/rtl-tables` only as "F-005 part 1".
   * Spike (7 Dec 2026): branch `spike/rtl-table-layout`, `scripts/patch_rtl_table_layout.py`. This is a build-time
     patch after part 1, with no editors zip rebuild. It draws these tables mirrored and makes taps, keys, selection,
-    the ruler and insert work on the mirrored picture.
+    the ruler and insert work on the mirrored picture. Round 2 (8 Dec 2026): a picture, shape or chart in a
+    right-to-left cell is clipped and hit-tested at the cell's visual place (`cell-bounds`).
   * Design, known limits and how iOS / Windows apply it: `docs/ios-notes/F-005-part2.md`.
   * Part 2 stays OPEN on `main` until that branch lands.
 * **One owner decision is pending.** It is about the direction of a table the user inserts in an Arabic document. The

@@ -56,7 +56,7 @@ F is applied only where table geometry meets the screen or the pointer. Every ch
 
 For a left-to-right table every changed line computes what it computed before.
 
-### Geometry (13 text edits in 32 places, each marked `/*XR-RTL-LAYOUT:<name>*/`)
+### Geometry (14 text edits in 33 places, each marked `/*XR-RTL-LAYOUT:<name>*/`)
 
 | edit | where | what |
 |---|---|---|
@@ -64,11 +64,29 @@ For a left-to-right table every changed line computes what it computed before.
 | `content` (5), `content-vmerge` (1) | `private_RecalculatePage` | each cell content box `[X_content_start, X_content_end]` is put at `[F(end), F(start)]`; the engine lays the text out as usual inside the mirrored box |
 | `clip` (3), `vtext-start` / `vtext-end` (2+2) | the same | the clip and vertical-text frames of a cell are mirrored |
 | `bounds` (1) | `private_RecalculatePage` | the page `Bounds` (hit areas, the table track / move handle) are mirrored |
+| `cell-bounds` (1) | `CTableCell.GetPageBounds` | a cell's page bounds are its VISUAL rectangle `[XrCellX(0), XrCellX(1)]` (see below) |
 | `wrap-range` (1) | the text-wrap range of a table | mirrored |
 | `updown` (12) | `MoveCursorUp/Down`, `...ToLastRow/FirstRow` | the column under the caret is found with the logical X |
 | `border-start`, `border-move` (1+1) | border drag in the document | the drag runs in logical X from its first point on |
 | `add-column` (1) | `AddTableColumn` | Insert column left / right insert on the VISUAL side (logical `bBefore` flipped) |
 | `helpers` (1) | after `private_GetTableCellsBackgroundFrames` (end of `TableDraw.js`) | the helper block below |
+
+### Pictures, shapes and charts in a cell (`cell-bounds`, round 2)
+
+`ParaDrawing.GetClipRect` returns `CTableCell.GetPageBounds` for a drawing in a table cell. That rectangle is the
+clip of the drawing (`CImageShape` / `CShape` / `CChartSpace` draw: `AddClipRect`) and its hit area
+(`checkHitToBounds`). In round 1 it stayed LOGICAL: in a right-to-left table, the part of a drawing outside its
+cell's logical place was cut off and could not be tapped. In a 27 % / 73 % table (minutes.docx) with a 110 mm
+picture in the wide cell, the picture was drawn only from x 66 mm instead of 27 mm, and a tap on its left third
+did not select it.
+
+- The fix computes `nL` / `nR` with `XrCellX`, the same function as the cell content clip, so it returns exactly
+  the engine's value for a left-to-right table.
+- No double mirroring: the only other caller, `CInlineLevelSdt.StretchFormToCell`, reads only the width and
+  height. Neither caller runs inside a pointer-to-logical wrapper (`private_GetCellByXY`,
+  `private_CheckHitInBorder`), so it needs no `XrLog` guard. It maps logical to screen, like `GetCellPageContentFrame`.
+- Proof: the round-1 engine is FIX with only this edit undone (sdk-all.js `2fa3ea24...`). rtl-tables.yml runs it
+  as CELL-BOUNDS-CONTROL and requires the 3 picture checks to fail and every setup check to pass.
 
 ### The helper block (wrappers around the engine's own methods)
 
@@ -107,8 +125,8 @@ For a left-to-right table every changed line computes what it computed before.
 2. Run `python3 scripts/patch_rtl_table_layout.py <editors dir>`, then `--verify`.
    - It needs part 1, and refuses a file without it or a half-patched file.
    - It is idempotent, and handles CRLF and LF.
-   - Expected result: SHA-256 `2fa3ea248747cb4933ce112f3cab795a4e98c64672c0c22e145d41c85670fa51`. KNOWN in the script
-     fails the build on any other result for that input.
+   - Expected result: SHA-256 `504c8244abe3120898157d9bc2bc15db93698e3de2de1c61dc0759e2ebaa521c` (round 2; round 1
+     without `cell-bounds` was `2fa3ea24...`). KNOWN in the script fails the build on any other result for that input.
 3. The script is platform-neutral (plain text anchors in the bundle). Windows ships the same sdkjs 9.4: apply it to
    the desktop editors' `word/sdk-all.js` in the same order. If your input SHA differs, the anchors still decide: each
    must match exactly the expected number of times, or the script stops.
@@ -117,7 +135,12 @@ For a left-to-right table every changed line computes what it computed before.
      folder; it only needs a bridge mock. It covers order, pixels, 15 taps (merged, nested, LTR, repeated header, a
      row split over a page break), Tab / Shift+Tab and arrows, column selection, insert left / right / row, document
      and ruler border drag (each undone), typing safety in a cell, and saving.
-   - `same` mode: left-to-right documents drawn byte-identically by both engines.
+   - Pictures (round 2): `rtl_picture.docx`, a 40 / 120 mm right-to-left table with a picture in each cell. The
+     wide picture must be drawn whole (magenta pixels across its full width), its clip rectangle must hold it, and
+     a click 5 mm inside its visual left edge must select it. `--expect picture-defect --only picture` is the
+     control for an engine without `cell-bounds`.
+   - `same` mode: left-to-right documents drawn byte-identically by both engines, including `ltr_picture.docx`
+     (pictures in left-to-right cells).
    - On a device, the equivalent of `RtlTablesTest#rightToLeftTablesAreDrawnMirrored`:
      - a real tap 6 mm inside the right edge of minutes.docx table 1, row 2, must land in cell 0;
      - Tab must go to cell 1, drawn on the left;
@@ -125,6 +148,10 @@ For a left-to-right table every changed line computes what it computed before.
        file. Read the saved paragraph as the text of all its `w:t`: the engine saves each typed word as its own run
        (on main too), so a typed sentence is never one `w:t`;
      - the saved file must keep 2 `w:bidiVisual` tables.
+   - On a device, the equivalent of `RtlTablesTest#pictureInRightToLeftCellIsDrawnWholeAndTappable`: minutes.docx
+     with a 110 x 15 mm picture in table 1, row 2, wide cell. The page as the engine draws it must be magenta
+     across the whole picture, its clip rectangle must hold it, and a real tap 5 mm inside its visual left edge must
+     select it.
 
 ## Known limits of this version
 
@@ -144,7 +171,10 @@ For a left-to-right table every changed line computes what it computed before.
 The sections above stay valid whatever the verdict. For the final verdict and the run links, see the spike report.
 
 - Local (headless Chromium, the packaged web folder):
-  - FIX: 62 of 62 checks PASS;
+  - FIX: 62 of 62 checks PASS (round 1); 76 of 76 with the picture checks (round 2, engine `504c8244...`);
+  - the round-1 engine (`2fa3ea24...`) on `rtl_picture.docx`: the wide picture is drawn from x 65.25 mm instead of
+    30 mm, its clip starts at 65.01 mm, and a click 5 mm inside its left edge selects nothing
+    (`--expect picture-defect`);
   - the engine without part 2: the order and pixel checks fail (`--expect defect`);
   - 11 left-to-right documents drawn identically;
   - minutes.docx: the device test's tap lands in cell 0 with the fix and cell 1 without.

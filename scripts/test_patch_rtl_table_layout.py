@@ -9,7 +9,9 @@ The helper block's JavaScript (node): a stub CTable with every wrapped method, t
   - every graphics primitive the table drawing code uses, mirrored (vertical line rules Left 0 <-> Right 2, the two
     ends of a horizontal line and their join extensions swapped, rectangles by their far edge, path points);
   - a left-to-right table: every wrapper passes its arguments and results through unchanged;
-  - the ruler's visual markup (columns / margins reversed) and a border moved on it -> the engine's logical markup.
+  - the ruler's visual markup (columns / margins reversed) and a border moved on it -> the engine's logical markup;
+  - a cell's page bounds (CTableCell.GetPageBounds, the clip and hit area of a picture in it, edit "cell-bounds"):
+    its visual rectangle for a right-to-left table, the engine's own value for a left-to-right one.
 The patched engine itself: scripts/engine/rtl_table_layout_check.js (rtl-tables.yml, real word/sdk-all.js, Chromium)."""
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stdout
@@ -61,6 +63,8 @@ class PatchRtlTableLayout(unittest.TestCase):
             self.assertEqual(s.count("this.XrUpDownX(X) <= CellInfo.X_grid_end"), 12)
             self.assertEqual(s.count("this.XrCellX(Page, CellMetrics, 0), this.XrCellX(Page, CellMetrics, 1)"), 3)
             self.assertIn("bBefore = !bBefore;", s)
+            self.assertEqual(s.count("var nL = oTable.XrCellX(oPage, oCellInfo, 0);"), 1)
+            self.assertEqual(s.count("var nR = oTable.XrCellX(oPage, oCellInfo, 1);"), 1)
             if nl == "\r\n":
                 self.assertEqual(s.count("\r\n"), s.count("\n"), "line ends stay CRLF")
             rc, out = self.run_quiet(P.verify, self.dir)
@@ -180,12 +184,22 @@ out.visual = {X: v.X, Cols: v.Cols.slice(), Margins: v.Margins, CurCol: v.CurCol
 v.Cols[1] += 5; calls = [];
 r.Update_TableMarkupFromRuler(v, true, 2);
 out.ruler = {X: calls[0][1][0].X, Cols: calls[0][1][0].Cols, index: calls[0][1][2]};
+// a cell's page bounds: the patched lines of CTableCell.GetPageBounds and the engine's own, for cell 2 of the grid
+var cellBounds = new Function('oTable', 'oPage', 'oCellInfo', CELL_BOUNDS + 'return [nL, nR];');
+var cellBoundsEngine = new Function('oPage', 'oCellInfo', CELL_BOUNDS_ENGINE + 'return [nL, nR];');
+var info = {X_cell_start: 25, X_cell_end: 70};
+out.cellBounds = {rtl: cellBounds(r, r.Pages[0], info), ltr: cellBounds(l, l.Pages[0], info), engine: cellBoundsEngine(l.Pages[0], info)};
 console.log(JSON.stringify(out));
 """
 
 
 def helpers_js():
     return P.HELPERS
+
+
+def cell_bounds_js():
+    _, anchor, repl, _ = next(e for e in P.EDITS if e[0] == "cell-bounds")
+    return "var CELL_BOUNDS = %s, CELL_BOUNDS_ENGINE = %s;\n" % (json.dumps(repl), json.dumps(anchor))
 
 
 def wrapped_names():
@@ -197,7 +211,7 @@ def wrapped_names():
 class HelperBlock(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        src = STUB % json.dumps(wrapped_names()) + helpers_js() + TEST
+        src = STUB % json.dumps(wrapped_names()) + helpers_js() + cell_bounds_js() + TEST
         r = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
             raise AssertionError("node failed:\n" + r.stderr[-3000:])
@@ -237,6 +251,10 @@ class HelperBlock(unittest.TestCase):
                                                 ["private_CheckHitInBorder", [177, 10, 0]],
                                                 ["GetCellPageContentFrame", [0, 0, 0]]])
         self.assertEqual(self.out["frame"], {"X": 157, "XLimit": 177})
+
+    def test_cell_page_bounds_are_the_visual_rectangle(self):
+        # cell 2 of the grid [25, 70, 105, 135] at Page.X 46: logical x 71 .. 116; right-to-left F(X) = 227 - X
+        self.assertEqual(self.out["cellBounds"], {"rtl": [111, 156], "ltr": [71, 116], "engine": [71, 116]})
 
     def test_ruler_markup(self):
         self.assertEqual(self.out["visual"], {"X": 46, "Cols": [30, 35, 45, 25], "CurCol": 3,

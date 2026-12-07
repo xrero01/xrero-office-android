@@ -21,7 +21,8 @@ TableSumGrid[last]; F(F(X)) = X). It is applied where table geometry meets the s
 else:
   * position: an inline table's grid box is mirrored inside its column (reversed jc, tblInd from the right);
   * cell content: each cell's content box (Reset, clip, vertical-text frame, the frame of a cell's next page) is put
-    at F(...) - the text inside is laid out by the engine as usual, in its mirrored box;
+    at F(...) - the text inside is laid out by the engine as usual, in its mirrored box; a cell's page bounds
+    (CTableCell.GetPageBounds: the clip and hit area of a picture, shape or chart in the cell) are its visual rectangle;
   * page bounds of the table (hit areas, the table track / move handle, text wrap) are mirrored;
   * drawing: table background, cell shading and every border are drawn by the engine's OWN code through a graphics
     proxy that mirrors each primitive (x -> F(x), the Left / Right line rules swapped) - so the logical left border of
@@ -459,6 +460,18 @@ EDITS = [
      "Page.X + CellMetrics.X_cell_start, Page.X + CellMetrics.X_cell_end",
      "this.XrCellX(Page, CellMetrics, 0), this.XrCellX(Page, CellMetrics, 1) /*XR-RTL-LAYOUT:clip*/",
      3),
+    # CTableCell.GetPageBounds: a cell's rectangle on a table page. ParaDrawing.GetClipRect makes it the clip and the
+    # hit area of every inline / wrapped picture, shape and chart in the cell (CImageShape / CShape / CChartSpace draw
+    # -> AddClipRect, checkHitToBounds): left logical, the part of a drawing outside the cell's LOGICAL place was cut
+    # off and could not be tapped (a 27 % / 73 % table with a picture in its wide cell lost the picture's left third).
+    # Its only other caller, CInlineLevelSdt.StretchFormToCell, reads the width and height alone.
+    ("cell-bounds",
+     "\tvar nL = oPage.X + oCellInfo.X_cell_start;\n"
+     "\tvar nR = oPage.X + oCellInfo.X_cell_end;\n",
+     "\tvar nL = oTable.XrCellX(oPage, oCellInfo, 0); /*XR-RTL-LAYOUT:cell-bounds - the cell's visual rectangle: the clip "
+     "and hit area of a drawing in it*/\n"
+     "\tvar nR = oTable.XrCellX(oPage, oCellInfo, 1);\n",
+     1),
     ("vtext-start",
      "Cell.Temp.X_cell_start = Page.X + CellMetrics.X_cell_start;",
      "Cell.Temp.X_cell_start = this.XrCellX(Page, CellMetrics, 0); /*XR-RTL-LAYOUT:vtext-start*/",
@@ -531,7 +544,7 @@ EDITS = [
 # input fails the build; --verify notes a result that is not recorded here)
 KNOWN = {
     "df197a8939c9346d395530a3ec36fb18c34a93a0f14dd24f7c4529488961a46a":
-        "2fa3ea248747cb4933ce112f3cab795a4e98c64672c0c22e145d41c85670fa51",
+        "504c8244abe3120898157d9bc2bc15db93698e3de2de1c61dc0759e2ebaa521c",
 }
 
 

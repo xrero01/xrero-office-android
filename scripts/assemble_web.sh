@@ -40,7 +40,7 @@ if compgen -G "$ROOT/web-android/*.js" >/dev/null; then cp "$ROOT"/web-android/*
 "$PY" "$ROOT/scripts/patch_rtl_tables.py" "$OUT/editors"
 # Android (F-005 part 2): right-to-left Word tables are DRAWN mirrored, as Word lays them out (the first cell on the
 # right, left / right borders and cell margins swapped) and taps, keys, selection, the ruler and border drags work on
-# that picture; sdkjs 9.4 reads w:bidiVisual (part 1) but never lays a table out by it.
+# that picture, pictures in a cell included; sdkjs 9.4 reads w:bidiVisual (part 1) but never lays a table out by it.
 # scripts/patch_rtl_table_layout.py (after part 1, which it needs; anchors must match exactly, or the build fails).
 # For iOS / Windows: docs/ios-notes/F-005-part2.md
 "$PY" "$ROOT/scripts/patch_rtl_table_layout.py" "$OUT/editors"
