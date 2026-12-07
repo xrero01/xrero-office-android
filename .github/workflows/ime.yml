@@ -10,28 +10,12 @@ name: ime
 # InputConnection call + every DOM input event), the .docx files and the screenshots in the artifacts.
 # API 29's stock WebView (74) is below the app's minimum (105): the app shows "Update Android System WebView" there,
 # so that job runs the control replay only and reports the editor as NOT RUN (never as a pass).
-# Runs on pushes to main that touch the keyboard layer, the editor host, the corpus or the build (main's build.yml
-# runs the corpus gate on every push; this is the full replay with the baseline / fix comparison), and on demand for
-# any branch: gh workflow run ime.yml --ref <branch>. No secrets.
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push
+# (build.yml's own keyboard jobs run the corpus gate; this is the full replay with the baseline / fix comparison;
+# called, it uses the default modes and ids). On demand for any branch: gh workflow run ime.yml --ref <branch>
+# [-f modes=.. -f ids=..] (or build.yml -f modules=ime). No secrets.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "web-android/**"
-      - "vendor/**"
-      - "scripts/editors.lock"
-      - "scripts/assemble_web.sh"
-      - "app/src/main/java/com/xrero/office/editor/**"
-      - "app/src/main/java/com/xrero/office/bridge/**"
-      - "app/src/androidTest/**"
-      - "scripts/ime/**"
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - ".github/workflows/ime.yml"
+  workflow_call:
   workflow_dispatch:
     inputs:
       modes:
@@ -45,7 +29,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ime-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'ime' && format('ime-{0}', github.ref) || format('ime-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -93,7 +80,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleDebugAndroidTest
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace assembleDebug assembleDebugAndroidTest
 
       - uses: actions/upload-artifact@v7
         with:

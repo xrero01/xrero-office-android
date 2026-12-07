@@ -1,39 +1,44 @@
 name: engine
+run-name: ${{ inputs.expect == 'fail' && format('engine EXPECTED-FAIL proof - {0}', inputs.expect_failing) || '' }}
 # M1 engine spike (plan section 10): the editor WebView hosted natively (WebViewAssetLoader routes, the
 # addWebMessageListener bridge, xr-bridge-android.js + the shared xr-host.js at document start), open + save through
 # x2t WebAssembly, renderer-loss recovery, ON_STOP save - tested on CI emulators (API 36 and 29) with the typing-safety
 # sequence typed through the real keyboard path (test keyboard ScriptIme replaying recorded InputConnection calls).
-# Runs on pushes to main that touch the engine, the web layer it hosts or the build (main's build.yml runs the same
-# engine suite on every push; this is the module's own deeper run), and on demand for any branch:
-#   gh workflow run engine.yml --ref <branch>
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter,
+# one run per push (build.yml's own emulator jobs run the same engine suite; this is the module's own deeper run).
+# On demand for any branch, on its own or inside build:
+#   gh workflow run engine.yml --ref <branch>      gh workflow run build.yml --ref <branch> -f modules=engine
+# A proof that must fail as announced: -f expect=fail -f expect_failing='<fq.Class#method regex>' [-f expect_reason=..]
+# (docs/qa/CI-NOTIFICATIONS.md; the run is green only when exactly those tests failed and nothing else did, in any
+# module; refused on main and integrate/**).
 # No secrets, debug builds only (+ an unsigned release bundle for its size).
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "app/src/**"
-      - "editors/**"
-      - "web/**"
-      - "web-android/**"
-      - "vendor/**"
-      - "scripts/editors.lock"
-      - "scripts/assemble_web.sh"
-      - "scripts/check_contract.py"
-      - "scripts/engine/**"
-      - "scripts/gates/**"
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - ".github/workflows/engine.yml"
+    inputs:
+      expect:
+        description: "pass = a normal run; fail = a proof that must fail exactly as announced (expect_failing, expect_reason)"
+        type: choice
+        options: [pass, fail]
+        default: pass
+      expect_failing:
+        description: "expect=fail: comma-separated regexes on fq.Class#method; each must match at least one failed test, and nothing else may fail"
+        type: string
+        default: ""
+      expect_reason:
+        description: "expect=fail: a regex every matched failure's message or stack must contain (empty = any)"
+        type: string
+        default: ""
+  # build.yml calls it with no inputs: inputs.expect is empty there, so a called run is always a normal run
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: engine-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'engine' && format('engine-{0}', github.ref) || format('engine-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +46,25 @@ jobs:
     name: Bridge checks, unit tests, lint, debug + test APKs, bundle size
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    # expect=fail proofs only, never on main / integrate/**: a failing test must not fail the run; job expect-verdict
+    # decides (always false otherwise)
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     steps:
+      # expect=fail turns failing tests into a green run, so it is refused on main and integrate/**: a reader asking "did
+      # this workflow conclude success on <sha>" would take such a run as evidence (scripts/ci/check_triggers.py keeps
+      # this step and the ref condition of every continue-on-error and expect-verdict)
+      - name: Refuse expect=fail on main and integrate/**
+        env:
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/integrate/*)
+              if [ "$EXPECT" = "fail" ]; then
+                echo "::error::expect=fail is refused on $GITHUB_REF: a proof runs on its own branch (proof/*, fix/*, ci/*), never on main or integrate/**"
+                exit 1
+              fi ;;
+          esac
+
       - uses: actions/checkout@v7
 
       - name: JS half of the bridge (node, no browser) + the recorded keyboard calls match their generator
@@ -88,9 +111,14 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit tests, lint, debug APK, androidTest APK, release bundle (unsigned, R8)
-        run: ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest bundleRelease
+        env:
+          # an expect=fail proof keeps Gradle's output: the verdict checks which task of which module failed
+          GRADLE_RETRY_KEEP_LOG: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && 'gradle-proof.log' || '' }}
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue testDebugUnitTest lint assembleDebug assembleDebugAndroidTest bundleRelease
 
       - name: APK gate and size report
+        # an expect=fail proof runs it after its failed test step too: the proof's build must be intact
+        if: ${{ success() || (failure() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/')) }}
         # Same gate as build.yml (integrated app, M2+): the 190 MB download budget (plan section 5) applies to the
         # release bundle (R8: base + the editors asset pack); the debug APK is checked for its assets, native code and
         # launcher, and its size is reported (unminified code - material-icons-extended alone is tens of MB of debug
@@ -127,11 +155,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      # expect=fail proofs only: the Gradle step above tests and lints EVERY module of settings.gradle.kts, so the
+      # verdict reads every module's test results and reports and the kept Gradle log, not :app's alone
+      - name: Proof evidence - every module's test results and reports, the Gradle log
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-proof-reports
+          path: |
+            */build/test-results/
+            */build/reports/
+            gradle-proof.log
+          if-no-files-found: warn
+          retention-days: 7
+
   emulator:
     name: Engine spike API ${{ matrix.api }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # expect=fail proofs only (see build)
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -185,3 +229,48 @@ jobs:
           name: engine-out-api${{ matrix.api }}
           path: out/api${{ matrix.api }}
           retention-days: 14
+
+  # expect=fail proofs (dispatch of engine.yml only): green only when exactly the announced tests failed, for the
+  # announced reason, and nothing else failed or failed differently (scripts/ci/expect_fail.py)
+  expect-verdict:
+    name: Expected-fail verdict
+    needs: [build, emulator]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: APKs and test reports of the build job
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: engine-apks
+          path: proof/engine-apks
+      - name: Every module's test results and reports, the Gradle log
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: engine-proof-reports
+          path: proof/engine-proof-reports
+      - name: Outputs of the emulator jobs
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: engine-out-api*
+          path: proof
+      - name: Verdict - the announced tests failed, nothing else did
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECT_FAILING: ${{ inputs.expect_failing }}
+          EXPECT_REASON: ${{ inputs.expect_reason }}
+        run: |
+          set -uo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || exit 1
+          python3 -m pip install --quiet pyyaml==6.0.2 || exit 1
+          python3 scripts/ci/expect_fail.py --workflow .github/workflows/engine.yml --jobs "$RUNNER_TEMP/jobs.json" \
+            --artifacts proof --md "$RUNNER_TEMP/verdict.md"; RC=$?
+          [ -f "$RUNNER_TEMP/verdict.md" ] && cat "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $RC

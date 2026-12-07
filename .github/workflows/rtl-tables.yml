@@ -22,9 +22,8 @@ on:
         description: "Branch that provides scripts/roundtrip/* when this checkout has none"
         required: false
         default: "feat/web-roundtrip"
-  # main and the integration branches (build.yml runs there too), and by hand
-  push:
-    branches: [main, "integrate/**"]
+  # called by build.yml on every push to main / integrate/** (docs/qa/CI-NOTIFICATIONS.md)
+  workflow_call:
   # a pull request that changes the editors pin, the assembly or the fix
   pull_request:
     paths:
@@ -41,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rtl-tables-${{ github.ref }}
+  group: ${{ github.workflow == 'rtl-tables' && format('rtl-tables-{0}', github.ref) || format('rtl-tables-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:

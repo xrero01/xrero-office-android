@@ -10,24 +10,21 @@ name: qa-gates-selftest
 #                   the real JUnit XML (today every control is UNTESTED, so the verdict must be NOT READY), and the
 #                   device check is proved on the real AGP output: the run counts for pixel8-api36 and for no other
 #                   label, and the same folder under two labels is rejected
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# On demand: gh workflow run qa-gates-selftest.yml --ref <branch> (or build.yml -f modules=qa-gates-selftest).
 # No secrets, no signing with real keys, nothing uploaded anywhere except the run's own artifacts.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "tools/qa/**"
-      - "tools/release/**"
-      - "docs/qa/**"
-      - "qa-tests/**"
-      - "settings.gradle.kts"
-      - ".github/workflows/qa-gates-selftest.yml"
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-gates-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'qa-gates-selftest' && format('qa-gates-{0}', github.ref) || format('qa-gates-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -212,7 +209,7 @@ jobs:
           EOF
 
       - name: Root unit tests + lint (as build.yml runs them, now with :qa-tests included) + both APKs
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lint :app:assembleDebug :qa-tests:assembleDebug
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace testDebugUnitTest lint :app:assembleDebug :qa-tests:assembleDebug
 
       - name: Enable KVM
         run: |

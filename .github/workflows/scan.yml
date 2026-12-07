@@ -3,28 +3,20 @@ name: scan
 # values of the scanner build flag, the Data-safety evidence of what the flag adds, and the instrumented flow tests
 # (fake scanner result -> "Scan <date>.pdf" -> editor) on emulators at minSdk and a current API level.
 # No secrets, no signing, nothing published.
-# Runs on main when something Scan builds from changes; on any other branch (feat/scan included) start it by hand:
-#   gh workflow run scan --ref <branch>
+# Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
+# On any other branch start it by hand: gh workflow run scan --ref <branch> (or build.yml -f modules=scan)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "scan/**"
-      - ".github/workflows/scan.yml"
-      # the build around the module: Gradle, versions, the app that merges it (Data-safety evidence reads :app)
-      - "settings.gradle.kts"
-      - "build.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - "app/build.gradle.kts"
-      - "app/src/main/AndroidManifest.xml"
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: scan-${{ github.ref }}
+  # dispatched on its own: the same group as before (a newer dispatch on the ref replaces an older one);
+  # called by build.yml (github.workflow is then "build"): a group of its own per run, so the caller's
+  # build-<ref> group decides what is superseded and caller and callee can never wait on each other
+  group: ${{ github.workflow == 'scan' && format('scan-{0}', github.ref) || format('scan-{0}-in-{1}-{2}', github.ref, github.workflow, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +37,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Default build (no scanner) - JVM tests + lint
-        run: ./gradlew --no-daemon --stacktrace :scan:testDebugUnitTest :scan:lintDebug
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :scan:testDebugUnitTest :scan:lintDebug
 
       - name: PDFs made by the writer pass an independent checker (qpdf)
         run: |
@@ -60,7 +52,7 @@ jobs:
           done
 
       - name: ML Kit build (-Pxr.scan.mlkit=true) - compiles, JVM tests, lint, test APK
-        run: ./gradlew --no-daemon --stacktrace -Pxr.scan.mlkit=true :scan:testDebugUnitTest :scan:lintDebug :scan:assembleDebugAndroidTest
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace -Pxr.scan.mlkit=true :scan:testDebugUnitTest :scan:lintDebug :scan:assembleDebugAndroidTest
 
       - name: Data-safety evidence - what the flag adds to the release app
         run: |
@@ -113,8 +105,8 @@ jobs:
 
       - name: Build both test APKs before the emulator starts
         run: |
-          ./gradlew --no-daemon :scan:assembleDebugAndroidTest
-          ./gradlew --no-daemon -Pxr.scan.mlkit=true :scan:assembleDebugAndroidTest
+          bash scripts/ui/gradle-retry.sh --no-daemon :scan:assembleDebugAndroidTest
+          bash scripts/ui/gradle-retry.sh --no-daemon -Pxr.scan.mlkit=true :scan:assembleDebugAndroidTest
 
       - name: Enable KVM
         run: |

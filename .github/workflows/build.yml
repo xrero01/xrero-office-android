@@ -1,4 +1,5 @@
 name: build
+run-name: ${{ inputs.expect == 'fail' && format('build EXPECTED-FAIL proof - {0}', inputs.expect_failing) || '' }}
 # main's gate for the whole app (the integrated feat/engine + feat/ui + feat/editor-chrome + feat/files):
 #   checks   - the shared web layer's provenance (byte-identical to the pinned iOS commit), the generated blanks /
 #              gallery / reading fixtures, the EN + AR strings table and the strings gate, the bridge's JS half,
@@ -27,8 +28,33 @@ name: build
 #              without it, new tables with the owner decision's (rtl_tables_direction_test.js); emulator: the Arabic
 #              templates' right-to-left tables through save -> reopen -> save (RtlTablesTest)
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
+# ONE run per push (docs/qa/CI-NOTIFICATIONS.md): on a push to main or integrate/** this same run also calls every
+# module workflow (job "modules" -> engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest; their
+# jobs show as "<module> / <job>"), so one push = one run = at most one notification. A pull request runs build only.
+# A dispatch runs build only unless -f modules=all|m1,m2; -f expect=fail turns it into a proof that must fail as
+# announced (refused on main and integrate/**). scripts/ci/check_triggers.py (job ci-hygiene) keeps this layout;
+# scripts/ci/green.py answers "is commit X green". The triggers below must stay as they are (check_triggers.py fails
+# the build when they change).
 on:
   workflow_dispatch:
+    inputs:
+      modules:
+        description: "module workflows to run inside this run: empty = build only (as before), all, or a comma list (engine,ui,files,ime,editor-chrome,scan,webview-gate,qa-gates-selftest)"
+        type: string
+        default: ""
+      expect:
+        description: "pass = a normal run; fail = a proof that must fail exactly as announced (expect_failing, expect_reason)"
+        type: choice
+        options: [pass, fail]
+        default: pass
+      expect_failing:
+        description: "expect=fail: comma-separated regexes on fq.Class#method; each must match at least one failed test, and nothing else may fail"
+        type: string
+        default: ""
+      expect_reason:
+        description: "expect=fail: a regex every matched failure's message or stack must contain (empty = any)"
+        type: string
+        default: ""
   push:
     branches: [main, "integrate/**"]
   pull_request:
@@ -42,7 +68,9 @@ env:
   RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
 
 concurrency:
-  group: build-${{ github.ref }}
+  # push / pull request: the same group as before (a newer push to the ref supersedes the older run). A dispatch has
+  # its own group per (modules, expect): it no longer cancels a push run, and a push no longer cancels a dispatch.
+  group: build-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}-{1}', inputs.modules, inputs.expect) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -50,6 +78,9 @@ jobs:
     name: Provenance, templates, strings, unit + UI tests, screenshots, lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # expect=fail proofs only, never on main / integrate/** (job modules refuses them there): a failing test must not
+    # fail the run; job expect-verdict decides (always false otherwise)
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -127,10 +158,15 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - name: Unit + UI tests and screenshots (every module)
+        env:
+          # an expect=fail proof keeps Gradle's output: the verdict checks which task of which module failed
+          GRADLE_RETRY_KEEP_LOG: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && 'gradle-proof.log' || '' }}
         run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY testDebugUnitTest
 
       - name: Lint (every module)
         if: ${{ always() }}
+        env:
+          GRADLE_RETRY_KEEP_LOG: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && 'gradle-proof.log' || '' }}
         run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace --continue $RETRY lint
 
       - name: Test summary
@@ -182,6 +218,7 @@ jobs:
             files/build/test-results/
             scan/build/reports/
             scan/build/test-results/
+            gradle-proof.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -378,6 +415,8 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # expect=fail proofs only (see checks); never on a push, a pull request, a normal dispatch, main or integrate/**
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -490,3 +529,165 @@ jobs:
           name: emulator-out-${{ matrix.suite }}-api${{ matrix.api }}-${{ matrix.profile }}
           path: ${{ env.OUT }}
           retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # One run per push: the module workflows, called (docs/qa/CI-NOTIFICATIONS.md). Each call job's id is the module's
+  # file stem and it has no name, so its jobs show as "<stem> / <job name>" (artifact names are the module's own).
+  modules:
+    name: Modules in this run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    env:
+      # every module workflow (workflow_call); scripts/ci/check_triggers.py keeps ALL = the call jobs below = the
+      # workflow_call files
+      ALL: "engine ui files ime editor-chrome scan webview-gate qa-gates-selftest crash rtl-tables"
+      EVENT: ${{ github.event_name }}
+      WANT: ${{ inputs.modules }}
+      EXPECT: ${{ inputs.expect }}
+    steps:
+      # expect=fail turns failing tests into a green run, so it is refused on main and integrate/**: a reader asking "did
+      # this workflow conclude success on <sha>" would take such a run as evidence (scripts/ci/check_triggers.py keeps
+      # this step and the ref condition of every continue-on-error and expect-verdict)
+      - name: Refuse expect=fail on main and integrate/**
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/integrate/*)
+              if [ "$EXPECT" = "fail" ]; then
+                echo "::error::expect=fail is refused on $GITHUB_REF: a proof runs on its own branch (proof/*, fix/*, ci/*), never on main or integrate/**"
+                exit 1
+              fi ;;
+          esac
+
+      - name: Which module workflows this run calls
+        id: pick
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            push) LIST="$ALL" ;;                       # main, integrate/**: every module, no path filter
+            workflow_dispatch)
+              W=$(echo "$WANT" | tr ',' ' ' | xargs || true)
+              if [ "$EXPECT" = "fail" ] && [ -n "$W" ]; then
+                echo "::error::expect=fail is a proof of build's own tests: run it without modules (modules='$WANT')"; exit 1
+              fi
+              if [ "$W" = "all" ]; then LIST="$ALL"
+              else
+                LIST=""
+                for m in $W; do
+                  case " $ALL " in *" $m "*) LIST="$LIST $m" ;; *) echo "::error::unknown module '$m'; known: all, ${ALL// /, }"; exit 1 ;; esac
+                done
+              fi ;;
+            *) LIST="" ;;                              # pull_request: build only (as before)
+          esac
+          LIST=$(echo $LIST)
+          # space-padded inside brackets, so ' <stem> ' matches the first and last module too (outputs may be trimmed)
+          echo "list=[ $LIST ]" >> "$GITHUB_OUTPUT"
+          echo "event $EVENT, modules input '${WANT}', expect '${EXPECT}': calls [${LIST:-none}]" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ci-hygiene:
+    name: CI hygiene - triggers, one run per push, CI tool self-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: PyYAML for the workflow checks
+        run: python3 -m pip install --quiet pyyaml==6.0.2
+      - name: Workflow triggers (scripts/ci/check_triggers.py)
+        run: python3 scripts/ci/check_triggers.py
+      - name: Self-tests of the CI tools (trigger check, expect-fail verdict, green-on-commit, gradle retry)
+        run: python3 -m unittest discover -s scripts/ci/tests -v
+
+  engine:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' engine ')
+    # engine.yml's expect-verdict job (dispatch with expect=fail only, never in a called run) reads its own run's jobs
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/engine.yml
+
+  ui:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' ui ')
+    uses: ./.github/workflows/ui.yml
+
+  files:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' files ')
+    uses: ./.github/workflows/files.yml
+
+  ime:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' ime ')
+    uses: ./.github/workflows/ime.yml
+
+  editor-chrome:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' editor-chrome ')
+    uses: ./.github/workflows/editor-chrome.yml
+
+  scan:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' scan ')
+    uses: ./.github/workflows/scan.yml
+
+  webview-gate:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' webview-gate ')
+    uses: ./.github/workflows/webview-gate.yml
+
+  qa-gates-selftest:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' qa-gates-selftest ')
+    uses: ./.github/workflows/qa-gates-selftest.yml
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # expect=fail proofs (dispatch only): green only when exactly the announced tests failed, for the announced reason,
+  # and nothing else failed or failed differently (scripts/ci/expect_fail.py; docs/qa/CI-NOTIFICATIONS.md)
+  expect-verdict:
+    name: Expected-fail verdict
+    needs: [checks, apk, emulator]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test reports of the checks job
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: checks-reports
+          path: proof/checks-reports
+      - name: Outputs of the emulator jobs
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: emulator-out-*
+          path: proof
+      - name: Verdict - the announced tests failed, nothing else did
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECT_FAILING: ${{ inputs.expect_failing }}
+          EXPECT_REASON: ${{ inputs.expect_reason }}
+        run: |
+          set -uo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || exit 1
+          python3 -m pip install --quiet pyyaml==6.0.2 || exit 1
+          python3 scripts/ci/expect_fail.py --workflow .github/workflows/build.yml --jobs "$RUNNER_TEMP/jobs.json" \
+            --artifacts proof --md "$RUNNER_TEMP/verdict.md"; RC=$?
+          [ -f "$RUNNER_TEMP/verdict.md" ] && cat "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
+
+  crash:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' crash ')
+    uses: ./.github/workflows/crash.yml
+
+  rtl-tables:
+    needs: modules
+    if: contains(needs.modules.outputs.list, ' rtl-tables ')
+    uses: ./.github/workflows/rtl-tables.yml

@@ -130,7 +130,8 @@ jobs:
 
       - name: Debug APK + androidTest APK
         working-directory: src
-        run: ./gradlew --no-daemon --stacktrace $RETRY :app:assembleDebug :app:assembleDebugAndroidTest
+        # the harness's retry wrapper (the app commit may predate it); ./gradlew is the app's
+        run: bash "$GITHUB_WORKSPACE/rt/scripts/ui/gradle-retry.sh" --no-daemon --stacktrace $RETRY :app:assembleDebug :app:assembleDebugAndroidTest
 
       - uses: actions/upload-artifact@v7
         with:
