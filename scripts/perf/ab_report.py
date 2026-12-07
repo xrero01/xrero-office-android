@@ -145,7 +145,15 @@ def collect(out, label):
                 if after and isinstance(after.get("drawn"), (int, float)) and isinstance(after.get("shown"), (int, float)):
                     d.setdefault("drawnAfterShownMs", []).append(max(0, after["drawn"] - after["shown"]))
                 st = (after or {}).get("styles") or {}
-                if isinstance(st.get("ms"), (int, float)):
+                if not isinstance(st.get("ms"), (int, float)):
+                    # round 3: the gallery may be built after the perf-after line (3 s without input after 'ready')
+                    for line in r.get("editorLog", []):
+                        m = re.match(r"styles: the style gallery built (-?\d+) ms after the document was shown \((\d+) ms", line)
+                        if m:
+                            d.setdefault("stylesAfterMs", []).append(int(m.group(2)))
+                            d.setdefault("stylesAtMs", []).append(int(m.group(1)))
+                            break
+                elif isinstance(st.get("ms"), (int, float)):
                     d.setdefault("stylesAfterMs", []).append(st["ms"])
                     if isinstance(st.get("at"), (int, float)) and isinstance(after.get("shown"), (int, float)):
                         d.setdefault("stylesAtMs", []).append(st["at"] - after["shown"])

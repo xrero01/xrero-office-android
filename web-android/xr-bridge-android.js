@@ -651,14 +651,17 @@
   // runs once after 'ready' (stylesAfterShown); every call after that runs at once. The open-end task, the rest of
   // sdkjs's open and xr-host.js are unchanged.
   //
-  // F-014 (round 3): when, after 'ready'. With the cold page off the window until 'loaded', 'ready' often came by
-  // afterPaint's 1 s timer while the page's first frames since it joined the window were still being drawn (on the CI
-  // emulator in software, on the same 2 CPUs), and the gallery built then took 974 ms instead of 278 (A/B run
-  // 47877861222) - a main-thread task in front of the user's first keys. So the gallery waits for (1) a drawn frame of
-  // the page (mark 'drawn'), (2) STYLES_QUIET_MS without input in the frame (keys, IME text, taps, scrolling: the
-  // user's first keys go first) and (3) an idle moment (requestIdleCallback, at most STYLES_IDLE_MS); input during that
-  // wait starts (2) again. At most STYLES_MAX_MS after 'ready' it is built whatever (the Aa sheet's style row needs it).
-  var STYLES_IDLE_MS = 1000, STYLES_QUIET_MS = 1000, STYLES_MAX_MS = 8000;
+  // F-014 (round 3): when, after 'ready'. With the cold page off the window until 'loaded', the page's first frames
+  // since it joined the window are drawn (on the CI emulator in software, on the same 2 CPUs) right when the gallery
+  // was built - at the first idle moment after 'ready': 278 -> 974 ms of main thread (A/B run 47877861222), and the
+  // user's first tap waited for it (perf-fix 47893555103, FirstKeyTest: the gallery started ~150 ms after 'ready', the
+  // tap at +200 ms; tap -> input focused 358 ms on main, 948 ms with the gallery waiting only for a drawn frame and 1 s
+  // without input). The first seconds after 'ready' are when the user taps and types. So the gallery waits for (1) a
+  // drawn frame of the page (mark 'drawn'), (2) STYLES_QUIET_MS since 'ready' and since the last input in the frame
+  // (keys, IME text, taps, scrolling) and (3) an idle moment (requestIdleCallback, at most STYLES_IDLE_MS); input
+  // during (3) starts (2) again. Nothing forces it while the user keeps going: the one thing on screen that needs it
+  // (the Aa sheet's style row, xr-host.js __xrStyle) builds it first (below).
+  var STYLES_IDLE_MS = 1000, STYLES_QUIET_MS = 3000;
   var stylesWait = null, stylesMs = -1, stylesWhy = null;
   // the last input in this frame (clock()): seen on the way down (capture), nothing is changed or stopped
   var lastInput = -1;
@@ -716,15 +719,14 @@
     var build = buildStyles;
     var check = function () {
       if (!stylesWait) return;
-      var now = clock();
-      if (now - t0 >= STYLES_MAX_MS) { build('at the ' + STYLES_MAX_MS + ' ms limit'); return; }
-      if (marks.drawn == null || (lastInput >= 0 && now - lastInput < STYLES_QUIET_MS)) { timer(check, 100); return; }
+      var now = clock(), quiet = now - Math.max(t0, lastInput);
+      if (marks.drawn == null || quiet < STYLES_QUIET_MS) { timer(check, Math.max(100, Math.min(500, STYLES_QUIET_MS - quiet))); return; }
       var g = ++gen;
       var idle = function () {
         if (g !== gen || !stylesWait) return;
         gen++;                                           // the other of the two callbacks does nothing
-        if (lastInput >= now && clock() - t0 < STYLES_MAX_MS) { timer(check, 100); return; }   // input meanwhile
-        build('drawn, input quiet, idle');
+        if (lastInput >= now) { timer(check, 100); return; }   // input meanwhile: quiet again first
+        build('drawn, ' + STYLES_QUIET_MS / 1000 + ' s without input, idle');
       };
       var ric = window.requestIdleCallback;
       if (typeof ric === 'function') { try { ric(idle, { timeout: STYLES_IDLE_MS }); } catch (e) {} }

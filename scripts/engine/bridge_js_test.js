@@ -479,6 +479,9 @@ async function editorFrameTests() {
   ok(ps && ps.steps && ps.steps['doc.RecalculateFromStart'] === 700 && ps.steps['doc.End_SilentMode'] === 50 &&
      ps.steps['ev.asc_onUpdateChartStyles'] === 250 && !('ev.asc_onFocusObject' in ps.steps) && ps.steps.InitControl === 300,
      'steps: ... the document steps, the engine events over 20 ms and InitControl too');
+  await tick(300);
+  ok(!calls.some((c) => c[0] === 'styles'), 'styles: not right after ready');
+  t.clock.t += 3000;                                     // 3 s after ready, no input
   await until(() => calls.some((c) => c[0] === 'styles'));
   const st1 = calls.filter((c) => c[0] === 'styles');
   ok(st1.length === 1 && st1[0][1] === api && st1[0][2] === 7, 'styles: the gallery is built once after ready, as sdkjs asked (this, arguments)');
@@ -489,10 +492,10 @@ async function editorFrameTests() {
   ok(after === 1, 'steps: one profile line');
   await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
   const pas = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
-  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown && pas.styles.why === 'drawn, input quiet, idle' &&
+  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown && pas.styles.why === 'drawn, 3 s without input, idle' &&
      pas.by === 'frame' && pas.drawn === pas.shown,
      'styles: the perf-after line has its time and why, and how the page was shown ' + JSON.stringify(pas && { s: pas.styles, by: pas.by, drawn: pas.drawn }));
-  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms; drawn, input quiet, idle\)$/.test(m)),
+  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms; drawn, 3 s without input, idle\)$/.test(m)),
      'styles: logged');
 
   // F-014 round 2: the style gallery waits for the document to be on screen. Several calls during the open: one build,
@@ -512,6 +515,9 @@ async function editorFrameTests() {
   t.dom.skeleton = false; t.dom.pages = 1;
   await until(() => t.ui().join() === 'loaded,ready');
   ok(sc.length === 0, 'styles: not in the same task as ready');
+  await tick(1300);
+  ok(sc.length === 0, 'styles: not in the first 3 s after ready (the user taps and types then)');
+  t.clock.t += 3000;
   await until(() => sc.length > 0, 3000);
   ok(sc.length === 1 && sc[0][0] === sa && sc[0][1] === 2 && sc[0][2] === 'loaded,ready',
      'styles: built once after ready, the last call (no idle callback: the timer) ' + JSON.stringify(sc.map((c) => [c[1], c[2]])));
@@ -544,7 +550,8 @@ async function editorFrameTests() {
     const tt = loadEditor(cfg);
     const frames = [];
     if (o.heldFrames) tt.window.requestAnimationFrame = (fn) => { frames.push(fn); };
-    tt.window.requestIdleCallback = (fn) => setTimeout(fn, o.idleMs || 5);
+    const idles = [];
+    tt.window.requestIdleCallback = o.heldIdle ? (fn) => { idles.push(fn); } : (fn) => setTimeout(fn, 5);
     const built = [];
     function GApi() {}
     GApi.prototype.GenerateStyles = function () { built.push(tt.clock.t); };
@@ -556,7 +563,8 @@ async function editorFrameTests() {
     tt.dom.skeleton = false; tt.dom.pages = 2;
     await until(() => tt.ui().join() === 'loaded,ready', 3000);
     const draw = () => { while (frames.length) frames.shift()(); };
-    return { tt, built, draw, styleLog: () => tt.logs().filter((m) => m.indexOf('styles:') === 0) };
+    const idle = () => { while (idles.length) idles.shift()(); };
+    return { tt, built, draw, idles, idle, styleLog: () => tt.logs().filter((m) => m.indexOf('styles:') === 0) };
   };
   // 'ready' by the 1 s timer (no frame drawn yet: a cold page has just joined the window): said so; the gallery waits
   // for the frame
@@ -565,37 +573,41 @@ async function editorFrameTests() {
      'ready by the timer: logged as such ' + JSON.stringify(sh.tt.logs().filter((m) => m.indexOf('shown') === 0)));
   const ptm = sh.tt.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
   ok(ptm && ptm.by === 'timer' && !('drawn' in ptm.marks), 'ready by the timer: the profile line says so ' + JSON.stringify(ptm && { by: ptm.by, marks: ptm.marks }));
-  await tick(400);
-  ok(sh.built.length === 0, 'styles: not before a frame of the page is drawn');
+  sh.tt.clock.t += 3000;
+  await tick(700);
+  ok(sh.built.length === 0, 'styles: not before a frame of the page is drawn (3 s after ready, no input)');
   sh.draw();
   await until(() => sh.built.length > 0, 3000);
-  ok(sh.built.length === 1 && sh.styleLog().length === 1 && /\(\d+ ms; drawn, input quiet, idle\)$/.test(sh.styleLog()[0]),
+  ok(sh.built.length === 1 && sh.styleLog().length === 1 && /\(\d+ ms; drawn, 3 s without input, idle\)$/.test(sh.styleLog()[0]),
      'styles: built once a frame of the page was drawn ' + JSON.stringify(sh.styleLog()));
   await until(() => sh.tt.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
   const pat = sh.tt.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
   ok(pat && pat.by === 'timer' && typeof pat.drawn === 'number', 'ready by the timer: the perf-after line has the path and the frame ' +
      JSON.stringify(pat && { by: pat.by, drawn: pat.drawn, shown: pat.shown }));
-  // the user taps and types right after 'ready': the gallery waits until the input has been quiet for 1 s
+  // the user taps and types right after 'ready': the gallery waits until the input has been quiet for 3 s
   sh = await stylesHarness({ tapAtLoaded: true });
   await tick(300);
   ok(sh.built.length === 0, 'styles: not right after a tap');
-  sh.tt.clock.t += 500; sh.tt.input('keydown'); sh.tt.input('beforeinput');
-  sh.tt.clock.t += 900;
-  await tick(400);
-  ok(sh.built.length === 0, 'styles: not while the user types (a key 900 ms ago)');
+  sh.tt.clock.t += 2500; sh.tt.input('keydown'); sh.tt.input('beforeinput');
+  sh.tt.clock.t += 2900;
+  await tick(700);
+  ok(sh.built.length === 0, 'styles: not while the user types (5.4 s after ready, a key 2.9 s ago)');
   sh.tt.clock.t += 200;
   await until(() => sh.built.length > 0, 2000);
-  ok(sh.built.length === 1 && /\(\d+ ms; drawn, input quiet, idle\)$/.test(sh.styleLog()[0] || ''),
-     'styles: built once the input was quiet for 1 s ' + JSON.stringify(sh.styleLog()));
+  ok(sh.built.length === 1 && /\(\d+ ms; drawn, 3 s without input, idle\)$/.test(sh.styleLog()[0] || ''),
+     'styles: built once the input was quiet for 3 s ' + JSON.stringify(sh.styleLog()));
   // input while it waits for the idle moment: it waits for quiet again
-  sh = await stylesHarness({ idleMs: 300 });
-  await tick(100);
+  sh = await stylesHarness({ heldIdle: true });
+  sh.tt.clock.t += 3000;
+  await until(() => sh.idles.length > 0, 2000);
   sh.tt.input('keydown');
-  await tick(500);
+  sh.idle();
+  await tick(300);
   ok(sh.built.length === 0, 'styles: a key while it waited for an idle moment -> not built');
-  sh.tt.clock.t += 1100;
-  await until(() => sh.built.length > 0, 3000);
-  ok(sh.built.length === 1, 'styles: ... built once the input was quiet again');
+  sh.tt.clock.t += 3000;
+  await until(() => sh.idles.length > 0, 2000);
+  sh.idle();
+  ok(sh.built.length === 1, 'styles: ... built once the input was quiet again and the page idle');
   // a style applied by name (the Aa sheet: xr-host.js's __xrStyle looks it up in the gallery's style list) while the
   // gallery still waits for the input to pause: built first, then applied - same this, arguments and result
   sh = await stylesHarness({ tapAtLoaded: true });
@@ -619,13 +631,14 @@ async function editorFrameTests() {
   new PApi().GenerateStyles();
   t.window.__xrStyle = function () { return 'x'; };
   ok(t.window.__xrStyle('Heading 1') === 'x' && pb2.length === 0, 'styles: a style applied before ready does not build it');
-  // never a drawn frame (the page went behind another screen), or input without a pause: built 8 s after 'ready' anyway
-  sh = await stylesHarness({ heldFrames: true });
-  await tick(300);
-  sh.tt.clock.t += 8000;
-  await until(() => sh.built.length > 0, 2000);
-  ok(sh.built.length === 1 && /\(\d+ ms; at the 8000 ms limit\)$/.test(sh.styleLog()[0] || ''),
-     'styles: at most 8 s after ready ' + JSON.stringify(sh.styleLog()));
+  // input without a 3 s pause: nothing forces the gallery in between the user's keys (the Aa sheet builds it on demand)
+  sh = await stylesHarness({ tapAtLoaded: true });
+  for (let i = 0; i < 4; i++) {
+    sh.tt.clock.t += 2500;
+    sh.tt.input(i % 2 ? 'touchmove' : 'keydown');
+    await tick(600);
+  }
+  ok(sh.built.length === 0 && sh.styleLog().length === 0, 'styles: not forced while the user keeps going (10 s of input, no 3 s pause)');
   // spreadsheets and presentations: untouched (Writer only)
   t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
   const sx = [];
