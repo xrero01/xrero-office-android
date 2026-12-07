@@ -260,6 +260,13 @@ object Kit {
      */
     val nearAnrs = ArrayList<String>()
 
+    /**
+     * TEST ONLY (-e anr): until this time (elapsedRealtime) dismissForeignAnr leaves every dialog up - the scripted
+     * "Matrix ANR probe" dialog must cover the keyboard steps the way the launcher's did (CellFlow.scriptedAnr)
+     */
+    @Volatile
+    var holdDismissUntil = 0L
+
     /** every system dialog the harness closed, with when (elapsedRealtime): the verdict rules read it (Verdicts) */
     val closedDialogs: MutableList<Closed> = java.util.Collections.synchronizedList(ArrayList<Closed>())
 
@@ -306,6 +313,7 @@ object Kit {
      * own ANR / crash dialog is never touched (crashes() FAILs the cell on it).
      */
     fun dismissForeignAnr(): String? {
+        if (SystemClock.elapsedRealtime() < holdDismissUntil) return null  // a scripted dialog is kept up (CellFlow.scriptedAnr)
         val t = systemDialog() ?: return null
         val kind = dialogKind(t)
         if (kind != Dialog.FOREIGN && kind != Dialog.NEAR) return null

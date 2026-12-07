@@ -180,6 +180,13 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   the run goes on (`keyboard-webview-anr`, INFO), and every step under or after them stays FAIL, with a note. The rules
   are in `module/.../Verdicts.kt` (plain Kotlin) and are tested on the JVM with a fake clock and fake dialogs:
   `bash matrix/jvm-test/run.sh` (build.yml, checks).
+  The live path on demand (no run reproduces the launcher's dialog at will): `gh workflow run matrix.yml --ref <branch>
+  -f anr=word ...` gives every attempt of the listed editors a real "Matrix ANR probe isn't responding" dialog (the
+  matrix test package's `AnrProbe` blocks a foreground broadcast in its own process, `anr_show_background` on only until
+  the dialog is up), left up until `keyboard-up` is recorded (step `scripted-anr`, INFO, says what happened). Expected:
+  `keyboard-up` INFRA in both attempts, the first attempt under `retired`, `other-app-anr` lists the probe, and
+  `crash-anr` stays PASS (the probe is `com.xrero.office.matrix:anrprobe`, never counted as the app). Test only: the
+  probe is in the test APK, never in the app.
 - **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
   Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
   steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under
