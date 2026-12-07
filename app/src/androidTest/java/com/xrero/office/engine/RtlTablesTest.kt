@@ -1,5 +1,7 @@
 package com.xrero.office.engine
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.xrero.office.bridge.WebViewSupport
@@ -21,6 +23,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.abs
 
 /**
  * F-005 on the device: the shipped Arabic gallery templates' right-to-left tables (w:bidiVisual) survive open ->
@@ -330,6 +333,110 @@ class RtlTablesTest {
         assertTrue("right-to-left tables not drawn mirrored:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
+    /**
+     * F-005 part 2, round 2: a PICTURE in a right-to-left table cell is drawn whole and can be tapped on all of it (a
+     * logo or a signature in an Arabic table). minutes.docx with a 110 x 15 mm picture (solid magenta, [magentaPng])
+     * centred in table 1's second row, in its WIDE cell ([withPicture]; the table's columns are 27 % / 73 %, so the
+     * wide cell is drawn on the left and its logical, left-to-right place overlaps that only in part):
+     *  - [picture] the page as the engine draws it (DrawPage into a canvas) has magenta across the picture's whole
+     *    width: before the cell-bounds edit of scripts/patch_rtl_table_layout.py the picture was clipped to the
+     *    cell's LOGICAL rectangle (CTableCell.GetPageBounds -> ParaDrawing.GetClipRect) and lost its left third;
+     *  - [picture] that clip rectangle holds the whole picture;
+     *  - [picture] a real tap (MotionEvent through the input system) 5 mm inside the picture's visual LEFT edge selects
+     *    it (the hit test used the same logical rectangle: a tap there missed the picture);
+     *  - [setup] the fix is in the running editor, the table is drawn mirrored, the picture is laid out in its cell's
+     *    visual place and loaded, a tap on text deselects it and a tap at its centre (inside both rectangles) selects
+     *    it: the checks above fail for that defect alone.
+     * Every other picture case (a picture in the narrow cell, a left-to-right twin drawn identically with and without
+     * the fix): scripts/engine/rtl_table_layout_check.js (rtl_picture.docx, ltr_picture.docx) in rtl-tables.yml.
+     */
+    @Test
+    fun pictureInRightToLeftCellIsDrawnWholeAndTappable() {
+        val failures = ArrayList<String>()
+        fun expect(ok: Boolean, what: String) {
+            if (!ok) failures += what
+        }
+        fun nums(o: JSONObject, k: String): List<Double>? =
+            o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optDouble(it, Double.NaN) } }
+        try {
+            val f = Kit.fromAssets("web/templates/ar/gallery/minutes.docx", "rtl-tables-picture.docx")
+            f.writeBytes(withPicture(f.readBytes(), magentaPng()))
+            Kit.open(f, "ar").use { d ->
+                d.waitReady()
+                var m = JSONObject()
+                runCatching {
+                    Kit.waitFor("the picture loaded and drawn", 30_000, 500) {
+                        m = d.jsJson(PICTURE_PROBE)
+                        m.optInt("media", 0) > 0 && m.optInt("mediaLoading", 1) == 0 && m.optJSONArray("drawn") != null
+                    }
+                }
+                Results.put("picture.open", m)
+                Kit.screenshot("rtl-tables-picture-open")
+                val cell = nums(m, "cell")
+                val cell0 = nums(m, "cell0")
+                val pic = nums(m, "pic")
+                val drawn = nums(m, "drawn")
+                val clip = nums(m, "clip")
+                expect(m.optString("patch") == "1",
+                    "[setup] the layout fix is not in the running editor (window.__xrRtlLayout = ${m.opt("patch")})")
+                expect(m.optBoolean("bidi") && cell != null && cell0 != null && cell0[0] > cell[0],
+                    "[setup] table 1 is not right-to-left and drawn mirrored (wide cell content x $cell, narrow cell $cell0)")
+                expect(pic != null && cell != null && pic[0] >= cell[0] - 0.5 && pic[2] <= cell[1] + 0.5,
+                    "[setup] the picture (x ${pic?.getOrNull(0)}..${pic?.getOrNull(2)} mm) is not laid out in its cell's visual place ($cell)")
+                expect(m.optInt("media", 0) > 0 && m.optInt("mediaLoading", 1) == 0 && drawn != null,
+                    "[setup] the picture is not loaded / not drawn at all (media ${m.opt("media")}, loading ${m.opt("mediaLoading")}, drawn $drawn)")
+                if (pic != null && drawn != null)
+                    expect(abs(drawn[0] - pic[0]) <= 0.75 && abs(drawn[1] - pic[2]) <= 0.75,
+                        "[picture] drawn only from x ${drawn[0]} to ${drawn[1]} mm of the picture's ${pic[0]} to ${pic[2]} mm: part of it is cut off")
+                if (pic != null)
+                    expect(clip == null || (clip[0] <= pic[0] + 0.01 && clip[2] >= pic[2] - 0.01),
+                        "[picture] clip rectangle x ${clip?.getOrNull(0)}..${clip?.getOrNull(2)} mm (the cell's page bounds) cuts the picture x ${pic[0]}..${pic[2]} mm")
+                // a real tap at a point of the probe (fractions of the WebView), again from the point as it is then if
+                // the first one only brought the keyboard; the selection after it (SELECTION_PROBE)
+                fun tapUntil(point: String, what: String, cond: (JSONObject) -> Boolean): JSONObject {
+                    var q = JSONObject()
+                    for (attempt in 1..3) {
+                        val xy = d.jsJson(PICTURE_PROBE).optJSONArray(point) ?: return q.put("err", "no tap point $point")
+                        val fx = xy.optDouble(0).toFloat()
+                        val fy = xy.optDouble(1).toFloat()
+                        Results.put("picture.$point.tap$attempt", JSONObject().put("fx", fx.toDouble()).put("fy", fy.toDouble()))
+                        if (fx !in 0.02f..0.98f || fy !in 0.02f..0.98f) return q.put("err", "$point off screen: $fx, $fy")
+                        d.tap(fx, fy)
+                        try {
+                            Kit.waitFor(what, 6_000, 300) {
+                                q = d.jsJson(SELECTION_PROBE)
+                                cond(q)
+                            }
+                            return q
+                        } catch (e: AssertionError) {
+                            Results.put("picture.$point.miss$attempt", q)
+                        }
+                    }
+                    return q
+                }
+                Results.put("picture.textTap0", tapUntil("fText", "no picture selected after a tap on text") { it.optInt("sel", -1) == 0 })
+                val left = tapUntil("fLeft", "the picture selected by a tap at its visual left part") { it.optBoolean("selPic") }
+                Results.put("picture.leftTap", left)
+                if (left.has("err"))
+                    failures += "[setup] no tap at the picture's visual left part: $left"
+                else
+                    expect(left.optBoolean("selPic"),
+                        "[picture] tap 5 mm inside the picture's visual left edge (outside the cell's logical place) did not select it: $left")
+                val text = tapUntil("fText", "the picture deselected by a tap on text") { it.optInt("sel", -1) == 0 }
+                Results.put("picture.textTap", text)
+                expect(text.optInt("sel", -1) == 0, "[setup] a tap on text (table 1, row 1) did not deselect the picture: $text")
+                val centre = tapUntil("fMid", "the picture selected by a tap at its centre") { it.optBoolean("selPic") }
+                Results.put("picture.centreTap", centre)
+                expect(centre.optBoolean("selPic"), "[setup] a tap at the picture's centre did not select it: $centre")
+                Kit.screenshot("rtl-tables-picture-selected")
+            }
+        } catch (e: Throwable) {
+            failures += "[setup] picture: ${e.message?.take(600)}"
+        }
+        Results.put("picture.failures", JSONArray(failures))
+        assertTrue("picture in a right-to-left table cell not drawn / tapped whole:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
     companion object {
         /**
          * OWNER DECISION PENDING (F-005 ledger): the direction of a table the user creates in a document whose table
@@ -407,6 +514,130 @@ class RtlTablesTest {
             "r.cell=c.Index;var cp=c.Content.Pages;r.cx=cp.length?+cp[0].X.toFixed(2):null;" +
             "r.paras=c.Content.Content.map(function(q){return q.GetText?String(q.GetText({ParaSeparator:''})):'';});}" +
             "return JSON.stringify(r);"
+
+        /**
+         * [pictureInRightToLeftCellIsDrawnWholeAndTappable]: table 1 of [withPicture]'s document - the fix marker, its
+         * direction, the content x of the wide cell (row 2, cell 1) and of row 1's narrow cell, the picture's box
+         * (GraphicObj.bounds, mm) and clip rectangle (ParaDrawing.GetClipRect), the document pictures the engine loaded,
+         * the x range where the page as the engine draws it (DrawPage into a canvas, 4 px/mm) is magenta in the
+         * picture's band, and the tap points as fractions of the WebView: 5 mm inside the picture's left edge (fLeft),
+         * its centre (fMid), row 1's narrow cell (fText, text)
+         */
+        const val PICTURE_PROBE = "var a=window.__xrApi;var ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld)return JSON.stringify({err:'no document'});var dd=a.WordControl.m_oDrawingDocument;" +
+            "var t=ld.GetAllTables({OnlyMainDocument:true})[0];if(!t)return JSON.stringify({err:'no table'});" +
+            "var r={patch:window.__xrRtlLayout||null,bidi:t.Get_CompiledPr(false).TablePr.BidiVisual===true,page:t.GetAbsoluteStartPage()};" +
+            "var c1=t.Content[1].Get_Cell(1).Content,c0=t.Content[0].Get_Cell(0).Content;" +
+            "r.cell=c1.Pages.length?[+c1.Pages[0].X.toFixed(2),+c1.Pages[0].XLimit.toFixed(2)]:null;" +
+            "r.cell0=c0.Pages.length?[+c0.Pages[0].X.toFixed(2),+c0.Pages[0].XLimit.toFixed(2)]:null;" +
+            "var m=AscCommon.g_image_loader.map_image_index;r.media=0;r.mediaLoading=0;" +
+            "for(var k in m){if(k.indexOf('/media/')>=0){r.media++;if(!m[k]||m[k].Status!==1)r.mediaLoading++;}}" +
+            "r.sel=ld.GetSelectedDrawingObjectsCount();" +
+            "var ds=c1.GetAllDrawingObjects([]);if(!ds.length)return JSON.stringify(r);" +
+            "var d=ds[0],b=d.GraphicObj.bounds,cr=null;try{cr=d.GetClipRect();}catch(e){}" +
+            "r.pic=[+b.l.toFixed(2),+b.t.toFixed(2),+b.r.toFixed(2),+b.b.toFixed(2)];" +
+            "r.clip=cr?[+cr.l.toFixed(2),+cr.t.toFixed(2),+cr.r.toFixed(2),+cr.b.toFixed(2)]:null;" +
+            "var s=ld.DrawingObjects.getSelectedArray();r.selPic=s.length===1&&s[0]===d.GraphicObj;" +
+            "var P=dd.m_arrPages[r.page],K=4,w=Math.round(P.width_mm*K),h=Math.round(P.height_mm*K),cv=document.createElement('canvas');" +
+            "cv.width=w;cv.height=h;var cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,w,h);" +
+            "var g=new AscCommon.CGraphics();g.init(cx,w,h,P.width_mm,P.height_mm);g.m_oFontManager=AscCommon.g_fontManager;" +
+            "g.transform(1,0,0,1,0,0);ld.DrawPage(r.page,g);" +
+            "var y0=Math.round((b.t+1)*K),y1=Math.max(y0+1,Math.round((b.b-1)*K)),px=cx.getImageData(0,y0,w,y1-y0).data,lo=1e9,hi=-1;" +
+            "for(var i=0;i<px.length;i+=4){if(px[i]>200&&px[i+1]<80&&px[i+2]>200){var x=(i/4)%w;if(x<lo)lo=x;if(x>hi)hi=x;}}" +
+            "r.drawn=hi<0?null:[+(lo/K).toFixed(2),+((hi+1)/K).toFixed(2)];" +
+            "var dp=P.drawingPage,k2=(dp.right-dp.left)/P.width_mm,v=document.getElementById('id_viewer').getBoundingClientRect()," +
+            "fe=window.frameElement,o=fe?fe.getBoundingClientRect():{left:0,top:0},tw=window.top||window,ri=t.RowsInfo[0];" +
+            "var fx=function(X){return (o.left+v.left+dp.left+X*k2)/tw.innerWidth;},fy=function(Y){return (o.top+v.top+dp.top+Y*k2)/tw.innerHeight;};" +
+            "r.left=[+(b.l+5).toFixed(2),+((b.t+b.b)/2).toFixed(2)];r.mid=[+((b.l+b.r)/2).toFixed(2),r.left[1]];" +
+            "r.text=r.cell0?[+((r.cell0[0]+r.cell0[1])/2).toFixed(2),+(ri.Y[0]+ri.H[0]/2).toFixed(2)]:null;" +
+            "r.fLeft=[fx(r.left[0]),fy(r.left[1])];r.fMid=[fx(r.mid[0]),fy(r.mid[1])];r.fText=r.text?[fx(r.text[0]),fy(r.text[1])]:null;" +
+            "return JSON.stringify(r);"
+
+        /** the drawings selected, and whether the selection is exactly [withPicture]'s picture */
+        const val SELECTION_PROBE = "var a=window.__xrApi;var ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld)return JSON.stringify({err:'no document'});var t=ld.GetAllTables({OnlyMainDocument:true})[0];" +
+            "var ds=t?t.Content[1].Get_Cell(1).Content.GetAllDrawingObjects([]):[],s=ld.DrawingObjects.getSelectedArray();" +
+            "return JSON.stringify({sel:ld.GetSelectedDrawingObjectsCount(),selPic:ds.length>0&&s.length===1&&s[0]===ds[0].GraphicObj});"
+
+        /** the text of table 1, row 2, cell 2 of minutes.docx: [withPicture] puts the picture in that cell */
+        private const val PICTURE_CELL_TEXT = "[من 10:00 إلى 11:00]"
+        private const val WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+        private const val EMU_PER_MM = 36000
+
+        /** a 110 x 15 px PNG of one colour, magenta: nothing else in minutes.docx is that colour */
+        fun magentaPng(): ByteArray {
+            val b = Bitmap.createBitmap(110, 15, Bitmap.Config.ARGB_8888)
+            b.eraseColor(Color.MAGENTA)
+            return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+
+        /**
+         * minutes.docx with [png] as a 110 x 15 mm inline picture, centred, in place of the text of table 1, row 2, cell
+         * 2 (the wide cell; the table is right-to-left, its grid 2600 + 7038 twips): word/media/xr-magenta.png,
+         * relationship rIdXrPic, the png content type
+         */
+        fun withPicture(docx: ByteArray, png: ByteArray): ByteArray {
+            val cx = 110 * EMU_PER_MM
+            val cy = 15 * EMU_PER_MM
+            val drawing = "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"$cx\" cy=\"$cy\"/>" +
+                "<wp:docPr id=\"901\" name=\"Picture 901\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks " +
+                "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>" +
+                "<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData " +
+                "uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic " +
+                "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"901\" " +
+                "name=\"xr-magenta.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdXrPic\"/><a:stretch>" +
+                "<a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/>" +
+                "</a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>" +
+                "</wp:inline></w:drawing>"
+            val para = "<w:p><w:pPr><w:bidi/><w:spacing w:before=\"40\" w:after=\"40\"/><w:jc w:val=\"center\"/></w:pPr>" +
+                "<w:r>$drawing</w:r></w:p>"
+            val out = ByteArrayOutputStream()
+            var parts = 0
+            ZipInputStream(ByteArrayInputStream(docx)).use { zin ->
+                ZipOutputStream(out).use { zout ->
+                    while (true) {
+                        val e = zin.nextEntry ?: break
+                        var b = zin.readBytes()
+                        when (e.name) {
+                            "word/document.xml" -> {
+                                var x = b.toString(Charsets.UTF_8)
+                                val at = x.indexOf(PICTURE_CELL_TEXT)
+                                check(at > 0 && x.indexOf(PICTURE_CELL_TEXT, at + 1) < 0) { "minutes.docx: '$PICTURE_CELL_TEXT' is not there once" }
+                                val p0 = x.lastIndexOf("<w:p>", at)
+                                val p1 = x.indexOf("</w:p>", at) + "</w:p>".length
+                                check(p0 > 0 && p1 > at) { "minutes.docx: no paragraph around '$PICTURE_CELL_TEXT'" }
+                                x = x.substring(0, p0) + para + x.substring(p1)
+                                check(x.contains("<w:document ") && !x.contains("xmlns:wp=")) { "minutes.docx: unexpected document element" }
+                                x = x.replaceFirst("<w:document ", "<w:document xmlns:wp=\"$WP_NS\" ")
+                                b = x.toByteArray(Charsets.UTF_8)
+                                parts++
+                            }
+                            "word/_rels/document.xml.rels" -> {
+                                val x = b.toString(Charsets.UTF_8)
+                                check(x.contains("</Relationships>"))
+                                b = x.replaceFirst("</Relationships>", "<Relationship Id=\"rIdXrPic\" Type=\"http://schemas.openxmlformats.org/" +
+                                    "officeDocument/2006/relationships/image\" Target=\"media/xr-magenta.png\"/></Relationships>").toByteArray(Charsets.UTF_8)
+                                parts++
+                            }
+                            "[Content_Types].xml" -> {
+                                val x = b.toString(Charsets.UTF_8)
+                                check(x.contains("<Default "))
+                                b = x.replaceFirst("<Default ", "<Default Extension=\"png\" ContentType=\"image/png\"/><Default ").toByteArray(Charsets.UTF_8)
+                                parts++
+                            }
+                        }
+                        zout.putNextEntry(ZipEntry(e.name))
+                        zout.write(b)
+                        zout.closeEntry()
+                    }
+                    zout.putNextEntry(ZipEntry("word/media/xr-magenta.png"))
+                    zout.write(png)
+                    zout.closeEntry()
+                }
+            }
+            check(parts == 3) { "minutes.docx: $parts of the 3 parts withPicture changes" }
+            return out.toByteArray()
+        }
 
         /** the shipped Arabic gallery templates with w:bidiVisual tables (scripts/make_gallery_templates.py) */
         val TEMPLATES = listOf("minutes.docx", "cv.docx")

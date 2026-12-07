@@ -6,7 +6,7 @@
  * does, Android phone emulation, IME-style typing through the Chrome DevTools protocol).
  *
  *   node rtl_table_layout_check.js check --web <assets/web> [--sdk <word/sdk-all.js>] --corpus <dir> --out <dir>
- *                                        --expect fix|defect
+ *                                        --expect fix|defect|picture-defect [--only picture]
  *       <corpus>/rtl_layout.docx (scripts/engine/make_rtl_layout_corpus.py) opened in Arabic. The EXPECTED positions
  *       come from the document's own definition and Word's rule for w:bidiVisual (the table laid out left to right,
  *       then shown mirrored inside its column: tblInd from the right, the logical first column on the right, a cell's
@@ -28,12 +28,23 @@
  *                    ruler gets is in visual order) moves that visual border (each undone);
  *         typing   - typing safety inside a right-to-left table cell: ASCII sentence, Arabic sentence, 5x Enter, Bold,
  *                    Select All; the saved .docx has the text, the bold run and every w:bidiVisual.
+ *         picture  - (round 2) <corpus>/rtl_picture.docx: pictures in a right-to-left table of UNEQUAL columns (40 + 120
+ *                    mm, jc center -> the wide cell drawn on the left, [25, 145] mm, its logical place [65, 185] mm): the
+ *                    110 mm picture of the wide cell is drawn whole where Word draws it ([30, 140] mm, pixels of the
+ *                    page), its clip rectangle (ParaDrawing.GetClipRect <- CTableCell.GetPageBounds) holds all of it, and
+ *                    a click 5 mm inside its visual LEFT edge (outside the cell's logical place) selects it - before
+ *                    the cell-bounds edit the picture's left third was cut off and could not be tapped. Setup / control
+ *                    checks (group picture-setup): the table drawn mirrored, the picture laid out in its visual cell,
+ *                    loaded, a click at its centre selects it, the 30 mm picture of the narrow cell drawn whole and
+ *                    selectable, a click on text deselects.
  *       --expect fix: every check must pass. --expect defect (the engine without the fix): the layout checks (order,
- *       pixels) must FAIL - the checks can see F-005 part 2.
+ *       pixels) must FAIL - the checks can see F-005 part 2. --only picture: the picture document alone.
+ *       --expect picture-defect (with --only picture; FIX without the cell-bounds edit of patch_rtl_table_layout.py):
+ *       every picture check must FAIL and every picture-setup check PASS - the checks see exactly that defect.
  *
  *   node rtl_table_layout_check.js same --web <assets/web> --sdk-a <sdk-all.js> --sdk-b <sdk-all.js> --out <dir> <docx>...
- *       every page of every document drawn by the two engines (DrawPage into a canvas, 4 px/mm) must be the same
- *       PNG bytes: the left-to-right drawing is unchanged by the fix. A must be the fixed engine and B the one without
+ *       every page of every document drawn by the two engines (DrawPage into a canvas, 4 px/mm, once the document's
+ *       pictures have loaded) must be the same PNG bytes: the left-to-right drawing is unchanged by the fix. A must be the fixed engine and B the one without
  *       the fix (window.__xrRtlLayout "1" in A only), or the comparison proves nothing and fails.
  *
  * Results: <out>/results.json, <out>/*.png (page images, screenshots). Exit 0 = the expectation holds.
@@ -99,7 +110,7 @@ async function launch() {
 async function open(browser, docx, opts) {
   const data = fs.readFileSync(docx);
   const token = crypto.randomBytes(16).toString('hex');
-  const saves = [], logs = [], chunks = {};
+  const saves = [], logs = [], chunks = {}, media = {};
   let ready = false;
   const lang = opts.lang || 'ar';
   const assets = path.dirname(path.resolve(opts.web));   // .../assets (holds web/)
@@ -121,6 +132,7 @@ async function open(browser, docx, opts) {
           const k = fid + ':' + mid;
           const b = Buffer.concat((chunks[k] || []).map(x => Buffer.from(x, 'base64'))); delete chunks[k];
           if (o.cmd === 'save') saves.push(b);
+          if (o.cmd === 'media') media[String(o.name || '')] = b;
           return mid > 0 ? JSON.stringify({ id: mid, ok: true, value: true }) : null;
         }
         return mid > 0 ? JSON.stringify({ id: mid, ok: false, error: 'unknown command' }) : null;
@@ -129,6 +141,7 @@ async function open(browser, docx, opts) {
         const b = Buffer.from(d, 'base64'); const n = b.readUInt32BE(4);
         const head = JSON.parse(b.slice(8, 8 + n).toString('utf8')); const mid = +(head.id || 0);
         if (head.cmd === 'save') saves.push(b.slice(8 + n));
+        if (head.cmd === 'media') media[String(head.name || '')] = b.slice(8 + n);
         return mid > 0 ? JSON.stringify({ id: mid, ok: true, value: true }) : null;
       }
     } catch (e) { logs.push('mock error ' + e.message); }
@@ -148,6 +161,10 @@ async function open(browser, docx, opts) {
       if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) return route.fulfill({ status: 404, headers: HEADERS, body: 'not found' });
       const ext = f.split('.').pop().toLowerCase();
       return route.fulfill({ status: 200, headers: Object.assign({}, HEADERS, { 'Content-Type': MIME[ext] || 'application/octet-stream' }), body: fs.readFileSync(f) });
+    }
+    if (p.startsWith('/media/') && Object.prototype.hasOwnProperty.call(media, p.slice(7))) {   // the document's pictures
+      const ext = p.split('.').pop().toLowerCase();
+      return route.fulfill({ status: 200, headers: Object.assign({}, HEADERS, { 'Content-Type': MIME[ext] || 'application/octet-stream' }), body: media[p.slice(7)] });
     }
     if (p.startsWith('/xr-io/open/') && p.slice(12) === token)
       return route.fulfill({ status: 200, headers: Object.assign({}, HEADERS, { 'Content-Type': DOCMIME }), body: data });
@@ -171,6 +188,25 @@ async function open(browser, docx, opts) {
   await page.waitForTimeout(1500);
   const cdp = await ctx.newCDPSession(page);
   return { ctx, page, cdp, saves, errors, logs, ready };
+}
+
+// waits (at most ms) until the engine's image loader has no image still loading; {images, loading} of every image
+// the engine asked for (the editor's own icons too) and {media, mediaLoading, names} of the document's pictures (the
+// host's media URL, ORIGIN/media/<name>)
+async function picturesLoaded(page, ms) {
+  const t0 = Date.now();
+  let st = null;
+  while (Date.now() - t0 < ms) {
+    st = await call(page, String.raw`var m = window.AscCommon && AscCommon.g_image_loader && AscCommon.g_image_loader.map_image_index;
+      var o = {images: 0, loading: 0, media: 0, mediaLoading: 0, names: []};
+      for (var k in m || {}) { var busy = !!(m[k] && m[k].Status !== 1); o.images++; if (busy) o.loading++;
+        if (k.indexOf('${ORIGIN}/media/') === 0) { o.media++; if (busy) o.mediaLoading++; o.names.push(k.slice(${(ORIGIN + '/media/').length})); } }
+      return o;`);
+    if (st.loading === 0) break;
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(500);   // the repaint after the last picture
+  return st;
 }
 
 // runs a function body in the editor frame's realm; its JSON-able return value (or throws)
@@ -321,10 +357,22 @@ function unzipEntry(buf, name) {   // one entry of a zip (stored / deflated), fr
 
 // ------------------------------------------------------------------------------------------------ check
 async function check(o, res) {
-  const docx = path.join(o.corpus, 'rtl_layout.docx');
   fs.mkdirSync(o.out, { recursive: true });
   const browser = await launch();
   try {
+    if (o.only !== 'picture') await layout(browser, o, res);
+    // the pictures: on FIX (--expect fix) and in their own control (--only picture); the engine without part 2
+    // (--expect defect) is checked for the table layout alone
+    if (o.only === 'picture' || o.expect === 'fix') await picture(browser, o, res);
+  } finally {
+    await browser.close();
+  }
+  return res;
+}
+
+async function layout(browser, o, res) {
+  const docx = path.join(o.corpus, 'rtl_layout.docx');
+  {
     const r = await open(browser, docx, { web: o.web, sdk: o.sdk, lang: 'ar' });
     res.check('open', 'editor ready', r.ready, { errors: r.errors.slice(0, 3) });
     if (!r.ready) throw new Error('the editor did not open rtl_layout.docx');
@@ -579,10 +627,96 @@ async function check(o, res) {
     }
     res.check('open', 'no page errors', r.errors.length === 0, r.errors.slice(0, 5));
     await r.ctx.close();
-  } finally {
-    await browser.close();
   }
-  return res;
+}
+
+// ------------------------------------------------------------------------------------------------ pictures
+// rtl_picture.docx (make_rtl_layout_corpus.py): one right-to-left table, jc center, grid 40 + 120 mm -> its visual box
+// [25, 185] mm: the narrow logical first column on the right [145, 185], the wide one on the left [25, 145] (its
+// logical place, the left-to-right one, is [65, 185]); 1.9 mm cell margins; each picture centred in its cell
+const PT = { grid: [40, 120], right: (COL[0] + COL[1]) / 2 + 80 };
+const PIC = { wide: 110, narrow: 30 };
+const MAGENTA = 'function(r, g, b){ return r > 200 && g < 80 && b > 200; }';
+const PIC_PROBE = String.raw`var T = window.__xrT, t = T.tables().T1, out = {};
+  function pic(r, c) { var cl = t.Content[r].Get_Cell(c), ds = cl.Content.GetAllDrawingObjects([]);
+    if (!ds.length) return null; var d = ds[0], b = d.GraphicObj && d.GraphicObj.bounds, cr;
+    try { cr = d.GetClipRect(); } catch (e) { cr = 'error ' + e; }
+    return {l: +b.l.toFixed(2), r: +b.r.toFixed(2), t: +b.t.toFixed(2), b: +b.b.toFixed(2),
+            clip: cr && cr.l !== undefined ? [+cr.l.toFixed(2), +cr.t.toFixed(2), +cr.r.toFixed(2), +cr.b.toFixed(2)] : (cr || null)}; }
+  out.bidi = t.Get_CompiledPr(false).TablePr.BidiVisual === true;
+  out.cells = [0, 1].map(function(c){ var p = t.Content[2].Get_Cell(c).Content.Pages[0]; return [+p.X.toFixed(2), +p.XLimit.toFixed(2)]; });
+  out.wide = pic(0, 1); out.narrow = pic(1, 0); out.page = t.GetAbsoluteStartPage();
+  out.rows = [0, 1, 2].map(function(i){ return T.rowBox(t, i, 0); });
+  return out;`;
+// which picture is selected: 'wide', 'narrow', another one, or none; and the cell of the caret
+const PIC_SELECTED = String.raw`var T = window.__xrT, t = T.tables().T1, ld = T.ld, s = ld.DrawingObjects.getSelectedArray();
+  function g(r, c) { var ds = t.Content[r].Get_Cell(c).Content.GetAllDrawingObjects([]); return ds.length ? ds[0].GraphicObj : null; }
+  var w = g(0, 1), n = g(1, 0);
+  return {count: ld.GetSelectedDrawingObjectsCount(), selected: s.map(function(x){ return x === w ? 'wide' : x === n ? 'narrow' : 'other'; }),
+          where: T.where().cell};`;
+
+async function picture(browser, o, res) {
+  const docx = path.join(o.corpus, 'rtl_picture.docx');
+  const r = await open(browser, docx, { web: o.web, sdk: o.sdk, lang: 'ar' });
+  try {
+    res.check('picture-setup', 'rtl_picture.docx: editor ready', r.ready, { errors: r.errors.slice(0, 3) });
+    if (!r.ready) throw new Error('the editor did not open rtl_picture.docx');
+    await call(r.page, HELPERS);
+    const loaded = await picturesLoaded(r.page, 30000);
+    const g = await call(r.page, PIC_PROBE);
+    const wideCell = rtlCols(PT.grid, PT.right, 1, 1), narrowCell = rtlCols(PT.grid, PT.right, 0, 0);
+    const wantWide = [mid(wideCell) - PIC.wide / 2, mid(wideCell) + PIC.wide / 2];          // [30, 140]
+    const wantNarrow = [mid(narrowCell) - PIC.narrow / 2, mid(narrowCell) + PIC.narrow / 2];  // [150, 180]
+    res.check('picture-setup', 'the table is right-to-left and drawn mirrored: its narrow logical first column on the right',
+      g.bidi && g.cells[0][0] > g.cells[1][0] && g.cells[0][0] > wideCell[1] - 0.5, { bidi: g.bidi, cells: g.cells });
+    res.check('picture-setup', 'both pictures are in their cells and the engine loaded them', !!(g.wide && g.narrow) && loaded && loaded.media > 0 && loaded.mediaLoading === 0,
+      { wide: !!g.wide, narrow: !!g.narrow, loaded });
+    if (!g.wide || !g.narrow) throw new Error('rtl_picture.docx: a picture is missing in the engine');
+    res.check('picture-setup', 'the wide-cell picture is laid out where Word puts it ' + JSON.stringify(wantWide),
+      near(g.wide.l, wantWide[0], 1.5) && near(g.wide.r, wantWide[1], 1.5), [g.wide.l, g.wide.r]);
+    res.check('picture-setup', 'the narrow-cell picture is laid out where Word puts it ' + JSON.stringify(wantNarrow),
+      near(g.narrow.l, wantNarrow[0], 1.5) && near(g.narrow.r, wantNarrow[1], 1.5), [g.narrow.l, g.narrow.r]);
+
+    // ---- pixels: the page as the engine draws it, magenta only where a picture is drawn
+    const band = b => [b.t + 1, b.b - 1];
+    const px = await call(r.page, String.raw`var T = window.__xrT, k = 4, cv = T.render(${g.page}, k), test = ${MAGENTA};
+      var w = T.xRange(cv, k, ${band(g.wide)[0]}, ${band(g.wide)[1]}, test), n = T.xRange(cv, k, ${band(g.narrow)[0]}, ${band(g.narrow)[1]}, test);
+      return {wide: w, narrow: n, png: cv.toDataURL('image/png')};`);
+    fs.writeFileSync(path.join(o.out, 'rtl_picture-page1.png'), Buffer.from(px.png.split(',')[1], 'base64'));
+    res.check('picture', 'the wide-cell picture is drawn whole: magenta from ' + wantWide[0] + ' to ' + wantWide[1] + ' mm (its own box ' +
+      JSON.stringify([g.wide.l, g.wide.r]) + ')',
+      px.wide && near(px.wide[0], g.wide.l, 0.75) && near(px.wide[1], g.wide.r, 0.75) && near(px.wide[0], wantWide[0], 1.5) && near(px.wide[1], wantWide[1], 1.5),
+      { drawn: px.wide });
+    res.check('picture', 'its clip rectangle (ParaDrawing.GetClipRect, the cell\'s page bounds) holds the whole picture',
+      g.wide.clip === null || (Array.isArray(g.wide.clip) && g.wide.clip[0] <= g.wide.l + 0.01 && g.wide.clip[2] >= g.wide.r - 0.01),
+      { clip: g.wide.clip, picture: [g.wide.l, g.wide.r] });
+    res.check('picture-setup', 'the narrow-cell picture is drawn whole ' + JSON.stringify(wantNarrow),
+      px.narrow && near(px.narrow[0], g.narrow.l, 0.75) && near(px.narrow[1], g.narrow.r, 0.75), { drawn: px.narrow, clip: g.narrow.clip });
+
+    // ---- clicks (the document's own mouse handlers, where a tap ends): select the picture, then click text to deselect
+    const yMid = b => (b.t + b.b) / 2;
+    const textAt = async (c) => { await tap(r, g.page, mid(c === 0 ? narrowCell : wideCell), (g.rows[2][0] + g.rows[2][1]) / 2); return call(r.page, PIC_SELECTED); };
+    let s0 = await textAt(0);
+    res.check('picture-setup', 'a click on text (q2c0) selects no picture', s0.count === 0 && s0.where === 'q2c0', s0);
+    await tap(r, g.page, g.wide.l + 5, yMid(g.wide));
+    let s1 = await call(r.page, PIC_SELECTED);
+    res.check('picture', 'a click 5 mm inside the wide picture\'s visual LEFT edge (x ' + (g.wide.l + 5).toFixed(1) +
+      ' mm, outside the cell\'s logical place) selects it', s1.count === 1 && s1.selected[0] === 'wide', s1);
+    s0 = await textAt(1);
+    res.check('picture-setup', 'a click on text (q2c1) deselects it', s0.count === 0 && s0.where === 'q2c1', s0);
+    await tap(r, g.page, (g.wide.l + g.wide.r) / 2, yMid(g.wide));
+    s1 = await call(r.page, PIC_SELECTED);
+    res.check('picture-setup', 'a click at the wide picture\'s centre selects it', s1.count === 1 && s1.selected[0] === 'wide', s1);
+    s0 = await textAt(0);
+    await tap(r, g.page, (g.narrow.l + g.narrow.r) / 2, yMid(g.narrow));
+    s1 = await call(r.page, PIC_SELECTED);
+    res.check('picture-setup', 'a click at the narrow picture\'s centre selects it', s1.count === 1 && s1.selected[0] === 'narrow', s1);
+    await textAt(0);
+    await r.page.screenshot({ path: path.join(o.out, 'rtl_picture-screen.png') });
+    res.check('picture-setup', 'rtl_picture.docx: no page errors', r.errors.length === 0, r.errors.slice(0, 5));
+  } finally {
+    await r.ctx.close();
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ same
@@ -601,16 +735,21 @@ async function same(o, docs) {
     for (const d of docs) {
       const name = path.basename(d);
       const lang = /[؀-ۿ]|_ar\b|_ar\.|rtl|arabic|bidi/i.test(name) ? 'ar' : 'en';
-      const pages = [], marks = [];
+      const pages = [], marks = [], loads = [];
       for (const sdk of [o['sdk-a'], o['sdk-b']]) {
         const r = await open(browser, d, { web: o.web, sdk, lang });
         marks.push(r.ready ? await call(r.page, 'return window.__xrRtlLayout || null;') : 'not ready');
+        loads.push(r.ready ? await picturesLoaded(r.page, 30000) : null);
         pages.push(r.ready ? await call(r.page, RENDER_ALL) : []);
         await r.ctx.close();
       }
       // the comparison means something only if A really is the fixed engine and B the one without the fix
       res.check('engines', name + ': engine A has the layout fix, engine B has not (window.__xrRtlLayout)',
         marks[0] === '1' && marks[1] !== '1', marks);
+      // a document with pictures is compared with its pictures drawn (the document's media served as the app does)
+      if (loads.some(x => x && x.media > 0))
+        res.check('engines', name + ': its pictures loaded in both engines before the pages are drawn',
+          loads.every(x => x && x.media > 0 && x.mediaLoading === 0), loads);
       const h = pages.map(ps => ps.map(u => crypto.createHash('sha256').update(u).digest('hex').slice(0, 16)));
       const ok = h[0].length > 0 && JSON.stringify(h[0]) === JSON.stringify(h[1]);
       if (!ok) h.forEach((hs, k) => pages[k].forEach((u, i) => fs.writeFileSync(path.join(o.out, name + '-' + 'ab'[k] + '-p' + (i + 1) + '.png'), Buffer.from(u.split(',')[1], 'base64'))));
@@ -632,7 +771,10 @@ async function same(o, docs) {
   }
   let res, ok;
   if (mode === 'check') {
-    if (!a.corpus || !['fix', 'defect'].includes(a.expect)) { console.error('check needs --corpus and --expect fix|defect'); process.exit(2); }
+    if (!a.corpus || !['fix', 'defect', 'picture-defect'].includes(a.expect) || (a.only && a.only !== 'picture') ||
+        (a.expect === 'picture-defect' && a.only !== 'picture')) {
+      console.error('check needs --corpus and --expect fix|defect|picture-defect (picture-defect with --only picture)'); process.exit(2);
+    }
     res = new Results('check');
     try {
       await check(a, res);
@@ -641,11 +783,18 @@ async function same(o, docs) {
       res.check('run', 'the check ran to the end', false, String(e && e.message || e).slice(0, 300));
     }
     const layout = res.failed('order').length > 0 && res.failed('pixels').length > 0;
-    ok = a.expect === 'fix' ? res.failed().length === 0 : layout;
+    // picture-defect: the 3 picture checks fail and nothing else does (every picture-setup / control check passes)
+    const pic = res.checks.filter(c => c.group === 'picture');
+    const picDefect = pic.length === 3 && pic.every(c => !c.ok) && res.failed().every(c => c.group === 'picture');
+    ok = a.expect === 'fix' ? res.failed().length === 0 : a.expect === 'defect' ? layout : picDefect;
     console.log(a.expect === 'fix'
       ? (ok ? 'F-005 part 2: every check PASS (' + res.checks.length + ')' : 'F-005 part 2: ' + res.failed().length + ' of ' + res.checks.length + ' checks FAIL')
-      : (ok ? 'the engine without the fix shows F-005 part 2 (order and pixel checks fail): the checks can see the defect'
-            : 'expected the order and pixel checks to FAIL on the engine without the fix'));
+      : a.expect === 'defect'
+        ? (ok ? 'the engine without the fix shows F-005 part 2 (order and pixel checks fail): the checks can see the defect'
+              : 'expected the order and pixel checks to FAIL on the engine without the fix')
+        : (ok ? 'the engine without the cell-bounds edit cuts off and cannot select the picture of the wide right-to-left cell ' +
+                '(the 3 picture checks fail, every picture-setup check passes): the checks see exactly that defect'
+              : 'expected the 3 picture checks to FAIL and every other check to PASS on the engine without the cell-bounds edit'));
   } else {
     if (!a['sdk-a'] || !a['sdk-b'] || !a._.length) { console.error('same needs --sdk-a, --sdk-b and documents'); process.exit(2); }
     res = await same(a, a._);

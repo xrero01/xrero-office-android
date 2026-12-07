@@ -13,10 +13,17 @@ Writes two .docx built from raw WordprocessingML (no library; deterministic: sam
        second page, the header repeated there, a row split over the two pages).
   ltr_layout.docx  (English) - the same three tables, every table left-to-right (bidiVisual removed): the
        left-to-right drawing of the fixed engine must be pixel-identical to the engine without the fix.
+  rtl_picture.docx (Arabic, round 2) - pictures in right-to-left table cells (a logo or a signature in an Arabic
+       table): one table, <w:bidiVisual/>, jc center, 2 grid columns of UNEQUAL width (40 + 120 mm, like
+       minutes.docx's 27 % / 73 %), 1.9 mm cell margins; row 1: "q0c0" | a 110 x 15 mm picture (solid magenta PNG)
+       centred in the WIDE cell; row 2: a 30 x 10 mm picture centred in the NARROW cell | "q1c1"; row 3: "q2c0" |
+       "q2c1". Drawn mirrored, the wide cell is the left one, [25, 145] mm, and its logical place [65, 185] mm
+       overlaps it only in part: a picture clipped or hit-tested against the logical place loses its left third.
+  ltr_picture.docx (English) - the same, left-to-right: drawn identically with and without the fix.
 
 Cell texts name their logical position (r<row>c<cell>), so a check can find each cell in the engine and on the page.
 """
-import io, os, sys, zipfile
+import io, os, struct, sys, zipfile, zlib
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 TW = 56.6929  # twips per mm
@@ -107,10 +114,18 @@ def build(rtl):
     title = "جدول من اليمين إلى اليسار" if rtl else "Table layout"
     body = (para(title, t, bold=True, size=32, color="1F4E79") + t1 + para("T2 after", t) + t2 +
             para("T3 long", t) + t3 + para("end", t))
+    return package(body, rtl)
+
+
+def package(body, rtl, media=None):
+    """the .docx around a document body (A4, 20 mm margins, Arial 10 pt); media: a PNG for relationship rId2"""
     sect = ("<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" "
             "w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/>%s</w:sectPr>" % ("<w:bidi/>" if rtl else ""))
+    ns = ("" if media is None else " xmlns:r=\"%s\" xmlns:wp=\"%s\"" % (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"))
     doc = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-           "<w:document xmlns:w=\"%s\"><w:body>%s%s</w:body></w:document>" % (W, body, sect))
+           "<w:document xmlns:w=\"%s\"%s><w:body>%s%s</w:body></w:document>" % (W, ns, body, sect))
     lang = "ar-SA" if rtl else "en-US"
     styles = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"%s\"><w:docDefaults>"
               "<w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/><w:sz w:val=\"20\"/>"
@@ -125,6 +140,7 @@ def build(rtl):
           "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
           "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
           "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+          + ("" if media is None else "<Default Extension=\"png\" ContentType=\"image/png\"/>") +
           "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
           "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
           "</Types>")
@@ -135,23 +151,79 @@ def build(rtl):
     drels = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
              "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
              "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+             + ("" if media is None else "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/"
+                "officeDocument/2006/relationships/image\" Target=\"media/magenta.png\"/>") +
              "</Relationships>")
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in (("[Content_Types].xml", ct), ("_rels/.rels", rels), ("word/document.xml", doc),
-                           ("word/_rels/document.xml.rels", drels), ("word/styles.xml", styles)):
+        parts = [("[Content_Types].xml", ct), ("_rels/.rels", rels), ("word/document.xml", doc),
+                 ("word/_rels/document.xml.rels", drels), ("word/styles.xml", styles)]
+        if media is not None:
+            parts.append(("word/media/magenta.png", media))
+        for name, data in parts:
             zi = zipfile.ZipInfo(name, date_time=(2026, 12, 7, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(zi, data.encode("utf-8"))
+            z.writestr(zi, data if isinstance(data, bytes) else data.encode("utf-8"))
     return out.getvalue()
+
+
+PIC_W = 110.0, 15.0     # the wide-cell picture (mm)
+PIC_N = 30.0, 10.0      # the narrow-cell picture (mm)
+EMU = 36000             # EMU per mm
+
+
+def png_solid(w, h, rgb):
+    """a w x h PNG of one colour (8-bit RGB), written here: no imaging library"""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def drawing(rid, pid, w_mm, h_mm):
+    """an inline picture (DrawingML pic:pic) of w x h mm showing image relationship rid"""
+    cx, cy = int(round(w_mm * EMU)), int(round(h_mm * EMU))
+    return ("<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"%d\" cy=\"%d\"/>"
+            "<wp:docPr id=\"%d\" name=\"Picture %d\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks "
+            "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>"
+            "<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData "
+            "uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic "
+            "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"%d\" "
+            "name=\"magenta%d.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"%s\"/><a:stretch>"
+            "<a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%d\" cy=\"%d\"/>"
+            "</a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"
+            "</wp:inline></w:drawing>" % (cx, cy, pid, pid, pid, pid, rid, cx, cy))
+
+
+def picture_para(rtl, rid, pid, size):
+    """a centred paragraph holding one inline picture"""
+    return "<w:p><w:pPr>%s<w:jc w:val=\"center\"/></w:pPr><w:r>%s</w:r></w:p>" % ("<w:bidi/>" if rtl else "",
+                                                                                drawing(rid, pid, size[0], size[1]))
+
+
+def build_picture(rtl):
+    """rtl=True: rtl_picture.docx (Arabic, the table right-to-left); False: ltr_picture.docx (all left-to-right)"""
+    t = rtl
+    g = [40.0, 120.0]
+    rows = [
+        [cell(g[0], "q0c0", t), cell(g[1], picture_para(t, "rId2", 1, PIC_W), t)],
+        [cell(g[0], picture_para(t, "rId2", 2, PIC_N), t), cell(g[1], "q1c1", t)],
+        [cell(g[0], "q2c0", t), cell(g[1], "q2c1", t)],
+    ]
+    tbl = table(rtl, t, g, rows, jc="center", mar=(1.9, 1.9))
+    title = "صورة في جدول من اليمين إلى اليسار" if rtl else "Pictures in a table"
+    body = para(title, t, bold=True, size=32, color="1F4E79") + tbl + para("end", t)
+    return package(body, rtl, media=png_solid(110, 15, (255, 0, 255)))
 
 
 def main(argv):
     if len(argv) != 1:
         raise SystemExit(__doc__)
     os.makedirs(argv[0], exist_ok=True)
-    for name, rtl in (("rtl_layout.docx", True), ("ltr_layout.docx", False)):
-        b = build(rtl)
+    for name, make, rtl in (("rtl_layout.docx", build, True), ("ltr_layout.docx", build, False),
+                            ("rtl_picture.docx", build_picture, True), ("ltr_picture.docx", build_picture, False)):
+        b = make(rtl)
         with open(os.path.join(argv[0], name), "wb") as f:
             f.write(b)
         print("%s: %d bytes" % (name, len(b)))
