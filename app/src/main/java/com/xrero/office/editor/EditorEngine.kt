@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyCharacterMap
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
@@ -319,20 +320,78 @@ class EditorEngine(
 
     // ------------------------------------------------------------------------------------------------ the WebView
 
+    // F-014 round 3: a new page stays OFF the window until the engine has the document. Every frame of a WebView in the
+    // window is composited and rasterised by the app's RenderThread (on the CI emulator in software, -gpu
+    // swiftshader_indirect) on the same CPUs as the page's own boot (web-apps + 29 MB of sdk-all.js, the conversion,
+    // the layout), and the boot is redrawn as it goes. A WebView that is not attached to a window draws no frame, while
+    // its page runs at full speed (Chromium counts it as visible: no timer throttling - the pre-warmed page behind Home
+    // boots that way; an INVISIBLE WebView in the window would be hidden, and throttled). So the page is laid out at the
+    // editor area's size off the window and joins it when the engine has the document ("loaded"): drawn once, complete
+    // (ColdOpenTest#offScreenUntilLoaded). Until then the area shows the page's own background colour under the
+    // chrome's "Opening..." - not web-apps' skeleton. It joins earlier when the page reports an open failure or an
+    // engine error (its own message may be on it) and at the latest [OFFSCREEN_MAX_MS] after the load.
+    /** the editor WebView while it is kept off the window; null once it is in the window (or there is none) */
+    private var offScreen: WebView? = null
+    private val onScreenAnyway = Runnable { showOnScreen("the engine had no document ${OFFSCREEN_MAX_MS / 1000} s after the load") }
+
+    init {
+        // the page off the window keeps the editor area's size (it lays out as it will be shown: no re-layout then)
+        container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val w = offScreen
+            if (w != null && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) sizeOffScreen(w)
+        }
+    }
+
     private fun createWebView(): WebView {
         // before the constructor, as before configure() existed: this call starts Chromium's provider, so
         // XR.editor.webview keeps timing the constructor alone (run 47656330490: +118-137 ms there when it came after)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         val w = PerfTrace.webView { WebView(activity) }
         configure(w, theme())
-        // plan 2.3 / risk 2: the renderer stays important while the editor is on screen
-        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        // plan 2.3 / risk 2: the renderer is important while the editor is on screen; off the window it works for the
+        // screen too, so it is not waived there (as the pre-warmed page); [showOnScreen] sets the editor's own policy
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.webViewClient = client
         w.webChromeClient = chrome
         if (!bridge.install(w)) log("bridge: WEB_MESSAGE_LISTENER missing")
-        container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        container.setBackgroundColor(pageBackground(theme()))
         web = w
+        offScreen = w
+        sizeOffScreen(w)
+        main.removeCallbacks(onScreenAnyway)
+        main.postDelayed(onScreenAnyway, OFFSCREEN_MAX_MS)
         return w
+    }
+
+    /** the off-window page at the editor area's size (before the area's first layout: the window's content, the display) */
+    private fun sizeOffScreen(w: WebView) {
+        val content = activity.window?.peekDecorView()?.findViewById<View>(android.R.id.content)
+        val metrics = activity.resources.displayMetrics
+        val (width, height) = when {
+            container.width > 0 && container.height > 0 -> container.width to container.height
+            content != null && content.width > 0 && content.height > 0 -> content.width to content.height
+            else -> metrics.widthPixels to metrics.heightPixels
+        }
+        if (w.width == width && w.height == height) return
+        w.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        w.layout(0, 0, width, height)
+    }
+
+    /**
+     * The off-window page joins the window (once). The log line gives [why], the time since the load and the size the
+     * page was laid out at off the window, read BEFORE it joins (ColdOpenTest#offScreenUntilLoaded: it must be the
+     * editor area's size - the document is not laid out again when it shows).
+     */
+    private fun showOnScreen(why: String) {
+        main.removeCallbacks(onScreenAnyway)
+        val w = offScreen ?: return
+        offScreen = null
+        if (w !== web || destroyed) return
+        val laidOut = "${w.width}x${w.height}"
+        val area = "${container.width}x${container.height}"
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        log("on screen: $why (${SystemClock.elapsedRealtime() - loadStarted} ms after the load; laid out $laidOut off the window, editor area $area)")
     }
 
     /**
@@ -376,6 +435,10 @@ class EditorEngine(
     }
 
     private fun destroyWebView(w: WebView) {
+        if (offScreen === w) {
+            offScreen = null
+            main.removeCallbacks(onScreenAnyway)
+        }
         container.removeView(w)
         w.destroy()
         if (web === w) web = null
@@ -689,9 +752,11 @@ class EditorEngine(
                     log("loaded in $loadedMs ms (load #$loads)")
                     PerfTrace.editorLoaded()
                 }
+                showOnScreen("the engine has the document")
                 return
             }
             "ready" -> {
+                showOnScreen("ready")            // a page that never said "loaded"
                 ready = true
                 if (restore != null) {
                     restore = null
@@ -748,6 +813,8 @@ class EditorEngine(
         val e = EngineEvent("log", m)
         _events.tryEmit(e)
         eventSink?.invoke(e)
+        // the page's message about it may be on screen (xr-host.js: LocalStartOpen's 'open failed', asc_onError)
+        if (offScreen != null && (m.startsWith("open failed") || m.startsWith("engine error"))) showOnScreen("the page said: " + m.take(80))
     }
 
     /** the editor log so far (main thread) */
@@ -1288,6 +1355,8 @@ class EditorEngine(
         /** the label of the app's clips (ClipDescription; other apps and the system clipboard UI may show it) */
         private const val CLIP_LABEL = "Xrero Office"
         const val WATCHDOG_MS = 40_000L
+        /** a new page joins the window at the latest this long after its load, with the document or not (F-014) */
+        const val OFFSCREEN_MAX_MS = 10_000L
         /** how long a closing editor keeps the page for a save that is still asked for or running */
         const val DESTROY_GRACE_MS = 30_000L
         /** a save with no end (no answer, no 'save-end', no write) is given up after this */
@@ -1353,8 +1422,11 @@ class EditorEngine(
                 displayZoomControls = false
             }
             // the editor's status-bar colour (xr-editor.html), so opening shows no white flash
-            w.setBackgroundColor(if (theme == "dark") 0xFF1C1C1E.toInt() else 0xFFF9F9F9.toInt())
+            w.setBackgroundColor(pageBackground(theme))
         }
+
+        /** the editor page's first background (xr-editor.html's status-bar colour) */
+        fun pageBackground(theme: String): Int = if (theme == "dark") 0xFF1C1C1E.toInt() else 0xFFF9F9F9.toInt()
 
         /** the bridge's config line (window.__xrHostConfig) without the document's route */
         fun hostConfig(lang: String, title: String, theme: String, binary: Boolean): JSONObject = JSONObject()
