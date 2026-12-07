@@ -8,7 +8,8 @@
 #                                   rotation / dark / resize keep the page, a failed save keeps the editor open with
 #                                   its dialog, Back closes the page's window first, process death -> the copy back,
 #                                   Back after a save that went to a copy shows the copy notice first, the keyboard
-#                                   corpus's failing-at-baseline sequences typed into the shipped editor
+#                                   corpus's failing-at-baseline sequences typed into the shipped editor, the status
+#                                   bar's "Page X of Y" names the page on screen after a finger scroll (F-015, #r)
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
 #   5. ClipboardTest              - Copy / Cut / Paste through the system clipboard (read back with ClipboardManager):
 #                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
@@ -179,12 +180,15 @@ else
     # assertion and records the close diagnostics; its result is kept in instrument-lifecycle-gboard.txt and
     # quarantine.txt.
     adb shell am force-stop $PKG
+    # The line is written whenever this run failed, also when an earlier run had already failed (as in an expect=fail
+    # proof): scripts/ci/expect_fail.py reads quarantine.txt and counts this run only when the proof announces it.
     KEEP_BAD=$BAD
+    BAD=0
     run lifecycle-gboard -e class "$L#h_gboardKeyEventsThroughRotation"
-    if [ "$BAD" != "$KEEP_BAD" ]; then
+    if [ "$BAD" != 0 ]; then
       echo "   QUARANTINED FAIL (F-011 open, not gating): lifecycle-gboard" | tee -a "$OUT/quarantine.txt"
-      BAD=$KEEP_BAD
     fi
+    BAD=$KEEP_BAD
   fi
   if has kill; then
     # F-002, end to end: each phase-1 case ends with the test SIGKILLing the app process at the planned moment, so its
