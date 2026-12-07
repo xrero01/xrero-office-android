@@ -33,16 +33,7 @@ import java.io.FileOutputStream
 const val APP = "com.xrero.office"
 const val TAG = "XrMatrix"
 
-const val PASS = "PASS"
-const val FAIL = "FAIL"
-const val BLOCKED = "BLOCKED"
-const val INFO = "INFO"
-
-/** a step that failed while ANOTHER app's "isn't responding" dialog covered the screen (Recorder.step): not a pass */
-const val INFRA = "INFRA"
-
-/** steps whose FAIL is the app's own crash / ANR verdict: never turned into INFRA */
-val OWN_VERDICT = setOf("crash-anr")
+// PASS / FAIL / BLOCKED / INFO / INFRA and the verdict rules for system dialogs: Verdicts.kt (plain Kotlin, JVM-tested)
 
 /**
  * The accessibility trees of single windows, read directly. UiAutomator's By-queries walk EVERY window, and the editor's
@@ -263,16 +254,11 @@ object Kit {
     /** "isn't responding" dialogs of OTHER apps the harness closed, for the record ("<dialog> (<button>)") */
     val foreignAnrs = ArrayList<String>()
 
-    /** when the harness last closed another app's "isn't responding" dialog (elapsedRealtime; 0 = never) */
-    @Volatile
-    var lastForeignAnrAt = 0L
+    /** every system dialog the harness closed, with when (elapsedRealtime): the verdict rules read it (Verdicts) */
+    val closedDialogs: MutableList<Closed> = java.util.Collections.synchronizedList(ArrayList<Closed>())
 
     /** [t] (a systemDialog() text) is an "isn't responding" dialog of ANOTHER app - never this app's own */
-    fun isForeignAnr(t: String?): Boolean {
-        if (t == null) return false
-        if (!(t.contains("responding") || t.contains("لا يستجيب"))) return false
-        return !(t.contains("Xrero", ignoreCase = true) || t.contains("إكسريرو"))
-    }
+    fun isForeignAnr(t: String?): Boolean = Verdicts.classify(t) == Dialog.FOREIGN
 
     /**
      * A system "<app> isn't responding" dialog for ANOTHER app (seen: "Pixel Launcher isn't responding" on fresh API 34
@@ -300,7 +286,7 @@ object Kit {
             device.click(r.centerX(), r.centerY())
             sleep(1000)
             foreignAnrs += "$t ($how)"
-            lastForeignAnrAt = SystemClock.elapsedRealtime()
+            closedDialogs += Closed(SystemClock.elapsedRealtime(), t, how)
             Log.i(TAG, "pressed $how on a system dialog of another app: $t")
             t
         } catch (e: Exception) {
@@ -391,69 +377,59 @@ class Recorder(val cell: String, val suite: String) {
         }
     }
 
-    /** start of the current step's window: the previous step's record (or this recorder's start) */
-    private var windowStart = SystemClock.elapsedRealtime()
+    /** the verdict rules (Verdicts.kt, plain Kotlin, tested on the JVM) on this device's clock and system dialogs */
+    private val book = Verdicts(
+        clock = { SystemClock.elapsedRealtime() },
+        dialogNow = { Kit.systemDialog() },
+        closed = { synchronized(Kit.closedDialogs) { Kit.closedDialogs.toList() } },
+    )
+
+    /** the JSON rows of [book]'s steps, same order */
+    private val rows = ArrayList<JSONObject>()
+
+    /** the clock the steps are recorded on (elapsedRealtime) */
+    fun now(): Long = SystemClock.elapsedRealtime()
 
     /**
-     * Records a step. A FAIL while ANOTHER app's "isn't responding" dialog was on screen - up now, or closed by the
-     * harness since the previous step (Kit.dismissForeignAnr) - is recorded INFRA: the dialog covered the app or
-     * Gboard, so the FAIL says nothing about the app (api34-tablet, run of main 47fad63: "Pixel Launcher isn't
-     * responding" over Gboard failed type / caret / keyboard-field). The original FAIL text is kept in the detail.
-     * Never for [OWN_VERDICT] steps: the app's own crash / ANR always FAILs.
+     * Records a step (Verdicts.record: a FAIL while ANOTHER app's "isn't responding" dialog was on screen - up now, or
+     * closed by the harness since the previous step - is recorded INFRA, the original FAIL text kept in the detail;
+     * api34-tablet, run of main 47fad63: "Pixel Launcher isn't responding" over Gboard failed type / caret /
+     * keyboard-field). Never for [OWN_VERDICT] steps: the app's own crash / ANR always FAILs.
      */
     fun step(editor: String, name: String, status: String, detail: String, screenshot: Boolean = true): Boolean {
-        val dialog = Kit.systemDialog()
-        val foreign = Kit.isForeignAnr(dialog) || Kit.lastForeignAnrAt >= windowStart
-        val infra = status == FAIL && foreign && name !in OWN_VERDICT
-        val st = if (infra) INFRA else status
-        val text = if (infra) {
-            "another app's 'isn't responding' system dialog was on screen during this step (" +
-                (dialog ?: Kit.foreignAnrs.lastOrNull() ?: "?") + "); the step's own verdict was FAIL: " + detail
-        } else {
-            detail
-        }
+        val f = book.record(editor, name, status, detail)
         val shot = if (screenshot) shot("$editor-$name") else null
         val s = JSONObject()
             .put("editor", editor)
             .put("step", name)
-            .put("status", st)
-            .put("detail", text.take(4000))
+            .put("status", f.status)
+            .put("detail", f.detail.take(4000))
             .put("shot", shot ?: JSONObject.NULL)
-            .put("ms", SystemClock.elapsedRealtime() - t0)
-        if (dialog != null) s.put("systemDialog", dialog)
+            .put("ms", f.at - t0)
+        if (f.dialog != null) s.put("systemDialog", f.dialog)
+        rows += s
         steps.put(s)
-        Log.i(TAG, "[$cell/$suite] $editor/$name: $st - ${text.take(300)}")
+        Log.i(TAG, "[$cell/$suite] $editor/$name: ${f.status} - ${f.detail.take(300)}")
         save()
-        windowStart = SystemClock.elapsedRealtime()
-        return st == PASS
+        return f.status == PASS
     }
 
     /** the steps of [editor] recorded with [status] so far */
-    fun count(editor: String, status: String): Int {
-        var n = 0
-        for (i in 0 until steps.length()) {
-            val s = steps.getJSONObject(i)
-            if (s.optString("editor") == editor && s.optString("status") == status) n++
-        }
-        return n
-    }
+    fun count(editor: String, status: String): Int = book.count(editor, status)
 
     /** a step of [editor] that FAILED or was INFRA (another app's dialog) so far */
     fun hasProblems(editor: String): Boolean = count(editor, FAIL) + count(editor, INFRA) > 0
 
     /**
-     * Every FAIL of [editor] becomes INFRA with [why]: another app's "isn't responding" dialog came up during this
-     * editor's second attempt too, so its failures (also the later ones it caused, e.g. a saved text without the word
-     * the covered keyboard could not type) say nothing about the app. Never for [OWN_VERDICT] steps.
+     * FAIL steps of [editor] become INFRA with [why] (Verdicts.infra): another app's "isn't responding" dialog came up
+     * during this editor's second attempt too, so the failures it caused (also later ones, e.g. a saved text without
+     * the word the covered keyboard could not type) say nothing about the app. [since]: the attempt's start. Never for
+     * [OWN_VERDICT] steps.
      */
-    fun infra(editor: String, why: String) {
-        for (i in 0 until steps.length()) {
-            val s = steps.getJSONObject(i)
-            if (s.optString("editor") == editor && s.optString("status") == FAIL && s.optString("step") !in OWN_VERDICT) {
-                s.put("status", INFRA).put("detail", ("$why; the step's own verdict was FAIL: " + s.optString("detail")).take(4000))
-            }
-        }
-        Log.i(TAG, "[$cell/$suite] $editor: FAIL steps recorded INFRA - ${why.take(200)}")
+    fun infra(editor: String, why: String, since: Long) {
+        val changed = book.infra(editor, why, since)
+        for (i in changed) rows[i].put("status", book.steps[i].status).put("detail", book.steps[i].detail.take(4000))
+        Log.i(TAG, "[$cell/$suite] $editor: ${changed.size} FAIL step(s) recorded INFRA - ${why.take(200)}")
         save()
     }
 
@@ -464,24 +440,18 @@ class Recorder(val cell: String, val suite: String) {
      * name (the setup's keyboard-field when another app's dialog covered it and Gboard is read once more).
      */
     fun retire(editor: String, why: String, step: String? = null) {
-        val keep = ArrayList<JSONObject>()
+        val goneIdx = book.retire(editor, step)
         val gone = JSONArray()
-        for (i in 0 until steps.length()) {
-            val s = steps.getJSONObject(i)
-            if (s.optString("editor") == editor && (step == null || s.optString("step") == step)) gone.put(s) else keep.add(s)
-        }
+        for (i in goneIdx) gone.put(rows[i])
+        for (i in goneIdx.reversed()) rows.removeAt(i)
         while (steps.length() > 0) steps.remove(steps.length() - 1)
-        keep.forEach { steps.put(it) }
+        rows.forEach { steps.put(it) }
         retired.put(JSONObject().put("editor", editor).put("why", why.take(1000)).put("steps", gone))
         Log.i(TAG, "[$cell/$suite] $editor: ${gone.length()} steps retired - ${why.take(200)}")
         save()
     }
 
-    fun failures(): Int {
-        var n = 0
-        for (i in 0 until steps.length()) if (steps.getJSONObject(i).optString("status") == FAIL) n++
-        return n
-    }
+    fun failures(): Int = book.count(null, FAIL)
 
     fun done() {
         root.put("finished", true).put("totalMs", SystemClock.elapsedRealtime() - t0)

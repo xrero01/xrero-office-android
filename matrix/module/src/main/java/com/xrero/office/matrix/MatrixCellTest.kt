@@ -116,6 +116,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
      */
     fun editor(kind: String, attempt: Int = 1) {
         val anrsBefore = Kit.foreignAnrs.size
+        val attemptStart = rec.now()
         if (editorAttempt(kind, attempt)) return  // already ran once more (Gboard's process was killed)
         val seen = Kit.foreignAnrs.drop(anrsBefore)
         val infraSteps = rec.count(kind, INFRA)
@@ -132,7 +133,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
             editor(kind, 2)
         } else {
             rec.infra(kind, "another app's 'isn't responding' system dialog came up during the second attempt of $kind " +
-                "too ($what)")
+                "too ($what)", since = attemptStart)
         }
     }
 
