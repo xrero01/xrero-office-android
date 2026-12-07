@@ -666,16 +666,27 @@ async function editorFrameTests() {
     const area = new t.El('area_id', 'TEXTAREA', sdk), field = new t.El('', 'INPUT', sdk), link = new t.El('', 'A', overlay);
     const tabbed = new t.El('', 'DIV', sdk), inTabbed = new t.El('', 'SPAN', tabbed), bar = new t.El('id-toolbar');
     tabbed.tabIndex = 0;
+    // one touch: pointerdown + touchstart (the composition state when it began), then the tap's mousedown
     const fire = (target) => {
-      const e = { target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      ['pointerdown', 'touchstart'].forEach((ty) => (t.listeners[ty] || []).forEach((l) => l.fn({ type: ty, target })));
+      const e = { type: 'mousedown', target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       md.forEach((l) => l.fn(e));
       return e.defaultPrevented;
     };
+    ok((t.listeners.pointerdown || []).length === 1 && (t.listeners.touchstart || []).length === 1,
+       'tap guard: the touch start is watched (pointerdown, touchstart)');
     area.focus();
     ok(fire(overlay) && fire(sdk), 'tap guard: a tap on the page while #area_id has the focus keeps the focus there');
     ok(!fire(area), 'tap guard: a tap on the hidden field itself is untouched');
     ok(!fire(field) && !fire(link) && !fire(tabbed) && !fire(inTabbed), 'tap guard: a control that takes the focus itself is untouched');
     ok(!fire(bar), 'tap guard: a tap outside #editor_sdk is untouched');
+    // a word being composed when the touch begins: sdkjs ends its composition on the touch's end, and the round trip
+    // ends the keyboard's (engine run 47928724733, LifecycleTest#e2) - that tap keeps the focus move
+    t.window.AscCommon = { g_inputContext: { IsComposition: true } };
+    ok(!fire(overlay), 'tap guard: a tap while a word is being composed moves the focus as before (the composition ends)');
+    t.window.AscCommon.g_inputContext.IsComposition = false;
+    ok(fire(overlay), 'tap guard: the next tap, with no composition, keeps the focus again');
+    delete t.window.AscCommon;
     const btn = new t.El('id-toolbar-btn-italic', 'BUTTON', bar);
     btn.focus();
     ok(!fire(overlay), 'tap guard: with any other focus a tap on the page moves the focus as before');

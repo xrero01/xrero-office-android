@@ -680,9 +680,14 @@ class LifecycleTest {
      * restarted the keyboard's connection for that "new" focus (StartInput APP_CALLED_RESTART_INPUT_API ~120 ms after
      * every tap, run 47922753733). A keyboard still busy with its own resets (Gboard after a rotation or a fold) then
      * committed the next words to the replaced connection and Android dropped them ("commitText on inactive
-     * InputConnection"). Here: 3 taps with the keyboard up and one with it hidden - the test keyboard's onStartInput
-     * count must not grow, the hidden keyboard comes back with the tap (as on iOS), the focus stays in the editor's
-     * input and a word typed after the taps reaches the document after the first one, nothing doubled.
+     * InputConnection"). Here: 3 taps with the keyboard up and one with it hidden by the app - the test keyboard's
+     * onStartInput count must not grow, the focus stays in the editor's input and a word typed after the taps reaches
+     * the document after the first one, nothing doubled. (Whether the keyboard comes back with the tap is the stress
+     * run's check, with Gboard: the test keyboard's view is never shown on the CI emulator - its hardware keyboard -,
+     * "shown" stayed false before the fix too, engine run 47928426596.) Then a tap while a word is being composed: sdkjs
+     * ends its composition on that touch, so the keyboard's must end too - that tap keeps the old round trip (a new
+     * connection there is expected), the composed word stays and typing goes on after it (engine run 47928724733: the
+     * first form of the fix kept the keyboard's composition, and its next commit replaced the word, LifecycleTest#e2).
      */
     @Test
     fun h3_aTapOnTheFocusedPageKeepsTheKeyboardConnection() {
@@ -701,43 +706,52 @@ class LifecycleTest {
                 Thread.sleep(1500)
                 counts += Ime.ping().optInt("startInputs")
             }
-            // the keyboard hidden by the app's own call (as the keyboard's own Back does), then a tap must bring it back
+            // the keyboard hidden by the app's own call (as the keyboard's own Back does), then a tap
             d.main { a ->
                 a.getSystemService(InputMethodManager::class.java)
                     .hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
             }
-            val hidden = runCatching {
-                Kit.waitFor("the test keyboard hidden", 10_000, 200) { !Ime.ping().optBoolean("shown") }
-            }.isSuccess
-            var shown = false
-            if (hidden) {
-                d.tap(0.5f, 0.35f)
-                runCatching {
-                    Kit.waitFor("the keyboard back with the tap", 10_000, 200) { Ime.ping().optBoolean("shown").also { shown = it } }
-                }
-                Thread.sleep(1500)
-                counts += Ime.ping().optInt("startInputs")
-            }
+            Thread.sleep(1000)
+            d.tap(0.5f, 0.35f)
+            Thread.sleep(1500)
+            counts += Ime.ping().optInt("startInputs")
             val probe = d.jsJson(Doc.WORD_PROBE)
             val rep = Life.ime("life-tap-ic-2", JSONArray().put(JSONArray().put("commitText").put(" After").put(1)))
             var words = emptyList<String>()
             runCatching {
                 Kit.waitFor("the word typed after the taps", 20_000, 300) { words = Life.words(d); "After" in words }
             }
+            // a tap while the keyboard composes a word ("Draft", underlined, nothing committed), then typing goes on
+            val rep3 = Life.ime("life-tap-ic-3", JSONArray().put(JSONArray().put("commitText").put(" ").put(1))
+                .put(JSONArray().put("setComposingText").put("Dra").put(1))
+                .put(JSONArray().put("setComposingText").put("Draft").put(1)))
+            runCatching { Kit.waitFor("the composed word", 20_000, 300) { "Draft" in Life.words(d) } }
+            val beforeComposeTap = Ime.ping().optInt("startInputs")
+            d.tap(0.5f, 0.35f)
+            Thread.sleep(1500)
+            val afterComposeTap = Ime.ping().optInt("startInputs")
+            val rep4 = Life.ime("life-tap-ic-4", JSONArray().put(JSONArray().put("commitText").put(" more").put(1)))
+            var all = emptyList<String>()
+            runCatching {
+                Kit.waitFor("typing after the tap on the composed word", 20_000, 300) { all = Life.words(d); "more" in all }
+            }
             Results.put("tapIc", JSONObject().put("startInputs", start).put("afterEachTap", JSONArray(counts))
-                .put("hidden", hidden).put("shownAfterTap", shown).put("focus", probe.optBoolean("focus"))
-                .put("words", JSONArray(words)).put("ime", Ime.ping()))
+                .put("focus", probe.optBoolean("focus")).put("words", JSONArray(words))
+                .put("composeTap", JSONObject().put("startInputs", JSONArray().put(beforeComposeTap).put(afterComposeTap))
+                    .put("words", JSONArray(all)))
+                .put("ime", Ime.ping()))
             Kit.screenshot("life-tap-ic")
             d.save()
             val saved = Life.docxText(d.keepFile("xr-life-tap-ic.docx"))
             assertTrue("a tap on the focused page started a new keyboard connection: onStartInput $start -> $counts " +
                 "after each of ${counts.size} taps", counts.all { it == start })
-            assertTrue("the test keyboard could not be hidden by the app", hidden)
-            assertTrue("the hidden keyboard did not come back with a tap: ${Ime.ping()}", shown)
             assertTrue("the editor's input lost the focus after the taps: $probe", probe.optBoolean("focus"))
             assertTrue("keyboard replay failed: $rep".take(600), rep.optBoolean("ok"))
             assertEquals("the words after the taps (none lost, none doubled)", listOf("Before", "After"), words)
-            assertEquals("the saved file", "Before After", saved)
+            assertTrue("keyboard replay (composing) failed: $rep3 / $rep4".take(900), rep3.optBoolean("ok") && rep4.optBoolean("ok"))
+            assertEquals("a tap on a word being composed: the word stays, typing goes on after it",
+                listOf("Before", "After", "Draft", "more"), all)
+            assertEquals("the saved file", "Before After Draft more", saved)
         }
     }
 

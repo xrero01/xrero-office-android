@@ -68,10 +68,23 @@
   // Android dropped them ("commitText on inactive InputConnection": 12 of 12 words after one tap in 47914165196).
   // When the hidden field already has the focus that focus move is skipped (the mousedown's default only - sdkjs still
   // gets the event, and a tap still opens the keyboard); a tap on a control that takes the focus itself, a tap outside
-  // #editor_sdk, or any other focus is untouched. Never per keystroke: once per mousedown.
+  // #editor_sdk, or any other focus is untouched. Never per keystroke: once per touch.
+  // NOT while the keyboard is composing a word when the touch begins: sdkjs ends its own composition on the touch's
+  // end (mobileTouchManagerBase.checkPointerMultiTouchRemove -> apiCompositeEnd, Android only), and the keyboard's
+  // composition must end with it - the round trip does that (Chromium ends the composition on the blur and the
+  // keyboard starts again on the new connection). Without it the keyboard's next commit replaced the composed word
+  // (engine run 47928724733, LifecycleTest#e2: "مسودة أكثر" became " أكثر"); Chromium restarts the connection for any
+  // composition it ends, so that tap keeps the restart either way.
   try {
     var MD = window.document;
     if (MD && typeof MD.addEventListener === 'function') {
+      var composingAtDown = false;
+      var noteDown = function () {                    // pointerdown and touchstart: both come before the touch's end
+        var c = window.AscCommon && window.AscCommon.g_inputContext;
+        composingAtDown = !!(c && c.IsComposition);
+      };
+      MD.addEventListener('pointerdown', noteDown, true);
+      MD.addEventListener('touchstart', noteDown, true);
       var takesFocus = function (el, root) {
         for (; el && el !== root; el = el.parentElement) {
           var t = el.tagName;
@@ -82,7 +95,7 @@
       };
       MD.addEventListener('mousedown', function (e) {
         var ae = MD.activeElement;
-        if (!ae || ae.id !== 'area_id' || e.target === ae) return;
+        if (composingAtDown || !ae || ae.id !== 'area_id' || e.target === ae) return;
         var sdk = MD.getElementById('editor_sdk');
         if (!sdk || !sdk.contains(e.target) || takesFocus(e.target, sdk)) return;
         e.preventDefault();
