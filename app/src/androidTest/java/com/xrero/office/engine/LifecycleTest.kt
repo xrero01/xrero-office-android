@@ -29,6 +29,8 @@ import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -707,7 +709,7 @@ class LifecycleTest {
                 runCatching { Kit.waitFor("free", 10_000, 200) { d.js(Life.IDLE_JS) == "free" } }
                 d.js(PP_INSTALL)
                 val pre = d.js(PP_SNAP_CALL)
-                Life.clip(pasted)
+                val clipMs1 = Life.clip(pasted)
                 val sent1 = System.currentTimeMillis()
                 val r0 = Life.ime(
                     "pp$n-a",
@@ -719,7 +721,7 @@ class LifecycleTest {
                 val ev1 = d.js(PP_TAKE)
                 Thread.sleep(2000)
                 val second = pasted + "2"
-                Life.clip(second)
+                val clipMs2 = Life.clip(second)
                 val sent2 = System.currentTimeMillis()
                 val r1 = Life.ime(
                     "pp$n-b",
@@ -732,12 +734,12 @@ class LifecycleTest {
                 if (ok1) firstOk++
                 if (ok2) secondOk++
                 val row = JSONObject().put("n", n).put("lang", lang).put("first", ok1).put("second", ok2)
-                    .put("sent1", sent1).put("sent2", sent2).put("pre", pre).put("ev1", ev1).put("ev2", ev2)
+                    .put("sent1", sent1).put("sent2", sent2).put("clipMs1", clipMs1).put("clipMs2", clipMs2).put("pre", pre).put("ev1", ev1).put("ev2", ev2)
                     .put("w1", JSONArray(w1)).put("w2", JSONArray(w2))
                     .put("ime1", r0.optJSONArray("calls")).put("ime2", r1.optJSONArray("calls"))
                     .put("log", JSONArray(d.log().takeLast(8)))
                 rows.put(row)
-                Log.i(Kit.TAG, "pasteproof $n ($lang): first=$ok1 second=$ok2 sent1=$sent1 sent2=$sent2 pre=$pre")
+                Log.i(Kit.TAG, "pasteproof $n ($lang): first=$ok1 second=$ok2 clipMs=$clipMs1/$clipMs2 sent1=$sent1 sent2=$sent2 pre=$pre")
                 Log.i(Kit.TAG, "pasteproof $n ev1=$ev1")
                 Log.i(Kit.TAG, "pasteproof $n ev2=$ev2 w1=$w1 w2=$w2")
                 File(Kit.out, "pasteproof-$n.json").writeText(row.toString(1))
@@ -888,12 +890,32 @@ object Life {
     /** 'free' | 'busy' (sdkjs in a long action) | 'no api' - in the editor frame */
     const val IDLE_JS = "var a=window.__xrApi;return a&&a.isLongAction?(a.isLongAction()?'busy':'free'):'no api';"
 
-    /** the clipboard holds [text] as plain text (the instrumentation runs in the app's process, in front) */
-    fun clip(text: String) {
+    /**
+     * the clipboard holds [text] as plain text (the instrumentation runs in the app's process, in front) AND the app has
+     * been told so. The WebView's own view of the clipboard moves on only when the system's clip-changed callback reaches
+     * the app's main thread: a keyboard Paste that comes before that gets a paste event whose text is EMPTY (types
+     * "text/plain", getData '') and sdkjs pastes nothing - proof run 47757387994: 8 of 16 Pastes sent at once after
+     * setPrimaryClip, every one with an empty paste event. A user copies seconds before pasting; the test now waits for
+     * that callback (its own listener runs after the WebView's, on the same main thread) and a short settle.
+     * Returns the ms until the callback came, -1 when it did not come in 5 s.
+     */
+    fun clip(text: String): Long {
+        val cm = Kit.app.getSystemService(ClipboardManager::class.java)
+        val told = CountDownLatch(1)
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { told.countDown() }
+        val t0 = SystemClock.elapsedRealtime()
         Kit.inst.runOnMainSync {
-            Kit.app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("xr-test", text))
+            cm.addPrimaryClipChangedListener(listener)
+            cm.setPrimaryClip(ClipData.newPlainText("xr-test", text))
         }
+        val ms = if (told.await(5, TimeUnit.SECONDS)) SystemClock.elapsedRealtime() - t0 else -1L
+        Kit.inst.runOnMainSync { cm.removePrimaryClipChangedListener(listener) }
+        Thread.sleep(CLIP_SETTLE_MS)
+        return ms
     }
+
+    /** after the clip-changed callback: the WebView's own handling of it (a native call on the main thread) is over */
+    const val CLIP_SETTLE_MS = 300L
 
     /** sleeps until SystemClock.elapsedRealtime() reaches [at] (10 ms steps: a planned moment, never later by more) */
     fun waitUntil(at: Long) {
