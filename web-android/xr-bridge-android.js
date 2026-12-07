@@ -113,6 +113,51 @@
     }
   } catch (e) {}
 
+  // M3 (matrix run 47776487961, a new presentation on a busy emulator): the phone's slide strip (SlidesModel ->
+  // window.__xrSlideThumbs, xr-host.js) asked for slide 1's thumbnail while the presentation's fonts were still
+  // loading. The engine drew it without its font - the drawing failed, caught in __xrSlideThumbs - but sdkjs's text
+  // measurer (AscCommon.g_oTextMeasurer) had already noted that font as set up (m_oLastFont), with no font file behind
+  // it. When the fonts arrived, the open's own layout asked for the same font, got that nothing, threw ('m_pFaceInfo'
+  // of null, sdk-all.js CTextShaper.FlushWord) into window.onerror, and sdkjs ended the open with error -82: "An error
+  // has occurred while opening the file". xr-host.js (shared with iOS) assigns __xrSlideThumbs; the setter wraps it:
+  //  - until the engine has the document AND its fonts and pictures (api.isDocumentLoadComplete, set by sdkjs's
+  //    onDocumentContentReady) nothing is drawn: the answer is 'not ready' and the strip asks again a moment later;
+  //  - a drawing that fails anyway (a slide without its picture, or a throw) makes the measurer forget the font it
+  //    noted, so the engine's next measurement loads that font again instead of using nothing.
+  // The strip calls it on a slide change, a document change (1.5 s later) or a tap - never per keystroke.
+  var THUMBS_NOT_READY = 'not ready';
+  function forgetMeasuredFont() {
+    try {
+      var C = window.AscCommon, m = C && C.g_oTextMeasurer, f = m && m.m_oLastFont;
+      if (f && typeof f.Clear === 'function') {
+        f.Clear();
+        log('slide thumbs: a slide was not drawn - the text measurer forgets its font');
+      }
+    } catch (e) {}
+  }
+  try {
+    if (!Object.getOwnPropertyDescriptor(window, '__xrSlideThumbs')) {
+      var thumbs;
+      Object.defineProperty(window, '__xrSlideThumbs', { configurable: true, enumerable: true,
+        get: function () { return thumbs; },
+        set: function (fn) {
+          if (typeof fn !== 'function' || fn.__xrThumbs) { thumbs = fn; return; }
+          var guarded = function () {
+            var a = window.__xrApi;
+            if (a && a.isDocumentLoadComplete === false && /presentationeditor/.test(String(location.pathname || ''))) {
+              return THUMBS_NOT_READY;
+            }
+            var r;
+            try { r = fn.apply(this, arguments); } catch (e) { forgetMeasuredFont(); throw e; }
+            if (typeof r === 'string' && r.indexOf('"img":""') >= 0) forgetMeasuredFont();
+            return r;
+          };
+          guarded.__xrThumbs = true;
+          thumbs = guarded;
+        } });
+    }
+  } catch (e) {}
+
   // Android Back (plan 2.3, M4 done-test 6): the app asks the editor frame first; an open menu / dropdown of the page
   // closes (Common.UI.Menu.Manager.hideAll answers whether one was open), else the top visible window of the page
   // (.asc-window: its own ESC handling, bound to document keydown) - and only when nothing was open does Back save and

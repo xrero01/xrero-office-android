@@ -138,4 +138,17 @@ class ChromeModelsTest {
         ShadowLooper.idleMainLooper(2_000, TimeUnit.MILLISECONDS)
         assertEquals("M3: the strip draws the slides once the document is loaded", 3, m.thumbs.size)
     }
+
+    @Test fun slide_thumbnails_stop_asking_when_the_page_stays_not_ready() {
+        bridge.replies["__xrSlideThumbs"] = { CallResult(SlidesModel.NOT_READY) }
+        val m = SlidesModel(controller)
+        m.stripOn = true
+        ShadowLooper.idleMainLooper((SlidesModel.NOT_READY_MAX + 10) * SlidesModel.NOT_READY_RETRY_MS, TimeUnit.MILLISECONDS)
+        assertEquals("asked once, then once a second until it gives up", SlidesModel.NOT_READY_MAX + 1, bridge.callsTo("__xrSlideThumbs").size)
+        assertTrue(m.thumbs.isEmpty())
+        m.stripOn = false                                     // a strip that is off never asks
+        m.refresh(all = true)
+        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS)
+        assertEquals(SlidesModel.NOT_READY_MAX + 1, bridge.callsTo("__xrSlideThumbs").size)
+    }
 }
