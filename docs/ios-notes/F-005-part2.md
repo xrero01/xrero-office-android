@@ -121,7 +121,9 @@ For a left-to-right table every changed line computes what it computed before.
    - On a device, the equivalent of `RtlTablesTest#rightToLeftTablesAreDrawnMirrored`:
      - a real tap 6 mm inside the right edge of minutes.docx table 1, row 2, must land in cell 0;
      - Tab must go to cell 1, drawn on the left;
-     - the typing-safety sequence typed there must be exactly the cell's paragraphs;
+     - the typing-safety sequence typed there must be exactly the cell's paragraphs, in the editor and in the saved
+       file. Read the saved paragraph as the text of all its `w:t`: the engine saves each typed word as its own run
+       (on main too), so a typed sentence is never one `w:t`;
      - the saved file must keep 2 `w:bidiVisual` tables.
 
 ## Known limits of this version

@@ -186,8 +186,9 @@ class RtlTablesTest {
      *  - typing safety in that right-to-left cell: the Arabic typing-safety sequence of the typing tests (Arabic
      *    sentence, ASCII sentence, 5x Enter, Bold, the bold word; engine/typing-gboard.json "ar", replayed by the test
      *    keyboard over Tab's selection of the cell), every paragraph exactly as typed in that cell, Bold on at the
-     *    caret, Select All selects it all, saved: rtl-tables-layout-save1.docx (kept; scripts/engine/check_engine.py
-     *    checks the typed cell, the bold run and both right-to-left tables independently).
+     *    caret, Select All selects it all, saved: rtl-tables-layout-save1.docx keeps both right-to-left tables and
+     *    the typed cell's paragraphs (kept; scripts/engine/check_engine.py checks the typed cell, the bold run and
+     *    both right-to-left tables independently).
      * Every other table shape (merged cells, nested table, page break, column selection, insert, resize) and the
      * unchanged left-to-right drawing: scripts/engine/rtl_table_layout_check.js in rtl-tables.yml.
      */
@@ -315,10 +316,13 @@ class RtlTablesTest {
                 d.keepFile("rtl-tables-layout-save1.docx")
             }
             val got = bidiTables(f)
-            val xml = ZipFile(f).use { z -> z.getInputStream(z.getEntry("word/document.xml")).readBytes().toString(Charsets.UTF_8) }
+            // the cell's paragraphs as Word reads them: the engine saves each typed word as its own run (also on main),
+            // so a typed sentence is never one w:t
+            val saved = cellParagraphs(f, 0, 1, 1)
             Results.put("layout.save1", got)
+            Results.put("layout.save1Cell", JSONArray(saved ?: emptyList<String>()))
             expect(got == 2, "the saved file has $got right-to-left tables, expected 2")
-            for (p in typed.filter { it.isNotEmpty() }) expect(xml.contains(p), "the saved file misses '$p'")
+            expect(saved == typed, "the saved file's table 1 row 2 cell 2 holds $saved, expected the typed paragraphs $typed")
         } catch (e: Throwable) {
             failures += "layout: ${e.message?.take(600)}"
         }
@@ -416,6 +420,36 @@ class RtlTablesTest {
 
         private val TBL_PR = Regex("<w:tblPr\\b[^>]*>(.*?)</w:tblPr>", RegexOption.DOT_MATCHES_ALL)
         private val BIDI_ON = Regex("<w:bidiVisual\\b(?![^>]*w:val=\"(?:0|false|off)\")")
+
+        private const val WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+        private fun kids(e: Element, local: String): List<Element> {
+            val out = ArrayList<Element>()
+            var n = e.firstChild
+            while (n != null) {
+                if (n is Element && n.namespaceURI == WNS && n.localName == local) out += n
+                n = n.nextSibling
+            }
+            return out
+        }
+
+        /**
+         * the paragraphs (the text of their w:t) of cell [cell] of row [row] of table [table] of word/document.xml,
+         * tables in document order, all 0-based; null when there is no such cell
+         */
+        fun cellParagraphs(f: File, table: Int, row: Int, cell: Int): List<String>? {
+            val doc = ZipFile(f).use { z ->
+                z.getInputStream(z.getEntry("word/document.xml")).use { input ->
+                    DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(input)
+                }
+            }
+            val tbl = doc.getElementsByTagNameNS(WNS, "tbl").item(table) as? Element ?: return null
+            val tc = kids(tbl, "tr").getOrNull(row)?.let { kids(it, "tc").getOrNull(cell) } ?: return null
+            return kids(tc, "p").map { p ->
+                val t = p.getElementsByTagNameNS(WNS, "t")
+                (0 until t.length).joinToString("") { t.item(it).textContent }
+            }
+        }
 
         /** tables of word/document.xml whose w:tblPr holds w:bidiVisual (on) */
         fun bidiTables(f: File): Int {
