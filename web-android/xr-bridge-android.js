@@ -829,6 +829,16 @@
       (window.__xrIdleHeld || (window.__xrIdleHeld = [])).push([h0, Date.now()]);
     }
   }
+  // read-only, for the tests' failure messages: why the idle snapshot does or does not go now
+  window.__xrIdleWhy = function () {
+    var a = window.__xrApi;
+    if (!idle) return { on: false };
+    var k = null;
+    try { k = historyKey(); } catch (e) {}
+    return { on: true, blocked: a ? idleBlocked(a) : 'no editor', quietMs: Math.round(clock() - idle.since),
+             wait: idle.wait, changed: !sameKey(k, idle.key), snapped: sameKey(k, idle.snapped),
+             index: k && k.i, points: k && k.len, items: k && k.n, off: window.__xrIdleOff === true };
+  };
   function idleStart() {
     if (idle || !IDLE_WORD) return;
     idle = { key: null, since: 0, snapped: null, wait: IDLE_SNAP_MS };

@@ -508,8 +508,14 @@ class EngineSpikeTest {
                     // the user stopped typing: the page takes its idle snapshot and then cannot run for IDLE_HOLD_MS.
                     // Its log line is posted just before the hold, so the next keys go out while the page is held.
                     val before = d.log().count { it.contains(HOLD_LINE) }
-                    Kit.waitFor("the page's idle snapshot holds the page (before part $i)", 15_000, 20) {
-                        d.log().count { it.contains(HOLD_LINE) } > before
+                    try {
+                        Kit.waitFor("the page's idle snapshot holds the page (before part $i)", 15_000, 20) {
+                            d.log().count { it.contains(HOLD_LINE) } > before
+                        }
+                    } catch (e: AssertionError) {
+                        // what the document and the page hold then: lost keys, a word still composed, a busy engine
+                        throw AssertionError("${e.message}; document ${paras(d.jsJson(Doc.WORD_PROBE))}; idle " +
+                            "${d.js(IDLE_WHY_JS)}; layer ${d.js(LAYER_STATS_JS)}; log ${d.log().takeLast(8)}")
                     }
                     heldParts += i
                 }
@@ -1116,6 +1122,13 @@ class EngineSpikeTest {
         const val IDLE_HOLD_MS = 2_500L
         /** #s_: the page's log line just before the hold (xr-bridge-android.js idleTick) */
         const val HOLD_LINE = "snapshot (idle): holding the page"
+        /** #s_: why the idle snapshot does not go (xr-bridge-android.js __xrIdleWhy) + whether the engine is busy */
+        const val IDLE_WHY_JS = "var w=window.__xrIdleWhy?__xrIdleWhy():{none:1};var a=window.__xrApi;" +
+            "try{w.longAction=!!(a&&a.isLongAction&&a.isLongAction());}catch(e){}" +
+            "try{var ci=a.WordControl.m_oLogicDocument.getCompositeInput();w.composite=!!(ci&&ci.isInProgress&&ci.isInProgress());}catch(e){}" +
+            "return JSON.stringify(w);"
+        /** #s_: the keyboard layer's counters (web-android/xr-android-input.js) */
+        const val LAYER_STATS_JS = "var X=window.__xrAndroidInput;return X?JSON.stringify(X.stats):'no layer';"
         /** #s_: the page's Date.now() and the test's currentTimeMillis are the same device clock; ms of slack */
         const val CLOCK_SLACK_MS = 50L
         /** #t_: the pause before the measured key; the idle snapshot starts 1000-1250 ms after the last change */
