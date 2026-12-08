@@ -10,10 +10,11 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.xrero.office.R
 import com.xrero.office.webview.GateKit.app
 import com.xrero.office.webview.WebViewGate.Verdict
@@ -60,6 +61,19 @@ class WebViewGateDeviceTest {
     private fun has(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
     private fun waitTag(tag: String, ms: Long = 15_000) = compose.waitUntil(ms) { has(tag) }
+
+    private fun stageOf(a: android.app.Activity): Stage? {
+        var st: Stage? = null
+        GateKit.inst.runOnMainSync { st = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(a) }
+        return st
+    }
+
+    private fun waitStage(a: android.app.Activity, want: Stage, what: String, ms: Long = 20_000) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var st = stageOf(a)
+        while (st != want && android.os.SystemClock.uptimeMillis() - t0 < ms) { Thread.sleep(100); st = stageOf(a) }
+        assertEquals("$what (activities: ${testActivities()})", want, st)
+    }
 
     /** androidx.test's own activities still alive in the test APK's task (evidence for the "away" step) */
     private fun testActivities(): String =
@@ -132,22 +146,29 @@ class WebViewGateDeviceTest {
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use { sc ->
             waitTag(WebViewGateTags.SCREEN)
             assertEquals(before, editorOpens.get())
-            // the user is on Google Play, a full-screen app: the screen is STOPPED (CREATED). Not moveToState(STARTED):
-            // androidx.test pauses with a see-through EmptyFloatingActivity in the test APK's task, and when the
-            // previous scenario's opaque EmptyActivity is still in that task (its finish arrives late on a busy
-            // API 36 image), the screen is first stopped, then restarted to the STARTED stage under the floating
-            // activity - a stage ActivityScenario cannot map, so it waited 45 s and failed "Activity never becomes
-            // requested state [STARTED] (last lifecycle transition = STARTED)" (build runs 47849436878 on main
-            // be9aeb2, 47935497244 on 03c57b6; logcat: EmptyActivity finish 0.8 s AFTER the floating START). An
-            // opaque EmptyActivity on top keeps the screen stopped whatever the old one does.
+            // the user goes Home and on to Google Play: the screen is STOPPED by the system, not by androidx.test.
+            // ActivityScenario.moveToState(STARTED / CREATED) puts androidx.test's own Empty(Floating)Activity on top,
+            // and on a busy API 36 image the PREVIOUS scenario's EmptyActivity is still finishing in that task: the
+            // launch reuses it and its late finish closes the task again, so the screen comes straight back RESUMED
+            // (build 48143624447, logcat: STOPPED 19:49:36.995, "Duplicate finish request" 19:49:37.743, RESUMED
+            // 19:49:37.752) and the scenario waited 45 s ("never becomes requested state [CREATED] (last = RESUMED)";
+            // with STARTED: runs 47849436878, 47935497244). Home (a real key press) and a return through the launcher's
+            // own intent leave androidx.test's activities out of it.
             GateKit.record("return", "testActivitiesBeforeAway", testActivities())
-            sc.moveToState(Lifecycle.State.CREATED)
+            val probe = arrayOfNulls<android.app.Activity>(1)
+            sc.onActivity { probe[0] = it }
+            GateKit.shell("input keyevent KEYCODE_HOME")
+            waitStage(probe[0]!!, Stage.STOPPED, "away (Home): the screen is stopped")
             now = GateKit.status("136.0.7103.125")      // ... and updates Android System WebView there
             // stopped (another app covers it, so Compose test lookups see no hierarchy): the counter tells
             Thread.sleep(1_500)
             GateKit.inst.waitForIdleSync()
             assertEquals("away: nothing re-checked yet", before, editorOpens.get())
-            sc.moveToState(Lifecycle.State.RESUMED)    // back to Xrero Office
+            assertEquals("away: still stopped", Stage.STOPPED, stageOf(probe[0]!!))
+            // back to Xrero Office from the launcher / recents: the same task to the front, the same activity
+            app.startActivity(android.content.Intent(app, WebViewGateProbeActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            waitStage(probe[0]!!, Stage.RESUMED, "back: the same screen is resumed")
             waitTag(EDITOR_TAG)
             assertEquals("the editor opens once", before + 1, editorOpens.get())
             GateKit.screenshot("scripted-editor-after-return")
