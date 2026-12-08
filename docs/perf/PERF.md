@@ -363,6 +363,34 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 
 ## Results
 
+### fix/perf-r2, round 5 (a drawing primer tried and reverted; round 4's state is the result)
+
+Question: the head rows of round 4 spend 1.3-1.9 s between `loaded` and `ready` in ONE DrawFrame, the page's first
+draw after it joins the window (perf-fix 47979988201, 2 GB: 1531-1595 ms for an empty new document, 1772-1868 ms for
+50 pages). If that were a once-per-process start-up (the in-process GPU thread, its GL context, shaders), drawing a
+small static page in the editor area while the real page boots off the window would move it out of the way.
+
+Tried in ab1e711 (test 82b764b `ColdOpenTest#drawingPrimedWhileOffWindow`, expect-fail proof engine
+[48008870802](https://github.com/xrero01/xrero-office-android/actions/runs/48008870802): PASS, only the announced test
+failed; the 4 cold kinds and `offScreenUntilLoaded` passed with b725b39's fallback). Measured in perf-fix
+[48008916974](https://github.com/xrero01/xrero-office-android/actions/runs/48008916974) (base = round 4 556cd3b, head =
+ab1e711, `benchmarkRelease`, n = 10 per row, same hosts; medians, ms):
+
+| `XR.editor.ready` | normal base | normal head | 2 GB base | 2 GB head |
+|---|---|---|---|---|
+| New document, cold | 3985 | 5334 | 4402 | 6133 |
+| 50-page Arabic, cold | 4511 | 5680 | 5123 | 6287 |
+| From Home, new document | 3466 (pre-warmed) | 3394 | 4004 | 5630 |
+| From Home, 50-page Arabic | 3869 (pre-warmed) | 3843 | 4356 | 6044 |
+
+**Worse in every cold row (+1.2 to +1.9 s); reverted (2586dd7, tree = 556cd3b).** The traces show why: the editor
+WebView's own first DrawFrame after `loaded` still cost 1087-1557 ms (so that cost is per WebView, not per process),
+and the primer was redrawn 15-18 times while the page booted (functor 192-343 ms, UI postAndWait 261-389 ms), which
+delayed `loaded` by 300-700 ms. The pre-warmed rows did not change (that path never had the primer).
+
+Same run, round 4 itself (base column) on these hosts: normal 3985 / 4511 ms, 2 GB 4402 / **5123** ms cold, 2 GB from
+Home 4004 / 4356 ms. With round 4's own A/B (5272 ms) that is two runs with the 2 GB 50-page cold open over 5 s.
+
 ### fix/perf-r2, round 4 (F-017 honesty: 'ready' waits for the drawn frame of a page in the window; the off-window fallback follows the page's progress)
 
 Commits on top of round 3 (b12ddd5): d4d71f6, 92625aa, b725b39. CI emulator only (API 36 `google_apis` x86_64, 2 vCPU,
