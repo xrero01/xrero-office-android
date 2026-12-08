@@ -818,7 +818,17 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
             Box(contentAlignment = Alignment.Center) { KindIcon(entry.kind, 56.dp) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = XrSpace.s)) {
-            Column(Modifier.weight(1f)) {
+            // The name and detail under the card open the file too, as the whole cell does on iOS (real-user run
+            // 47884478505, tablet B10: a tap on the name opened nothing). TalkBack keeps ONE stop per file - the card,
+            // which carries the same label - so this column's semantics (and its click action) are cleared: the
+            // clearing modifier comes BEFORE openable, unlike the card, where it comes after and keeps the action.
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clearAndSetSemantics { }
+                    .clip(XrShape.Control)
+                    .openable(enabled = !a.busy, hint = hint) { a.openRecent(entry) },
+            ) {
                 Text(
                     isolate(entry.baseName),
                     style = MaterialTheme.typography.titleSmall,
