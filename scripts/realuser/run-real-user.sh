@@ -2,7 +2,8 @@
 # run-real-user.sh <app apk> <androidTest apk> <fixtures dir> <out dir>
 # The Tier-3 real-user flow on the connected emulator (.github/workflows/real-user.yml):
 #   1. the documents go where a user's downloads go: adb push to /sdcard/Download (+ a media scan), the 200-page
-#      report a second time as report-60s.docx for the 60-second flow
+#      report a second time as report-60s.docx for the 60-second flow; then MediaProvider's boot scan must be over
+#      (its end reloads the Files app's listing and drops a selection: A2.2)
 #   2. RealUserFlowTest, one `am instrument` per test (a cold app process each):
 #        a  Open with from the system Files app (docx, xlsx, pptx) + Home's Recent
 #        b  the 200-page flow (open, scroll every page, find, edit p.50, bold p.75, table p.100, save, Back, reopen)
@@ -18,6 +19,9 @@ RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
 mkdir -p "$OUT"
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+# MediaProvider's log from boot on (a background logcat): the tests wait for its boot scan below
+adb logcat -v time -s MediaProvider:I > "$OUT/mediaprovider.txt" 2>/dev/null &
+MPLOG=$!
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true
@@ -63,6 +67,22 @@ adb shell "dumpsys gfxinfo com.android.settings > /data/local/tmp/xr-calib-gfx.t
 adb shell cat /data/local/tmp/xr-calib-gfx.txt > "$OUT/calibration-gfxinfo-settings.txt" 2>/dev/null || true
 grep -E "Total frames|Janky frames|50th|90th" "$OUT/calibration-gfxinfo-settings.txt" | head -4
 adb shell input keyevent KEYCODE_HOME || true
+
+# MediaProvider's boot-time scan of the shared storage: when it ends ("Scanned external_primary due to
+# REASON_MOUNTED") the Files app reloads its Downloads listing, and a reload drops a selection. Real-user run
+# 47776416885 (API 36 phone): the scan ended 0.35 s after A2.2's long-press (the internal scan before it took 85 s),
+# the selection was gone and the menu had no "Open with". The tests start after that line (at most 300 s).
+T0=$(date +%s)
+until grep -q "Scanned external_primary due to REASON_MOUNTED" "$OUT/mediaprovider.txt" 2>/dev/null; do
+  if [ $(( $(date +%s) - T0 )) -ge 300 ]; then
+    echo "::warning title=real-user::MediaProvider's boot scan of external_primary not seen in 300 s: the Files app may reload its listing during the tests"
+    break
+  fi
+  sleep 5
+done
+grep "due to REASON_MOUNTED" "$OUT/mediaprovider.txt" | head -4
+echo "waited $(( $(date +%s) - T0 )) s for MediaProvider's boot scan"
+kill "$MPLOG" 2>/dev/null || true
 
 adb shell ime enable $PKG.test/com.xrero.office.engine.ScriptIme || true
 adb shell ime list -s | tee "$OUT/ime-list.txt"

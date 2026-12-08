@@ -81,17 +81,35 @@ class MatrixSetup {
             "default keyboard: $ime (Gboard ${Kit.packageVersion(Gboard.PKG)})", screenshot = false)
 
         // Gboard's layouts: show it in a plain text field of the app (the account wall's Full name) and cycle them
-        var layouts = keyboardLayouts(rec)
+        var layouts = readLayouts(rec)
         rec.info("layoutsFirst", JSONArray(layouts))
         if (!(layouts.contains("ar") && layouts.contains("en"))) {
             rec.info("addArabic", Gboard.addArabicInSettings(rec))
-            layouts = keyboardLayouts(rec)
+            layouts = readLayouts(rec)
         }
         rec.info("layouts", JSONArray(layouts))
         rec.step("device", "gboard-layouts", if (layouts.contains("ar") && layouts.contains("en")) PASS else FAIL,
             "Gboard layouts reachable with its language key: $layouts")
         Kit.device.pressBack()
         rec.done()
+    }
+
+    /**
+     * [keyboardLayouts], once more when ANOTHER app's "isn't responding" dialog came up while the first read found no
+     * keyboard: api34-tablet (run of main 47fad63) had "Pixel Launcher isn't responding" over the account wall, and
+     * keyboard-field FAILED although the app was fine. The first read's keyboard-field step is set aside (retired).
+     */
+    private fun readLayouts(rec: Recorder): List<String> {
+        val anrs0 = Kit.foreignAnrs.size
+        val first = keyboardLayouts(rec)
+        val covered = Kit.foreignAnrs.size > anrs0 || Kit.isForeignAnr(Kit.systemDialog())
+        if (first.isNotEmpty() || !covered) return first
+        val what = Kit.foreignAnrs.drop(anrs0).distinct().joinToString(" | ").ifEmpty { Kit.systemDialog() ?: "?" }
+        rec.retire("device", "another app's 'isn't responding' system dialog came up while Gboard was read ($what): " +
+            "read once more", step = "keyboard-field")
+        Kit.dismissForeignAnr()
+        Kit.sleep(3000)
+        return keyboardLayouts(rec)
     }
 
     /** the languages the keyboard cycles through (by the letters on its keys), first = the one it opened with */
