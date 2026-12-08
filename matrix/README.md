@@ -190,12 +190,6 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
   `keyboard-up` INFRA in both attempts, the first attempt under `retired`, `other-app-anr` lists the probe, and
   `crash-anr` stays PASS (the probe is `com.xrero.office.matrix:anrprobe`, never counted as the app). Test only: the
   probe is in the test APK, never in the app.
-- **Gboard's "Add keyboard" list on demand:** a cached emulator image usually has Arabic in Gboard already, so
-  `Gboard.addArabicInSettings` (waits for the list to load, scrolls the right-hand pane, falls back to the screen's
-  search field) does not run. `gh workflow run matrix.yml --ref <branch> -f gboard_reset=true ...` clears Gboard's data
-  before each sub-cell's setup (TEST ONLY), so Gboard starts with only the language it picks itself and MatrixSetup has
-  to add Arabic there. `setup.json` `info.layoutsFirst` shows the start, `info.addArabic` the path taken, and the
-  `gboard-layouts` step must PASS with `en` and `ar`.
 - **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
   Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
   steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under
