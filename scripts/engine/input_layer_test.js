@@ -14,7 +14,8 @@ let failed = 0;
 function ok(cond, what) { if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function load(editorId) {
+function load(editorId, opts) {
+  opts = opts || {};
   const seen = [];                 // what reached the engine's own handlers: [handler, type / keyCode, busy at that time]
   let longAction = 0;
   const WORD = 0, CELL = 1;
@@ -36,6 +37,15 @@ function load(editorId) {
     WordControl: { m_oLogicDocument: {} },
     isLongAction: () => longAction > 0,
   };
+  // sdkjs baseEditorsApi.checkLongActionCallback / decrementCounterLongAction (common/apiBase.js): a callback given
+  // while a long action runs is called, synchronously, when the last one ends
+  let longCallbacks = [];
+  if (opts.longActionCallbacks) {
+    api.checkLongActionCallback = function (cb, param) {
+      if (longAction > 0) { longCallbacks.push([cb, param]); return false; }
+      return true;
+    };
+  }
   const window = {
     AscCommon: { CTextInput, c_oEditorId: { Word: WORD, Spreadsheet: CELL } },
     AscWord: { ParaRun: function () {}, Paragraph: function () {} },
@@ -51,7 +61,10 @@ function load(editorId) {
   const t = new CTextInput(api);
   return {
     X: window.__xrAndroidInput, t, seen,
-    busy(v) { longAction = v ? 1 : 0; },
+    busy(v) {
+      longAction = v ? 1 : 0;
+      if (!v) { const cbs = longCallbacks; longCallbacks = []; cbs.forEach((c) => c[0](c[1])); }
+    },
     key(code) { return t.onKeyDown({ keyCode: code, key: code === 13 ? 'Enter' : '', code: '', shiftKey: false }); },
     input(type) { return t.onInput({ type }); },
   };
@@ -111,6 +124,28 @@ function load(editorId) {
   proto.onKeyDown = wrapped;
   const r3 = L.seen.filter((s) => s[0] === 'keydown' && !s[2]).length;
   ok(r3 === 2 && L.X.stats.replayed === 2, 'busy again during the replay: the second Enter waits and still arrives (' + r3 + ')');
+
+  // ---- typing order (build 47849436878 tablet, 47978805345 API 33, engine 47979337320): Enters held while the
+  // engine loads a font; it frees (sdkjs: sync_EndAction -> decrementCounterLongAction runs its long-action callbacks,
+  // then asyncMethodCallback replays the field's text); the keyboard's next text arrives as the NEXT task, before the
+  // 30 ms poll. It must land after the held Enters ("مرحبا بالعالم" + 5 Enters + "Bold", not "مرحبا بالعالمBold").
+  L = load('word', { longActionCallbacks: true });
+  L.busy(true);
+  L.key(13); L.key(13);
+  const m4 = L.seen.length;
+  L.busy(false);                                                 // ends the long action: callbacks, then sdkjs's own replay
+  L.input('input');                                              // sdkjs's own replay of the field (same task)
+  await new Promise((r) => setImmediate(r));                     // the next task: the keyboard's next text
+  L.input('input');
+  await sleep(80);
+  const r4 = L.seen.slice(m4).map((s) => s[0] + ':' + s[1]).join(' ');
+  ok(r4 === 'input:input keydown:13 keyup:13 keydown:13 keyup:13 input:input',
+     'the held Enters come right after the engine frees (after its own replay), before the next keyboard text: ' + r4);
+  // the 30 ms poll stays the path when the engine frees without its long-action callbacks (a document action only)
+  L = load('word');
+  L.busy(true); L.key(13); L.busy(false);
+  await sleep(80);
+  ok(L.seen.filter((s) => s[0] === 'keydown' && !s[2]).length === 1, 'no long-action callbacks: the poll still replays');
 
   // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
   L = load('cell');
