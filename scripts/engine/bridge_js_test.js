@@ -15,7 +15,32 @@ const vm = require('vm');
 // BRIDGE_JS=<file>: the same checks on another copy of the bridge (e.g. main's, to see which fail there)
 const SRC = fs.readFileSync(process.env.BRIDGE_JS || path.join(__dirname, '..', '..', 'web-android', 'xr-bridge-android.js'), 'utf8');
 let failed = 0;
-function ok(cond, what) { if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
+const results = [];
+function ok(cond, what) { results.push([!!cond, what]); if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
+
+// XR_JUNIT=<file>: every check also as a JUnit XML testcase (classname scripts.engine.bridge_js_test, name = the check's
+// text up to its first ' [' / ' {' / ' (' - the measured values after it go into the failure message), so an
+// expect=fail proof's verdict (scripts/ci/expect_fail.py) reads these checks as it reads the Gradle and emulator tests
+const JUNIT_CLASS = 'scripts.engine.bridge_js_test';
+function junitName(what) { return String(what).replace(/\s[\[{(][\s\S]*$/, '').replace(/\s+/g, ' ').trim() || 'check'; }
+function writeJunit(file, crash) {
+  const esc = (t) => String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '?').replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const seen = {};
+  const cases = results.map(([pass, what]) => {
+    let name = junitName(what);
+    seen[name] = (seen[name] || 0) + 1;
+    if (seen[name] > 1) name += ' #' + seen[name];
+    return '  <testcase classname="' + JUNIT_CLASS + '" name="' + esc(name) + '">' +
+      (pass ? '' : '<failure message="' + esc(what) + '">' + esc(what) + '</failure>') + '</testcase>';
+  });
+  if (crash) cases.push('  <testcase classname="' + JUNIT_CLASS + '" name="exception"><failure message="' + esc(crash) + '">' +
+    esc(crash) + '</failure></testcase>');
+  const nfail = results.filter((r) => !r[0]).length + (crash ? 1 : 0);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="' + JUNIT_CLASS + '" tests="' + cases.length +
+    '" failures="' + nfail + '" errors="0" skipped="0">\n' + cases.join('\n') + '\n</testsuite>\n', 'utf8');
+}
 
 function load(cfg, opts) {
   opts = opts || {};
@@ -1142,5 +1167,10 @@ async function editorFrameTests() {
   await editorFrameTests();
 
   console.log(failed ? 'RESULT FAIL (' + failed + ')' : 'RESULT PASS');
+  if (process.env.XR_JUNIT) writeJunit(process.env.XR_JUNIT, null);
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.log('FAIL exception', e && e.stack || e); process.exit(1); });
+})().catch((e) => {
+  console.log('FAIL exception', e && e.stack || e);
+  if (process.env.XR_JUNIT) writeJunit(process.env.XR_JUNIT, String(e && e.stack || e));
+  process.exit(1);
+});

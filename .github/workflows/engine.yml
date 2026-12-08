@@ -86,10 +86,21 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: JS half of the bridge (node, no browser) + the recorded keyboard calls match their generator
+        env:
+          # an expect=fail proof: every check of bridge_js_test.js also as JUnit XML, uploaded with the proof's reports
+          # (engine-proof-reports: */build/test-results/), so the verdict reads its failures as it reads every other
+          # test's; a failed check then does not stop the job (the APKs and the emulator legs still run) - the verdict
+          # decides. A normal run: exit 1 on any failed check, as before
+          XR_JUNIT: ${{ github.event_name == 'workflow_dispatch' && inputs.expect == 'fail' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate/') && 'scripts/build/test-results/bridge-js/TEST-bridge_js_test.xml' || '' }}
         run: |
           set -euo pipefail
           node --check web-android/xr-bridge-android.js
-          node scripts/engine/bridge_js_test.js
+          if [ -n "$XR_JUNIT" ]; then
+            node scripts/engine/bridge_js_test.js || echo "::warning::bridge_js_test.js: a check failed (expect=fail proof: the verdict reads $XR_JUNIT)"
+            test -s "$XR_JUNIT"
+          else
+            node scripts/engine/bridge_js_test.js
+          fi
           python3 scripts/engine/make_typing_corpus.py --verify
 
       - name: Editors package pin (scripts/editors.lock)

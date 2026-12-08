@@ -166,6 +166,10 @@ workflows separately there. Check a commit with
    engine.yml only: `-f suites='gate cold'` runs only those engine suites in the proof (scripts/engine/run-engine-tests.sh
    `XR_ENGINE_SUITES`; check_engine.py `--subset`), so a proof of one cold-open test is not made red by another
    suite's known flake. Refused on a normal run (a narrowed run is never evidence of green).
+   engine.yml only: in a proof, the checks of `scripts/engine/bridge_js_test.js` (the bridge's JS half, run by node)
+   are also written as JUnit XML (`XR_JUNIT`, classname `scripts.engine.bridge_js_test`, name = the check's text up to
+   its measured values) into the proof's reports, and a failed check no longer stops the job: name them like any test,
+   e.g. `-f expect_failing='bridge_js_test#inWindow: asked once'`. A normal run still fails on any failed check.
 5. Never cancel or rerun runs you did not start; no `gh run watch`; poll at most every 10 minutes; download only the
    logs you need (`gh run view --log-failed`, the jobs API).
 6. **"Is commit X green?"** = `python3 scripts/ci/green.py X` (below), not a hand-read `gh run list`.
