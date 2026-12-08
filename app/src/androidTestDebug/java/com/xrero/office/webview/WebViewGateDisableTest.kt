@@ -112,7 +112,21 @@ class WebViewGateDisableTest {
 
         val before = editorOpens.get()
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use {
-            compose.waitUntil(15_000) { has(WebViewGateTags.SCREEN) }
+            // the screen, or the editor: the system may turn the WebView back on after the gate's first look and
+            // before the screen is read (build 48164468792, API 36: back on 0.7 s after the disable, the screen's
+            // re-check passed 2.3 s later and opened the editor - right, as the WebView was on again)
+            compose.waitUntil(15_000) {
+                try { has(WebViewGateTags.SCREEN) || editorOpens.get() > before } catch (e: IllegalStateException) { false }
+            }
+            if (editorOpens.get() > before) {
+                val pmAtEditor = packageManagerSays(pkg)
+                GateKit.record(t, "packageManagerAtEditor", pmAtEditor)
+                assertEquals("the editor opened while the WebView is turned off", "enabled", pmAtEditor)
+                turnedOff = null
+                GateKit.record(t, "afterOn", "not run: the system turned the WebView back on before the screen was read " +
+                    "and the screen's re-check opened the editor")
+                assumeTrue("the system turned $pkg back on before the screen was read; the editor opened then", false)
+            }
             GateKit.screenshot("real-webview-off")
             // the screen holds while the WebView is off: the editor read FIRST, then the package manager (the system
             // only ever turns it back on, so "disabled" after the read means it was off at the read too)
