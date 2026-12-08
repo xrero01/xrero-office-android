@@ -168,7 +168,8 @@ class WebViewGateDeviceTest {
             // back to Xrero Office from the launcher / recents: the same task to the front, the same activity
             app.startActivity(android.content.Intent(app, WebViewGateProbeActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            waitStage(probe[0]!!, Stage.RESUMED, "back: the same screen is resumed")
+            // the same screen restarts, re-checks on resume and opens the editor at once (the probe then replaces
+            // itself, so its RESUMED lasts ~100 ms: rc4 build 48151458674, API 33 logcat 20:27:39.053 -> .254 DESTROYED)
             waitTag(EDITOR_TAG)
             assertEquals("the editor opens once", before + 1, editorOpens.get())
             GateKit.screenshot("scripted-editor-after-return")
