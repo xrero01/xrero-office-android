@@ -21,7 +21,9 @@ data class SlideLayoutItem(val id: Int, val index: Int?, val title: String, val 
  * The presentation chrome's own state (iOS `SlidesModel`): Present on / off, the strip's thumbnails and hidden marks,
  * the layout picker. Talks to the editor only through [EditorChromeController] (__xrSlideThumbs / __xrSlideLayouts /
  * __xrSlideDo / __xrPresent). Thumbnail runs are serial (one engine call at a time) and never run while the keyboard
- * is up or a show runs; a change of the document redraws the current slide 1.5 s later (debounced).
+ * is up or a show runs; a change of the document redraws the current slide 1.5 s later (debounced). While the
+ * presentation and its fonts are still loading the page draws nothing and answers 'not ready' (M3,
+ * web-android/xr-bridge-android.js): the same thumbnails are asked for again [NOT_READY_RETRY_MS] later.
  */
 class SlidesModel(private val controller: EditorChromeController) {
     var presenting by mutableStateOf(false)
@@ -49,6 +51,9 @@ class SlidesModel(private val controller: EditorChromeController) {
     private var queuedAll = false
     private val main = Handler(Looper.getMainLooper())
     private var soon: Runnable? = null
+    /** 'not ready' answers in a row (the presentation is still loading) */
+    private var notReady = 0
+    private var again: Runnable? = null
 
     /** Follows the editor state (replaces iOS SlidesStateBridge). Call with the previous and the new state. */
     fun onState(old: EditorState, new: EditorState) {
@@ -94,19 +99,24 @@ class SlidesModel(private val controller: EditorChromeController) {
         }
         val i = queued.firstOrNull() ?: return
         queued.remove(i)
-        run(i, i) { pump() }
+        run(i, i, all = false) { pump() }
     }
 
     private fun runAll(from: Int) {
-        run(from, from + 7) { n ->
+        run(from, from + 7, all = true) { n ->
             if (from + 8 < minOf(n, 400) && !queuedAll) runAll(from + 8) else pump()
         }
     }
 
-    private fun run(a: Int, b: Int, done: (Int) -> Unit) {
+    private fun run(a: Int, b: Int, all: Boolean, done: (Int) -> Unit) {
         running = true
         controller.slideThumbs(a, b, px) { r ->
             running = false
+            if (r.value == NOT_READY) {
+                askAgain(a, b, all)
+                return@slideThumbs
+            }
+            notReady = 0
             val o = MiniJson.obj(r.value as? String)
             if (o == null) {
                 controller.log("slide thumbs: " + r.text)
@@ -137,6 +147,33 @@ class SlidesModel(private val controller: EditorChromeController) {
             if (h != hidden) hidden = h
             done(n)
         }
+    }
+
+    /**
+     * M3: the page drew nothing - the presentation and its fonts are still loading. The same thumbnails are asked for
+     * again [NOT_READY_RETRY_MS] later (one waiting retry at most), for [NOT_READY_MAX] answers in a row; after that
+     * the next change of the document asks again.
+     */
+    private fun askAgain(a: Int, b: Int, all: Boolean) {
+        notReady++
+        if (notReady == 1) {
+            controller.log("slide thumbs: the presentation is still loading - asking again in $NOT_READY_RETRY_MS ms")
+        }
+        if (notReady > NOT_READY_MAX) {
+            controller.log("slide thumbs: still not ready after $NOT_READY_MAX answers - the next change asks again")
+            notReady = 0
+            queued.clear()
+            queuedAll = false
+            return
+        }
+        if (all) queuedAll = true else queued.addAll(a..b)
+        again?.let { main.removeCallbacks(it) }
+        val r = Runnable {
+            again = null
+            if (stripOn) pump()
+        }
+        again = r
+        main.postDelayed(r, NOT_READY_RETRY_MS)
     }
 
     // ---- strip actions
@@ -173,6 +210,16 @@ class SlidesModel(private val controller: EditorChromeController) {
     }
 
     companion object {
+        /** __xrSlideThumbs' answer while the presentation and its fonts are still loading (xr-bridge-android.js) */
+        const val NOT_READY = "not ready"
+        /** how long the strip waits before it asks again after [NOT_READY] */
+        const val NOT_READY_RETRY_MS = 1000L
+        /**
+         * [NOT_READY] answers in a row the strip asks again after: about four minutes, longer than the editor's load
+         * watchdog lets a load run (3 min, EditorEngine / LoadWatchdog); a reloaded page starts the strip again
+         */
+        const val NOT_READY_MAX = 240
+
         /** A "data:image/...;base64,..." URL as a picture, or null. */
         fun decodeDataUrl(url: String): ImageBitmap? {
             if (!url.startsWith("data:image")) return null

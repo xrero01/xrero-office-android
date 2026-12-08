@@ -792,6 +792,46 @@ async function editorFrameTests() {
     ok(JSON.parse(t.sent[t.sent.length - 1]).p === '0' && calls.length === 2, 'EndSave(0) posts save-end 0');
   }
 
+  // ---- M3 (matrix run 47776487961): no slide thumbnail before the presentation's fonts are loaded (a thumbnail drawn
+  // without its font left sdkjs's text measurer holding nothing for it, and the open threw when the fonts came); a
+  // drawing that fails anyway makes the measurer forget the font. xr-host.js assigns window.__xrSlideThumbs later.
+  {
+    t = load(cfg);
+    t.window.location.pathname = '/app/editors/web-apps/apps/presentationeditor/main/index.html';
+    const drawn = [];
+    const picture = JSON.stringify({ n: 1, cur: 0, w: 96, h: 54, slides: [{ i: 0, img: 'data:image/jpeg;base64,AA', hidden: false }] });
+    let answer = picture;
+    t.window.__xrSlideThumbs = function (a, b, w) { drawn.push([a, b, w]); return answer; };
+    const api = { isDocumentLoadComplete: false };
+    t.window.__xrApi = api;
+    let cleared = 0;
+    t.window.AscCommon = { g_oTextMeasurer: { m_oLastFont: { Clear() { cleared++; } } } };
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === 'not ready' && drawn.length === 0,
+       'M3: no slide thumbnail while the presentation and its fonts are still loading (answer: not ready)');
+    api.isDocumentLoadComplete = true;
+    ok(t.window.__xrSlideThumbs(0, 7, 96) === picture && drawn.length === 1 && drawn[0].join() === '0,7,96' && cleared === 0,
+       'M3: once the engine has the document and its fonts the thumbnails are drawn, the measurer is left alone');
+    answer = JSON.stringify({ n: 1, cur: 0, w: 96, h: 54, slides: [{ i: 0, img: '', hidden: false }] });
+    const before = t.sent.length;
+    t.window.__xrSlideThumbs(0, 0, 96);
+    const said = t.sent.length > before ? JSON.parse(t.sent[before]) : {};
+    ok(cleared === 1 && said.cmd === 'log' && /text measurer forgets/.test(said.m || ''),
+       'M3: a slide the engine could not draw makes the text measurer forget its font (and the log says so)');
+    t.window.__xrSlideThumbs = function () { throw new Error('boom'); };
+    let threw = null;
+    try { t.window.__xrSlideThumbs(0, 0, 96); } catch (e) { threw = e; }
+    ok(threw && threw.message === 'boom' && cleared === 2, 'M3: a throw while drawing: the measurer forgets its font, the error goes on');
+    const g = t.window.__xrSlideThumbs;
+    t.window.__xrSlideThumbs = g;
+    ok(t.window.__xrSlideThumbs === g, 'M3: the wrapped function assigned again is not wrapped twice');
+    answer = picture;
+    t.window.__xrSlideThumbs = function () { return answer; };
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === picture && cleared === 2, 'M3: a new __xrSlideThumbs is wrapped as well');
+    api.isDocumentLoadComplete = false;
+    t.window.location.pathname = '/app/editors/web-apps/apps/documenteditor/main/index.html';
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === picture, 'M3: outside the presentation editor nothing is held back');
+  }
+
   // ---- Back: an open web menu or window of the page closes first; 'none' when nothing is open
   {
     t = load(cfg);

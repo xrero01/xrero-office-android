@@ -52,6 +52,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One command or log line from the editor page (iOS `parent.onCommand(cmd, param)`). */
 data class EngineEvent(val cmd: String, val param: String = "")
@@ -170,19 +171,11 @@ class EditorEngine(
     private var writeFailedAt = 0L
     private var loadedTheme = ""
     private var themeInFlight = ""
-    private val watchdog = Runnable {
-        if (!ready && reloads < 2 && web != null) {
-            reloads++
-            if (restoredUnsaved) {
-                // the page took the reopened edits and never became ready: they are not offered again (a snapshot
-                // the editor cannot open would stop every later open of the document for 40 s)
-                log("recovery: the editor did not open the reopened edits - they are removed, the last saved version opens")
-                recovery?.let { s -> background("recovery") { s.remove() } }
-            }
-            log("editor not ready after 40 s - reloading ($reloads)")
-            load(keepReloadCount = true)
-        }
-    }
+    /** the page's last request or its answer (WebView IO threads), for the watchdog ([LoadWatchdog]) */
+    @Volatile private var lastProgress = 0L
+    /** requests of the page the app is answering right now (WebView IO threads) */
+    private val answering = AtomicInteger()
+    private val watchdog = Runnable { watchdogFired() }
 
     // ---- saves in flight (F-002): a save started when the app leaves the screen must reach the file even when the
     // activity is destroyed under it (Don't keep activities, a language switch), and a reopened editor of the same
@@ -385,6 +378,32 @@ class EditorEngine(
         warm.host.adopt(this, JSONObject().put("title", document.name).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken"))
     }
 
+    /**
+     * The load's watchdog ([WATCHDOG_MS] after the load started, then as [LoadWatchdog] says): a page that is not
+     * "loaded" after 40 s WITHOUT progress (no request, no answer, the app answering none of its requests), or 3 min
+     * after its start, is loaded again - twice at most. M3: the fixed 40 s reloaded loads whose resources were still
+     * arriving on a busy device (80 s lost, and the third load is the one that broke).
+     */
+    private fun watchdogFired() {
+        if (ready || reloads >= 2 || web == null) return
+        val now = SystemClock.elapsedRealtime()
+        val wait = LoadWatchdog.wait(now, loadStarted, lastProgress, answering.get() > 0)
+        if (wait > 0) {
+            main.postDelayed(watchdog, wait)
+            return
+        }
+        reloads++
+        if (restoredUnsaved) {
+            // the page took the reopened edits and never became ready: they are not offered again (a snapshot
+            // the editor cannot open would stop every later open of the document for 40 s)
+            log("recovery: the editor did not open the reopened edits - they are removed, the last saved version opens")
+            recovery?.let { s -> background("recovery") { s.remove() } }
+        }
+        val quiet = (now - maxOf(loadStarted, lastProgress)) / 1000
+        log("editor not ready after ${(now - loadStarted) / 1000} s ($quiet s without progress) - reloading ($reloads)")
+        load(keepReloadCount = true)
+    }
+
     private fun destroyWebView(w: WebView) {
         container.removeView(w)
         w.destroy()
@@ -392,8 +411,18 @@ class EditorEngine(
     }
 
     private val client = object : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            routes.intercept(request.url)
+        // every request and every answer is progress of the page's load (M3: the watchdog counts from the last one)
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            answering.incrementAndGet()
+            lastProgress = SystemClock.elapsedRealtime()
+            try {
+                if (BuildConfig.DEBUG) debugSlowRoute(request.url)
+                return routes.intercept(request.url)
+            } finally {
+                lastProgress = SystemClock.elapsedRealtime()
+                answering.decrementAndGet()
+            }
+        }
 
         // the page never leaves the app's own host (a document's links are M4: opened outside, after a question)
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -508,6 +537,19 @@ class EditorEngine(
         "pick" -> picks.remove(token)?.let { it.first to ByteArrayInputStream(it.second) }
         "recover" -> restore?.takeIf { token.isNotEmpty() && token == recoverToken }?.let { "application/octet-stream" to it.bin.inputStream() }
         else -> null
+    }
+
+    /**
+     * Debug builds only (CI, M3): a slow device, on purpose (WebView IO thread). Every font file waits
+     * [debugFontDelayMs] (the document is open before its fonts are), or the font files come one at a time,
+     * [debugFontDripMs] apart (an open that keeps making progress, slowly).
+     */
+    private fun debugSlowRoute(url: Uri) {
+        if (url.host != AssetRoutes.HOST || !(url.path ?: "").startsWith("/app/fonts/")) return
+        val font = debugFontDelayMs
+        if (font > 0) Thread.sleep(font)
+        val drip = debugFontDripMs
+        if (drip > 0) synchronized(DRIP) { Thread.sleep(drip); debugFontsDripped++ }
     }
 
     // ------------------------------------------------------------------------------------------- bridge commands
@@ -1328,6 +1370,21 @@ class EditorEngine(
          */
         @Volatile
         var debugOpenDelayMs = 0L
+        /** Debug builds only (CI): every font file the page reads (/app/fonts/<id>) waits this long first (M3). */
+        @Volatile
+        var debugFontDelayMs = 0L
+        /**
+         * Debug builds only (CI): the font files the page reads come one at a time, this long apart - an open that
+         * keeps making progress, slowly, as on a busy device (M3). Only the fonts: the page's scripts must still come
+         * within the 60 s xr-host.js patches the engine for (patchEngine, 2400 x 25 ms) - build run 47890810509, a drip
+         * on every request: sdk-all.js came after 90 s, the page stalled for good (a reload is right for that page).
+         */
+        @Volatile
+        var debugFontDripMs = 0L
+        /** Debug builds only (CI): the font files answered after [debugFontDripMs] (EngineSpikeTest#u notes it) */
+        @Volatile
+        var debugFontsDripped = 0
+        private val DRIP = Any()
         private const val CLOSED = "the editor has closed"
         /** idle seconds after which the IO thread ends (a new write starts it again) */
         private const val IO_IDLE_S = 10L
