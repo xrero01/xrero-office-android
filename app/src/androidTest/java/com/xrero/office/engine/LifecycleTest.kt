@@ -108,6 +108,65 @@ class LifecycleTest {
     @Test
     fun a3_homeSnapshotInAPreWarmedEditor() = homeSnapshot("a3", "en", "xr-life-home-warm", "Kept from the warm page", warm = true)
 
+    /**
+     * F-032 part 2 (fix/warm-page): the snapshot of the unsaved edits is on disk while the editor is still in front,
+     * once the typing stopped - before Home. The snapshot asked for when the screen loses the front took 0.7-1.5 s to
+     * make on the CI emulator (stress 47887826329, the pre-warmed page), so a process killed 1.2 s after Home lost every
+     * typed word (3-background-kill-1s: 0 of 40). a4: the pre-warmed page (the normal open from Home), English;
+     * a5: a cold page, Arabic.
+     */
+    @Test
+    fun a4_snapshotBeforeLeavingInAPreWarmedEditor() =
+        snapshotBeforeLeaving("a4", "en", "xr-life-idle-warm", "Kept before the screen left", warm = true)
+
+    @Test
+    fun a5_snapshotBeforeLeavingArabic() = snapshotBeforeLeaving("a5", "ar", "xr-life-idle-ar", "محفوظ قبل الخروج", warm = false)
+
+    private fun snapshotBeforeLeaving(key: String, lang: String, name: String, text: String, warm: Boolean) {
+        val f = Kit.blank(OfficeKind.WORD, lang, name)
+        Ime.select()
+        val home = if (warm) Kit.warmHome(lang) else null
+        try {
+            Kit.open(f, lang).use { d ->
+                d.waitReady()
+                val adopted = d.main { it.engine!!.adopted }
+                Results.put("$key.prewarmed", adopted)
+                if (warm) assertTrue("the editor took over the pre-warmed page (${com.xrero.office.editor.EditorWarmup.lastLog})", adopted)
+                Life.focusEditor(d)
+                val from = d.log().size
+                Life.commit(d, name, text)
+                Life.waitFirstParagraph(d, text)
+                // the editor stays in front: no lifecycle callback asks for a snapshot during this wait
+                val t0 = SystemClock.elapsedRealtime()
+                var holds = false
+                while (!holds && SystemClock.elapsedRealtime() - t0 < IDLE_SNAPSHOT_WAIT_MS) {
+                    holds = Kill.snapshotHolds(f, text.split(' '))
+                    if (!holds) Thread.sleep(50)
+                }
+                val heldAt = if (holds) SystemClock.elapsedRealtime() - t0 else -1L
+                val state = d.main { it.lifecycle.currentState }
+                val lines = d.log().drop(from).filter { it.contains("snapshot") }
+                Results.put("$key.snapshotOnDiskAfterMs", heldAt)
+                Results.put("$key.stateWhileWaiting", state.name)
+                Results.put("$key.lines", JSONArray(lines))
+                Results.put("$key.snapshots", Kill.snapshots())
+                Life.back(d)
+                assertEquals("the editor stayed in front while the test waited", Lifecycle.State.RESUMED, state)
+                assertTrue(
+                    "no snapshot of the unsaved edits on disk $IDLE_SNAPSHOT_WAIT_MS ms after the typing stopped, with the " +
+                        "editor still in front (a kill right after Home then loses the text); lines: $lines",
+                    holds,
+                )
+                assertTrue(
+                    "the snapshot was taken by the page after the typing stopped, not by a lifecycle callback: $lines",
+                    lines.none { it.startsWith("snapshot (top resumed lost)") || it.startsWith("snapshot (pause)") },
+                )
+            }
+        } finally {
+            home?.let { Kit.closeHome(it) }
+        }
+    }
+
     private fun homeSnapshot(key: String, lang: String, name: String, text: String, warm: Boolean = false) {
         val f = Kit.blank(OfficeKind.WORD, lang, name)
         Ime.select()
@@ -155,11 +214,15 @@ class LifecycleTest {
             // ON_PAUSE, both before ON_STOP), and the page takes the snapshot's bytes before the ON_STOP save's (one
             // JavaScript thread, asked first). ON_STOP itself may come at any time after Home (~0.5 - 1 s on the
             // emulator); whether a SIGKILL right after the leave keeps the text is LifecycleKillTest's question.
-            val asked = saveLines.firstOrNull { Regex("^snapshot \\((top resumed lost|pause)\\): sent \\d+").containsMatchIn(it) }
+            // F-032 part 2: the page also takes the snapshot by itself once the typing stopped (xr-bridge-android.js
+            // idleTick, 1 s after the last change): when that one was already on disk, the page answers 'unchanged' here
+            val asked = saveLines.firstOrNull { Regex("^snapshot \\((top resumed lost|pause)\\): (sent \\d+|unchanged)").containsMatchIn(it) }
+            val idleSent = d.log().any { it.startsWith("snapshot (idle): sent") }
             assertTrue(
                 "after Home a snapshot of the unsaved edits must be on disk, asked for when the screen lost the front " +
-                    "(before ON_STOP): seen at $snapAt ms (state then $stateAtSnap), asked: $asked; lines: $saveLines",
-                snapAt >= 0 && asked != null,
+                    "(before ON_STOP) or already taken after the typing stopped: seen at $snapAt ms (state then " +
+                    "$stateAtSnap), asked: $asked, taken after the typing stopped: $idleSent; lines: $saveLines",
+                snapAt >= 0 && asked != null && (asked.contains(": sent ") || idleSent),
             )
             assertTrue("the snapshot holds the typed words '$text': $snaps", holds)
             val first = lines.firstOrNull { it.startsWith("background save (") }
@@ -786,6 +849,9 @@ class LifecycleTest {
     companion object {
         /** words typed while the screen rotates / folds (the stress run typed 48) */
         const val WORDS = 48
+
+        /** a4 / a5: how long the snapshot taken after the typing stopped may take (page: 1 s of quiet + making it) */
+        const val IDLE_SNAPSHOT_WAIT_MS = 6000L
 
         /** the editor log lines of the close diagnostics (EditorActivity / EditorEngine / xr-bridge-android.js) */
         val CLOSE_DIAGNOSTICS = listOf("close", "leave", "page command", "keys", "account")
