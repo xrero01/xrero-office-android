@@ -44,6 +44,9 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
     private val d get() = Kit.device
     private val other = if (lang == "ar") "en" else "ar"
 
+    /** TEST ONLY (-e anr word,cell): the editors whose every attempt gets a scripted foreign ANR dialog (scriptedAnr) */
+    private val scripted = Kit.arg("anr", "").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
     /** a word in each language: the cell's language first, then the other (both typed on Gboard) */
     private fun word(l: String) = if (l == "ar") "سلام" else "hello"
 
@@ -106,7 +109,40 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         if (deaths.size > deathsAtStart) throw GboardDied("$step: ${deaths.last().trim().takeLast(140)}")
     }
 
+    /**
+     * One editor, run once more when ANOTHER app's "isn't responding" dialog came up while it ran and a step of it
+     * failed (Recorder.step records such a step INFRA): api34-tablet (run of main 47fad63) had "Pixel Launcher isn't
+     * responding" cover Gboard in a cell, and type / caret / keyboard-field FAILED although the app was fine. The first
+     * attempt is set aside (cell.json "retired"); when the dialog comes up again in the second attempt, that attempt's
+     * FAIL steps recorded at or after the dialog first came up are recorded INFRA (never a PASS; a FAIL before the dialog
+     * stays the app's FAIL - Verdicts.infra). The active keyboard's / the WebView's own dialog never counts here
+     * (Verdicts NEAR). The app's own crash / ANR is the "app/crash-anr" step, which always FAILs.
+     */
     fun editor(kind: String, attempt: Int = 1) {
+        val anrsBefore = Kit.foreignAnrs.size
+        val attemptStart = rec.now()
+        if (editorAttempt(kind, attempt)) return  // already ran once more (Gboard's process was killed)
+        val seen = Kit.foreignAnrs.drop(anrsBefore)
+        val infraSteps = rec.count(kind, INFRA)
+        if ((seen.isEmpty() && infraSteps == 0) || !rec.hasProblems(kind)) return
+        val what = (if (seen.isEmpty()) "a dialog the harness could not close" else seen.distinct().joinToString(" | ")).take(400)
+        if (attempt == 1) {
+            rec.retire(kind, "another app's 'isn't responding' system dialog came up during $kind (${seen.size} closed by " +
+                "the harness, $infraSteps step(s) INFRA): $what")
+            rec.step(kind, "environment-retry", INFO, "another app's 'isn't responding' system dialog covered the screen " +
+                "during $kind and steps failed ($what): this editor's steps so far are set aside (cell.json 'retired') " +
+                "and it runs once more with a new document", screenshot = false)
+            Kit.sleep(3000)
+            Kit.dismissForeignAnr()
+            editor(kind, 2)
+        } else {
+            rec.infra(kind, "another app's 'isn't responding' system dialog came up during the second attempt of $kind " +
+                "too ($what)", since = attemptStart)
+        }
+    }
+
+    /** one attempt at [kind]; true when it already ran the editor once more itself (Gboard's process was killed) */
+    private fun editorAttempt(kind: String, attempt: Int): Boolean {
         deathsAtStart = Kit.gboardDeaths().size
         val ext = Names.EXT.getValue(kind)
         Kit.dismissForeignAnr()
@@ -150,12 +186,17 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         }
         if (ed == null) {
             rec.step(kind, "open", FAIL, "the EditorActivity did not come up (screen ${Kit.resumedName()})")
-            return
+            return false
         }
-        if (!openAndCheck(kind, ed)) return
+        if (!openAndCheck(kind, ed)) return false
+        if (kind in scripted) scriptedAnr(kind, attempt)
         val expected = try {
             typeAndBold(kind, ed)
         } catch (e: GboardDied) {
+            // keyboard-up, whose record ends scriptedAnr's hold, was never recorded: without this the scripted dialog
+            // stayed up until the 120 s hold ran out (run 47937270701, attempt 2: Gboard died at 23:06:32, the dialog
+            // was closed at 23:08:05, after this Back)
+            Kit.holdDismissUntil = 0L
             Editors.closeWithBack(ed)
             if (attempt == 1) {
                 rec.retire(kind, "the system killed Gboard's process during $kind (${e.message}); Play services " +
@@ -165,14 +206,15 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                     "it runs once more with a new document", screenshot = false)
                 Kit.sleep(5000)  // Gboard's process comes back with the next focus
                 editor(kind, 2)
-            } else {
-                rec.step(kind, "type", BLOCKED, "the system killed Gboard's process again during the keyboard steps: ${e.message}")
+                return true
             }
-            return
-        } ?: run { Editors.closeWithBack(ed); return }
+            rec.step(kind, "type", BLOCKED, "the system killed Gboard's process again during the keyboard steps: ${e.message}")
+            return false
+        } ?: run { Editors.closeWithBack(ed); return false }
         if (fold && kind == "word") foldAndOpen(kind, ed, expected)
         save(kind, ed, file, expected)
         reopen(kind, file, expected)
+        return false
     }
 
     /**
@@ -312,11 +354,46 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         return null
     }
 
+    /**
+     * TEST ONLY (matrix run with -e anr <editors>, matrix.yml input `anr`): another app's "isn't responding" dialog,
+     * made on purpose, over the editor just before its keyboard steps - the live path of api34-tablet's launcher dialog
+     * (run of main 47fad63), which no run reproduces on demand. The matrix test package's AnrProbe blocks a foreground
+     * broadcast in its own process with anr_show_background on (restored as soon as the dialog is up); the harness then
+     * leaves the dialog up until keyboard-up is recorded (Kit.holdDismissUntil), so that step FAILS under it and is
+     * recorded INFRA; afterwards the harness closes it ("Close app") and the editor's environment retry / Verdicts.infra
+     * run as they would for the launcher. The step is INFO when the dialog came up; when it did not, the step FAILS:
+     * a run that asked for the scripted dialog and never had it exercised nothing (run 47928705571: the Kotlin probe
+     * died before it could block, the step was INFO and the matrix job went green without the INFRA path).
+     */
+    private fun scriptedAnr(kind: String, attempt: Int) {
+        val before = Kit.shell("settings get secure anr_show_background").trim()
+        Kit.holdDismissUntil = android.os.SystemClock.elapsedRealtime() + 120_000
+        Kit.shell("settings put secure anr_show_background 1")
+        val t0 = rec.now()
+        // FLAG_RECEIVER_FOREGROUND (10 s limit) | FLAG_INCLUDE_STOPPED_PACKAGES (the test package was never launched)
+        val sent = Kit.shell("am broadcast -f 0x10000020 -n com.xrero.office.matrix/.AnrProbe --el ms 90000").trim()
+        var dialog: String? = null
+        // (Kit.waitUntil's dismissal of other apps' dialogs does nothing while the hold is on)
+        Kit.waitUntil(40_000, 500) { dialog = Kit.systemDialog()?.takeIf { it.contains("Matrix ANR probe") }; dialog != null }
+        Kit.shell(if (before == "null" || before.isEmpty()) "settings delete secure anr_show_background"
+        else "settings put secure anr_show_background $before")
+        if (dialog == null) Kit.holdDismissUntil = 0L
+        rec.step(kind, "scripted-anr", if (dialog != null) INFO else FAIL, "TEST ONLY (-e anr), attempt $attempt: " +
+            (if (dialog != null)
+                "another app's dialog '$dialog' is up ${rec.now() - t0} ms after the probe's broadcast; the harness " +
+                    "leaves it up until keyboard-up is recorded, then closes it"
+            else "no 'Matrix ANR probe' dialog after ${rec.now() - t0} ms (broadcast: ${sent.take(200)}; on screen: " +
+                "${Kit.systemDialog()}) - the dismiss / INFRA path was NOT exercised, so this run is no evidence of it " +
+                "(see 'ANR in' / 'AndroidRuntime' for com.xrero.office.matrix:anrprobe in the logcat); this attempt " +
+                "runs without it") + "; anr_show_background was '$before'")
+    }
+
     /** types the two words (+ Enters and a last line in Word), bolds, returns the text the file must hold */
     private fun typeAndBold(kind: String, ed: EditorSession): String? {
         val how = focus(kind, ed)
         checkGboard(how == null, "keyboard-up")
         val kbTop = Gboard.top()
+        val held = Kit.holdDismissUntil > 0L
         rec.step(kind, "keyboard-up", when {
             how == null -> FAIL
             how == "showSoftInput" -> FAIL
@@ -326,6 +403,7 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
         else "Gboard up after: $how; keyboard top y=$kbTop; layout ${Gboard.language()}" +
             (if (how == "showSoftInput") " (a tap on the document did not bring up the keyboard)" else "") +
             "; EditorInfo: ${Kit.editorInfo()}")
+        if (held) Kit.holdDismissUntil = 0L  // the scripted dialog (scriptedAnr) may be closed from now on
         if (how == null) return null
 
         val w1 = word(lang)
@@ -554,9 +632,13 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
     fun crashes() {
         val log = Kit.shell("logcat -d -v threadtime")
         val lines = log.lines()
+        // the app's processes only (com.xrero.office, com.xrero.office:<name>), never another package that starts with
+        // the same letters (the matrix test package's scripted ANR probe is com.xrero.office.matrix:anrprobe)
+        val ownProcess = Regex("Process: " + Regex.escape(APP) + "(?![.\\w])")
+        val ownAnr = Regex("ANR in " + Regex.escape(APP) + "(?![.\\w])")
         val fatal = lines.indices.filter { lines[it].contains("FATAL EXCEPTION") }
-            .filter { i -> (i..minOf(i + 3, lines.size - 1)).any { lines[it].contains("Process: $APP") } }
-        val anr = lines.filter { it.contains("ANR in $APP") }
+            .filter { i -> (i..minOf(i + 3, lines.size - 1)).any { ownProcess.containsMatchIn(lines[it]) } }
+        val anr = lines.filter { ownAnr.containsMatchIn(it) }
         // a renderer that died under an open document: the app is told (onRenderProcessGone) and logs it
         val renderer = lines.filter { it.contains("web renderer ended") }
         // Chromium's line for a renderer that exits AFTER its WebView was destroyed (every editor close on WebView
@@ -570,8 +652,13 @@ class CellFlow(private val rec: Recorder, private val lang: String, private val 
                 (if (teardown.isNotEmpty()) "; renderer exits after an editor closed (Chromium log only): ${teardown.size}" else ""),
             screenshot = false)
         if (Kit.foreignAnrs.isNotEmpty()) {
-            rec.info("other-app-anr", "the harness pressed Wait on ${Kit.foreignAnrs.size} system dialog(s) of other apps: " +
-                Kit.foreignAnrs.distinct().joinToString(" | "))
+            rec.info("other-app-anr", "the harness closed ${Kit.foreignAnrs.size} 'isn't responding' system dialog(s) of " +
+                "other apps (INFRA, not the app): " + Kit.foreignAnrs.distinct().joinToString(" | "))
+        }
+        if (Kit.nearAnrs.isNotEmpty()) {
+            rec.info("keyboard-webview-anr", "the harness pressed Wait on ${Kit.nearAnrs.size} 'isn't responding' dialog(s) " +
+                "of the active keyboard / the WebView (the steps under them stay FAIL - the app's input connection can be " +
+                "what hangs them): " + Kit.nearAnrs.distinct().joinToString(" | "))
         }
     }
 }

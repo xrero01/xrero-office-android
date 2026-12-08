@@ -31,6 +31,22 @@ LAUNCH = f"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
+# The app's WebView gate (app/.../webview/WebViewGate.kt, tag XrWebViewGate) decides before the editor exists: on an
+# image whose WebView is below the minimum it logs "... (major 74, minimum 105): TOO_OLD - older than 105" and the
+# EditorActivity shows the "Update Android System WebView" screen; EditorEngine (its old "XrEditor ... -> too old"
+# line) never starts. UNAVAILABLE is not matched: "WebView just changed, loading it in a moment" passes by itself.
+GATE_TOO_OLD_RX = r"XrWebViewGate: .*: TOO_OLD - "
+# what open_editor waits for: the editor's own verdict, or the gate's TOO_OLD
+OPEN_RX = r"XrEditor.*(ready in \d+ ms|-> too old|cannot open)|" + GATE_TOO_OLD_RX
+# the update screen's title and button, EN + AR (app/src/main/res/values*/strings_webview.xml: xr_webview_title_old,
+# xr_webview_update)
+UPDATE_SCREEN_TITLES = ("Update Android System WebView", "حدِّث Android System WebView")
+UPDATE_SCREEN_BUTTONS = ("Update on Google Play", "التحديث من Google Play")
+
+
+class InstallFailed(Exception):
+    """the subject APK is not installed on the emulator: every scenario would die on 'run-as: unknown package'"""
+
 
 def now():
     return time.strftime("%H:%M:%S")
@@ -168,6 +184,15 @@ def ime_shown():
     """True when the system shows the input method's window (dumpsys input_method mInputShown), None if not read"""
     m = re.search(r"mInputShown=(true|false)", sh("dumpsys input_method", timeout=90))
     return None if not m else m.group(1) == "true"
+
+
+def kill_monkey():
+    """the device-side monkey of a seed whose `adb shell monkey` timed out keeps running after adb gave up; the next
+    seed would overlap it. Returns the pids it found (empty when none was left)."""
+    left = sh("pidof com.android.commands.monkey").split()
+    if left:
+        sh("kill -9 " + " ".join(left))
+    return left
 
 
 def type_text(text):
@@ -685,13 +710,36 @@ class Run:
             "heapsize": sh("getprop dalvik.vm.heapsize").strip(),
             "low_ram": sh("getprop ro.config.low_ram").strip(),
         }
-        out = adb(["install", "-r", "-t", "-g", apk], timeout=600)
-        facts["install"] = out.strip()[-200:]
-        self.log = Logcat(os.path.join(self.out, "logcat.txt"))
-        self.record("setup", "device", "INFO", json.dumps(facts), data=facts)
+        ok, tries = self.install(apk)
+        facts["install"] = " | ".join(t.strip()[-200:] for t in tries)
         with open(os.path.join(self.out, "device.json"), "w") as f:
             json.dump(facts, f, indent=1)
+        if not ok:
+            # loud, once, before any scenario: without the app every scenario dies on "run-as: unknown package"
+            # (run 47776422829, API 29 lifecycle: "Broken pipe (32)" from adb install went unnoticed)
+            self.record("setup", "the subject APK is installed", "FAIL",
+                        f"adb install failed {len(tries)} time(s), `pm path {PKG}` names no APK: " + facts["install"])
+            raise InstallFailed(f"{PKG} is not installed on the emulator after {len(tries)} adb install attempt(s): "
+                                + facts["install"])
+        self.log = Logcat(os.path.join(self.out, "logcat.txt"))
+        self.record("setup", "device", "INFO", json.dumps(facts), data=facts)
         return facts
+
+    def install(self, apk, attempts=3, pause=10):
+        """adb install, checked: 'Success' in adb's answer AND the package manager names the app's APK. A failed
+        attempt (e.g. 'cmd: Failure calling service package: Broken pipe (32)' while the package service is still
+        starting) is tried again after [pause] s. Returns (installed, adb's answers)."""
+        tries = []
+        for i in range(attempts):
+            out = adb(["install", "-r", "-t", "-g", apk], timeout=600)
+            tries.append(out)
+            if "Success" in out and "package:" in sh(f"pm path {PKG}"):
+                return True, tries
+            say(f"install attempt {i + 1} failed: {out.strip()[-200:]}")
+            if i + 1 < attempts:
+                time.sleep(pause)
+                adb(["wait-for-device"], timeout=300)
+        return False, tries
 
     def collect(self):
         """crash buffer, dropbox crash / ANR entries, ANR traces and tombstone names"""
@@ -724,6 +772,9 @@ class Run:
         data = open(local, "rb").read()
         adb(["exec-in", f"run-as {PKG} sh -c 'mkdir -p files/Documents && cat > files/Documents/{name}'"], timeout=300, data=data)
         out = sh(f"run-as {PKG} ls -l files/Documents/{name}")
+        if "unknown package" in out:
+            raise InstallFailed(f"could not place {name}: {PKG} is not installed on the emulator (run-as: unknown "
+                                f"package) - see the setup row and device.json 'install'")
         if str(len(data)) not in out:
             adb(["push", local, f"{TMP}/{name}"], timeout=300)
             sh(f"chmod 755 {TMP}; chmod 644 {TMP}/{name}")
@@ -742,7 +793,8 @@ class Run:
 
     def open_editor(self, name, lang="en", timeout=300):
         """starts EditorActivity on files/Documents/<name> (root shell: the activity is not exported); returns
-        ('ready', ms) | ('too-old', line) | ('failed', why)"""
+        ('ready', ms) | ('too-old', line) | ('failed', why). 'too-old' = the WebView gate's TOO_OLD verdict (the app
+        shows its update screen instead of the editor; GATE_TOO_OLD_RX) or the editor's own "-> too old" line."""
         m = self.log.mark()
         args = f"-n {EDITOR} --es {EXTRA_FILE} {DOCS}/{name} --es {EXTRA_LANG} {lang}"
         out = sh(f"am start -W {args}", timeout=180)
@@ -751,13 +803,33 @@ class Run:
             out2 = sh(f"run-as {PKG} am start {args}", timeout=180)
             if "Error" in out2 or "Exception" in out2:
                 return "failed", (out.strip()[:200] + " / run-as: " + out2.strip()[:200])
-        line = self.log.wait(r"XrEditor.*(ready in \d+ ms|-> too old|cannot open)", m, timeout)
+        line = self.log.wait(OPEN_RX, m, timeout)
         if not line:
             return "failed", f"no 'ready' in {timeout} s"
+        if re.search(GATE_TOO_OLD_RX, line):
+            return "too-old", "XrWebViewGate: " + line.split("XrWebViewGate:", 1)[-1].strip()[:200]
         if "too old" in line:
             return "too-old", line.split("XrEditor", 1)[-1][:200]
         mm = re.search(r"ready in (\d+) ms", line)
         return "ready", int(mm.group(1)) if mm else -1
+
+    def update_screen(self, timeout=20):
+        """the app's "Update Android System WebView" screen on top (the gate's TOO_OLD answer): its title and its
+        Google Play button in the accessibility tree, and the editor activity in front. (shown, detail)"""
+        end = time.time() + timeout
+        detail = "no accessibility tree"
+        while True:
+            nodes = uia_dump()
+            title = next((t for t in UPDATE_SCREEN_TITLES if uia_find(nodes, text=t)), None)
+            button = next((t for t in UPDATE_SCREEN_BUTTONS if uia_find(nodes, text=t)), None)
+            top = top_activity()
+            detail = (f"title {title!r}, button {button!r}, top activity {top or '?'}, {len(nodes)} nodes; texts: "
+                      + " | ".join(n["text"] for n in nodes if n["text"])[:300])
+            if title and button and ".editor.EditorActivity" in top:
+                return True, detail
+            if time.time() >= end:
+                return False, detail
+            time.sleep(2)
 
     def focus_editor(self, end=False):
         """taps the page (a real touch) until the editor's own input has the focus; end=True then puts the caret at
@@ -873,6 +945,8 @@ def main_guard(fn):
         except Exception as e:  # noqa: BLE001
             import traceback
             run.record(name, "harness exception", "ERROR", f"{e.__class__.__name__}: {e}\n" + traceback.format_exc()[-1500:])
+            if isinstance(e, InstallFailed):
+                raise                     # no app on the device: the suite stops here (run_suite.main says why)
             return None
     return wrapped
 

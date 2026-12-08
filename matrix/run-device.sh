@@ -155,7 +155,11 @@ for sc in "${CELLS[@]}"; do
   adb logcat -c || true
   instrument "$ID" "$DEST" setup MatrixSetup 900 -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
   adb shell am force-stop $PKG
-  instrument "$ID" "$DEST" cell MatrixCellTest 2700 -e lang "$CLANG" -e kinds "$KINDS" -e fold "$FOLD"
+  # TEST ONLY (matrix.yml input anr -> XR_SCRIPTED_ANR, e.g. "word"): a scripted "Matrix ANR probe isn't responding"
+  # dialog over those editors' keyboard steps (CellFlow.scriptedAnr) - the live path of another app's ANR on demand
+  ANR_ARGS=()
+  if [ -n "${XR_SCRIPTED_ANR:-}" ]; then ANR_ARGS=(-e anr "$XR_SCRIPTED_ANR"); log "$ID: scripted foreign ANR in: $XR_SCRIPTED_ANR"; fi
+  instrument "$ID" "$DEST" cell MatrixCellTest 2700 -e lang "$CLANG" -e kinds "$KINDS" -e fold "$FOLD" "${ANR_ARGS[@]}"
   if [ "$KB" = "true" ] && [ "$FONT" = "1.0" ]; then
     adb shell am force-stop $PKG
     instrument "$ID" "$DEST" kb MatrixKeyboardTest 1800 -e lang "$CLANG"

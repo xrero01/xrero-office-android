@@ -78,10 +78,19 @@ How the harness drives the app:
 - Checks read the editor through its DevTools page (debug WebView): the document's paragraphs, the input focus,
   modified. The DevTools page is also used to trigger a save (the same function the app calls on Back / ON_STOP) and
   `Page.crash`. Saved files are pulled with `run-as` and read as .docx XML.
-- The API 29 emulator image ships Android System WebView 74 (the app needs 105+): there the editor shows the
-  update screen, so the editor scenarios record SKIP and the stress runs on that screen and on Home. SKIP is never a pass.
+- The API 29 emulator image ships Android System WebView 74 (the app needs 105+): the app's WebView gate logs
+  `XrWebViewGate: ... TOO_OLD` and shows its "Update Android System WebView" screen instead of the editor. The harness
+  reads that gate line (`xr.GATE_TOO_OLD_RX`; the editor itself never starts there, so there is no `XrEditor` line to
+  wait for), checks that the update screen is really on top (title + Google Play button: PASS / FAIL) and records the
+  editor scenario **BLOCKED** (as the device matrix does); the monkey and the open/close cycles do not run on the update
+  screen. Non-editor checks (the update screen under rotation, return after a kill, the account wall offline) still
+  run. BLOCKED and SKIP are never a pass.
+- The install is checked: `adb install` must answer `Success` and `pm path` must name the APK (3 tries). Otherwise the
+  suite stops at once with a FAIL row and a `::error` line, instead of every scenario dying on
+  `run-as: unknown package` (run 47776422829: `Broken pipe (32)` from `adb install` went unnoticed).
+- A seed whose `adb shell monkey` timed out leaves the device-side monkey running; it is killed before the next seed.
 
-Output per job: `out/api<N>-<suite>/results.json` (every check with PASS / FAIL / ERROR / INVALID / SKIP / INFO, details,
+Output per job: `out/api<N>-<suite>/results.json` (every check with PASS / FAIL / ERROR / INVALID / BLOCKED / SKIP / INFO, details,
 screenshots), `shots/*.png`, `logcat.txt` (main, system, crash, events), `logcat-crash.txt`, `dropbox.txt`,
 `anr-tombstones.txt`, `fatal-lines.txt`, saved documents under `docs/`, `ime/*.txt` (`dumpsys input_method`), monkey
 transcripts. The `report` job merges

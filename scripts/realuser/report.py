@@ -3,10 +3,13 @@
 One report of a real-user run on one emulator profile: every step of every test (realuser-out/steps-*.json, written
 on the device) as a PASS / FAIL table with its numbers and screenshot names, then the independent python check of the
 saved files (verify_saved.py) and the document facts (fixtures.json, LibreOffice page count). Prints the Markdown.
+A row that checks a KNOWN failure (an OPEN ledger finding, e.g. B3.4 = F-015) and saw it reproduce is XFAIL: listed
+apart in the totals with its finding, never counted as a PASS (realuser Known.kt; scripts/realuser/test_report.py).
 """
 import glob
 import json
 import os
+import re
 import sys
 
 
@@ -34,7 +37,8 @@ def main():
         lo = os.path.join(fx, "libreoffice-pages.txt")
         if os.path.exists(lo):
             md.append(f"LibreOffice page count of real-200p.docx: {open(lo).read().strip()}")
-    totals = {"PASS": 0, "FAIL": 0, "INFO": 0, "SKIP": 0}
+    totals = {"PASS": 0, "FAIL": 0, "INFO": 0, "SKIP": 0, "XFAIL": 0}
+    known = []  # "<row id> <finding>" of every XFAIL row
     files = sorted(glob.glob(os.path.join(dev, "steps-*.json")))
     if not files:
         md += ["", "**No step table came back from the device** (the instrumentation did not run or crashed: see "
@@ -44,6 +48,9 @@ def main():
         md += ["", f"### {s['test']}", "", "| step | what | result | ms | detail | screenshots |", "|---|---|---|---|---|---|"]
         for r in s["steps"]:
             totals[r["status"]] = totals.get(r["status"], 0) + 1
+            if r["status"] == "XFAIL":
+                f = re.search(r"F-\d+", r.get("detail", "") + " " + r.get("title", ""))
+                known.append(f"{r['id']} {f.group(0) if f else '(finding?)'}")
             shots = ", ".join(r.get("shots", []))
             detail = r["detail"].replace("|", "/").replace("\n", " ")[:700]
             md.append(f"| {r['id']} | {r['title']} | **{r['status']}** | {r.get('ms', '')} | {detail} | {shots} |")
@@ -57,7 +64,8 @@ def main():
         for r in rows:
             totals[r["status"]] = totals.get(r["status"], 0) + 1
             md.append(f"| {r['id']} | {r['title']} | **{r['status']}** | {r['detail'].replace('|', '/')[:700]} |")
-    md.insert(2, f"**{totals['PASS']} PASS, {totals['FAIL']} FAIL** ({totals['INFO']} info rows, {totals['SKIP']} skipped)")
+    kf = (f"; {len(known)} known failure{'' if len(known) == 1 else 's'} (XFAIL, not a pass): " + ", ".join(known)) if known else ""
+    md.insert(2, f"**{totals['PASS']} PASS, {totals['FAIL']} FAIL** ({totals['INFO']} info rows, {totals['SKIP']} skipped{kf})")
     md.insert(3, "")
     text = "\n".join(md) + "\n"
     print(text)

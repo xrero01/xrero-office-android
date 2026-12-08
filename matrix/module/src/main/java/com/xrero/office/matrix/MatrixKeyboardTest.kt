@@ -46,7 +46,7 @@ class MatrixKeyboardTest {
             }
         }
         Kit.sleep(1500)
-        Kit.dismissForeignAnr()?.let { rec.info("other-app-anr", "pressed Wait on: $it") }
+        Kit.dismissForeignAnr()?.let { rec.info("other-app-anr", "closed (INFRA, not the app): $it") }
         val r = ed.webRect()!!
         tap = (r.left + r.width() / 2) to (r.top + (r.height() * 0.30).toInt())
         val (x, y) = tap!!
