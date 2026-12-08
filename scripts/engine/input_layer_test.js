@@ -55,12 +55,20 @@ function load(editorId, opts) {
     location: { pathname: '/app/editors/web-apps/apps/documenteditor/main/index.html' },
     setTimeout, clearTimeout, setInterval, clearInterval, JSON, Math, String, Object,
   };
+  // sdkjs's font picker (common/libfont/ranges.js FontPickerByCharacter) and the editor object, for fix 5
+  if (opts.picker) {
+    window.AscFonts = { FontPickerByCharacter: opts.picker };
+    window.Asc = { editor: api };
+    window.editor = api;
+    if (opts.noDocument) api.WordControl.m_oLogicDocument = null;
+  }
+  if (opts.path) ctx.location.pathname = opts.path;
   ctx.window.window = window;
   vm.createContext(ctx);
   vm.runInContext('(function(window, navigator, location){' + SRC + '\n}).call(window, window, navigator, location);', ctx);
   const t = new CTextInput(api);
   return {
-    X: window.__xrAndroidInput, t, seen,
+    X: window.__xrAndroidInput, t, seen, api,
     busy(v) {
       longAction = v ? 1 : 0;
       if (!v) { const cbs = longCallbacks; longCallbacks = []; cbs.forEach((c) => c[0](c[1])); }
@@ -222,6 +230,37 @@ function load(editorId, opts) {
   L.busy(true); L.key(13); L.busy(false);
   await sleep(80);
   ok(L.seen.filter((s) => s[0] === 'keydown' && !s[2]).length === 1, 'no long-action callbacks: the poll still replays');
+
+  // ---- fix 5: the Arabic range's font joins the open's font list (DrawingDocument.CheckFontNeeds: getFontsByString of
+  // the translated 'Heading 123', then extendFonts), so the first Arabic letter of an English document loads no font
+  // behind a blocking long action while the user types (rc4 build 48155818371, API 33 typing-safety EN: startAction at
+  // the first Arabic letter, then "مرحبا بالعالمBo" with the held Enters after it)
+  function picker() {
+    const calls = [];
+    return { calls, getFontsByString(t) { calls.push('pick:' + t); return true; }, extendFonts(f) { calls.push('extend'); } };
+  }
+  let P = picker();
+  L = load('word', { picker: P });
+  P.getFontsByString('Heading 123');                             // what CheckFontNeeds does first
+  P.extendFonts([]);
+  const arabic = P.calls.filter((c) => /^pick:.*[؀-ۿ]/.test(c));
+  ok(arabic.length === 1 && P.calls.indexOf(arabic[0]) < P.calls.lastIndexOf('extend'),
+     'the open asks the picker for an Arabic letter before it extends its font list: ' + JSON.stringify(P.calls));
+  P.extendFonts([]);
+  ok(P.calls.filter((c) => /^pick:.*[؀-ۿ]/.test(c)).length === 1, 'only once: ' + JSON.stringify(P.calls));
+  // before the document exists (font infos may not be read yet: the picker would remember an empty range) - nothing
+  P = picker();
+  L = load('word', { picker: P, noDocument: true });
+  P.extendFonts([]);
+  ok(!P.calls.some((c) => /^pick:/.test(c)), 'no document yet: the picker is not asked: ' + JSON.stringify(P.calls));
+  L.api.WordControl.m_oLogicDocument = {};
+  P.extendFonts([]);
+  ok(P.calls.filter((c) => /^pick:.*[؀-ۿ]/.test(c)).length === 1, 'then, with the document: ' + JSON.stringify(P.calls));
+  // spreadsheet and presentation frames: unchanged
+  P = picker();
+  L = load('cell', { picker: P, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+  P.extendFonts([]);
+  ok(!P.calls.some((c) => /^pick:/.test(c)), 'spreadsheet editor: the picker is not asked');
 
   // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
   L = load('cell');

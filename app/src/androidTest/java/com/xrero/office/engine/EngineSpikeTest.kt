@@ -1297,6 +1297,49 @@ class EngineSpikeTest {
         assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
     }
 
+    /**
+     * The first Arabic letter typed into an English Word document must not make the engine load a font while the user
+     * types (web-android/xr-android-input.js fix 5). It did: sdkjs picks a font per Unicode range
+     * (FontPickerByCharacter) and loads it on the first character of a new script behind a BLOCKING long action
+     * (~0.3 s), during which sdkjs drops every key. The layer holds keys, but the field holds no order: text typed
+     * after a held Enter in that window lands before it - rc4 build 48155818371, API 33 typing-safety EN, page trace
+     * startAction 1:2 at the first Arabic letter (+5746 ms), the next word's composition at +5997 ms, endAction at
+     * +6075 ms: "مرحبا بالعالمBo", "", "", "", "", "Bold". An Arabic-UI document never had the window: the open's own font
+     * list (DrawingDocument.CheckFontNeeds) already asks the picker for the translated "Heading" text. Here an English
+     * blank document is opened, every blocking long action is counted, and Arabic is typed: none may start.
+     */
+    @Test
+    fun v_theFirstArabicLetterOfAnEnglishDocumentLoadsNoFontWhileTyping() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-ar-first")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("ar-first-en", steps(listOf("setComposingText", "one", 1), listOf("finishComposingText"), listOf("commitText", " ", 1)), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull()?.trim() == "one" }
+            assertEquals("long actions counted", "counting", d.js(COUNT_BLOCKING_JS))
+            imeRun("ar-first-ar", steps(listOf("setComposingText", "مرحبا", 1), listOf("finishComposingText")), delay)
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("the Arabic word in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got).firstOrNull()?.contains("مرحبا") == true } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            val starts = d.js("return JSON.stringify(window.__xrBlocking || null);").toString()
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("arFirst.got", JSONArray(got))
+            Results.put("arFirst.blocking", starts)
+            Results.put("arFirst.layer", stats)
+            Kit.screenshot("ar-first")
+            assertTrue("the Arabic word typed (got $got)", fold(got).firstOrNull()?.contains("مرحبا") == true)
+            assertEquals("blocking long actions while the first Arabic letter was typed - a font loaded while typing " +
+                "(layer: $stats)", "[]", starts)
+        }
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -1397,6 +1440,12 @@ class EngineSpikeTest {
             "t.setAreaValue(t.getAreaValue()+'end');" +
             "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));},0);" +
             "return 'done';"
+
+        /** #v: every BLOCKING long action the engine starts from now on, by action id, in window.__xrBlocking */
+        const val COUNT_BLOCKING_JS = "var a=window.__xrApi,A=window.Asc;if(!a||!A||!a.sync_StartAction)return 'no api';" +
+            "if(!a.__xrCountBlocking){var st=a.sync_StartAction;a.__xrCountBlocking=1;a.sync_StartAction=function(t,id){" +
+            "if(t===A.c_oAscAsyncActionType.BlockInteraction&&window.__xrBlocking)window.__xrBlocking.push(id);" +
+            "return st.apply(this,arguments);};}window.__xrBlocking=[];return 'counting';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */
         const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +
