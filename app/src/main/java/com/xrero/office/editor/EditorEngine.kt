@@ -329,10 +329,27 @@ class EditorEngine(
     // editor area's size off the window and joins it when the engine has the document ("loaded"): drawn once, complete
     // (ColdOpenTest#offScreenUntilLoaded). Until then the area shows the page's own background colour under the
     // chrome's "Opening..." - not web-apps' skeleton. It joins earlier when the page reports an open failure or an
-    // engine error (its own message may be on it) and at the latest [OFFSCREEN_MAX_MS] after the load.
+    // engine error (its own message may be on it), when the page has said nothing for [OFFSCREEN_QUIET_MS] (every line
+    // of its log is progress: xr-host ready, the document asked for, converted ...), and at the latest [OFFSCREEN_MAX_MS]
+    // after the page was made. A fixed 10 s was too short on a slow host: build 47979983559 (API 36 phone), a cold
+    // presentation asked for its document at 9.05 s and the engine had it at 15.4 s, but the page joined the window by
+    // the 10 s fallback (ColdOpenTest#slide failed) - main's own cold slide open takes up to 16.5 s on that leg.
     /** the editor WebView while it is kept off the window; null once it is in the window (or there is none) */
     private var offScreen: WebView? = null
-    private val onScreenAnyway = Runnable { showOnScreen("the engine had no document ${OFFSCREEN_MAX_MS / 1000} s after the load") }
+    private var offScreenFrom = 0L
+    private val onScreenAnyway = Runnable {
+        val since = SystemClock.elapsedRealtime() - offScreenFrom
+        showOnScreen(if (since >= OFFSCREEN_MAX_MS - 100) "the engine had no document ${OFFSCREEN_MAX_MS / 1000} s after the load"
+                     else "the engine had no document and the page said nothing for ${OFFSCREEN_QUIET_MS / 1000} s")
+    }
+
+    /** (re)arms the off-window fallback: [OFFSCREEN_QUIET_MS] from now, never later than [OFFSCREEN_MAX_MS] after the page was made */
+    private fun armOnScreenAnyway() {
+        main.removeCallbacks(onScreenAnyway)
+        val now = SystemClock.elapsedRealtime()
+        val at = minOf(now + OFFSCREEN_QUIET_MS, offScreenFrom + OFFSCREEN_MAX_MS)
+        main.postDelayed(onScreenAnyway, maxOf(0L, at - now))
+    }
 
     init {
         // the page off the window keeps the editor area's size (it lays out as it will be shown: no re-layout then)
@@ -358,8 +375,8 @@ class EditorEngine(
         web = w
         offScreen = w
         sizeOffScreen(w)
-        main.removeCallbacks(onScreenAnyway)
-        main.postDelayed(onScreenAnyway, OFFSCREEN_MAX_MS)
+        offScreenFrom = SystemClock.elapsedRealtime()
+        armOnScreenAnyway()
         return w
     }
 
@@ -815,6 +832,7 @@ class EditorEngine(
         eventSink?.invoke(e)
         // the page's message about it may be on screen (xr-host.js: LocalStartOpen's 'open failed', asc_onError)
         if (offScreen != null && (m.startsWith("open failed") || m.startsWith("engine error"))) showOnScreen("the page said: " + m.take(80))
+        else if (offScreen != null) armOnScreenAnyway()     // the page is working: give it OFFSCREEN_QUIET_MS more
     }
 
     /** the editor log so far (main thread) */
@@ -1368,8 +1386,10 @@ class EditorEngine(
         /** the label of the app's clips (ClipDescription; other apps and the system clipboard UI may show it) */
         private const val CLIP_LABEL = "Xrero Office"
         const val WATCHDOG_MS = 40_000L
-        /** a new page joins the window at the latest this long after its load, with the document or not (F-014) */
-        const val OFFSCREEN_MAX_MS = 10_000L
+        /** a new page joins the window at the latest this long after it was made, with the document or not (F-014) */
+        const val OFFSCREEN_MAX_MS = 30_000L
+        /** ... or once its page has said nothing (no log line) for this long without the document */
+        const val OFFSCREEN_QUIET_MS = 15_000L
         /** how long a closing editor keeps the page for a save that is still asked for or running */
         const val DESTROY_GRACE_MS = 30_000L
         /** a save with no end (no answer, no 'save-end', no write) is given up after this */
