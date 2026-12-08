@@ -575,12 +575,17 @@ async function editorFrameTests() {
   ok(sn.length === 0 && !t.logs().some((m) => m.indexOf('styles:') === 0), 'styles: nothing asked, nothing built');
 
   // F-014 round 3: the user's input in the editor frame is watched on the way down (capture, passive: nothing changes)
+  // only the passive watchers count: the F-011 tap guard's own capture listeners (pointerdown, touchstart, mousedown;
+  // not passive, every frame) are another feature and stay
+  const watchers = (tt) => { const w = {}; Object.keys(tt.inputs).forEach((k) => { const l = tt.inputs[k].filter((x) =>
+    x[1] && typeof x[1] === 'object' && x[1].passive === true); if (l.length) w[k] = l; }); return w; };
   t = loadEditor(cfg);
+  let wi = watchers(t);
   ok(['keydown', 'beforeinput', 'compositionupdate', 'pointerdown', 'touchstart', 'touchmove', 'wheel'].every((k) =>
-     t.inputs[k] && t.inputs[k].length === 1 && t.inputs[k][0][1].capture === true && t.inputs[k][0][1].passive === true),
-     'input: keys, IME text, taps and scrolling are watched (capture, passive) ' + JSON.stringify(Object.keys(t.inputs)));
+     wi[k] && wi[k].length === 1 && wi[k][0][1].capture === true) && Object.keys(wi).length === 7,
+     'input: keys, IME text, taps and scrolling are watched (capture, passive) ' + JSON.stringify(Object.keys(wi)));
   t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
-  ok(Object.keys(t.inputs).length === 0, 'input: not in the top frame');
+  ok(Object.keys(watchers(t)).length === 0, 'input: not in the top frame');
   // the style gallery builds when (1) a frame of the page was drawn, (2) the input is quiet for 1 s, (3) the page is idle
   const stylesHarness = async (o) => {
     const tt = loadEditor(cfg);
