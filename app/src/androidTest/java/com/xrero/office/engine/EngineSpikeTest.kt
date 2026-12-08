@@ -867,7 +867,23 @@ class EngineSpikeTest {
      */
     @Test
     fun m_keysWhileTheEngineIsBusyAreNotLost() {
-        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy")
+        busyKeys("xr-busy", lateReplay = false)
+    }
+
+    /**
+     * The same, with the keyboard's next text ('end') arriving after the engine frees but BEFORE the layer's replay
+     * timer has run - Chromium runs input tasks before timers, so a fast typist gets there first. That race made #m
+     * flaky on API 36: run 47979337320 (job 147199265265) saved [one twoend, , ], and #b on main (run 47849436878,
+     * tablet) saved 'Bol' before three held Enters. Here the replay timer is made late on purpose (only the layer's
+     * replayHeld timer, held back 5 s), so the race is certain: the held Enters must still come before 'end'.
+     */
+    @Test
+    fun m2_keysTypedRightAfterTheEngineFreesComeAfterTheHeldOnes() {
+        busyKeys("xr-busy-late", lateReplay = true)
+    }
+
+    private fun busyKeys(name: String, lateReplay: Boolean) {
+        val f = Kit.blank(OfficeKind.WORD, "en", name)
         val delay = corpus().optInt("keyDelayMs", 60)
         fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
         Ime.select()
@@ -886,23 +902,26 @@ class EngineSpikeTest {
             val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
             Kit.waitFor("'one tw' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one tw" }
             assertEquals("the engine is busy", "busy", d.js(BUSY_START_JS))
+            if (lateReplay) assertEquals("the layer's replay timer held back", "late", d.js(LATE_REPLAY_JS))
             val during = imeRun("busy-during", steps(listOf("commitText", "two", 1), listOf("commitText", "\n", 1), listOf("commitText", "\n", 1)), delay)
             assertTrue("keyboard replay failed: $during".take(600), during.optBoolean("ok"))
             Thread.sleep(1000)
-            Results.put("busy.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
+            Results.put(if (lateReplay) "busyLate.during" else "busy.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
             assertEquals("the engine is free", "free", d.js(BUSY_END_JS))
             imeRun("busy-after", steps(listOf("commitText", "end", 1)), delay)
+            if (lateReplay) assertEquals("the replay timer back to normal", "restored", d.js(REPLAY_TIMER_BACK_JS))
             val want = listOf("one two", "", "end")
             var got: List<String> = emptyList()
             runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
             got = paras(d.jsJson(Doc.WORD_PROBE))
-            Kit.screenshot("busy-keys")
+            Kit.screenshot(if (lateReplay) "busy-keys-late" else "busy-keys")
             val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
-            Results.put("busy.got", JSONArray(got))
-            Results.put("busy.layer", stats)
+            val key = if (lateReplay) "busyLate" else "busy"
+            Results.put("$key.got", JSONArray(got))
+            Results.put("$key.layer", stats)
             assertEquals("the commit and both Enters typed while the engine was busy (layer: $stats)", want, fold(got))
             d.save()
-            d.keepLog("xr-busy.docx")
+            d.keepLog("$name.docx")
         }
         assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
     }
@@ -942,6 +961,17 @@ class EngineSpikeTest {
         const val BUSY_END_JS = "var a=window.__xrApi,A=window.Asc;" +
             "a.sync_EndAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
             "return a.isLongAction()?'busy':'free';"
+
+        /**
+         * #m2: the layer's replay timer (web-android/xr-android-input.js replayHeld, scheduled with the page's global
+         * setTimeout) held back 5 s, so what is typed right after the engine frees comes before it runs.
+         * Only that timer: every other one of the page keeps its time. [REPLAY_TIMER_BACK_JS] puts setTimeout back.
+         */
+        const val LATE_REPLAY_JS = "var w=window;if(!w.__xrSetTimeout){var st=w.setTimeout;w.__xrSetTimeout=st;" +
+            "w.setTimeout=function(fn,ms){var a=[].slice.call(arguments);if(fn&&fn.name==='replayHeld')a[1]=5000;" +
+            "return st.apply(w,a);};}return 'late';"
+        const val REPLAY_TIMER_BACK_JS = "var w=window;if(w.__xrSetTimeout){w.setTimeout=w.__xrSetTimeout;delete w.__xrSetTimeout;}" +
+            "return 'restored';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */
         const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +
