@@ -569,6 +569,7 @@
         try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
         post({ cmd: 'ui', c: 'ready', p: p });
         stylesAfterShown();
+        idleStart();                                     // F-032 part 2: snapshots after the user stops editing
         // and what the page still does in the 3 s after it (typing waits behind main-thread tasks)
         timer(function () {
           var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
@@ -723,7 +724,8 @@
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
-  window.__xrSnapshot = function () {
+  // [answered] (optional): called once with null when the app kept the bytes, else with why not
+  function snapshotNow(answered) {
     var a = window.__xrApi;
     if (!a || typeof a.asc_nativeGetFile3 !== 'function') return 'no editor';
     if (!editorDirty(a)) {
@@ -737,11 +739,87 @@
     lastSnap = mine;
     sendBytes('snapshot', cfg.title || '', bin).then(function (r) {
       if (r !== true && lastSnap === mine) lastSnap = null;
-    }, function () {
+      if (answered) answered(r === true ? null : String(r));
+    }, function (e) {
       if (lastSnap === mine) lastSnap = null;   // not kept (disk full, the app is closing): sent again next time
+      if (answered) answered(String(e && e.message || e));
     });
     return 'sent ' + bin.length;
-  };
+  }
+  window.__xrSnapshot = function () { return snapshotNow(null); };
+
+  // ---- F-032 part 2: the snapshot is on disk BEFORE the screen loses the front. The snapshot above starts only when
+  // the screen loses the front, and making it (asc_nativeGetFile3 of a one-page document) took 0.7-1.5 s there on the
+  // CI emulator (stress 47887826329, the pre-warmed page: 783 / 821 / 1509 / 687 / 992 ms after top-resumed-lost):
+  // killed 1.2 s after Home, the process died before the page had answered, and every unsaved word was lost (0/40).
+  // So the page also takes the snapshot by itself once the user stops editing: IDLE_SNAP_MS after the last change of
+  // the engine's undo history (a few property reads every IDLE_POLL_MS; nothing per keystroke), never while a word is
+  // being composed, during a long action, while a save runs or while the page is hidden. At Home the page then answers
+  // 'unchanged' and the snapshot already on disk is the user's text. A document whose snapshot took long makes the
+  // next one wait longer (IDLE_COST_X x its cost), so a long document does not stall typing after every pause. A
+  // document the app keeps no snapshots for (a content:// one) stops this after the app's first refusal. Word only:
+  // the app keeps snapshots of Word files only (RecoveryStore.eligible).
+  var IDLE_WORD = /\/apps\/documenteditor\/main\//.test(String(location.pathname || ''));
+  var IDLE_SNAP_MS = 1000, IDLE_POLL_MS = 250, IDLE_COST_X = 4, IDLE_MAX_MS = 15000;
+  var idle = null;                              // {key, since, snapped, wait} once the document is on screen
+  function historyKey() {
+    var hi = window.AscCommon && window.AscCommon.History;
+    if (!hi || !hi.Points || typeof hi.Points.length !== 'number') return null;
+    var p = hi.Points[hi.Index];
+    // the point itself, not only counts: typing merges points, an undo + a new edit makes a new point at the same index
+    return { p: p || null, n: p && p.Items ? p.Items.length : -1, i: hi.Index, len: hi.Points.length };
+  }
+  function sameKey(x, y) { return !!x && !!y && x.p === y.p && x.n === y.n && x.i === y.i && x.len === y.len; }
+  function idleBlocked(a) {
+    try {
+      var D = window.document;
+      if (D && D.visibilityState === 'hidden') return 'hidden';
+    } catch (e) {}
+    try { if (typeof a.isLongAction === 'function' && a.isLongAction()) return 'busy'; } catch (e) {}
+    try { if (a.canSave === false) return 'saving'; } catch (e) {}
+    try {
+      var ld = a.WordControl && a.WordControl.m_oLogicDocument;
+      var ci = ld && typeof ld.getCompositeInput === 'function' ? ld.getCompositeInput() : null;
+      if (ci && typeof ci.isInProgress === 'function' && ci.isInProgress()) return 'composing';
+    } catch (e) {}
+    return null;
+  }
+  function idleTick() {
+    if (!idle) return;
+    timer(idleTick, IDLE_POLL_MS);
+    var a = window.__xrApi;
+    if (!a || typeof a.asc_nativeGetFile3 !== 'function') return;
+    var k;
+    try { k = historyKey(); } catch (e) { k = null; }
+    if (!k) {
+      idle = null;
+      log('snapshot (idle): off - the engine has no undo history to watch');
+      return;
+    }
+    var now = clock();
+    if (!sameKey(k, idle.key)) { idle.key = k; idle.since = now; return; }
+    if (sameKey(k, idle.snapped) || now - idle.since < idle.wait || idleBlocked(a)) return;
+    idle.snapped = k;
+    var t = clock(), mine = idle;
+    var r = snapshotNow(function (err) {
+      if (err == null || idle !== mine) return;
+      if (/no snapshots for this document/.test(err)) {
+        idle = null;
+        log('snapshot (idle): off - ' + err);
+      } else {                                   // not kept (a full disk, ...): taken again after another pause
+        mine.snapped = null;
+        mine.since = clock();
+      }
+    });
+    var ms = Math.round(clock() - t);
+    idle.wait = Math.min(IDLE_MAX_MS, Math.max(IDLE_SNAP_MS, IDLE_COST_X * ms));
+    if (/^sent/.test(r) || /failed/.test(r)) log('snapshot (idle): ' + r + ' in ' + ms + ' ms');
+  }
+  function idleStart() {
+    if (idle || !IDLE_WORD) return;
+    idle = { key: null, since: 0, snapped: null, wait: IDLE_SNAP_MS };
+    timer(idleTick, IDLE_POLL_MS);
+  }
 
   // ---- F-002: reopening the unsaved edits (cfg.restore = {bin, media}, set by the app when it found a snapshot of
   // this document). openFile hands xr-host.js the snapshot's bytes instead of the file; xr-host.js then asks its x2t

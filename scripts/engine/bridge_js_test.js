@@ -615,6 +615,158 @@ async function editorFrameTests() {
   t.H.command('state', '{"bold":true}');
   t.H.command('modified', '1');
   ok(t.ui().join() === 'state,modified', 'other commands go at once, as before');
+
+  await idleSnapshotTests(cfg);
+}
+
+// ---- F-032 part 2: the page takes the snapshot by itself once the user stops editing (stress 47887826329: killed
+// 1.2 s after Home, the snapshot the app asked for at top-resumed-lost was still being made - 0 of 40 words back).
+// The undo history is the engine's (sdkjs CHistory: Index, Points[], each point's Items[]); the clock is the fake one.
+async function idleSnapshotTests(cfg0) {
+  const cfg = Object.assign({}, cfg0, { binary: false });          // JSON messages: the snapshot's header is readable
+  function editor(o) {
+    o = o || {};
+    const t = loadEditor(cfg);
+    const W = t.window;
+    const st = { composing: false, busy: false, saving: false, serializes: 0, costMs: 0 };
+    const hist = { Index: -1, Points: [], SavedIndex: null, Have_Changes() { return this.Index !== -1; } };
+    W.AscCommon = o.noHistory ? { History: { Have_Changes: () => true } } : { History: hist };
+    W.__xrApi = {
+      getCountPages: () => 1,
+      asc_nativeGetFile3: () => { st.serializes++; t.clock.t += st.costMs; return { data: new Uint8Array([68, 79, 67, 89, 59, hist.Index & 255, hist.Points.length & 255]), header: '' }; },
+      isLongAction: () => st.busy,
+      get canSave() { return !st.saving; },
+      WordControl: { m_oLogicDocument: { getCompositeInput: () => (st.composing ? { isInProgress: () => true } : null) } },
+    };
+    const edit = (merge) => {                                          // one typed letter: a new point, or merged into the last
+      if (merge && hist.Points.length) { const p = { Items: hist.Points[hist.Index].Items.concat([{}]) }; hist.Points[hist.Index] = p; }
+      else { hist.Points.length = hist.Index + 1; hist.Points.push({ Items: [{}] }); hist.Index++; }
+    };
+    const msgs = () => t.sent.filter((m) => typeof m === 'string').map((m) => JSON.parse(m));
+    const snaps = () => msgs().filter((m) => m.cmd === 'snapshot');
+    return { t, W, st, hist, edit, snaps, msgs };
+  }
+  const shown = async (e) => { e.t.dom.skeleton = false; e.t.H.command('ready', ''); return until(() => e.t.ui().indexOf('ready') >= 0); };
+  const polls = (n) => tick(260 * (n || 2));
+  // answers the [i]-th snapshot message (nothing when it was never sent: the failure is reported, the run goes on)
+  const reply = (e, i, o) => { const m = e.snaps()[i]; if (m) e.t.reply(Object.assign({ id: m.id }, o)); };
+
+  // the user typed and stopped: a snapshot goes without the app asking, once; a later edit and pause send it again
+  let e = editor();
+  e.edit(); e.edit(true);
+  await polls();
+  ok(e.snaps().length === 0, 'idle snapshot: nothing before the document is on screen');
+  ok(await shown(e), 'idle snapshot: the document is on screen');
+  await polls();
+  e.edit(true);                                                        // still typing: the history moves
+  await polls();
+  e.t.clock.t += 400;
+  await polls();
+  ok(e.snaps().length === 0, 'idle snapshot: not within IDLE_SNAP_MS of the last change ' + JSON.stringify(e.snaps().length));
+  e.t.clock.t += 700;
+  await until(() => e.snaps().length > 0, 2000);
+  const s1 = e.snaps();
+  ok(s1.length === 1 && s1[0].name === cfg.title && s1[0].chunks === 1,
+     'idle snapshot: 1 s after the last change the snapshot goes by itself ' + JSON.stringify(s1));
+  reply(e, 0, { ok: true, value: true });
+  e.t.clock.t += 5000;
+  await polls(3);
+  ok(e.snaps().length === 1 && e.st.serializes === 1, 'idle snapshot: no change since - nothing more (no second serialize) ' + e.st.serializes);
+  ok(e.W.__xrSnapshot() === 'unchanged', "idle snapshot: at Home the page answers 'unchanged' - the text is already on disk");
+  e.edit(); e.edit(true);
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.snaps().length > 1, 2000);
+  ok(e.snaps().length === 2, 'idle snapshot: the next pause after more edits sends it again');
+  // an undo and a different edit at the same history index (same counts, a new point): still a change
+  reply(e, 1, { ok: true, value: true });
+  e.hist.Index--; e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.st.serializes > 2, 2000);
+  ok(e.st.serializes === 3, 'idle snapshot: undo + a new edit at the same index is seen as a change');
+
+  // never while a word is composed, the engine is busy, a save runs or the page is hidden; then it goes
+  for (const why of ['composing', 'busy', 'saving', 'hidden']) {
+    e = editor();
+    await shown(e);
+    e.edit();
+    if (why === 'hidden') e.W.document.visibilityState = 'hidden'; else e.st[why] = true;
+    await polls();
+    e.t.clock.t += 3000;
+    await polls(3);
+    ok(e.snaps().length === 0 && e.st.serializes === 0, 'idle snapshot: none while ' + why);
+    if (why === 'hidden') e.W.document.visibilityState = 'visible'; else e.st[why] = false;
+    await until(() => e.snaps().length > 0, 2000);
+    ok(e.snaps().length === 1, 'idle snapshot: taken once ' + why + ' ends');
+  }
+
+  // the app keeps no snapshots for this document (content://): the page stops after the first refusal
+  e = editor();
+  await shown(e);
+  e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.snaps().length > 0, 2000);
+  reply(e, 0, { ok: false, error: 'no snapshots for this document' });
+  await tick(5);
+  e.edit();
+  await polls();
+  e.t.clock.t += 5000;
+  await polls(3);
+  ok(e.snaps().length === 1 && e.msgs().some((m) => m.cmd === 'log' && /snapshot \(idle\): off - no snapshots for this document/.test(m.m)),
+     'idle snapshot: off after the app said it keeps no snapshots for this document');
+  // any other refusal (the pre-warmed page before its editor took it, a full disk): taken again at the next pause
+  e = editor();
+  await shown(e);
+  e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.snaps().length > 0, 2000);
+  reply(e, 0, { ok: false, error: 'no document yet' });
+  await tick(5);
+  e.t.clock.t += 1100;
+  await until(() => e.snaps().length > 1, 2000);
+  ok(e.snaps().length === 2, 'idle snapshot: a snapshot the app did not keep is sent again');
+
+  // a long document (a slow snapshot) waits IDLE_COST_X x its cost before the next one
+  e = editor();
+  await shown(e);
+  e.st.costMs = 2000;
+  e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.st.serializes > 0, 2000);
+  reply(e, 0, { ok: true, value: true });
+  e.edit();
+  await polls();
+  e.t.clock.t += 5000;
+  await polls(3);
+  ok(e.st.serializes === 1, 'idle snapshot: after a 2 s snapshot the next waits longer than 5 s');
+  e.t.clock.t += 3500;
+  await until(() => e.st.serializes > 1, 2000);
+  ok(e.st.serializes === 2, 'idle snapshot: and goes after 4 x its cost (8 s)');
+
+  // not a Word frame (the app keeps snapshots of Word files only): nothing is watched
+  {
+    const x = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
+    let reads = 0;
+    x.window.AscCommon = { History: { Have_Changes: () => true, get Points() { reads++; return []; }, Index: -1 } };
+    x.window.__xrApi = { asc_nativeGetFile3: () => ({ data: new Uint8Array([88, 76, 83, 89, 59]), header: '' }) };
+    x.dom.skeleton = false;
+    x.H.command('ready', '');
+    await until(() => x.ui().indexOf('ready') >= 0);
+    x.clock.t += 5000;
+    await polls(3);
+    ok(reads === 0 && !x.sent.some((m) => typeof m === 'string' && JSON.parse(m).cmd === 'snapshot'), 'idle snapshot: not in a spreadsheet frame');
+  }
+
+  // an engine without the undo history this watches: off, said once, nothing sent
+  e = editor({ noHistory: true });
+  await shown(e);
+  await polls(3);
+  ok(e.snaps().length === 0 && e.msgs().filter((m) => m.cmd === 'log' && /snapshot \(idle\): off - the engine has no undo history/.test(m.m)).length === 1,
+     'idle snapshot: no undo history to watch - off, one log line');
 }
 
 (async () => {
