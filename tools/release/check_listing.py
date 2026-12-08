@@ -8,6 +8,8 @@ Checks the English and Arabic store listing before anything is saved in Play Con
                  gate's fold): open source / AGPL (owner decision D), offline, "no account", PDF to spreadsheet,
                  other product names, print / PDF export / TXT / CSV / ODS (not offered), AI, cloud / co-authoring,
                  paid features, scan (unless --scan-ships).
+  L-DATASAFETY   What the account keeps matches the privacy policy and the Data safety answers (F-038): no text says
+                 the account is only the name and email, or that no data is collected (store/graphics G-DATASAFETY).
   L-OCR          The Android app ships no OCR (plan §4, §11.1). If a later build ships it (--ocr-ships), every
                  OCR sentence must say Arabic (owner rule: OCR is Arabic-only).
   L-TITLE-*      Title-only bans (Free, No ads, #1, Best, ...), emoji.
@@ -73,6 +75,9 @@ RULES_ANY = [
      'target audience is 18 and over: no text aimed at children'),
     ('L-BAN-ADULT', r'(?i)\b18 ?\+|\+ ?18\b|adults? only|\bmature\b',
      'no "18+ / adults only" text in the listing: the audience is set in Play Console'),
+    ('L-DATASAFETY', r"(?i)only (your )?name,? and (e-?mail|email)( address)?|\b(account|it) (is|holds|keeps) only (your )?name|(we )?(do not|don't|never) collect|no (personal |user )?data (is )?(collected|stored)|collects? no (personal |user )?data",
+     'F-038: the account keeps more than the name and email (privacy policy: a one-way hash of the password, dates, '
+     'status, plan and a sign-up security log with the IP address; Data safety: name, email address and user IDs)'),
 ]
 RULES_AR = [
     ('L-BAN-OPENSOURCE', D_AR, 'owner decision D: no open-source wording'),
@@ -93,6 +98,8 @@ RULES_AR = [
      'owner rule: free, no purchases'),
     ('L-BAN-CHILDREN', r'للأطفال|الأطفال|أطفال|طفل|للصغار', 'target audience is 18 and over: no text aimed at children'),
     ('L-BAN-ADULT', r'للبالغين|للكبار فقط', 'no adults-only text in the listing: the audience is set in Play Console'),
+    ('L-DATASAFETY', r'اسمك وبريدك (ال)?إلكتروني فقط|(الحساب|حسابك)( في [^ .،]+( [^ .،]+)?)? (هو|هي) (فقط )?اسمك|لا (نجمع|نحتفظ|نخزن)|لا (يتم )?جمع (أي )?(بيانات|معلومات)',
+     'F-038: the account keeps more than the name and email (privacy policy, Data safety)'),
 ]
 SCAN_EN = r'(?i)\bscan(s|ning|ner|ned)?\b'
 SCAN_AR = r'مسح ضوئي|المسح الضوئي|ماسح|امسح|مسح (المستندات|الأوراق|الورق|إلى PDF)'

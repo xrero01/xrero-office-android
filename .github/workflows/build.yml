@@ -129,6 +129,7 @@ jobs:
           node --check web-android/xr-android-input.js
           node scripts/engine/bridge_js_test.js
           node scripts/engine/input_layer_test.js
+          node scripts/engine/page_pill_test.js web/xr-host.js
           python3 scripts/engine/make_typing_corpus.py --verify
 
       - name: Keyboard corpus checkers (scripts/ime docx_check.py, summarize.py gate)

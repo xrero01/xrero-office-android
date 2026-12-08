@@ -47,6 +47,9 @@ rebuilt `vendor/x2t-wasm`, which is not done here:
 
 ## Owner decision needed
 
+**Decided (PM, 7 Dec 2026; recorded in `docs/qa/FINDINGS-LEDGER.md`, F-005):** option A, `"ltr"`. Part 2 ships in
+21.0 as a disclosed known limitation, unless the right-to-left table layout spike fully succeeds before the release.
+
 **Question:** in a document whose table style is right-to-left (every Arabic blank and gallery template), what
 direction should a table the user inserts have?
 

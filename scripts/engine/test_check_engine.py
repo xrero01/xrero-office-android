@@ -129,5 +129,52 @@ class ClipboardSection(unittest.TestCase):
         self.assertIn("in 1 of 3 cases: slide_ar", " ".join(ce.notes))
 
 
+# the typing-safety Bold check reads the saved file. Run 47897201732 (fix/polish-r2 7b35a80, API 36 tablet) saved the
+# word of round EN-R3 as two runs, "B" + "old", both bold - the rule looked for ONE run holding the whole word and
+# said FAIL ("runs []") for a file in which every letter of the word is bold. These are the paragraphs it saved.
+_B = '<w:rPr><w:b/><w:bCs/><w:highlight w:val="none" /></w:rPr>'
+_CS_RUN = '<w:r><w:rPr><w:rFonts w:hint="cs" /><w:b/><w:bCs/><w:highlight w:val="none" /><w:cs/></w:rPr></w:r>'
+SPLIT_BOLD = ('<w:p w14:paraId="7476C381"><w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:pPr>'
+              '<w:r>' + _B + '<w:t xml:space="preserve">B</w:t></w:r><w:r>' + _B + '<w:t xml:space="preserve">old</w:t></w:r>'
+              + _CS_RUN * 3 + '</w:p>')
+ONE_RUN_BOLD = ('<w:p w14:paraId="3FC203EC"><w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:pPr>'
+                '<w:r>' + _B + '<w:t xml:space="preserve">Bold</w:t></w:r>' + _CS_RUN + '</w:p>')
+HALF_BOLD = ('<w:p><w:r>' + _B + '<w:t>Bo</w:t></w:r><w:r><w:rPr><w:highlight w:val="none" /></w:rPr><w:t>ld</w:t></w:r></w:p>')
+PLAIN = '<w:p><w:r><w:t>The quick brown fox</w:t></w:r></w:p>'
+
+
+class BoldRuns(unittest.TestCase):
+    def docx(self, *paras):
+        import zipfile
+        p = os.path.join(tempfile.mkdtemp(), 'x.docx')
+        with zipfile.ZipFile(p, 'w') as z:
+            z.writestr('word/document.xml',
+                       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                       'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>'
+                       + ''.join(paras) + '</w:body></w:document>')
+        return p
+
+    def ok(self, path):
+        b = ce.bold_runs(path, 'Bold')
+        return bool(b) and all(b), b
+
+    def test_a_bold_word_saved_in_two_runs_is_bold(self):
+        ok, b = self.ok(self.docx(PLAIN, SPLIT_BOLD))
+        self.assertTrue(ok, b)
+
+    def test_a_bold_word_in_one_run_is_bold(self):
+        ok, b = self.ok(self.docx(PLAIN, ONE_RUN_BOLD))
+        self.assertTrue(ok, b)
+
+    def test_a_word_bold_only_in_part_is_not_bold(self):
+        ok, b = self.ok(self.docx(PLAIN, HALF_BOLD))
+        self.assertFalse(ok, b)
+
+    def test_a_missing_word_is_not_bold(self):
+        ok, b = self.ok(self.docx(PLAIN))
+        self.assertFalse(ok, b)
+
+
 if __name__ == "__main__":
     unittest.main()

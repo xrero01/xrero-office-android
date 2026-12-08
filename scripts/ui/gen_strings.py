@@ -95,8 +95,13 @@ STRINGS = [
     ("xr_acct_title", "Xrero account", "حساب إكسريرو"),
     ("xr_acct_account", "Account", "الحساب"),
     ("xr_acct_avatar", "Account: %1$s", "الحساب: %1$s"),
-    ("xr_acct_footer", "Your documents stay on this device. The account is only your name and email on xrero.com.",
-     "مستنداتك تبقى على هذا الجهاز. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com."),
+    # F-038: what the account keeps, as the privacy policy says it (the account is NOT only the name and email: also a
+    # one-way hash of the password, dates, status, plan, and a sign-up security log with the IP address)
+    ("xr_acct_footer",
+     "Your documents stay on this device. For your Xrero Office account, xrero.com keeps your name, email and a "
+     "one-way hash of your password. The Privacy Policy lists everything we keep.",
+     "مستنداتك تبقى على هذا الجهاز. ولحسابك في إكسريرو أوفيس نحتفظ على xrero.com باسمك وبريدك الإلكتروني وبتجزئة "
+     "أحادية الاتجاه لكلمة المرور. وتذكر سياسة الخصوصية كل ما نحتفظ به."),
     ("xr_acct_signout", "Sign out", "تسجيل الخروج"),
     ("xr_acct_delete", "Delete account", "حذف الحساب"),
     ("xr_acct_delete_title", "Delete account?", "حذف الحساب؟"),
@@ -202,11 +207,13 @@ STRINGS = [
      "نصوص حقوق النشر والتراخيص معروضة بلغتها الأصلية (الإنجليزية)."),
     ("xr_about_section_trademarks", "Trademarks", "العلامات التجارية"),
     ("xr_about_section_privacy", "Privacy", "الخصوصية"),
-    ("xr_about_privacy",
-     "Your documents are opened, edited and saved on this device; they are never uploaded. The free Xrero account "
-     "you sign in with holds only your name and email.",
-     "تُفتح مستنداتك وتُحرَّر وتُحفظ على هذا الجهاز ولا تُرفع إلى أي خادم. حساب إكسريرو المجاني الذي تسجّل الدخول "
-     "به يحفظ اسمك وبريدك الإلكتروني فقط."),
+    ("xr_about_privacy",   # F-038 (see xr_acct_footer)
+     "Your documents are opened, edited and saved on this device; they are never uploaded. For the free Xrero Office "
+     "account you sign in with, xrero.com keeps your name, email and a one-way hash of your password; the Privacy "
+     "Policy lists everything we keep.",
+     "تُفتح مستنداتك وتُحرَّر وتُحفظ على هذا الجهاز ولا تُرفع إلى أي خادم. ولحساب إكسريرو أوفيس المجاني الذي تسجّل "
+     "الدخول به نحتفظ على xrero.com باسمك وبريدك الإلكتروني وبتجزئة أحادية الاتجاه لكلمة المرور، وتذكر سياسة "
+     "الخصوصية كل ما نحتفظ به."),
     ("xr_about_copyright", "© 2026 Xrero · xrero.com", None),
     # the licence notice (plan 9.5 H): the only strings allowed to name the licence and other products
     ("xr_legal_licence",
