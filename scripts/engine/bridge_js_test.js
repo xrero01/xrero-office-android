@@ -584,6 +584,47 @@ async function editorFrameTests() {
   const pat = sh.tt.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
   ok(pat && pat.by === 'timer' && typeof pat.drawn === 'number', 'ready by the timer: the perf-after line has the path and the frame ' +
      JSON.stringify(pat && { by: pat.by, drawn: pat.drawn, shown: pat.shown }));
+  // F-014 round 4: the app answers 'inWindow' (asked once, right after 'loaded'). A page in a visible window waits for
+  // its drawn frame up to 5 s - a cold page joins the window at 'loaded' and its first software-GL draw there can take
+  // more than 1 s, and 'ready' (F-017) must not come before the document is drawn; not in a window: the 1 s timer.
+  const windowHarness = async (inWin) => {
+    const tt = loadEditor(cfg);
+    const frames = [];
+    tt.window.requestAnimationFrame = (fn) => { frames.push(fn); };
+    await tt.H.openFile();
+    tt.H.command('ready', '');
+    tt.dom.skeleton = false; tt.dom.pages = 2;
+    await until(() => tt.calls().some((c) => c.cmd === 'inWindow'), 2000);
+    const q = tt.calls().filter((c) => c.cmd === 'inWindow');
+    if (q.length) tt.reply({ id: q[0].id, ok: true, value: inWin });
+    const t0 = Date.now();
+    const draw = () => { while (frames.length) frames.shift()(); };
+    const shown = () => tt.logs().filter((m) => m.indexOf('shown') === 0);
+    const perf = () => tt.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+    return { tt, q, t0, draw, shown, perf };
+  };
+  let wh = await windowHarness(true);
+  ok(wh.q.length === 1, "inWindow: asked once after 'loaded' " + JSON.stringify(wh.tt.calls().map((c) => c.cmd)));
+  await tick(1700);
+  ok(wh.tt.ui().join() === 'loaded', "in the window, no frame drawn yet: no 'ready' 1.7 s after 'loaded' (not the 1 s timer) " +
+     JSON.stringify({ ui: wh.tt.ui(), shown: wh.shown() }));
+  wh.draw();
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 1000);
+  ok(wh.tt.ui().join() === 'loaded,ready' && wh.shown().length === 1 && /\(pages 2; by a drawn frame\)$/.test(wh.shown()[0]) &&
+     wh.perf() && wh.perf().by === 'frame',
+     "in the window: 'ready' once the frame is drawn, by a drawn frame " + JSON.stringify({ ui: wh.tt.ui(), shown: wh.shown() }));
+  wh = await windowHarness(true);
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 7000);
+  const whMs = Date.now() - wh.t0;
+  ok(wh.tt.ui().join() === 'loaded,ready' && whMs >= 4500 && whMs < 6500 &&
+     /\(pages 2; by the 5 s timer: in the window, no frame drawn yet\)$/.test(wh.shown()[0] || '') && wh.perf().by === 'timer',
+     "in the window, never a frame: 'ready' after 5 s by the timer, said so (" + whMs + ' ms) ' + JSON.stringify(wh.shown()));
+  wh = await windowHarness(false);
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 3000);
+  const wfMs = Date.now() - wh.t0;
+  ok(wh.tt.ui().join() === 'loaded,ready' && wfMs < 1600 &&
+     /\(pages 2; by the 1 s timer: no frame drawn yet\)$/.test(wh.shown()[0] || ''),
+     "not in a window: the 1 s timer as before (" + wfMs + ' ms) ' + JSON.stringify(wh.shown()));
   // the user taps and types right after 'ready': the gallery waits until the input has been quiet for 3 s
   sh = await stylesHarness({ tapAtLoaded: true });
   await tick(300);

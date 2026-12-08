@@ -357,6 +357,9 @@ object EditorWarmup {
 
         override fun pick(filter: String, done: (JSONObject?) -> Unit) = target?.pick(filter, done) ?: done(null)
 
+        // F-014: a warm page is off the window until an editor takes it over; then that editor answers
+        override fun inWindow(done: (Boolean) -> Unit) = target?.inWindow(done) ?: done(false)
+
         // Copy / Cut of the page (fix/clipboard): the editor that took the page over writes the system clipboard
         override fun clip(text: String, html: String, done: (String?) -> Unit) =
             target?.clip(text, html, done) ?: done("no document yet")

@@ -1111,6 +1111,19 @@ class EditorEngine(
         for (e in events) w.dispatchKeyEvent(e)
     }
 
+    /**
+     * F-014 round 4 (HostBridge "inWindow", asked by the bridge right after "loaded"): the page is in a visible window,
+     * so its frames are drawn - the bridge then waits for a drawn frame before "ready" (up to 5 s) instead of its 1 s
+     * no-frame timer. False while the page is off the window, or the editor area is not in a shown window (the
+     * signed-out editor behind the account wall, an Activity in the background).
+     */
+    override fun inWindow(done: (Boolean) -> Unit) {
+        val w = web
+        val yes = w != null && !destroyed && offScreen == null && w.isAttachedToWindow && w.isShown &&
+            w.windowVisibility == View.VISIBLE
+        done(yes)
+    }
+
     // ------------------------------------------------------------------------------------------- clipboard
 
     /**

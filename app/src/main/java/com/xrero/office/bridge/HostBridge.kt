@@ -28,6 +28,10 @@ import org.json.JSONObject
  *                           .write / writeText in the app's frames, xr-bridge-android.js)  -> answer true | error
  *   warm                    Android only, a pre-warmed editor page (EditorWarmup, finding F-014): the document it
  *                           opens -> answer {title, open} when an editor screen takes the page over | null
+ *   inWindow                Android only (F-014 round 4): asked right after 'loaded' - is the page in a visible
+ *                           window, so that its frames are drawn? -> answer true | false. A cold open's page joins the
+ *                           window at 'loaded'; the bridge then waits for a drawn frame before 'ready' (up to 5 s)
+ *                           instead of its 1 s no-frame timer (F-017: 'ready' = the document on screen).
  *
  * Bytes come as one ArrayBuffer message ([Envelope]) or, without WEB_MESSAGE_ARRAY_BUFFER, as base64 "chunk"
  * messages followed by the command itself.
@@ -49,6 +53,9 @@ class HostBridge(private val host: Host) {
 
         /** A pre-warmed page asks for its document ([EditorWarmup]); every other page never asks: no document. */
         fun warm(done: (answer: JSONObject?) -> Unit) = done(null)
+
+        /** Is the page in a visible window (its frames are drawn)? Pages without a screen: false. */
+        fun inWindow(done: (Boolean) -> Unit) = done(false)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
@@ -116,6 +123,7 @@ class HostBridge(private val host: Host) {
                 if (err == null) answer(reply, id, true) else fail(reply, id, err)
             }
             "warm" -> host.warm { answer(reply, id, it ?: JSONObject.NULL) }
+            "inWindow" -> host.inWindow { answer(reply, id, it) }
             "chunk" -> {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)
