@@ -1,5 +1,6 @@
 package com.xrero.office.engine
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,6 +11,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -604,7 +606,19 @@ class LifecycleTest {
     @Test
     fun h2_keysWhileTheBarHasTheDefaultFocusReachTheDocument() = keysWithoutATap("h2", "en", KeyStart.BAR_FOCUSED)
 
-    private enum class KeyStart { TOUCH, KEYBOARD, BAR_FOCUSED }
+    /**
+     * (h4) The top bar's Back button itself holds the window's focus - put there without keyboard navigation (an
+     * accessibility focus action, as a switch or a screen reader can) - and the first key is ENTER, then a line and
+     * ENTER. Before the fix the ENTER key-up clicked Back and the editor saved and closed (the SPACE key-up of runs
+     * 47647234783 / 47762374837 did the same). Now the focus moves to the editor's WebView before the key is
+     * dispatched (EditorActivity.keyToEditor, KeyRouter: the user did not move through the bar with Tab / the arrows),
+     * so ENTER is a new paragraph in the document. The recheck of round 2 found h0-h2 never had the focus on the
+     * Back button when the keys came (focus at ready); this test covers that path on a device.
+     */
+    @Test
+    fun h4_enterWhileTheBackButtonHasTheFocusTypesInTheDocument() = keysWithoutATap("h4", "en", KeyStart.BACK_FOCUSED)
+
+    private enum class KeyStart { TOUCH, KEYBOARD, BAR_FOCUSED, BACK_FOCUSED }
 
     private fun keysWithoutATap(key: String, lang: String, start: KeyStart) {
         Ime.select()
@@ -631,16 +645,29 @@ class LifecycleTest {
                         assertTrue("precondition: the focus should have left the editor's WebView, it is on $now",
                             now != Life.WEB_VIEW)
                     }
+                    KeyStart.BACK_FOCUSED -> {
+                        Life.touchMode(d, false)
+                        val back = Life.chromeNode(BACK_TAG) ?: throw AssertionError("precondition: no '$BACK_TAG' node")
+                        val acted = back.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        Kit.waitFor("the Back button has the window's focus", 10_000, 200) {
+                            Life.focusName(d) == Life.COMPOSE_VIEW && Life.chromeNode(BACK_TAG)?.isFocused == true
+                        }
+                        Log.i("XrLifecycle", "h4: ACTION_FOCUS on $BACK_TAG = $acted, focus ${Life.focusName(d)}")
+                    }
                 }
                 val focusBefore = Life.focusName(d)
                 val text = "Hello world"
-                val sent = Life.keys(d, "$text\n")
+                // h4: the first key comes while Back has the focus, and it is the one that clicked it (ENTER)
+                val lead = if (start == KeyStart.BACK_FOCUSED) "\n" else ""
+                val backFocusedBefore = if (start == KeyStart.BACK_FOCUSED) Life.chromeNode(BACK_TAG)?.isFocused else null
+                val sent = Life.keys(d, "$lead$text\n")
                 Thread.sleep(2500)
                 val open = d.main { !it.isFinishing && !it.isDestroyed && it.engine?.web != null }
                 val log = d.log()
                 val closeLines = log.filter { l -> CLOSE_DIAGNOSTICS.any { l.startsWith(it) } }
                 val r = JSONObject().put("lang", lang).put("start", start.name).put("imeAtOpen", imeAtOpen)
                     .put("focusAtReady", focusAtReady).put("focusBefore", focusBefore).put("keysSent", sent)
+                    .put("backFocusedBefore", backFocusedBefore ?: JSONObject.NULL)
                     .put("editorClosed", !open).put("closeDiagnostics", JSONArray(closeLines))
                 if (!open) {
                     Results.put("keys_$key", r.put("editorLog", JSONArray(log.takeLast(30))))
@@ -653,8 +680,10 @@ class LifecycleTest {
                 r.put("paras", JSONArray(paras)).put("focusAfter", focusAfter).put("pageFocus", probe.optBoolean("focus"))
                 Results.put("keys_$key", r)
                 Kit.screenshot(name)
-                assertTrue("F-011: the typed keys did not reach the document (it holds $paras); $r".take(4000),
-                    paras.firstOrNull() == text && paras.size >= 2)
+                // h4: ENTER first = an empty first paragraph, then the line
+                val typed = if (lead.isEmpty()) paras.firstOrNull() == text && paras.size >= 2
+                else paras.size >= 3 && paras[0].isEmpty() && paras[1] == text
+                assertTrue("F-011: the typed keys did not reach the document (it holds $paras); $r".take(4000), typed)
                 assertTrue("F-011: the window's focus is on $focusAfter after typing, not the editor's WebView; $r",
                     focusAfter == Life.WEB_VIEW)
                 // no keyboard on screen by itself: the soft keyboard still comes only with a tap (as on iOS)
@@ -971,6 +1000,9 @@ class LifecycleTest {
 
         /** the editor log lines of the close diagnostics (EditorActivity / EditorEngine / xr-bridge-android.js) */
         val CLOSE_DIAGNOSTICS = listOf("close", "leave", "page command", "keys", "account")
+
+        /** the top bar's Back button (EditorTopBar, testTag exposed as the resource id by EditorChrome) */
+        const val BACK_TAG = "xr-bar-back"
     }
 }
 
@@ -1042,6 +1074,26 @@ object Life {
     /** the system's resumed activity lines (dumpsys), for the record */
     fun front(): String = Kit.shell("dumpsys activity activities").lines()
         .filter { it.contains("ResumedActivity") }.joinToString(" | ") { it.trim() }.take(500)
+
+    /**
+     * The chrome's node with the Compose test tag [tag] (EditorChrome sets testTagsAsResourceId, so it is the node's
+     * view id) in the active window's accessibility tree, or null.
+     */
+    fun chromeNode(tag: String): AccessibilityNodeInfo? {
+        fun walk(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (n == null || depth > 80) return null
+            if (n.viewIdResourceName == tag) return n
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        val ua = Kit.inst.uiAutomation
+        val info = ua.serviceInfo
+        if (info != null && (info.flags and AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) == 0) {
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            ua.serviceInfo = info
+        }
+        return walk(ua.rootInActiveWindow, 0)
+    }
 
     /** the class name of the view that has the editor window's focus ("none" when no view has it) */
     fun focusName(d: Doc): String = d.main { it.currentFocus?.javaClass?.simpleName ?: "none" }
