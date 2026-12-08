@@ -64,6 +64,29 @@ else
   echo "could not copy the evidence out of the app: $(head -c 200 "$OUT/webview-gate.tar" 2>/dev/null)"; BAD=1
 fi
 [ -s "$OUT/webview-gate/results-api$SDK.json" ] || { echo "no results-api$SDK.json"; BAD=1; }
+# a skipped disable test, or a screen read after the system had turned the WebView back on (API 36 does it by itself
+# 0.2-2.5 s after pm disable-user), is still a passing job: say what was NOT checked, so a green job is never read as
+# "no editor while the WebView is off" when that was not looked at (never changes the exit code)
+python3 - "$OUT/webview-gate/results-api$SDK.json" "$OUT/instrument-disable.txt" "$SDK" <<'PY' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+import json, sys
+res, inst, sdk = sys.argv[1:4]
+try:
+    d = json.load(open(res, encoding='utf-8')).get('disable', {})
+except Exception:
+    d = {}
+try:
+    skipped = 'INSTRUMENTATION_STATUS_CODE: -4' in open(inst, encoding='utf-8', errors='replace').read()
+except OSError:
+    skipped = False
+notes = []
+if skipped:
+    notes.append('WebViewGateDisableTest was SKIPPED (%s)' % (d.get('afterOn') or 'see instrument-disable.txt'))
+elif d.get('packageManagerAtScreen') == 'enabled':
+    notes.append("the system had turned the WebView back on before the screen was read: 'no editor while the WebView "
+                 "is off' was not checked on screen (gate verdict while off: %s)" % d.get('statusWhileOff', '?'))
+for n in notes:
+    print('NOT VERIFIED on API %s: %s' % (sdk, n))
+PY
 adb logcat -d -v time > "$OUT/logcat.txt" 2>/dev/null || true
 grep -E "XrWebViewGate|WebViewFactory|AndroidRuntime|webviewupdate|WebViewUpdate" "$OUT/logcat.txt" > "$OUT/logcat-gate.txt" || true
 ls -la "$OUT" "$OUT/webview-gate" 2>/dev/null | head -60
