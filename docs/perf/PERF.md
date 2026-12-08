@@ -227,8 +227,8 @@ Round 3 (fix/perf-r2, review of round 2: the software-GL draws of the WebView du
    by the app's RenderThread (on the CI emulator in software) on the CPUs the page's boot needs, and the boot is
    redrawn as it goes; a WebView that is not attached draws nothing while its page runs at full speed (the pre-warmed
    page boots that way). The editor WebView is laid out at the editor area's size off the window and added when the
-   bridge says `loaded`, when the page logs `open failed` / an engine error, or 10 s after the load at the latest
-   (`OFFSCREEN_MAX_MS`); `ready` still waits for the drawn page. The log line says why and when, and the size the page
+   bridge says `loaded`, when the page logs `open failed` / an engine error, or after 15 s without a line from the page
+   (`OFFSCREEN_QUIET_MS`; 30 s at most, `OFFSCREEN_MAX_MS` - round 4; it was a fixed 10 s in round 3); `ready` still waits for the drawn page. The log line says why and when, and the size the page
    was laid out at next to the editor area's: `on screen: the engine has the document (N ms after the load; laid out
    WxH off the window, editor area WxH)`. Gates: `ColdOpenTest#offScreenUntilLoaded` (not attached before `loaded`,
    attached at `ready`, laid out at the on-screen size) and every `ColdOpenTest#word|cell|slide|pdf` (fails on
@@ -362,6 +362,50 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 (the editor tests also need the two documents in `/data/local/tmp/xr-perf`, see `run-perf.sh`).
 
 ## Results
+
+### fix/perf-r2, round 4 (F-017 honesty: 'ready' waits for the drawn frame of a page in the window; the off-window fallback follows the page's progress)
+
+Commits on top of round 3 (b12ddd5): d4d71f6, 92625aa, b725b39. CI emulator only (API 36 `google_apis` x86_64, 2 vCPU,
+software GPU), as round 3.
+
+- **d4d71f6 ('ready' by a drawn frame).** Round 3 found 'ready' coming by the bridge's 1 s no-frame timer in 4 of 6
+  first-key runs (47917410682), the first frame up to 0.4 s (normal) / 1.1 s (2 GB) later, so those `XR.editor.ready`
+  values were early. HostBridge gets an `inWindow` command (EditorEngine: in the window, attached, shown, window
+  visible); the bridge asks it right after 'loaded' and, for a page in the window, waits up to 5 s for the drawn frame
+  instead of 1 s; a page not in a window (the signed-out editor behind the account wall, an app that does not answer)
+  keeps the 1 s timer. Test: `bridge_js_test.js` 228/228; its 4 new checks FAIL on b12ddd5's bridge and on main's
+  (local run, `BRIDGE_JS=<old bridge>`: the CI expect-fail verdict does not parse node output).
+  `ColdOpenTest#offScreenUntilLoaded` now also asserts the page's `shown:` line says `by a drawn frame`.
+- **b725b39 (fallback).** Build [47979983559](https://github.com/xrero01/xrero-office-android/actions/runs/47979983559)
+  on 92625aa: `ColdOpenTest#slide` (API 36 phone) and `ColdOpenTest#cell` (engine spike API 36) failed "on screen only
+  by the fallback". Nothing was stuck: the first x2t load took 5.3-5.7 s on those hosts, the cell asked for its
+  document at +8.8 s and the engine had it at 13.3 s, the slide at +9.05 s / 15.4 s; the fixed 10 s fallback was too
+  short (main's own cold slide open takes up to 16.5 s on that leg, 47839169142). It now fires after 15 s without a
+  line from the page (30 s at most, under the 40 s watchdog). Both timelines stay off the window until 'loaded' under
+  the new rule; proven only by the next build's cold suite (no deterministic slow-host test).
+
+**A/B with the honest 'ready'** (perf-fix run [47979988201](https://github.com/xrero01/xrero-office-android/actions/runs/47979988201),
+base = main be9aeb2, head = 92625aa, `benchmarkRelease`, n = 10 per row and build, every job green; medians, ms;
+**'ready' by a drawn frame in every head row: the timer path 0 of 10 everywhere**):
+
+| `XR.editor.ready`, target <= 5000 | normal base | normal head | 2 GB base | 2 GB head |
+|---|---|---|---|---|
+| New document, cold | 5557 | 3929 (3803-4071) | 6701 | 4629 (4501-4904) |
+| 50-page Arabic, cold | 5957 | 4567 (4064-5377) | 7515 | **5272 (4661-5541) - over the target** |
+| From Home, new document | 3438 | 3487 (pre-warmed page) | 6642 | 4227 (no pre-warm: low RAM) |
+| From Home, 50-page Arabic | 4192 | 3835 | 7001 | 4824 (4199-6263) |
+
+- `XR.editor.loaded` (cold) 3986 -> 2221 / 4108 -> 2453 ms normal, 5328 -> 2434 / 5070 -> 2589 ms 2 GB; 'loaded' -> on
+  screen 1260-1760 ms in the cold head rows (the page's first draws in the window), now inside 'ready'.
+- Long tasks in the 3 s after 'ready': 0-108 ms head against 576-1260 ms base (the 3 s gallery rule, ea541cf).
+- First keys (job first-key, debug builds, n = 6; base / round 3 b12ddd5 / head): loadUrl -> ready 5693 / 3966 /
+  3953 ms; tap -> input focused 250 / 261 / 291 ms; every key sent -> in the document 73 / 14 / 17.5 ms (p90 168 / 68 /
+  58); 'ready' by the timer 0 of 6 in round 3 and head on this host.
+- F-017 `ReadySignalTest`: pre-fix FAIL (3018 / 8130 ms answer at 'ready'), head PASS.
+
+**Still open after round 4:** the 2 GB 50-page cold open (5.27 s median, max 5.54 s) and 2 GB from-Home 50-page max
+6.26 s are over 5 s; the normal profile meets the target in every row. No measured gain from the baseline profile
+(round 3). Emulator-only evidence (software GL); the reference-phone check (plan M6) is still to do.
 
 ### fix/perf-r2, round 3 (F-014: the cold page off the window until 'loaded'; the style gallery after 3 s without input)
 
