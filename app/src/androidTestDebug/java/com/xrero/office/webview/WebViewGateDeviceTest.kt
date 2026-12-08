@@ -60,7 +60,10 @@ class WebViewGateDeviceTest {
 
     private fun has(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun waitTag(tag: String, ms: Long = 15_000) = compose.waitUntil(ms) { has(tag) }
+    // while one activity replaces another (the probe opening the editor) there is a moment with no Compose hierarchy
+    // at all, and the lookup then throws instead of answering false (rc4 build 48155818371, API 29 / 30)
+    private fun waitTag(tag: String, ms: Long = 15_000) =
+        compose.waitUntil(ms) { try { has(tag) } catch (e: IllegalStateException) { false } }
 
     private fun stageOf(a: android.app.Activity): Stage? {
         var st: Stage? = null
