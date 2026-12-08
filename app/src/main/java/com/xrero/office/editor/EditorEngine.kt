@@ -12,9 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.KeyCharacterMap
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
@@ -316,6 +318,7 @@ class EditorEngine(
         }
         createWebView()
         load()
+        primeDrawingSoon()
     }
 
     // ------------------------------------------------------------------------------------------------ the WebView
@@ -406,9 +409,89 @@ class EditorEngine(
         if (w !== web || destroyed) return
         val laidOut = "${w.width}x${w.height}"
         val area = "${container.width}x${container.height}"
+        dropPrimer()
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         container.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         log("on screen: $why (${SystemClock.elapsedRealtime() - loadStarted} ms after the load; laid out $laidOut off the window, editor area $area)")
+    }
+
+    // F-014 round 5: the drawing primer. The first frame a WebView draws in this process costs 1.3-1.9 s on the CI
+    // emulator whatever the page shows (software GL: the in-process GPU thread, its GL context and shaders start then).
+    // perf-fix 47979988201, 2 GB head rows, the first DrawFrame after the page joined the window at 'loaded': 1531-1595
+    // ms for a NEW, empty document, 1772-1868 ms for 50 pages - most of it does not depend on the content, and with the
+    // page off the window until 'loaded' (round 3) all of it came after the engine had the document, inside 'ready'.
+    // So while the editor page boots off the window, a small static page in the editor's own background colour (no
+    // script, no bridge, not focusable, hidden from accessibility, under the real page's place) is put in the editor
+    // area right after the screen's first frame and drawn once: the drawing start-up runs on the RenderThread / GPU
+    // thread while the page's boot runs on the renderer's main thread (single-threaded JS: the other CPU was mostly idle
+    // then, round 2's investigation). It leaves when the page joins the window. The area looks as before (the page
+    // background under the chrome's "Opening..."). Cold opens only: the pre-warmed page's path is not touched.
+    private var primer: WebView? = null
+    private var primerAsked = false
+
+    /** starts the primer after the screen's next frame (it must not hold that frame back), [PRIMER_LATEST_MS] at the latest */
+    private fun primeDrawingSoon() {
+        if (offScreen == null || primerAsked) return
+        val go = Runnable { startPrimer() }
+        container.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (container.viewTreeObserver.isAlive) container.viewTreeObserver.removeOnPreDrawListener(this)
+                main.post(go)                    // after this traversal and its frame
+                return true
+            }
+        })
+        main.postDelayed(go, PRIMER_LATEST_MS)
+    }
+
+    private fun startPrimer() {
+        if (primerAsked || destroyed || offScreen == null) return
+        primerAsked = true
+        val t0 = SystemClock.elapsedRealtime()
+        val p = try {
+            WebView(activity)
+        } catch (t: Throwable) {
+            log("drawing primer: none (${t.javaClass.simpleName})")
+            return
+        }
+        val bg = pageBackground(theme())
+        val css = "#" + Integer.toHexString(bg and 0xFFFFFF).padStart(6, '0')   // not String.format: Arabic digits
+        p.setBackgroundColor(bg)
+        p.isFocusable = false
+        p.isFocusableInTouchMode = false
+        p.isClickable = false
+        p.isLongClickable = false
+        p.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        p.settings.javaScriptEnabled = false
+        p.settings.allowFileAccess = false
+        p.settings.allowContentAccess = false
+        // text in the background colour: drawn (Latin and Arabic glyphs), not seen
+        p.loadDataWithBaseURL(null, "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width\"></head>" +
+            "<body style=\"margin:0;background:$css;color:$css;font:16px sans-serif\">Xrero Office \u0645\u0631\u062D\u0628\u0627</body></html>",
+            "text/html", "utf-8", null)
+        container.addView(p, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        primer = p
+        log("drawing primer: in the window ${t0 - loadStarted} ms after the load (made in ${SystemClock.elapsedRealtime() - t0} ms)")
+        // ready to draw -> the next frame draws it; the frame after that starts once that draw is done (a WebView's
+        // draw holds the UI thread until the RenderThread has finished it)
+        p.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (primer !== p) return
+                Choreographer.getInstance().postFrameCallback {
+                    Choreographer.getInstance().postFrameCallback {
+                        val now = SystemClock.elapsedRealtime()
+                        if (primer === p) log("drawing primer: drawn ${now - loadStarted} ms after the load (${now - t0} ms after it was made)")
+                    }
+                }
+            }
+        })
+    }
+
+    /** the primer leaves (the page joins the window, or the editor closes) */
+    private fun dropPrimer() {
+        val p = primer ?: return
+        primer = null
+        container.removeView(p)
+        main.post { p.destroy() }                // not in the way of the page's own first frame
     }
 
     /**
@@ -452,6 +535,7 @@ class EditorEngine(
     }
 
     private fun destroyWebView(w: WebView) {
+        dropPrimer()
         if (offScreen === w) {
             offScreen = null
             main.removeCallbacks(onScreenAnyway)
@@ -832,7 +916,7 @@ class EditorEngine(
         eventSink?.invoke(e)
         // the page's message about it may be on screen (xr-host.js: LocalStartOpen's 'open failed', asc_onError)
         if (offScreen != null && (m.startsWith("open failed") || m.startsWith("engine error"))) showOnScreen("the page said: " + m.take(80))
-        else if (offScreen != null) armOnScreenAnyway()     // the page is working: give it OFFSCREEN_QUIET_MS more
+        else if (offScreen != null && !m.startsWith("drawing primer")) armOnScreenAnyway()   // the page is working: OFFSCREEN_QUIET_MS more
     }
 
     /** the editor log so far (main thread) */
@@ -1390,6 +1474,8 @@ class EditorEngine(
         const val OFFSCREEN_MAX_MS = 30_000L
         /** ... or once its page has said nothing (no log line) for this long without the document */
         const val OFFSCREEN_QUIET_MS = 15_000L
+        /** the drawing primer starts after the screen's first frame, or this long after the load at the latest (F-014) */
+        const val PRIMER_LATEST_MS = 1_000L
         /** how long a closing editor keeps the page for a save that is still asked for or running */
         const val DESTROY_GRACE_MS = 30_000L
         /** a save with no end (no answer, no 'save-end', no write) is given up after this */
