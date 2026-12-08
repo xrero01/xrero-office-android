@@ -265,7 +265,6 @@ class EditorChromeSession(
         armSlowSave(attempt)
         bridge.requestSave(onlyIfModified) { outcome ->
             if (attempt != closeAttempt) return@requestSave   // the user chose something else meanwhile
-            disarmSlowSave()                                   // the save answered: no "Still saving" any more
             closing = false
             keptWaiting = false
             if (outcome.safe) {
@@ -287,29 +286,14 @@ class EditorChromeSession(
         }
     }
 
-    /**
-     * "Still saving" when the save of close [attempt] has not answered after [CLOSE_WAIT_MS]. The check is taken off the
-     * main thread's queue as soon as the close ends ([disarmSlowSave]): left there it held this session - and through
-     * its bridge the engine and the activity of a CLOSED editor - for 20 s after every Back (stress leaks, API 36 run
-     * 47776422829: 2-3 closed editor activities alive at every sample).
-     */
+    /** "Still saving" when the save of close [attempt] has not answered after [CLOSE_WAIT_MS]. */
     private fun armSlowSave(attempt: Int) {
-        disarmSlowSave()
-        val check = Runnable {
-            slowSave = null
+        main.postDelayed({
             if (closing && attempt == closeAttempt && saveProblem == null) {
                 controller.log("close: no answer from the save after ${CLOSE_WAIT_MS / 1000} s - the editor stays open")
                 saveProblem = SaveProblem(failed = null)
             }
-        }
-        slowSave = check
-        main.postDelayed(check, CLOSE_WAIT_MS)
-    }
-
-    /** The close in progress ended (the save answered, or the user chose): its "Still saving" check goes. */
-    private fun disarmSlowSave() {
-        slowSave?.let { main.removeCallbacks(it) }
-        slowSave = null
+        }, CLOSE_WAIT_MS)
     }
 
     /** The save problem dialog's Try again (a failed save): the same close, saved again. */
@@ -342,7 +326,6 @@ class EditorChromeSession(
 
     fun shareCopyAfterFailedSave() {
         val ext = copyFormat ?: return
-        disarmSlowSave()
         saveProblem = null
         closing = false
         keptWaiting = false
@@ -357,7 +340,6 @@ class EditorChromeSession(
     fun leaveWithoutSaving() {
         val leave = leaveAction
         val stillSaving = saveProblem?.failed == null && closing
-        disarmSlowSave()
         saveProblem = null
         closing = false
         keptWaiting = false
@@ -369,7 +351,6 @@ class EditorChromeSession(
 
     /** The dialog was dismissed: the editor stays open, nothing more happens until the next Back. */
     fun dismissSaveProblem() {
-        disarmSlowSave()
         saveProblem = null
         closing = false
         keptWaiting = false
@@ -392,8 +373,6 @@ class EditorChromeSession(
     /** The close in progress, and the dialog's state (null = no dialog). */
     private var closing = false
     private var closeAttempt = 0
-    /** the "Still saving" check of the close in progress, while it is queued ([armSlowSave]) */
-    private var slowSave: Runnable? = null
     private var keptWaiting = false
     private var leaveAction: (() -> Unit)? = null
     private var lastOnlyIfModified = true
