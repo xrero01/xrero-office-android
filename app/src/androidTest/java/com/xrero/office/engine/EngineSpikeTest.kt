@@ -955,7 +955,7 @@ class EngineSpikeTest {
      * replayHeld timer, held back 5 s), so the race is certain: the held Enters must still come before 'end'.
      */
     @Test
-    fun m2_keysTypedRightAfterTheEngineFreesComeAfterTheHeldOnes() {
+    fun m3_keysTypedRightAfterTheEngineFreesComeAfterTheHeldOnes() {
         busyKeys("xr-busy-late", lateReplay = true)
     }
 
@@ -1003,6 +1003,48 @@ class EngineSpikeTest {
         assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
     }
 
+    /**
+     * A key held while the engine was busy stays before the word typed right after the engine is free again
+     * (web-android/xr-android-input.js fix 4, the order). Build run 47989100778, API 36 tablet, typing-safety round 1
+     * (EngineSpikeTest#b): the first Arabic letter made the engine load its font (long action, page trace startAction
+     * 1:2 at +4524 ms, endAction at +4985 ms); four of the five Enters came during it and were held. The keyboard's
+     * next word ('Bold') started its composition at +5003 ms - 18 ms after the end, before the layer's 30 ms replay
+     * poll - so the word went in first and the Enters after it: the document read "مرحبا بالعالم", "Bold", "", "", "", "".
+     * Main's push run 47849436878 failed this leg the same way. Here the window is certain: one script holds an Enter
+     * in an engine long action ([BUSY_ORDER_JS]), ends the action and starts the next word's composition in the same
+     * task, as the keyboard's events came then. The document must read "one", "end".
+     */
+    @Test
+    fun m2_aKeyHeldWhileBusyStaysBeforeTheNextWord() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy-order")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("busy-order-before", steps(listOf("setComposingText", "one", 1), listOf("finishComposingText")), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one" }
+            val r = d.js(BUSY_ORDER_JS)?.toString() ?: "null"
+            Results.put("busyOrder.script", r)
+            assertEquals("the Enter held in a long action, then the next word at once", "done", r)
+            val want = listOf("one", "end")
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 10_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("busyOrder.got", JSONArray(got))
+            Results.put("busyOrder.layer", stats)
+            Kit.screenshot("busy-order")
+            assertEquals("busy order: the Enter held while the engine was busy comes before the next word (layer: $stats)",
+                want, fold(got))
+        }
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -1047,7 +1089,7 @@ class EngineSpikeTest {
             "return a.isLongAction()?'busy':'free';"
 
         /**
-         * #m2: the layer's replay timer (web-android/xr-android-input.js replayHeld, scheduled with the page's global
+         * #m3: the layer's replay timer (web-android/xr-android-input.js replayHeld, scheduled with the page's global
          * setTimeout) held back 5 s, so what is typed right after the engine frees comes before it runs.
          * Only that timer: every other one of the page keeps its time. [REPLAY_TIMER_BACK_JS] puts setTimeout back.
          */
@@ -1056,6 +1098,28 @@ class EngineSpikeTest {
             "return st.apply(w,a);};}return 'late';"
         const val REPLAY_TIMER_BACK_JS = "var w=window;if(w.__xrSetTimeout){w.setTimeout=w.__xrSetTimeout;delete w.__xrSetTimeout;}" +
             "return 'restored';"
+
+        /**
+         * #m2, one task: an Enter (keydown + keyup, as Chromium turns the keyboard's "\n" into) arrives in an engine long
+         * action and is held; the action ends; the keyboard's next word 'end' comes at once as a composition
+         * (compositionstart, the field's value + compositionupdate, compositionend) - through the editor input's own
+         * handlers (sdkjs CTextInput2, wrapped by the layer), what its textarea listeners call.
+         */
+        const val BUSY_ORDER_JS = "var t=window.AscCommon&&AscCommon.g_inputContext,a=window.__xrApi,A=window.Asc;" +
+            "if(!t||!a||!A||!a.sync_StartAction)return 'no input context';" +
+            "function ev(type,x){var o={type:type,preventDefault:function(){},stopPropagation:function(){}," +
+            "stopImmediatePropagation:function(){},target:t.HtmlArea,srcElement:t.HtmlArea,getModifierState:function(){return false;}};" +
+            "for(var k in x)o[k]=x[k];return o;}" +
+            "function key(type){return ev(type,{keyCode:13,which:13,charCode:0,key:'Enter',code:'Enter',altKey:false," +
+            "ctrlKey:false,metaKey:false,shiftKey:false,repeat:false,isComposing:false});}" +
+            "var T=A.c_oAscAsyncActionType.BlockInteraction,L=A.c_oAscAsyncAction.LoadDocumentFonts;" +
+            "a.sync_StartAction(T,L);if(!a.isLongAction())return 'not busy';" +
+            "t.onKeyDown(key('keydown'));t.onKeyUp(key('keyup'));" +
+            "a.sync_EndAction(T,L);if(a.isLongAction())return 'still busy';" +
+            "t.onInput(ev('compositionstart',{data:''}));" +
+            "t.setAreaValue(t.getAreaValue()+'end');" +
+            "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));" +
+            "return 'done';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */
         const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +

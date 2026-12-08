@@ -29,19 +29,19 @@ def main():
     lines = ["# Stress + lifecycle (tools/stress)", ""]
     if a.subject:
         lines += [f"Subject: {a.subject}", ""]
-    lines += ["| API | suite | PASS | FAIL | ERROR | SKIP | INFO | folder |", "|---|---|---|---|---|---|---|---|"]
+    lines += ["| API | suite | PASS | FAIL | ERROR | INVALID | SKIP | INFO | folder |", "|---|---|---|---|---|---|---|---|---|"]
     failures = []
     for d in runs:
         c = {}
         for r in d["results"]:
             c[r["status"]] = c.get(r["status"], 0) + 1
-            if r["status"] in ("FAIL", "ERROR"):
+            if r["status"] in ("FAIL", "ERROR", "INVALID"):
                 failures.append({"api": d["api"], "suite": d["suite"], "dir": d["_dir"], **r})
         lines.append(f"| {d['api']} | {d['suite']} | {c.get('PASS', 0)} | {c.get('FAIL', 0)} | {c.get('ERROR', 0)} | "
-                     f"{c.get('SKIP', 0)} | {c.get('INFO', 0)} | {d['_dir']} |")
+                     f"{c.get('INVALID', 0)} | {c.get('SKIP', 0)} | {c.get('INFO', 0)} | {d['_dir']} |")
     if not runs:
-        lines.append("| - | no results.json found | | | | | | |")
-    lines += ["", f"## FAIL / ERROR ({len(failures)})", ""]
+        lines.append("| - | no results.json found | | | | | | | |")
+    lines += ["", f"## FAIL / ERROR / INVALID ({len(failures)})", ""]
     for f in failures:
         lines.append(f"- **API {f['api']} {f['suite']}** {f['scenario']} / {f['check']}: {f['detail'][:600]}"
                      + (f" (shots: {', '.join(f['dir'] + '/' + s for s in f['shots'])})" if f.get("shots") else ""))

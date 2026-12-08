@@ -8,8 +8,7 @@
 #                                   rotation / dark / resize keep the page, a failed save keeps the editor open with
 #                                   its dialog, Back closes the page's window first, process death -> the copy back,
 #                                   Back after a save that went to a copy shows the copy notice first, the keyboard
-#                                   corpus's failing-at-baseline sequences typed into the shipped editor, the status
-#                                   bar's "Page X of Y" names the page on screen after a finger scroll (F-015, #r)
+#                                   corpus's failing-at-baseline sequences typed into the shipped editor
 #   4. EditorRtlTest              - Android 10-12: Arabic stays right-to-left after rotation and dark mode
 #   5. ClipboardTest              - Copy / Cut / Paste through the system clipboard (read back with ClipboardManager):
 #                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
@@ -18,8 +17,8 @@
 #   7. LifecycleTest              - F-002: a snapshot of the unsaved edits when the screen loses the front (no save
 #                                   there), the full save at ON_STOP, surviving the activity being re-created or
 #                                   finished under it, a composing word, back from Overview at once, leaving again /
-#                                   Back during a save, typing through rotate / fold; #h (Gboard, F-011 open)
-#                                   QUARANTINED on its own
+#                                   Back during a save, typing through rotate / fold, a keyboard's keys with no tap
+#                                   first (F-011); #h (Gboard, F-011) in its own run
 #   8. LifecycleKillTest          - the process SIGKILLed at a planned moment by the test itself (1.0 s after Home;
 #                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened), one run each, then one
 #                                   run of a new process: the reopened editor shows the text, a save puts it in the file
@@ -174,21 +173,13 @@ else
     L=com.xrero.office.engine.LifecycleTest
     adb shell am force-stop $PKG
     run lifecycle -e class $L -e notClass "$L#h_gboardKeyEventsThroughRotation"
-    # QUARANTINED, reported but not gating: F-011 with Gboard is OPEN (docs/qa/FINDINGS-LEDGER.md F-011). The run of
-    # 47647234783 found the path: a SPACE / ENTER key-up that reaches the focused Compose back button of the top bar
-    # (ClickableNode.onClickKeyUpEvent < EditorActivity.dispatchKeyEvent) closes the editor. The test is a real
-    # assertion and records the close diagnostics; its result is kept in instrument-lifecycle-gboard.txt and
-    # quarantine.txt.
+    # F-011 with Gboard (LifecycleTest#h), GATING since fix/rotation-input: Gboard's key events with no tap on the page
+    # first, through a rotate / fold storm. Its own instrumentation run, because its storm (`wm size`) can leave the
+    # launcher's Taskbar over the app and drop the taps of a test after it. Until that fix a SPACE / ENTER key-up
+    # reached the top bar's focused Back button (ClickableNode.onClickKeyUpEvent < EditorActivity.dispatchKeyEvent,
+    # run 47647234783) and closed the editor.
     adb shell am force-stop $PKG
-    # The line is written whenever this run failed, also when an earlier run had already failed (as in an expect=fail
-    # proof): scripts/ci/expect_fail.py reads quarantine.txt and counts this run only when the proof announces it.
-    KEEP_BAD=$BAD
-    BAD=0
     run lifecycle-gboard -e class "$L#h_gboardKeyEventsThroughRotation"
-    if [ "$BAD" != 0 ]; then
-      echo "   QUARANTINED FAIL (F-011 open, not gating): lifecycle-gboard" | tee -a "$OUT/quarantine.txt"
-    fi
-    BAD=$KEEP_BAD
   fi
   if has kill; then
     # F-002, end to end: each phase-1 case ends with the test SIGKILLing the app process at the planned moment, so its

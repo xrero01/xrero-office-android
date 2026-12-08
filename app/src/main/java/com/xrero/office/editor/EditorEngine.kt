@@ -107,6 +107,13 @@ class EditorEngine(
      */
     var ready = false
         private set
+    /**
+     * Set by the screen, main thread: called with "loaded" (the engine has the document) and "ready" (it is on screen)
+     * of each page - the first page, a pre-warmed page, a renderer recovery. The editor's WebView takes the window's
+     * focus there (F-011, EditorActivity.focusEditorView): early, so the keyboard's input connection is settled before
+     * the user can type (a focus move restarts it, and Gboard drops the keys it handles meanwhile, run 47876738955).
+     */
+    var onPageStage: ((stage: String) -> Unit)? = null
     /** ms from loadUrl to the first "ready" of the current page; -1 while loading */
     var openMs = -1L
         private set
@@ -692,6 +699,7 @@ class EditorEngine(
                     log("loaded in $loadedMs ms (load #$loads)")
                     PerfTrace.editorLoaded()
                 }
+                onPageStage?.invoke("loaded")
                 return
             }
             "ready" -> {
@@ -707,6 +715,7 @@ class EditorEngine(
                     PerfTrace.editorReady()
                 }
                 syncTheme()
+                onPageStage?.invoke("ready")
             }
             "copied" -> {
                 copied(p)

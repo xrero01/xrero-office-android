@@ -17,6 +17,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from collections import Counter
 from xml.etree import ElementTree as ET
 
 PKG = "com.xrero.office"
@@ -122,10 +123,67 @@ def key(code):
     sh(f"input keyevent {code}")
 
 
+# key codes of the characters the harness types (android.view.KeyEvent): a-z, 0-9, space
+KEYCODES = {**{chr(ord("a") + i): 29 + i for i in range(26)}, **{str(i): 7 + i for i in range(10)}, " ": 62}
+
+STALE_RX = r"InputDispatcher.*Dropped event because it is stale"
+
+# ---- the input method's side of a typing loss (F-011, stress 47887590715): Android drops every call an input method
+# makes on an input connection the app has already replaced - logged in the APP's process by RemoteInputConnectionImpl
+# ("commitText on inactive InputConnection"): a commit there is a typed text lost before it reached the page
+INACTIVE_RX = r"RemoteInputConnectionImpl: (\w+) on inactive InputConnection"
+INACTIVE_EDITS = ("commitText", "setComposingText", "finishComposingText", "deleteSurroundingText", "sendKeyEvent",
+                  "commitCompletion", "commitCorrection", "replaceText", "setComposingRegion")
+# the system's configuration changes (rotate / fold / dark) and the keyboard's (Gboard's) own handling of them: each
+# one resets its views and asks the editor for its text again (blocking calls, up to 500 ms each - "Waited 500
+# milliseconds" in InputConnectionWrapper); more system changes than keyboard resets = the keyboard is that far behind
+SYS_CFG_RX = r"ActivityTaskManager: Config changes="
+IME_CFG_RX = r"GoogleInputMethodService\.onConfigurationChanged\(\):\d+ onConfigurationChanged\(\) : NewConfig"
+IME_WAIT_RX = r"InputConnectionWrapper\.waitForInputConnectionFutureInternal\(\)"
+IME_TIMEOUT_RX = r"InputMethodManager: Timeout waiting for IME to handle input event"
+IME_DECODE_RX = r"GoogleInputMethodService\.|intention=DECODE"
+# the keyboard's process not answering / killed / dead (system_server events): Android then finishes the keys it had
+# not answered as unhandled, so the page types them too - and the keyboard may have committed some already
+IME_DEATH_RX = r"I (am_anr|am_kill|am_proc_died)\s*: \[[^\]]*inputmethod"
+
+
+def ime_ids():
+    """the enabled input methods' ids"""
+    return [x.strip() for x in sh("ime list -s").splitlines() if "/" in x and " " not in x.strip()]
+
+
+def ime_current():
+    """the system's current input method id ('' when there is none)"""
+    v = sh("settings get secure default_input_method").strip()
+    return "" if v in ("", "null") else v
+
+
+def ime_active():
+    """the current input method's id when it can take keys (its process runs), else ''"""
+    cur = ime_current()
+    return cur if cur and pid(cur.split("/")[0]) else ""
+
+
+def ime_shown():
+    """True when the system shows the input method's window (dumpsys input_method mInputShown), None if not read"""
+    m = re.search(r"mInputShown=(true|false)", sh("dumpsys input_method", timeout=90))
+    return None if not m else m.group(1) == "true"
+
+
 def type_text(text):
-    """types ASCII words as key events through the input system (spaces as %s)"""
-    safe = re.sub(r"[^A-Za-z0-9 ]", "", text).replace(" ", "%s")
-    sh(f"input text '{safe}'", timeout=120)
+    """types ASCII words as key events through the input system, EACH key stamped when it is sent - the way a hardware
+    keyboard stamps a key when it is pressed. One `input keyevent` call per text: every key gets its own event time
+    there, while one `input text` call gives ALL its key events the call's time, and Android's input dispatcher drops a
+    key event that waited more than 10 s as stale before any app sees it - the whole tail of a long call when the
+    input method is slow (F-011: stress run 47776422829 lost exactly those tails, 395 stale drops). Capitals (and
+    anything outside a-z 0-9 space) still go through `input text`."""
+    safe = re.sub(r"[^A-Za-z0-9 ]", "", text)
+    if not safe:
+        return
+    if all(c in KEYCODES for c in safe):
+        sh("input keyevent " + " ".join(str(KEYCODES[c]) for c in safe), timeout=180)
+    else:
+        sh(f"input text '{safe.replace(' ', '%s')}'", timeout=120)
 
 
 def top_activity():
@@ -701,16 +759,73 @@ class Run:
         mm = re.search(r"ready in (\d+) ms", line)
         return "ready", int(mm.group(1)) if mm else -1
 
-    def focus_editor(self):
-        """taps the page (a real touch) until the editor's own input has the focus"""
+    def focus_editor(self, end=False):
+        """taps the page (a real touch) until the editor's own input has the focus; end=True then puts the caret at
+        the document's end (the tap leaves it where it landed - inside a word of a full page: stress 47887590715 typed
+        'nkr000' after the 'c' of 'cfd045', and the word checks saw 'cnkr000')"""
+        p = {}
         for attempt in range(5):
             w, h = screen_size()
             tap(w * 0.5, h * (0.35 + 0.05 * attempt))
             time.sleep(2)
             p = self.cdp.probe()
             if p.get("focus"):
+                if end:
+                    p["end"] = self.caret_to_end()
                 return True, p
         return False, p
+
+    def caret_to_end(self):
+        """Word: the caret to the end of the document through the page (sdkjs MoveCursorToEndPos, as ClipboardTest
+        does) - test setup, not a user action; 'ok' or why not"""
+        v, err = self.cdp.frame("var a=window.__xrApi,ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;"
+                                "if(!ld||!ld.MoveCursorToEndPos)return 'no Word document';ld.MoveCursorToEndPos(false);"
+                                "return 'ok';")
+        return v if not err else err
+
+    def ime_diag(self, since):
+        """the input method's side since the logcat mark [since]: calls Android dropped on a replaced (inactive)
+        input connection in the app's process - edits (typed text lost) and the rest -, system configuration changes vs
+        the keyboard's resets for them, the keyboard's 500 ms waits on the editor's answers, Android's 2500 ms
+        'Timeout waiting for IME' fallbacks (the key then goes to the page AND later to the keyboard: doubled)"""
+        app = pid()
+        txt = [ln for ln in self.log.grep(INACTIVE_RX, since) if app is None or f" {app} " in ln[:40]]
+        calls = Counter(m.group(1) for m in (re.search(INACTIVE_RX, ln) for ln in txt) if m)
+        edits = {k: v for k, v in calls.items() if k in INACTIVE_EDITS}
+        first = txt[0][:18] if txt else ""
+        last = txt[-1][:18] if txt else ""
+        return {"inactive_edits": sum(edits.values()), "inactive_edit_calls": edits,
+                "inactive_other": sum(v for k, v in calls.items() if k not in INACTIVE_EDITS),
+                "inactive_from": first, "inactive_to": last,
+                "sys_config_changes": len(self.log.grep(SYS_CFG_RX, since)),
+                "ime_config_resets": len(self.log.grep(IME_CFG_RX, since)),
+                "ime_500ms_waits": len(self.log.grep(IME_WAIT_RX, since)),
+                "ime_timeouts_2500ms": len(self.log.grep(IME_TIMEOUT_RX, since)),
+                "ime_deaths": [ln[6:18] + " " + ln.split(":", 3)[-1].strip()[:70] for ln in
+                               self.log.grep(IME_DEATH_RX, since)][:6]}
+
+    def start_inputs(self, label):
+        """`dumpsys input_method` (kept as ime/<n>-<label>.txt) and its StartInput history: every input connection
+        the system started for an app window - when, why (reason=..., e.g. APP_CALLED_RESTART_INPUT_API = the page's
+        WebView restarted it; WINDOW_FOCUS_GAIN...; BOUND_TO_IMMS = the keyboard was bound again), restarting, the
+        app; [(time, reason, restarting, package)] of com.xrero.office"""
+        out = sh("dumpsys input_method", timeout=90)
+        d = os.path.join(self.out, "ime")
+        os.makedirs(d, exist_ok=True)
+        self.ime_n = getattr(self, "ime_n", 0) + 1
+        with open(os.path.join(d, f"{self.ime_n:02d}-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)}.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write(out)
+        res = []
+        for chunk in re.split(r"StartInput #\d+:", out)[1:]:
+            t = re.search(r"time=([^(]+?)\s*\(", chunk)
+            r = re.search(r"reason=(\S+)", chunk)
+            rs = re.search(r"restarting=(\w+)", chunk)
+            pk = re.search(r"targetWin=\S+ \[([^\]]*)\]", chunk)
+            if r and (not pk or PKG in pk.group(1)):
+                res.append((t.group(1).strip() if t else "?", r.group(1), rs.group(1) if rs else "?",
+                            pk.group(1) if pk else "?"))
+        return res
 
     def probe_words(self):
         p = self.cdp.probe()

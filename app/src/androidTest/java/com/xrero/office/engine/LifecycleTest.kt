@@ -1,12 +1,18 @@
 package com.xrero.office.engine
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -50,9 +56,14 @@ import kotlin.concurrent.thread
  *      e2: an Arabic word being composed when Overview opens is in the snapshot, and typing goes on with no doubling;
  *  (f) F-011: words typed through the keyboard connection while the screen rotates / folds every 1.5 s: none lost;
  *  (g) F-011: the same with key events (`input text`, the stress run's way of typing) and the test keyboard: none lost;
- *  (h) F-011 with GBOARD (the stress run's keyboard): a real assertion, QUARANTINED - it runs in its own instrumentation
- *      call that does not gate the job (scripts/engine/run-engine-tests.sh, "lifecycle-gboard"), because F-011 is
- *      OPEN (docs/qa/FINDINGS-LEDGER.md F-011, branch qa/findings 7decb12). It records what closes the editor;
+ *  (h) F-011 with GBOARD (the stress run's keyboard), no tap on the page first: a gating assertion in its own
+ *      instrumentation call (scripts/engine/run-engine-tests.sh, "lifecycle-gboard": its storm can leave the Taskbar
+ *      over the app for later taps). It records what would close the editor and Android's own stale-key drops;
+ *  (h0, h0ar, h1, h2) F-011, the cause of (h): a hardware keyboard's keys with nobody tapping the page first reach
+ *      the document and never the top bar - the editor opened in touch mode (h0; h0ar with the Arabic, mirrored
+ *      chrome), the window left touch mode (h1), the focus released from the WebView in keyboard mode (h2). Before the fix
+ *      the editor's WebView never took the window's focus by itself: the first typing key gave it to the first
+ *      focusable of the window, the bar's Back button, whose SPACE key-up closed the editor (run 47762374837);
  *  (i) back from Overview within ~300 ms, 48 words typed and one keyboard Paste at once: none lost (a save running
  *      there would drop them - sdkjs ignores input during a long action). i2: the same in Arabic;
  *  (j) leaving again while a save of the first leave still runs: the edit made in between reaches the file;
@@ -493,14 +504,18 @@ class LifecycleTest {
     }
 
     /**
-     * (h) The stress run's own way: `input text` with GBOARD as the keyboard - the same assertion as (g). F-011 is OPEN
-     * (docs/qa/FINDINGS-LEDGER.md F-011, branch qa/findings 7decb12): runs 47627738765 / 47629890678 / the recheck of
-     * 0e74781 saw the editor leave itself through its own close path ("native save request: unmodified", then the
-     * activity finishing) within ~3 s of Gboard's first key events, cause unknown. QUARANTINED: excluded from the
-     * gating LifecycleTest run and run on its own ("lifecycle-gboard" in scripts/engine/run-engine-tests.sh, reported,
-     * not gating). It records every key event it injects (with the time) and the editor's close diagnostics: the
-     * chrome's close request with its stack, the page's 'close' command with its JavaScript stack, the activity's
-     * leave and the last key events the activity saw.
+     * (h) The stress run's own way: `input text` with GBOARD as the keyboard, and - like a hardware-keyboard user - no
+     * tap on the page first (focusEditorQuietly taps only when the page has no focus): the same assertion as (g).
+     * Runs 47627738765 / 47629890678 / 47647234783 / 47762374837 saw the editor leave itself through Back within ~0.5 s
+     * of the first key events, before the first rotation: the window's focus was on the top bar's Back button (see
+     * h0-h2), whose SPACE key-up clicked it. One `input text` per word: every key event of one call carries the same
+     * time, and Android drops a key event that waited more than 10 s as stale - with 6 words per call the stress run
+     * lost whole call tails that way while Gboard rebuilt its keyboard at each change (run 47776422829: 395 stale drops,
+     * the lost keys). Android's stale drops since the start are counted and reported apart (keys the app never got).
+     * Its own instrumentation run ("lifecycle-gboard" in scripts/engine/run-engine-tests.sh), gating. It records every
+     * key event it injects (with the time) and the editor's close diagnostics: the chrome's close request with its
+     * stack, the page's 'close' command with its JavaScript stack, the activity's leave and the last key events the
+     * activity saw.
      */
     @Test
     fun h_gboardKeyEventsThroughRotation() {
@@ -523,6 +538,8 @@ class LifecycleTest {
             val words = (0 until WORDS).map { "K$it" }
             val storm = Life.ConfigStorm(name)
             val keys = JSONArray()
+            val wall0 = System.currentTimeMillis()
+            val focusBefore = Life.focusName(d)
             val t0 = SystemClock.elapsedRealtime()
             try {
                 storm.start()
@@ -542,17 +559,21 @@ class LifecycleTest {
             val open = d.main { !it.isFinishing && !it.isDestroyed && it.engine?.web != null }
             val log = d.log()
             val closeLines = log.filter { l -> CLOSE_DIAGNOSTICS.any { l.startsWith(it) } }
+            // key events Android itself dropped before any app got them (older than 10 s: InputDispatcher)
+            val stale = Life.staleDrops(wall0)
             if (!open) {
                 val r = JSONObject().put("configChanges", storm.changes.get()).put("typed", words.size).put("ms", ms)
-                    .put("t0", t0).put("editorClosed", true).put("closeDiagnostics", JSONArray(closeLines))
+                    .put("t0", t0).put("editorClosed", true).put("focusBefore", focusBefore).put("staleDrops", stale)
+                    .put("closeDiagnostics", JSONArray(closeLines))
                     .put("keyEvents", keys).put("editorLog", JSONArray(log.takeLast(40)))
                     .put("storm", JSONArray(storm.log)).put("front", Life.front())
                     .put("ime", Kit.shell("settings get secure default_input_method").trim())
                 Results.put(key, r)
                 Kit.screenshot(name)
                 Log.i(Kit.TAG, "$name: the editor closed while the key events were typed: $r")
-                throw AssertionError("the editor closed while the key events were typed: $r".take(4000))
+                throw AssertionError("F-011: the editor closed while the key events were typed: $r".take(4000))
             }
+            val focusAfter = Life.focusName(d)
             Life.focusEditorQuietly(d)
             val got = Life.words(d)
             val lost = words.filter { it !in got }
@@ -561,15 +582,226 @@ class LifecycleTest {
             Results.put(key, JSONObject().put("configChanges", storm.changes.get()).put("typed", words.size)
                 .put("ms", ms).put("lost", JSONArray(lost)).put("doubled", JSONArray(doubled.toList()))
                 .put("extra", JSONArray(extra)).put("got", JSONArray(got)).put("storm", JSONArray(storm.log))
+                .put("staleDrops", stale).put("focusBefore", focusBefore).put("focusAfter", focusAfter)
                 .put("keyEvents", keys).put("closeDiagnostics", JSONArray(closeLines))
                 .put("ime", Kit.shell("settings get secure default_input_method").trim()))
             Kit.screenshot(name)
             d.save()
             d.keepFile("$name.docx")
-            Log.i(Kit.TAG, "$name: ${storm.changes.get()} config changes, lost ${lost.size} of ${words.size}: $lost; extra $extra")
+            Log.i(Kit.TAG, "$name: ${storm.changes.get()} config changes, lost ${lost.size} of ${words.size}: $lost; " +
+                "extra $extra; Android's stale drops $stale; focus $focusBefore -> $focusAfter")
             assertTrue("config changes while typing: ${storm.changes.get()}", storm.changes.get() >= 6)
-            assertTrue("key events lost while rotating / folding: $lost (of ${words.size}); extra: $extra",
+            assertTrue("F-011: key events lost while rotating / folding: $lost (of ${words.size}); extra: $extra; " +
+                "doubled: $doubled; key events Android dropped as stale (never delivered to the app): $stale; " +
+                "focus $focusBefore -> $focusAfter",
                 lost.isEmpty() && extra.isEmpty() && doubled.isEmpty())
+        }
+    }
+
+    // --------------------------------- (h0-h2) F-011: a hardware keyboard's keys, nobody tapping the page, reach the editor
+
+    /**
+     * (h0) The editor opens in touch mode and nobody taps the page; the keys come from a keyboard (key events of the
+     * virtual keyboard device, each stamped when it is sent, as a hardware keyboard does). Before the fix no view of
+     * the window had the focus: the first typing key left touch mode and Android put the focus on the window's first
+     * focusable - the top bar's Back button -, the letters were dropped there and the SPACE key-up clicked Back.
+     */
+    @Test
+    fun h0_keysWithoutATapReachTheDocument() = keysWithoutATap("h0", "en", KeyStart.TOUCH)
+
+    /** (h0ar) The same in the Arabic app (the chrome mirrored: Back on the right). */
+    @Test
+    fun h0ar_keysWithoutATapReachTheDocumentArabicUi() = keysWithoutATap("h0ar", "ar", KeyStart.TOUCH)
+
+    /** (h1) The window leaves touch mode after the open (a keyboard's arrow, a D-pad): the editor keeps the focus. */
+    @Test
+    fun h1_keyboardModeKeepsTheEditorFocused() = keysWithoutATap("h1", "en", KeyStart.KEYBOARD)
+
+    /**
+     * (h2) In keyboard mode the focused view lets go of the focus (e.g. a WebView swapped after a renderer loss) and
+     * the user types: the keys go to the document, the Back button never takes them. Before the fix the window's root
+     * gave the focus to its default, the top bar's Back button (Compose), and its SPACE key-up closed the editor; with
+     * the fix the window may hold no focus at all after the release (run 47876738955) - the precondition is only that
+     * the focus is NOT in the editor's WebView when the keys come.
+     */
+    @Test
+    fun h2_keysWhileTheBarHasTheDefaultFocusReachTheDocument() = keysWithoutATap("h2", "en", KeyStart.BAR_FOCUSED)
+
+    /**
+     * (h4) The top bar's Back button itself holds the window's focus - put there without keyboard navigation (an
+     * accessibility focus action, as a switch or a screen reader can) - and the first key is ENTER, then a line and
+     * ENTER. Before the fix the ENTER key-up clicked Back and the editor saved and closed (the SPACE key-up of runs
+     * 47647234783 / 47762374837 did the same). Now the focus moves to the editor's WebView before the key is
+     * dispatched (EditorActivity.keyToEditor, KeyRouter: the user did not move through the bar with Tab / the arrows),
+     * so ENTER is a new paragraph in the document. The recheck of round 2 found h0-h2 never had the focus on the
+     * Back button when the keys came (focus at ready); this test covers that path on a device.
+     */
+    @Test
+    fun h4_enterWhileTheBackButtonHasTheFocusTypesInTheDocument() = keysWithoutATap("h4", "en", KeyStart.BACK_FOCUSED)
+
+    private enum class KeyStart { TOUCH, KEYBOARD, BAR_FOCUSED, BACK_FOCUSED }
+
+    private fun keysWithoutATap(key: String, lang: String, start: KeyStart) {
+        Ime.select()
+        val name = "xr-life-keys-$key"
+        val f = Kit.blank(OfficeKind.WORD, lang, name)
+        try {
+            Kit.open(f, lang).use { d ->
+                Kit.waitFor("the editor window has the focus", 30_000, 200) { d.main { it.hasWindowFocus() } }
+                if (start == KeyStart.TOUCH) Life.touchMode(d, true)
+                d.waitReady()
+                Thread.sleep(1500)                                   // the page settles; nobody taps it
+                val imeAtOpen = d.main { it.chromeSession?.imeVisible }
+                val focusAtReady = Life.focusName(d)
+                when (start) {
+                    KeyStart.TOUCH -> Unit
+                    KeyStart.KEYBOARD -> Life.touchMode(d, false)
+                    KeyStart.BAR_FOCUSED -> {
+                        Life.touchMode(d, false)
+                        // the focused view lets go: in keyboard mode the window's root gives the focus to its default
+                        // (main: the top bar's Back button) or keeps none
+                        d.main { it.currentFocus?.clearFocus() }
+                        Thread.sleep(500)
+                        val now = Life.focusName(d)
+                        assertTrue("precondition: the focus should have left the editor's WebView, it is on $now",
+                            now != Life.WEB_VIEW)
+                    }
+                    KeyStart.BACK_FOCUSED -> {
+                        Life.touchMode(d, false)
+                        val back = Life.chromeNode(BACK_TAG) ?: throw AssertionError("precondition: no '$BACK_TAG' node")
+                        val acted = back.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        Kit.waitFor("the Back button has the window's focus", 10_000, 200) {
+                            Life.focusName(d) == Life.COMPOSE_VIEW && Life.chromeNode(BACK_TAG)?.isFocused == true
+                        }
+                        Log.i("XrLifecycle", "h4: ACTION_FOCUS on $BACK_TAG = $acted, focus ${Life.focusName(d)}")
+                    }
+                }
+                val focusBefore = Life.focusName(d)
+                val text = "Hello world"
+                // h4: the first key comes while Back has the focus, and it is the one that clicked it (ENTER)
+                val lead = if (start == KeyStart.BACK_FOCUSED) "\n" else ""
+                val backFocusedBefore = if (start == KeyStart.BACK_FOCUSED) Life.chromeNode(BACK_TAG)?.isFocused else null
+                val sent = Life.keys(d, "$lead$text\n")
+                Thread.sleep(2500)
+                val open = d.main { !it.isFinishing && !it.isDestroyed && it.engine?.web != null }
+                val log = d.log()
+                val closeLines = log.filter { l -> CLOSE_DIAGNOSTICS.any { l.startsWith(it) } }
+                val r = JSONObject().put("lang", lang).put("start", start.name).put("imeAtOpen", imeAtOpen)
+                    .put("focusAtReady", focusAtReady).put("focusBefore", focusBefore).put("keysSent", sent)
+                    .put("backFocusedBefore", backFocusedBefore ?: JSONObject.NULL)
+                    .put("editorClosed", !open).put("closeDiagnostics", JSONArray(closeLines))
+                if (!open) {
+                    Results.put("keys_$key", r.put("editorLog", JSONArray(log.takeLast(30))))
+                    Kit.screenshot(name)
+                    throw AssertionError("F-011: the editor closed while the key events were typed: $r".take(4000))
+                }
+                val probe = d.jsJson(Doc.WORD_PROBE)
+                val paras = Life.paras(probe)
+                val focusAfter = Life.focusName(d)
+                r.put("paras", JSONArray(paras)).put("focusAfter", focusAfter).put("pageFocus", probe.optBoolean("focus"))
+                Results.put("keys_$key", r)
+                Kit.screenshot(name)
+                // h4: ENTER first = an empty first paragraph, then the line
+                val typed = if (lead.isEmpty()) paras.firstOrNull() == text && paras.size >= 2
+                else paras.size >= 3 && paras[0].isEmpty() && paras[1] == text
+                assertTrue("F-011: the typed keys did not reach the document (it holds $paras); $r".take(4000), typed)
+                assertTrue("F-011: the window's focus is on $focusAfter after typing, not the editor's WebView; $r",
+                    focusAfter == Life.WEB_VIEW)
+                // no keyboard on screen by itself: the soft keyboard still comes only with a tap (as on iOS)
+                assertTrue("the soft keyboard came up at the open with nobody tapping the page; $r", imeAtOpen != true)
+                d.save()
+                val saved = Life.docxText(d.keepFile("$name.docx"))
+                r.put("saved", saved)
+                Results.put("keys_$key", r)
+                assertTrue("the saved file holds '$saved', not '$text'", saved == text)
+            }
+        } finally {
+            runCatching { Kit.inst.setInTouchMode(true) }
+        }
+    }
+
+    // --------------------------------------------- (h3) F-011: a tap on the focused page keeps the keyboard's connection
+
+    /**
+     * (h3) F-011, the loss in the stress run's phase B (run 47887590715: sav0a and sav0b; run 47914165196: 12 of 12
+     * words typed right after one tap on the page). A tap on the page while the editor's hidden text field already has
+     * the focus must keep the keyboard's input connection. Chromium follows the touch with a compatibility mousedown
+     * whose default action moved the focus to #editor_sdk; sdkjs put it straight back on its hidden field, and Chromium
+     * restarted the keyboard's connection for that "new" focus (StartInput APP_CALLED_RESTART_INPUT_API ~120 ms after
+     * every tap, run 47922753733). A keyboard still busy with its own resets (Gboard after a rotation or a fold) then
+     * committed the next words to the replaced connection and Android dropped them ("commitText on inactive
+     * InputConnection"). Here: 3 taps with the keyboard up and one with it hidden by the app - the test keyboard's
+     * onStartInput count must not grow, the focus stays in the editor's input and a word typed after the taps reaches
+     * the document after the first one, nothing doubled. (Whether the keyboard comes back with the tap is the stress
+     * run's check, with Gboard: the test keyboard's view is never shown on the CI emulator - its hardware keyboard -,
+     * "shown" stayed false before the fix too, engine run 47928426596.) Then a tap while a word is being composed: sdkjs
+     * ends its composition on that touch, so the keyboard's must end too - that tap keeps the old round trip (a new
+     * connection there is expected), the composed word stays and typing goes on after it (engine run 47928724733: the
+     * first form of the fix kept the keyboard's composition, and its next commit replaced the word, LifecycleTest#e2).
+     */
+    @Test
+    fun h3_aTapOnTheFocusedPageKeepsTheKeyboardConnection() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-tap-ic")
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            Life.focusEditor(d)
+            Life.commit(d, "life-tap-ic-1", "Before")
+            Life.waitFirstParagraph(d, "Before")
+            Thread.sleep(2000)                                      // the first focus's own connection calls are over
+            val start = Ime.ping().optInt("startInputs")
+            val counts = ArrayList<Int>()
+            repeat(3) {
+                d.tap(0.5f, 0.35f)
+                Thread.sleep(1500)
+                counts += Ime.ping().optInt("startInputs")
+            }
+            // the keyboard hidden by the app's own call (as the keyboard's own Back does), then a tap
+            d.main { a ->
+                a.getSystemService(InputMethodManager::class.java)
+                    .hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+            }
+            Thread.sleep(1000)
+            d.tap(0.5f, 0.35f)
+            Thread.sleep(1500)
+            counts += Ime.ping().optInt("startInputs")
+            val probe = d.jsJson(Doc.WORD_PROBE)
+            val rep = Life.ime("life-tap-ic-2", JSONArray().put(JSONArray().put("commitText").put(" After").put(1)))
+            var words = emptyList<String>()
+            runCatching {
+                Kit.waitFor("the word typed after the taps", 20_000, 300) { words = Life.words(d); "After" in words }
+            }
+            // a tap while the keyboard composes a word ("Draft", underlined, nothing committed), then typing goes on
+            val rep3 = Life.ime("life-tap-ic-3", JSONArray().put(JSONArray().put("commitText").put(" ").put(1))
+                .put(JSONArray().put("setComposingText").put("Dra").put(1))
+                .put(JSONArray().put("setComposingText").put("Draft").put(1)))
+            runCatching { Kit.waitFor("the composed word", 20_000, 300) { "Draft" in Life.words(d) } }
+            val beforeComposeTap = Ime.ping().optInt("startInputs")
+            d.tap(0.5f, 0.35f)
+            Thread.sleep(1500)
+            val afterComposeTap = Ime.ping().optInt("startInputs")
+            val rep4 = Life.ime("life-tap-ic-4", JSONArray().put(JSONArray().put("commitText").put(" more").put(1)))
+            var all = emptyList<String>()
+            runCatching {
+                Kit.waitFor("typing after the tap on the composed word", 20_000, 300) { all = Life.words(d); "more" in all }
+            }
+            Results.put("tapIc", JSONObject().put("startInputs", start).put("afterEachTap", JSONArray(counts))
+                .put("focus", probe.optBoolean("focus")).put("words", JSONArray(words))
+                .put("composeTap", JSONObject().put("startInputs", JSONArray().put(beforeComposeTap).put(afterComposeTap))
+                    .put("words", JSONArray(all)))
+                .put("ime", Ime.ping()))
+            Kit.screenshot("life-tap-ic")
+            d.save()
+            val saved = Life.docxText(d.keepFile("xr-life-tap-ic.docx"))
+            assertTrue("a tap on the focused page started a new keyboard connection: onStartInput $start -> $counts " +
+                "after each of ${counts.size} taps", counts.all { it == start })
+            assertTrue("the editor's input lost the focus after the taps: $probe", probe.optBoolean("focus"))
+            assertTrue("keyboard replay failed: $rep".take(600), rep.optBoolean("ok"))
+            assertEquals("the words after the taps (none lost, none doubled)", listOf("Before", "After"), words)
+            assertTrue("keyboard replay (composing) failed: $rep3 / $rep4".take(900), rep3.optBoolean("ok") && rep4.optBoolean("ok"))
+            assertEquals("a tap on a word being composed: the word stays, typing goes on after it",
+                listOf("Before", "After", "Draft", "more"), all)
+            assertEquals("the saved file", "Before After Draft more", saved)
         }
     }
 
@@ -789,6 +1021,9 @@ class LifecycleTest {
 
         /** the editor log lines of the close diagnostics (EditorActivity / EditorEngine / xr-bridge-android.js) */
         val CLOSE_DIAGNOSTICS = listOf("close", "leave", "page command", "keys", "account")
+
+        /** the top bar's Back button (EditorTopBar, testTag exposed as the resource id by EditorChrome) */
+        const val BACK_TAG = "xr-bar-back"
     }
 }
 
@@ -860,6 +1095,84 @@ object Life {
     /** the system's resumed activity lines (dumpsys), for the record */
     fun front(): String = Kit.shell("dumpsys activity activities").lines()
         .filter { it.contains("ResumedActivity") }.joinToString(" | ") { it.trim() }.take(500)
+
+    /**
+     * The chrome's node with the Compose test tag [tag] (EditorChrome sets testTagsAsResourceId, so it is the node's
+     * view id) in the active window's accessibility tree, or null.
+     */
+    fun chromeNode(tag: String): AccessibilityNodeInfo? {
+        fun walk(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (n == null || depth > 80) return null
+            if (n.viewIdResourceName == tag) return n
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        val ua = Kit.inst.uiAutomation
+        val info = ua.serviceInfo
+        if (info != null && (info.flags and AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) == 0) {
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            ua.serviceInfo = info
+        }
+        return walk(ua.rootInActiveWindow, 0)
+    }
+
+    /** the class name of the view that has the editor window's focus ("none" when no view has it) */
+    fun focusName(d: Doc): String = d.main { it.currentFocus?.javaClass?.simpleName ?: "none" }
+
+    /** the editor's page (android.webkit.WebView) and the chrome (Compose's host view), as [focusName] names them */
+    const val WEB_VIEW = "WebView"
+    const val COMPOSE_VIEW = "AndroidComposeView"
+
+    /**
+     * The window in (or out of) touch mode, the way a touch or a keyboard key puts it there. Called while the editor's
+     * window has the focus (Android lets the app that owns the focused window change it).
+     */
+    fun touchMode(d: Doc, on: Boolean) {
+        Kit.inst.setInTouchMode(on)
+        Kit.waitFor("the editor window in ${if (on) "touch" else "keyboard"} mode", 10_000, 100) {
+            d.main { it.window.decorView.isInTouchMode == on }
+        }
+        Thread.sleep(300)
+    }
+
+    /**
+     * Types [text] as a hardware keyboard does: key events of the virtual keyboard device (KeyCharacterMap: Shift for
+     * capitals, '\n' = Enter), each stamped with the moment it is sent and waited for (one `input text` call stamps all
+     * its keys with one time instead). Injected through UiAutomation, so a key still goes somewhere when the editor
+     * has closed under it; it stops at the first key after the editor started finishing. Returns the events sent.
+     */
+    fun keys(d: Doc, text: String, gapMs: Long = 30): Int {
+        val kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+        val downAt = HashMap<Int, Long>()
+        var sent = 0
+        for (c in text) {
+            val events = if (c == '\n') {
+                arrayOf(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER), KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            } else {
+                kcm.getEvents(charArrayOf(c)) ?: throw AssertionError("no key events for '$c'")
+            }
+            for (e in events) {
+                if (d.main { it.isFinishing || it.isDestroyed }) return sent
+                val now = SystemClock.uptimeMillis()
+                val down = if (e.action == KeyEvent.ACTION_DOWN) now.also { downAt[e.keyCode] = it } else downAt[e.keyCode] ?: now
+                val k = KeyEvent(down, now, e.action, e.keyCode, 0, e.metaState, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0,
+                    InputDevice.SOURCE_KEYBOARD)
+                Kit.inst.uiAutomation.injectInputEvent(k, true)
+                sent++
+                Thread.sleep(gapMs)
+            }
+        }
+        return sent
+    }
+
+    /**
+     * Key events Android's input dispatcher dropped as stale (they waited more than 10 s: "Dropped event because it is
+     * stale") since [sinceWallMs] (System.currentTimeMillis) - keys no app ever received, counted apart from the app's.
+     */
+    fun staleDrops(sinceWallMs: Long): Int = Kit.shell("logcat -d -v epoch -s InputDispatcher:I").lines().count { l ->
+        l.contains("Dropped event because it is stale") &&
+            (l.trim().substringBefore(' ').toDoubleOrNull()?.let { it * 1000 >= sinceWallMs } ?: false)
+    }
 
     /** a tap that gives the editor's input the focus, with any keyboard (no test keyboard ping) */
     fun focusEditorQuietly(d: Doc) {

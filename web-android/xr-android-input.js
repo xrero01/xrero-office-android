@@ -38,7 +38,9 @@
  *     is lost; a composition that ended there stays open, and the next Enters go into it and vanish (engine CI run
  *     47626111711, API 36 tablet, typing-safety round 2: "مرحبا بالعالمBold", the five Enters gone).
  *     -> those events are held, in order, and replayed through the same handlers once the engine is free again
- *        (after its own replay). Nothing changes while the engine is not busy.
+ *        (after its own replay). Nothing changes while the engine is not busy. An event that comes after the engine
+ *        is free but before the replay ran first replays what was held, so a held Enter stays before the next word
+ *        (build run 47989100778, API 36 tablet: "Bold" landed before the four held Enters).
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
  * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word, fix 4
@@ -208,10 +210,10 @@
     // ---- fix 2: a composition that replaces text already in the field (+ fix 4: held while the engine is busy)
     var onInput = P.onInput;
     P.onInput = function (e) {
-      if (wordApi(this) && (busy(this) || pending())) {
+      if (held.length && wordApi(this)) flushHeld(this);              // what was held first, then this event
+      if (wordApi(this) && busy(this)) {
         hold(this, { input: String(e && e.type || 'input').toLowerCase() });
-        if (busy(this)) return onInput.apply(this, arguments);       // sdkjs drops it (and stops the event)
-        return false;                       // free, but behind held events: replayed after them (the field is read then)
+        return onInput.apply(this, arguments);                       // sdkjs drops it (and stops the event)
       }
       if (this.IsComposition && wordApi(this)) {
         try { recompose(this, e); } catch (err) { fail('composition', err); }
@@ -223,16 +225,10 @@
     var onKeyDown = P.onKeyDown;
     if (typeof onKeyDown === 'function') {
       P.onKeyDown = function (e) {
-        var word = e && e.keyCode && wordApi(this);
-        if (word && e.keyCode !== 229 && (busy(this) || pending())) {
+        if (held.length && wordApi(this)) flushHeld(this);            // what was held first, then this key
+        if (e && e.keyCode && e.keyCode !== 229 && wordApi(this) && busy(this)) {
           hold(this, { keyCode: e.keyCode, key: e.key, code: e.code, altKey: !!e.altKey, ctrlKey: !!e.ctrlKey,
                        metaKey: !!e.metaKey, shiftKey: !!e.shiftKey });
-          if (!busy(this)) {                // free, but behind held events: replayed after them, not handled twice
-            try { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); } catch (err) {}
-            return false;
-          }
-        } else if (word) {
-          pending();                        // a keyboard's text (229): the held events go first
         }
         return onKeyDown.apply(this, arguments);
       };
@@ -254,7 +250,7 @@
   }
 
   // ---- fix 4: what arrived while the engine was busy, in order: {input: event type} or a key ({keyCode, ...})
-  var held = [], heldCtx = null, heldTimer = 0;
+  var held = [], heldCtx = null, heldTimer = 0, replaying = false;
   function busy(t) {
     try { return !!(t.Api && typeof t.Api.isLongAction === 'function' && t.Api.isLongAction()); } catch (e) { return false; }
   }
@@ -268,51 +264,49 @@
     X.stats.held++;
     if (!heldTimer) heldTimer = setTimeout(replayHeld, 30);
   }
+  // An event that comes once the engine is free, while held events still wait for the replay poll (up to 30 ms):
+  // the held ones are replayed first, now, so they keep their place before it. Build run 47989100778 (API 36 tablet,
+  // typing-safety round 1): the engine's long action ended at +4985 ms, the keyboard's next word began its
+  // composition at +5003 ms, and the four Enters held in that action landed after the word ("Bold", "", "", "", "").
+  // If the engine is still busy (or a replayed key makes it busy again) nothing changes: the event is held behind them.
+  function flushHeld(t) {
+    if (replaying || !held.length || heldCtx !== t || busy(t)) return;   // a replayed event itself never flushes
+    if (heldTimer) { clearTimeout(heldTimer); heldTimer = 0; }
+    replayHeld();
+  }
   function noop() {}
   // Runs when the engine is free again - after its own replay of the field's text, which it makes in the same task
   // that ends the long action - through the same handlers, as if the events came now. Typed text (input events) is
   // always typed by then: an Enter held after it lands after it; only text typed after a held key in the same busy
   // window comes before that key (the field holds no order).
-  //
-  // The timer is not enough on its own: Chromium runs input tasks before timers, so what a fast typist types right
-  // after the engine frees reached sdkjs before the held events (EngineSpikeTest#m: [one twoend, , ], the two Enters
-  // held while busy after 'end'; #b: 'Bol' before three held Enters). So every new key / input event first replays
-  // what is held (pending), and is itself held behind it if a replayed key made the engine busy again.
-  var replaying = false;
-  function pending() {
-    if (replaying || !held.length) return false;
-    if (heldCtx && !busy(heldCtx)) replayHeld();
-    return held.length > 0;
-  }
   function replayHeld() {
+    heldTimer = 0;
     if (replaying) return;
-    if (heldTimer) { clearTimeout(heldTimer); heldTimer = 0; }
-    var t = heldCtx;
     replaying = true;
-    try {
-      while (t && held.length) {
-        if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
-        replayOne(t, held.shift());
-      }
-    } finally { replaying = false; }
+    try { replayLoop(); } finally { replaying = false; }
   }
-  function replayOne(t, it) {
-    try {
-      if (it.input) {
-        t.onInput({ type: it.input, preventDefault: noop, stopPropagation: noop });
-      } else {
-        var k = function (type) {
-          return { type: type, keyCode: it.keyCode, which: it.keyCode, charCode: 0, key: it.key, code: it.code,
-                   altKey: it.altKey, ctrlKey: it.ctrlKey, metaKey: it.metaKey, shiftKey: it.shiftKey, repeat: false,
-                   isComposing: false, target: t.HtmlArea, srcElement: t.HtmlArea,
-                   preventDefault: noop, stopPropagation: noop, stopImmediatePropagation: noop,
-                   getModifierState: function () { return false; } };
-        };
-        t.onKeyDown(k('keydown'));
-        t.onKeyUp(k('keyup'));
-      }
-      X.stats.replayed++;
-    } catch (e) { fail('replay', e); }
+  function replayLoop() {
+    var t = heldCtx;
+    while (t && held.length) {
+      if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
+      var it = held.shift();
+      try {
+        if (it.input) {
+          t.onInput({ type: it.input, preventDefault: noop, stopPropagation: noop });
+        } else {
+          var k = function (type) {
+            return { type: type, keyCode: it.keyCode, which: it.keyCode, charCode: 0, key: it.key, code: it.code,
+                     altKey: it.altKey, ctrlKey: it.ctrlKey, metaKey: it.metaKey, shiftKey: it.shiftKey, repeat: false,
+                     isComposing: false, target: t.HtmlArea, srcElement: t.HtmlArea,
+                     preventDefault: noop, stopPropagation: noop, stopImmediatePropagation: noop,
+                     getModifierState: function () { return false; } };
+          };
+          t.onKeyDown(k('keydown'));
+          t.onKeyUp(k('keyup'));
+        }
+        X.stats.replayed++;
+      } catch (e) { fail('replay', e); }
+    }
   }
 
   function recompose(t, e) {
