@@ -61,6 +61,13 @@ class WebViewGateDeviceTest {
 
     private fun waitTag(tag: String, ms: Long = 15_000) = compose.waitUntil(ms) { has(tag) }
 
+    /** androidx.test's own activities still alive in the test APK's task (evidence for the "away" step) */
+    private fun testActivities(): String =
+        Regex("""ActivityRecord\{\w+ u0 [\w.]+/androidx\.test\.core\.app\.InstrumentationActivityInvoker\$(\w+)""")
+            .findAll(GateKit.shell("dumpsys activity activities")).map { it.value.substringAfterLast('$') + "@" +
+                it.value.substringAfter("ActivityRecord{").substringBefore(' ') }.distinct().joinToString(", ")
+            .ifEmpty { "none" }
+
     // merged tree: a Button's label is merged into the button node that carries the tag
     private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag)
 
@@ -125,12 +132,21 @@ class WebViewGateDeviceTest {
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use { sc ->
             waitTag(WebViewGateTags.SCREEN)
             assertEquals(before, editorOpens.get())
-            sc.moveToState(Lifecycle.State.STARTED)    // the user is on Google Play: the screen is paused
+            // the user is on Google Play, a full-screen app: the screen is STOPPED (CREATED). Not moveToState(STARTED):
+            // androidx.test pauses with a see-through EmptyFloatingActivity in the test APK's task, and when the
+            // previous scenario's opaque EmptyActivity is still in that task (its finish arrives late on a busy
+            // API 36 image), the screen is first stopped, then restarted to the STARTED stage under the floating
+            // activity - a stage ActivityScenario cannot map, so it waited 45 s and failed "Activity never becomes
+            // requested state [STARTED] (last lifecycle transition = STARTED)" (build runs 47849436878 on main
+            // be9aeb2, 47935497244 on 03c57b6; logcat: EmptyActivity finish 0.8 s AFTER the floating START). An
+            // opaque EmptyActivity on top keeps the screen stopped whatever the old one does.
+            GateKit.record("return", "testActivitiesBeforeAway", testActivities())
+            sc.moveToState(Lifecycle.State.CREATED)
             now = GateKit.status("136.0.7103.125")      // ... and updates Android System WebView there
-            // paused (another window has focus, so Compose test lookups see no hierarchy): the counter tells
+            // stopped (another app covers it, so Compose test lookups see no hierarchy): the counter tells
             Thread.sleep(1_500)
             GateKit.inst.waitForIdleSync()
-            assertEquals("paused: nothing re-checked yet", before, editorOpens.get())
+            assertEquals("away: nothing re-checked yet", before, editorOpens.get())
             sc.moveToState(Lifecycle.State.RESUMED)    // back to Xrero Office
             waitTag(EDITOR_TAG)
             assertEquals("the editor opens once", before + 1, editorOpens.get())
