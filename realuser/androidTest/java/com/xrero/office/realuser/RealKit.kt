@@ -246,25 +246,33 @@ object Ui {
      * Open with. Returns how the app was reached ("open-with" | "tap" | null when no Xrero Office target showed).
      */
     fun openWith(row: UiObject2, name: String, log: StringBuilder, shotPrefix: String, shots: MutableList<String>): String? {
-        try {
-            row.longClick()
-        } catch (e: StaleObjectException) {
-            (find(text(name), 3_000) ?: return null).longClick()
-        }
-        sleep(800)
-        val more = find(re("more options|المزيد من الخيارات"), 5_000, desc = true)
         var how: String? = null
-        if (more != null && clickFresh(re("more options|المزيد من الخيارات"), 5_000, desc = true)) {
-            val ow = find(re("^open with$|^فتح باستخدام$"), 5_000)
-            if (ow != null) {
-                shots += Report.shot("$shotPrefix-menu")
-                if (!clickFresh(re("^open with$|^فتح باستخدام$"), 5_000)) return null
-                how = "open-with"
-            } else {
+        // A long-press that did not select the file leaves the folder's own menu behind More options (New folder,
+        // Sort by..., no Open with): real-user run 47776416885, phone A2.2. The long-press is tried once more then.
+        for (attempt in 1..2) {
+            try {
+                (if (attempt == 1) row else find(text(name), 3_000) ?: return null).longClick()
+            } catch (e: StaleObjectException) {
+                (find(text(name), 3_000) ?: return null).longClick()
+            }
+            sleep(800)
+            val more = find(re("more options|المزيد من الخيارات"), 5_000, desc = true)
+            if (more != null && clickFresh(re("more options|المزيد من الخيارات"), 5_000, desc = true)) {
+                val ow = find(re("^open with$|^فتح باستخدام$"), 5_000)
+                if (ow != null) {
+                    shots += Report.shot("$shotPrefix-menu")
+                    if (!clickFresh(re("^open with$|^فتح باستخدام$"), 5_000)) return null
+                    how = "open-with"
+                    break
+                }
                 log.append("no 'Open with' in the menu: ${dump().take(400)}. ")
                 dev.pressBack()
+            } else log.append("no 'More options' after the long-press. ")
+            if (attempt == 1) {
+                log.append("Long-press again. ")
+                sleep(800)
             }
-        } else log.append("no 'More options' after the long-press. ")
+        }
         if (how == null) {
             dev.pressBack()
             sleep(500)
