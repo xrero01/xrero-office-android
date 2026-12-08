@@ -165,6 +165,24 @@ did not select it.
   order.
 - `private_CheckRangeOnReset` (text wrapping around a table in a range reset) is not mirrored.
 - The review change bar and review marks follow the mirrored bounds.
+- Two meanings of left and right on a right-to-left table. Insert column Left / Right is VISUAL (the add-column
+  edit flips `bBefore`). The cell-border Left / Right buttons, the left / right cell margins and the table alignment
+  and indent in table settings keep the engine's LOGICAL meaning (Word also keeps logical start / end for borders
+  and margins), so on a right-to-left table they change the side visually opposite to their label. iOS and Windows
+  should make the same choice; relabelling them start / end is a later UI change, not part of this patch.
+- The Builder API `ApiTable.AddColumn` follows the same visual flip of `bBefore` (unreachable today: plugins and
+  macros are off).
+- Ruler snapping is logical: a border dragged 5 mm on the ruler moved about 4 mm in the layout check (the snap point
+  is the logical one).
+- Changed but not exercised by any test yet: the draw / erase-table pen (`GetDrawLine`, `DrawTableCells` wrappers),
+  cells with vertical text (`vtext-*` edits), PDF export and print of a right-to-left table, and the touch
+  column-resize handles on a device. Arrow keys, column select, insert column / row, merged cells and border drag
+  are proven in headless Chromium on the packaged web folder only; on a device only tap, Tab, typing, Bold, Select
+  All, save and the picture checks are proven.
+- The device test waits for the typed text before it turns Bold on. Without that wait, Bold can land inside the
+  typed sentence on slow emulators: that is the pre-existing typing-order race seen in
+  `EngineSpikeTest#b_typingSafetyEnglishBlank` and `#m_keysWhileTheEngineIsBusyAreNotLost` on main, not a part-2
+  defect.
 
 ## Status and evidence (Android)
 
@@ -178,6 +196,17 @@ The sections above stay valid whatever the verdict. For the final verdict and th
   - the engine without part 2: the order and pixel checks fail (`--expect defect`);
   - 11 left-to-right documents drawn identically;
   - minutes.docx: the device test's tap lands in cell 0 with the fix and cell 1 without.
-- CI: the expect=fail proof of `RtlTablesTest#rightToLeftTablesAreDrawnMirrored` on main's editor, then one normal
-  build run with the fix (engine + rtl-tables modules) and one web-roundtrip run. See the spike report for the run
-  URLs and results.
+- CI (xrero01/xrero-office-android):
+  - expect=fail proof of `RtlTablesTest#rightToLeftTablesAreDrawnMirrored` on main's editor (77163ca):
+    https://github.com/xrero01/xrero-office-android/actions/runs/47883520120 - the announced test failed on the API 36
+    phone and tablet for the announced reason (no patch, cell order left to right, the right-edge tap in the LAST
+    cell). The verdict job is red only from unannounced pre-existing failures (planned LifecycleKill kills,
+    h_gboard rotation, b_ / m_ typing-order race).
+  - round 1 green (e36dcf6, modules engine,rtl-tables): https://github.com/xrero01/xrero-office-android/actions/runs/47922560623
+  - web-roundtrip (4dcf818, 19/19, «المنتج» rightmost): https://github.com/xrero01/xrero-office-android/actions/runs/47901651207
+  - expect=fail proof of `RtlTablesTest#pictureInRightToLeftCellIsDrawnWholeAndTappable` on the round-1 engine
+    (2c3964d): https://github.com/xrero01/xrero-office-android/actions/runs/47943538153 - the announced test failed on
+    the API 36 phone and tablet with all three `[picture]` checks failing and no `[setup]` check failing; red verdict
+    again only from the same unannounced pre-existing failures.
+  - round 2 (cell-bounds) final green run on the branch head with every module: see the commit that records it and
+    the spike report.
