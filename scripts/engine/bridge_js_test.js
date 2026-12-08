@@ -767,6 +767,45 @@ async function idleSnapshotTests(cfg0) {
   await polls(3);
   ok(e.snaps().length === 0 && e.msgs().filter((m) => m.cmd === 'log' && /snapshot \(idle\): off - the engine has no undo history/.test(m.m)).length === 1,
      'idle snapshot: no undo history to watch - off, one log line');
+
+  // what each idle snapshot cost is kept for the tests (window.__xrIdleRuns); no hold unless a test asks for one
+  e = editor();
+  await shown(e);
+  e.st.costMs = 120;
+  e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.st.serializes > 0, 2000);
+  const runs = e.W.__xrIdleRuns || [];
+  ok(runs.length === 1 && runs[0].ms === 120 && /^sent/.test(runs[0].r) && runs[0].wait === 1000,
+     'idle snapshot: its cost is recorded (__xrIdleRuns) ' + JSON.stringify(runs));
+  ok(e.W.__xrIdleHeld === undefined && !e.msgs().some((m) => m.cmd === 'log' && /holding the page/.test(m.m)),
+     'idle snapshot: the page is never held without the test hold');
+  // tests only: __xrIdleOff keeps it from starting (the perf test's A/B); cleared, it goes
+  e = editor();
+  await shown(e);
+  e.W.__xrIdleOff = true;
+  e.edit();
+  await polls();
+  e.t.clock.t += 3000;
+  await polls(3);
+  ok(e.st.serializes === 0, 'idle snapshot: none while the test switch __xrIdleOff is on');
+  e.W.__xrIdleOff = false;
+  await until(() => e.st.serializes > 0, 2000);
+  ok(e.st.serializes === 1, 'idle snapshot: taken once the test switch is off again');
+  // tests only: __xrIdleHoldMs holds the page's main thread after a sent snapshot, said in the log before the hold
+  e = editor();
+  await shown(e);
+  e.W.__xrIdleHoldMs = 40;
+  e.edit();
+  await polls();
+  e.t.clock.t += 1100;
+  await until(() => e.st.serializes > 0, 2000);
+  const held = e.W.__xrIdleHeld || [];
+  const logs = e.msgs().filter((m) => m.cmd === 'log').map((m) => m.m);
+  ok(held.length === 1 && held[0][1] - held[0][0] >= 40 && logs.some((m) => /^snapshot \(idle\): holding the page 40 ms \(test\)$/.test(m)),
+     'idle snapshot: the test hold holds the page and says so first ' + JSON.stringify(held));
+  ok((e.W.__xrIdleRuns || [])[0].wait === 1000, 'idle snapshot: the test hold is not counted in the wait before the next one');
 }
 
 (async () => {

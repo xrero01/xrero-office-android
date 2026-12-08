@@ -376,22 +376,108 @@ class EngineSpikeTest {
         return -1
     }
 
-    private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
+    /**
+     * fix/warm-page round 2 (review): typing-safety while the page's idle snapshot (F-032 part 2, xr-bridge-android.js
+     * idleTick) holds the page's main thread. The snapshot runs asc_nativeGetFile3 on that thread once the typing
+     * stopped for 1 s; it took 67-1021 ms on the CI emulators (2313 ms once on API 33 / WebView 109), so a user who
+     * types again right then types into a page that cannot run. Here the page holds its main thread [IDLE_HOLD_MS]
+     * after each idle snapshot (a test-only hold, longer than any measured snapshot), and the Arabic / English sentence
+     * with its 5 Enters, then (after Bold) the last word, are each sent while the page is held - the keys queue behind
+     * the held page and must all arrive, in order. Then Select All, the save, and the saved file
+     * (xr-typing-<lang>-held.docx, checked by scripts/engine/check_engine.py like every round).
+     */
+    @Test
+    fun s_typingSafetyWhileAnIdleSnapshotHoldsThePage() {
+        val failures = ArrayList<String>()
+        for (lang in listOf("en", "ar")) {
+            try {
+                typingRound(lang, 1, held = true)
+            } catch (e: AssertionError) {
+                failures += "$lang: ${e.message}"
+            }
+        }
+        Results.put("typing.held.failed", JSONArray(failures))
+        assertTrue("typing-safety while an idle snapshot holds the page failed:
+" + failures.joinToString("
+"), failures.isEmpty())
+    }
+
+    /**
+     * fix/warm-page round 2 (review): what the idle snapshot costs the user. In a blank Word document and in the
+     * 6-page reading_6p.docx: a word, then the pause after which the page takes its idle snapshot, then ONE key typed
+     * [PAUSE_MS] after the word reached the document (the idle snapshot starts 1.0-1.25 s after the last change), and
+     * the time until that key is in the document ("first key after a pause"). The cycles alternate between the idle
+     * snapshot on and off (window.__xrIdleOff, test only) in the same document: the A/B of the same page. Records the
+     * cost of every idle snapshot (window.__xrIdleRuns). Measures only; asserts that every key arrived and that the idle
+     * snapshot ran. The numbers and the budget: docs/perf/PERF.md "Idle snapshot (F-032 part 2)".
+     */
+    @Test
+    fun t_idleSnapshotCostAndTheFirstKeyAfterAPause() {
+        val delay = corpus().optInt("keyDelayMs", 60)
+        val docs = listOf(Kit.blank(OfficeKind.WORD, "en", "xr-idle-perf-blank"), Kit.fixture("reading_6p.docx"))
+        val summary = JSONObject()
+        Ime.select()
+        for (f in docs) {
+            val key = "idlePerf.${f.nameWithoutExtension.replace('-', '_')}"
+            Kit.open(f, "en").use { d ->
+                d.waitReady()
+                var layer: Any? = null
+                runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+                assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+                focusEditor(d)
+                val on = JSONArray()
+                val off = JSONArray()
+                for (c in 0 until IDLE_PERF_CYCLES) {
+                    val idleOn = c % 2 == 0
+                    assertEquals("idle switch", "ok", d.js("window.__xrIdleOff=${!idleOn};return 'ok';"))
+                    val word = "zq$c "
+                    imeRun("idleperf-$c-word", JSONArray().put(JSONArray(listOf("commitText", word, 1))), delay)
+                    Kit.waitFor("'$word' in the document", 15_000, 20) { textHas(d, "zq$c") }
+                    Thread.sleep(PAUSE_MS)
+                    val mark = "kx$c"
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    imeRun("idleperf-$c-key", JSONArray().put(JSONArray(listOf("commitText", mark, 1))), delay)
+                    Kit.waitFor("'$mark' in the document", 15_000, 5) { textHas(d, mark) }
+                    (if (idleOn) on else off).put(android.os.SystemClock.elapsedRealtime() - t0)
+                }
+                val runs = JSONArray(d.js("return JSON.stringify(window.__xrIdleRuns||[]);")?.toString() ?: "[]")
+                val sent = (0 until runs.length()).map { runs.getJSONObject(it) }.filter { it.optString("r").startsWith("sent") }
+                val costs = JSONArray(sent.map { it.optLong("ms") })
+                val r = JSONObject().put("firstKeyMsIdleOn", on).put("firstKeyMsIdleOff", off).put("snapshotMs", costs).put("runs", runs)
+                Results.put(key, r)
+                summary.put(f.name, r)
+                android.util.Log.i("XrPerf", "idle snapshot ${f.name}: $r")
+                d.keepLog("idle-perf-${f.name}")
+                assertTrue("the idle snapshot ran in ${f.name} (runs $runs)", costs.length() > 0)
+            }
+        }
+        File(Kit.out, "idle-perf.json").writeText(summary.toString(1))
+    }
+
+    /** the Word document's text holds [s] */
+    private fun textHas(d: Doc, s: String): Boolean =
+        d.js("var ld=window.__xrApi&&__xrApi.WordControl&&__xrApi.WordControl.m_oLogicDocument;" +
+            "return ld&&ld.GetText?String(ld.GetText()):'';")?.toString()?.lowercase()?.contains(s.lowercase()) == true
+
+    /** [held]: every part after the first is typed while the page's idle snapshot holds its main thread (#s_) */
+    private fun typingRound(lang: String, round: Int, warm: Boolean = false, held: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
-        val tag = if (warm) "$lang-warm" else if (round == 1) lang else "$lang-r$round"
+        val tag = if (held) "$lang-held" else if (warm) "$lang-warm" else if (round == 1) lang else "$lang-r$round"
         val name = "xr-typing-$tag"
         val f = Kit.blank(OfficeKind.WORD, seq.getString("blank"), name)
         Ime.select()
         val home = if (warm) Kit.warmHome(lang) else null
         try {
-            typingIn(f, lang, tag, name, seq, delay, warm)
+            typingIn(f, lang, tag, name, seq, delay, warm, held)
         } finally {
             home?.let { Kit.closeHome(it) }
         }
     }
 
-    private fun typingIn(f: File, lang: String, tag: String, name: String, seq: JSONObject, delay: Int, warm: Boolean) {
+    private fun typingIn(
+        f: File, lang: String, tag: String, name: String, seq: JSONObject, delay: Int, warm: Boolean, held: Boolean = false,
+    ) {
         Kit.open(f, lang).use { d ->
             d.waitReady()
             val adopted = d.main { it.engine!!.adopted }
@@ -408,11 +494,23 @@ class EngineSpikeTest {
             val parts = seq.getJSONArray("parts")
             val reports = JSONArray()
             val partStarts = JSONArray()
+            // #s_: the page holds its main thread IDLE_HOLD_MS after each idle snapshot (xr-bridge-android.js idleTick)
+            if (held) assertEquals("the test hold set", "ok", d.js("window.__xrIdleHoldMs=$IDLE_HOLD_MS;return 'ok';"))
+            val heldParts = ArrayList<Int>()
             for (i in 0 until parts.length()) {
                 if (i == parts.length() - 1) {
                     // Bold through the bridge (the native Bold of M4/M5 calls the same hook), then the last word
                     val r = d.js("return window.__xrToggle ? __xrToggle('bold', false) : 'no toggle';")
                     assertEquals("Bold toggle", "ok", r)
+                }
+                if (held && i > 0) {
+                    // the user stopped typing: the page takes its idle snapshot and then cannot run for IDLE_HOLD_MS.
+                    // Its log line is posted just before the hold, so the next keys go out while the page is held.
+                    val before = d.log().count { it.contains(HOLD_LINE) }
+                    Kit.waitFor("the page's idle snapshot holds the page (before part $i)", 15_000, 20) {
+                        d.log().count { it.contains(HOLD_LINE) } > before
+                    }
+                    heldParts += i
                 }
                 partStarts.put(System.currentTimeMillis())
                 val rep = imeRun("typing-$tag-part$i", parts.getJSONObject(i).getJSONArray("steps"), delay)
@@ -421,6 +519,22 @@ class EngineSpikeTest {
                 assertTrue("keyboard replay failed: $rep".take(800), rep.optBoolean("ok"))
             }
             Results.put("typing.$tag.keyboard", reports)
+            if (held) {
+                // each held part's first keys went out while the page was held (wall clock of the same device)
+                val holds = JSONArray(d.js("return JSON.stringify(window.__xrIdleHeld||[]);")?.toString() ?: "[]")
+                val runs = d.js("return JSON.stringify(window.__xrIdleRuns||[]);")?.toString()
+                Results.put("typing.$tag.holds", holds)
+                Results.put("typing.$tag.idleRuns", runs)
+                Results.put("typing.$tag.heldPartStarts", JSONArray(heldParts.map { partStarts.getLong(it) }))
+                for (i in heldParts) {
+                    val at = partStarts.getLong(i)
+                    val inside = (0 until holds.length()).any { k ->
+                        val h = holds.getJSONArray(k)
+                        at >= h.getLong(0) - CLOCK_SLACK_MS && at < h.getLong(1)
+                    }
+                    assertTrue("precondition: part $i's keys started at $at, while the page was held ($holds)", inside)
+                }
+            }
             val expect = (0 until seq.getJSONArray("expect").length()).map { seq.getJSONArray("expect").getString(it) }
             // the document settles (the engine types the last calls asynchronously)
             runCatching {
@@ -996,6 +1110,17 @@ class EngineSpikeTest {
     companion object {
         /** typing-safety rounds per language */
         const val ROUNDS = 3
+
+        /** #s_: how long the page holds its main thread after each idle snapshot (above the longest measured, 2313 ms) */
+        const val IDLE_HOLD_MS = 2_500L
+        /** #s_: the page's log line just before the hold (xr-bridge-android.js idleTick) */
+        const val HOLD_LINE = "snapshot (idle): holding the page"
+        /** #s_: the page's Date.now() and the test's currentTimeMillis are the same device clock; ms of slack */
+        const val CLOCK_SLACK_MS = 50L
+        /** #t_: the pause before the measured key; the idle snapshot starts 1000-1250 ms after the last change */
+        const val PAUSE_MS = 1_150L
+        /** #t_: cycles per document (even = idle snapshot on, odd = off) */
+        const val IDLE_PERF_CYCLES = 8
 
         /** EngineSpikeTest#q: how long the page's read of the document is held, so the Back comes while it opens */
         const val OPEN_HELD_MS = 6_000L

@@ -162,7 +162,8 @@ else
   fi
   if has typing; then
     adb shell am force-stop $PKG
-    run typing -e class com.xrero.office.engine.EngineSpikeTest#b_typingSafetyEnglishBlank,com.xrero.office.engine.EngineSpikeTest#c_typingSafetyArabicBlank
+    # + typing while the idle snapshot holds the page (#s_) and its cost / the first key after a pause (#t_), F-032 part 2
+    run typing -e class com.xrero.office.engine.EngineSpikeTest#b_typingSafetyEnglishBlank,com.xrero.office.engine.EngineSpikeTest#c_typingSafetyArabicBlank,com.xrero.office.engine.EngineSpikeTest#s_typingSafetyWhileAnIdleSnapshotHoldsThePage,com.xrero.office.engine.EngineSpikeTest#t_idleSnapshotCostAndTheFirstKeyAfterAPause
   fi
   if has clipboard; then
     adb shell am force-stop $PKG

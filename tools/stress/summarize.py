@@ -29,7 +29,7 @@ def main():
     lines = ["# Stress + lifecycle (tools/stress)", ""]
     if a.subject:
         lines += [f"Subject: {a.subject}", ""]
-    lines += ["| API | suite | PASS | FAIL | ERROR | SKIP | INFO | folder |", "|---|---|---|---|---|---|---|---|"]
+    lines += ["| API | suite | PASS | FAIL | ERROR | XFAIL | SKIP | INFO | folder |", "|---|---|---|---|---|---|---|---|---|"]
     failures = []
     for d in runs:
         c = {}
@@ -38,13 +38,19 @@ def main():
             if r["status"] in ("FAIL", "ERROR"):
                 failures.append({"api": d["api"], "suite": d["suite"], "dir": d["_dir"], **r})
         lines.append(f"| {d['api']} | {d['suite']} | {c.get('PASS', 0)} | {c.get('FAIL', 0)} | {c.get('ERROR', 0)} | "
-                     f"{c.get('SKIP', 0)} | {c.get('INFO', 0)} | {d['_dir']} |")
+                     f"{c.get('XFAIL', 0)} | {c.get('SKIP', 0)} | {c.get('INFO', 0)} | {d['_dir']} |")
     if not runs:
-        lines.append("| - | no results.json found | | | | | | |")
+        lines.append("| - | no results.json found | | | | | | | |")
     lines += ["", f"## FAIL / ERROR ({len(failures)})", ""]
     for f in failures:
         lines.append(f"- **API {f['api']} {f['suite']}** {f['scenario']} / {f['check']}: {f['detail'][:600]}"
                      + (f" (shots: {', '.join(f['dir'] + '/' + s for s in f['shots'])})" if f.get("shots") else ""))
+    # known failures (a ledger finding), never counted as passes; the run does not fail on them
+    lines += ["", "## XFAIL (known, in docs/qa/FINDINGS-LEDGER.md)", ""]
+    for d in runs:
+        for r in d["results"]:
+            if r["status"] == "XFAIL":
+                lines.append(f"- API {d['api']} {d['suite']} {r['scenario']} / {r['check']}: {r['detail'][:400]}")
     lines += ["", "## SKIP", ""]
     for d in runs:
         for r in d["results"]:

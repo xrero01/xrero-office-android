@@ -798,6 +798,7 @@
     }
     var now = clock();
     if (!sameKey(k, idle.key)) { idle.key = k; idle.since = now; return; }
+    if (window.__xrIdleOff === true) return;     // tests only: the A/B baseline of the perf test (EngineSpikeTest#t_)
     if (sameKey(k, idle.snapped) || now - idle.since < idle.wait || idleBlocked(a)) return;
     idle.snapped = k;
     var t = clock(), mine = idle;
@@ -814,6 +815,19 @@
     var ms = Math.round(clock() - t);
     idle.wait = Math.min(IDLE_MAX_MS, Math.max(IDLE_SNAP_MS, IDLE_COST_X * ms));
     if (/^sent/.test(r) || /failed/.test(r)) log('snapshot (idle): ' + r + ' in ' + ms + ' ms');
+    // what each one cost the page's main thread (wall clock, read by the perf / typing tests; the last 20 only)
+    var runs = window.__xrIdleRuns || (window.__xrIdleRuns = []);
+    runs.push({ at: Date.now(), ms: ms, r: String(r).slice(0, 40), wait: idle.wait });
+    if (runs.length > 20) runs.shift();
+    // tests only (EngineSpikeTest#s_): the main thread held longer, as by a snapshot of a big document on a slow
+    // phone, so the keyboard's keys arrive while the page cannot run. Never set by the app. Not counted in the wait.
+    var hold = +window.__xrIdleHoldMs || 0;
+    if (hold > 0 && /^sent/.test(r)) {
+      var h0 = Date.now();
+      log('snapshot (idle): holding the page ' + hold + ' ms (test)');
+      while (Date.now() - h0 < hold) { /* the page's main thread is busy, as during a long snapshot */ }
+      (window.__xrIdleHeld || (window.__xrIdleHeld = [])).push([h0, Date.now()]);
+    }
   }
   function idleStart() {
     if (idle || !IDLE_WORD) return;
