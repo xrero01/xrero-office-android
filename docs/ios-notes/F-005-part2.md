@@ -182,7 +182,15 @@ did not select it.
 - The device test waits for the typed text before it turns Bold on. Without that wait, Bold can land inside the
   typed sentence on slow emulators: that is the pre-existing typing-order race seen in
   `EngineSpikeTest#b_typingSafetyEnglishBlank` and `#m_keysWhileTheEngineIsBusyAreNotLost` on main, not a part-2
-  defect.
+  defect. Evidence that part 2 is not involved in the blank-document typing failures: every part-2 edit sits in
+  `word/Editor/Table.js`, `Table/TableRecalculate.js`, `Table/TableCell.js` (CTableCell.GetPageBounds) or on
+  `CTable.prototype` (checked against the sdkjs 9.4 source: the 12 `updown` anchors are all in Table.js), and a blank
+  document has no table, so none of that code runs while typing there. Main's own build 47849436878 (no part 2)
+  shows the same signatures on the API 36 tablet: 'Bol' + 'Bold' (64 characters for 61 typed) and 'Bo' + 'Bold' (63),
+  and 'مرحبا بالعالمBold' on API 33. The race itself (Enters held while the engine was busy were replayed by a 30 ms
+  poll, so text that arrived as the engine freed went in first) is fixed in `web-android/xr-android-input.js` on this
+  branch: the held events are replayed in the task that ends the long action (node test
+  `scripts/engine/input_layer_test.js`, which fails without the fix; device test `EngineSpikeTest#m2_...`).
 
 ## Status and evidence (Android)
 
