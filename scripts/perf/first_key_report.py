@@ -50,9 +50,9 @@ def parse_run(r):
         if sent and isinstance(sent[0], (int, float)):
             o["firstKeyAtMs"] = sent[0]
     for line in r.get("log", []):
-        m = re.match(r"shown: .*; by (a drawn frame|the 1 s timer)", line)
+        m = re.match(r"shown: .*; by (a drawn frame|the \d+ s timer)", line)
         if m:
-            o["shownByTimer"] = 1 if m.group(1) == "the 1 s timer" else 0
+            o["shownByTimer"] = 0 if m.group(1) == "a drawn frame" else 1
         m = re.match(r"styles: the style gallery built (-?\d+) ms after the document was shown \((\d+) ms", line)
         if m:
             o["stylesAtMs"] = int(m.group(1))
