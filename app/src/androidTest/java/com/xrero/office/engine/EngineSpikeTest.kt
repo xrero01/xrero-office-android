@@ -397,9 +397,7 @@ class EngineSpikeTest {
             }
         }
         Results.put("typing.held.failed", JSONArray(failures))
-        assertTrue("typing-safety while an idle snapshot holds the page failed:
-" + failures.joinToString("
-"), failures.isEmpty())
+        assertTrue("typing-safety while an idle snapshot holds the page failed:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
     /**
@@ -414,7 +412,10 @@ class EngineSpikeTest {
     @Test
     fun t_idleSnapshotCostAndTheFirstKeyAfterAPause() {
         val delay = corpus().optInt("keyDelayMs", 60)
-        val docs = listOf(Kit.blank(OfficeKind.WORD, "en", "xr-idle-perf-blank"), Kit.fixture("reading_6p.docx"))
+        // a copy of reading_6p.docx under its own name: the transports / open tests read reading_6p.docx itself
+        val sixPages = File(com.xrero.office.editor.Blanks.documents(Kit.app), "xr-idle-perf-6p.docx")
+            .apply { writeBytes(Kit.fixture("reading_6p.docx").readBytes()) }
+        val docs = listOf(Kit.blank(OfficeKind.WORD, "en", "xr-idle-perf-blank"), sixPages)
         val summary = JSONObject()
         Ime.select()
         for (f in docs) {
