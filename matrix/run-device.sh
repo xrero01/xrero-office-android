@@ -152,6 +152,13 @@ for sc in "${CELLS[@]}"; do
   fi
   adb shell pm clear $PKG >/dev/null 2>&1
   adb shell appops set $PKG WRITE_SETTINGS allow || true
+  # TEST ONLY (matrix.yml input gboard_reset -> XR_GBOARD_RESET=true): Gboard starts again from its own defaults (only
+  # the language it picks itself, before MatrixSetup adds ar-AE to the phone), so MatrixSetup has to add Arabic in
+  # Gboard's "Add keyboard" list - the path of the list race (setup.json info addArabic says which way it went)
+  if [ "${XR_GBOARD_RESET:-false}" = "true" ]; then
+    log "$ID: TEST ONLY - Gboard's data cleared: $(adb shell pm clear com.google.android.inputmethod.latin 2>&1 | tr -d '\r')"
+    sleep 3
+  fi
   adb logcat -c || true
   instrument "$ID" "$DEST" setup MatrixSetup 900 -e locales "$LOCALES" -e night "$NIGHT" -e font "$FONT"
   adb shell am force-stop $PKG

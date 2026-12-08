@@ -42,6 +42,9 @@ on:
       anr:
         description: "TEST ONLY - editors (e.g. word) whose every attempt gets a scripted 'isn't responding' dialog of another app over its keyboard steps (the INFRA path, matrix/README.md); empty = never"
         default: ""
+      gboard_reset:
+        description: "TEST ONLY - true = clear Gboard's data before each sub-cell, so MatrixSetup has to add Arabic in Gboard's own 'Add keyboard' list (the list-race path, matrix/README.md); false = never"
+        default: "false"
 
 permissions:
   contents: read
@@ -218,6 +221,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           XR_SCRIPTED_ANR: ${{ github.event.inputs.anr }}
+          XR_GBOARD_RESET: ${{ github.event.inputs.gboard_reset }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis_playstore
