@@ -502,12 +502,25 @@
   // page draws no frames; a page that has just joined the window can take longer for its first one - F-014: a cold
   // open's page joins it at 'loaded'). A frame that comes after the timer is still marked ('drawn'): the style gallery
   // waits for it (stylesAfterShown).
-  var shownBy = null;
+  // F-014 round 4: a page the app has put in a visible window (the 'inWindow' answer, asked right after 'loaded') waits
+  // for its frame up to FRAME_MAX_MS, not 1 s: a cold open's page joins the window at 'loaded' and its first draw there
+  // can take more than 1 s (software GL on the CI emulator, 2 GB profile up to 1.1 s), and 'ready' must not come
+  // before the document is drawn (F-017). A page that is not in a window (the signed-out editor behind the account
+  // wall, an app that does not answer) keeps the 1 s timer: it draws no frames.
+  var shownBy = null, inWindow = false, timerWhy = '';
+  var FRAME_MAX_MS = 5000;
   function afterPaint(fn) {
     var done = false, go = function (by) { if (!done) { done = true; fn(by); } };
     var raf = window.requestAnimationFrame;
     if (typeof raf === 'function') raf(function () { raf(function () { mark('drawn'); go('frame'); }); });
-    timer(function () { go('timer'); }, 1000);           // a hidden page draws no frames
+    var waited = 1000;
+    timer(function more() {
+      if (done) return;
+      if (inWindow && waited < FRAME_MAX_MS) { waited += 100; timer(more, 100); return; }
+      timerWhy = inWindow ? 'by the ' + Math.round(waited / 1000) + ' s timer: in the window, no frame drawn yet'
+                          : 'by the 1 s timer: no frame drawn yet';
+      go('timer');
+    }, 1000);                                            // a hidden page draws no frames
   }
   // ms of [a, b] covered by the intervals (union): how much of a stretch had a fetch in flight / a long task running
   function busy(iv, a, b) {
@@ -557,6 +570,10 @@
     readyStage = 1;
     mark('loaded');
     post({ cmd: 'ui', c: 'loaded', p: '' });
+    // after 'loaded' (the app puts a cold page in the window then): is the page in a visible window? (false / no answer:
+    // the 1 s timer as before)
+    inWindow = false;
+    call({ cmd: 'inWindow' }).then(function (v) { inWindow = v === true; }, function () {});
     var t0 = clock();
     (function check() {
       if (readyStage !== 1) return;
@@ -569,7 +586,7 @@
         shownBy = by;
         mark('shown');
         moving();
-        var how = by === 'frame' ? 'by a drawn frame' : 'by the 1 s timer: no frame drawn yet';
+        var how = by === 'frame' ? 'by a drawn frame' : (timerWhy || 'by the 1 s timer: no frame drawn yet');
         log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages +
                  '; ' + how + ')'
                : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
