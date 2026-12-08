@@ -39,8 +39,12 @@ class HostBridge(private val host: Host) {
         fun save(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun export(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun media(name: String, bytes: ByteArray)
-        /** F-002: the unsaved edits as the editor's own bytes, to keep on disk; `done(null)` once they are kept */
-        fun snapshot(name: String, bytes: ByteArray, done: (error: String?) -> Unit) = done("snapshots are not kept here")
+        /**
+         * F-002: the unsaved edits as the editor's own bytes, to keep on disk; `done(null)` once they are kept. No
+         * default: a default answer here silently refused every snapshot of a host that did not override it (B1, the
+         * pre-warmed page's host), so each host must say what it does with them.
+         */
+        fun snapshot(name: String, bytes: ByteArray, done: (error: String?) -> Unit)
         fun pick(filter: String, done: (answer: JSONObject?) -> Unit)
         fun ui(c: String, p: String)
         fun log(m: String)

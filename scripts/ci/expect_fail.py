@@ -14,7 +14,9 @@ artifacts, one folder per artifact name (download-artifact `name:` into DIR/<nam
 PASS only if all of these hold:
  1. every expect_failing regex (re.search on fq.Class#method) matches at least one failed test;
  2. every matched failure's message / stack matches expect_reason (re.search; empty = any reason);
- 3. no test outside expect_failing failed;
+ 3. no test outside expect_failing failed (a failure in a run that scripts/engine/run-engine-tests.sh quarantines - a
+    known open defect, quarantine.txt "QUARANTINED FAIL (<why>): <name>" next to instrument-<name>.txt, which does not
+    fail a normal run either - counts only when announced; otherwise the verdict lists it and does not count it);
  4. no test matching expect_failing passed in any leg (a skip is neutral);
  5. every failed step is a test-execution step on the allow-list (ALLOWED below; steps with step-level
     continue-on-error are ignored); a failure anywhere else - checkout, provenance, lint, assemble, download,
@@ -28,8 +30,9 @@ PASS only if all of these hold:
     ANY module, or a unit-test task that died without failing tests, means "failed differently": FAIL. (A Gradle step
     covers every module of settings.gradle.kts: the proof uploads every module's test results and reports.)
 Parsed: JUnit XML (**/test-results/**/*.xml), `am instrument -r` output (instrument*.txt; *.system-crash.txt is
-ignored - the repeat is authoritative; "Process crashed" is a failure of the test that was running), plain
-`am instrument` output ("N) method(fq.Class)").
+ignored - the repeat is authoritative; *.plannedkill.txt is ignored - a LifecycleKillTest run that reached the SIGKILL
+its own test planned, as in scripts/ci/crash_guard.py; "Process crashed" is a failure of the test that was running),
+plain `am instrument` output ("N) method(fq.Class)").
 """
 import argparse
 import glob
@@ -49,6 +52,9 @@ GRADLE_LOG = 'gradle-proof.log'
 UNIT_TASK = re.compile(r'^:(?P<mod>.+):test[A-Za-z0-9]*UnitTest$')
 GRADLE_TASK_FAILED = re.compile(r'^> Task (\S+) FAILED\s*$')
 GRADLE_EXEC_FAILED = re.compile(r"^Execution failed for task '([^']+)'\.?\s*$")
+# a line of quarantine.txt (scripts/engine/run-engine-tests.sh): the run instrument-<name>.txt next to it failed with a
+# known open defect and does not gate the run (rule 3)
+QUARANTINE = re.compile(r'^\s*QUARANTINED FAIL \(([^)]*)\): (\S+)\s*$')
 # step name -> kind. test: a test run on an emulator; gradle-test: a Gradle test step over every module (rule 7);
 # engine-combined: engine.yml's one Gradle step (tests + lint + APKs of every module), allowed only under rule 7 and
 # when no lint report has an Error / Fatal and both APKs exist; leg-expected: a checker of a leg's outputs, allowed
@@ -72,6 +78,7 @@ class Leg:
         self.passed = set()
         self.skipped = set()
         self.notes = []       # leg-level parse notes (crash without a running test, ...)
+        self.quarantined = {}  # test id -> (why, reason text): failed in a quarantined run, not counted unless announced
         self.dirs = []
 
 
@@ -170,18 +177,38 @@ def parse_instrument_plain(text, leg, src):
         leg.notes.append(f'{src}: the instrumentation crashed (plain output names no running test)')
 
 
+def quarantined_runs(d):
+    """{normalized path of instrument-<name>.txt: why} for every run a quarantine.txt under d names (rule 3)."""
+    out = {}
+    for q in glob.glob(os.path.join(d, '**', 'quarantine.txt'), recursive=True):
+        for line in pathlib.Path(q).read_text(encoding='utf-8', errors='replace').splitlines():
+            mo = QUARANTINE.match(line)
+            if mo:
+                out[os.path.normpath(os.path.join(os.path.dirname(q), f'instrument-{mo.group(2)}.txt'))] = mo.group(1)
+    return out
+
+
 def parse_leg_dir(d, leg):
     for p in sorted(glob.glob(os.path.join(d, '**', 'test-results', '**', '*.xml'), recursive=True)):
         rel = os.path.relpath(p, d).replace(os.sep, '/')
         parse_junit(p, leg, rel.split('/build/test-results/')[0] if '/build/test-results/' in rel else None)
+    quarantine = quarantined_runs(d)
     for p in sorted(glob.glob(os.path.join(d, '**', 'instrument*.txt'), recursive=True)):
-        if p.endswith('.system-crash.txt'):
+        if p.endswith('.system-crash.txt') or p.endswith('.plannedkill.txt'):
             continue
         text = pathlib.Path(p).read_text(encoding='utf-8', errors='replace')
+        why = quarantine.get(os.path.normpath(p))
+        into = leg if why is None else Leg(leg.job_id, leg.job, leg.name, leg.combo, leg.test_job)
         if 'INSTRUMENTATION_STATUS' in text:
-            parse_instrument_r(text, leg, p)
+            parse_instrument_r(text, into, p)
         else:
-            parse_instrument_plain(text, leg, p)
+            parse_instrument_plain(text, into, p)
+        if why is not None:
+            leg.passed |= into.passed
+            leg.skipped |= into.skipped
+            leg.notes += into.notes
+            for t, r in into.failed.items():
+                leg.quarantined[t] = (why, r)
 
 
 def gradle_failures(dirs):
@@ -323,6 +350,9 @@ def verdict(wf, jobs_api, art_root, expect_failing, expect_reason):
                 parse_leg_dir(d, leg)
     expected_hit = {r.pattern: [] for r in pats}
     for leg in legs:
+        # rule 3: a failure of a quarantined run counts only when announced (a proof of that very defect)
+        for t in [t for t in leg.quarantined if any(p.search(t) for p in pats)]:
+            leg.failed[t] = leg.quarantined.pop(t)[1]
         leg.expected = [t for t in leg.failed if any(p.search(t) for p in pats)]
         for t in leg.expected:
             for p in pats:
@@ -394,6 +424,10 @@ def markdown(ok, problems, lines, expect_failing, expect_reason):
         ft = ', '.join(('*' if t in leg.expected else '') + t for t in sorted(leg.failed)) or '-'
         st = ', '.join(s.get('name', '') for s in steps) or '-'
         out.append(f"| {leg.name} | {(leg.api or {}).get('conclusion', 'missing')} | {st} | {ft[:600]} | {len(leg.passed)} | {len(leg.skipped)} |")
+    q = [f'- {leg.name}: {t} ({why}): {r[:200]!r}' for leg, _s in lines for t, (why, r) in sorted(leg.quarantined.items())]
+    if q:
+        out += ['', '**Quarantined, not counted** (failed in a run scripts/engine/run-engine-tests.sh quarantines; a '
+                'normal run does not fail on it either):', ''] + q
     if problems:
         out += ['', '**Why not:**', ''] + [f'- {p}' for p in problems]
     return '\n'.join(out) + '\n'

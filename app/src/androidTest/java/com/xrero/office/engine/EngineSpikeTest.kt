@@ -299,6 +299,83 @@ class EngineSpikeTest {
         }
     }
 
+    /**
+     * Stress leaks (API 36, run 47776422829): after 200 open / close cycles the app process still held 2-3 CLOSED
+     * editor activities at every sample (Activities 1 -> 3/4, Views 9 + 11 per kept activity). Each one was kept 15-20 s
+     * after its Back by a delayed main-thread message that nobody took back: the chrome's "Still saving" check
+     * (EditorChromeSession.armSlowSave, 20 s: session -> bridge -> engine -> activity) and the engine's fallback for
+     * closing the files-layer session (EditorEngine.finishDestroy, IO_DRAIN_MS 15 s: the activity's 'closed'). Here a
+     * Word document opened in a pre-warmed page (Home's normal path, EditorWarmup) is closed with Back (save, then
+     * leave), and the destroyed activity must be collectable soon after its onDestroy: a forced GC every 250 ms, the
+     * activity gone within [RELEASED_MS]. Before the fix it stayed reachable for at least 15 s.
+     */
+    @Test
+    fun r_aClosedPreWarmedEditorIsReleasedSoonAfterBack() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-released")
+        val home = Kit.warmHome("en")
+        try {
+            val closed = openAndBack(f)
+            val heldMs = releasedAfter(closed.activity, closed.destroyedAt, HELD_RECORD_MS)
+            Results.put("released.adopted", closed.adopted)
+            Results.put("released.backToDestroyMs", closed.backToDestroyMs)
+            Results.put("released.heldAfterDestroyMs", heldMs)
+            Results.put("released.log", JSONArray(closed.log))
+            assertTrue("the editor took the warm page (${EditorWarmup.lastLog})", closed.adopted)
+            assertTrue(
+                "the closed editor activity is still held ${if (heldMs < 0) "more than $HELD_RECORD_MS" else "$heldMs"} ms " +
+                    "after its onDestroy (allowed: $RELEASED_MS ms) - something of the closed editor still refers to it; " +
+                    "log: ${closed.log}",
+                heldMs in 0..RELEASED_MS,
+            )
+        } finally {
+            Kit.closeHome(home)
+        }
+    }
+
+    /** what [openAndBack] leaves: the closed activity only through a weak reference */
+    private class Closed(
+        val activity: java.lang.ref.WeakReference<EditorActivity>,
+        val adopted: Boolean,
+        val destroyedAt: Long,
+        val backToDestroyMs: Long,
+        val log: List<String>,
+    )
+
+    /**
+     * Opens [f] (the warm page takes it), Back, waits for onDestroy. Its own frame holds the activity strongly: once it
+     * returned only the weak reference is left (the debug app keeps locals alive to the end of their method).
+     */
+    private fun openAndBack(f: File): Closed {
+        val d = Kit.open(f, "en")
+        d.waitReady()
+        val adopted = d.main { it.engine!!.adopted }
+        val e = d.engine()
+        val from = d.log().size
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        d.main { it.onBackPressedDispatcher.onBackPressed() }     // Back: the chrome saves if changed, then leaves
+        var lines: List<String> = emptyList()
+        try {
+            Kit.waitFor("the editor destroyed after Back", 30_000, 50) { d.main { it.isDestroyed } }
+        } finally {
+            lines = d.main { e.logSnapshot() }.drop(from).takeLast(12)
+        }
+        val at = android.os.SystemClock.elapsedRealtime()
+        return Closed(java.lang.ref.WeakReference(d.activity), adopted, at, at - t0, lines)
+    }
+
+    /** ms after [destroyedAt] when [ref] was cleared by a forced GC; -1 when it was still held after [limitMs] */
+    private fun releasedAfter(ref: java.lang.ref.WeakReference<*>, destroyedAt: Long, limitMs: Long): Long {
+        val end = destroyedAt + limitMs
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            Runtime.getRuntime().gc()
+            System.runFinalization()
+            Runtime.getRuntime().gc()
+            if (ref.get() == null) return android.os.SystemClock.elapsedRealtime() - destroyedAt
+            Thread.sleep(250)
+        }
+        return -1
+    }
+
     private fun typingRound(lang: String, round: Int, warm: Boolean = false) {
         val seq = corpus().getJSONObject("sequences").getJSONObject(lang)
         val delay = corpus().optInt("keyDelayMs", 60)
@@ -941,6 +1018,13 @@ class EngineSpikeTest {
 
         /** EngineSpikeTest#q: how long the page's read of the document is held, so the Back comes while it opens */
         const val OPEN_HELD_MS = 6_000L
+        /**
+         * #r: a closed editor activity must be collectable this soon after its onDestroy. The stress leaks suite counts
+         * activities ~5 s after the last Back (tools/stress/run_suite.py s6_leaks: Back, 2 s, two forced GCs).
+         */
+        const val RELEASED_MS = 5_000L
+        /** #r: how long the test keeps forcing GCs to record how long a closed activity was really held */
+        const val HELD_RECORD_MS = 30_000L
         /**
          * #q: the editor frame as in the middle of sdkjs's boot (ui run 47720113773): no editor api yet (window.Asc,
          * window.editor), and sdkjs's save entry there already, throwing what it threw then. [BOOTED_AGAIN] puts it back.

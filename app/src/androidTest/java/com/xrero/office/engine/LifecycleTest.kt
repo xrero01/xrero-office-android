@@ -99,11 +99,32 @@ class LifecycleTest {
     @Test
     fun a2_homeSnapshotBeforeOnStopArabic() = homeSnapshot("a2", "ar", "xr-life-home-ar", "حفظ عند الخروج")
 
-    private fun homeSnapshot(key: String, lang: String, name: String, text: String) {
+    /**
+     * B1 (fix/warm-page): (a) for a document opened in the PRE-WARMED page (EditorWarmup) - the normal open from Home.
+     * The warm page's bridge host (EditorWarmup.WarmHost) is the page's only host for its whole life, and it did not
+     * pass 'snapshot' on: "bridge: command 2 failed: snapshots are not kept here", no snapshot on disk, and a process
+     * killed 1 s after Home lost every typed word (stress run 47776422829, API 36, 3-background-kill-1s: 0 of 40).
+     */
+    @Test
+    fun a3_homeSnapshotInAPreWarmedEditor() = homeSnapshot("a3", "en", "xr-life-home-warm", "Kept from the warm page", warm = true)
+
+    private fun homeSnapshot(key: String, lang: String, name: String, text: String, warm: Boolean = false) {
         val f = Kit.blank(OfficeKind.WORD, lang, name)
         Ime.select()
+        val home = if (warm) Kit.warmHome(lang) else null
+        try {
+            homeSnapshotIn(f, key, lang, name, text, warm)
+        } finally {
+            home?.let { Kit.closeHome(it) }
+        }
+    }
+
+    private fun homeSnapshotIn(f: File, key: String, lang: String, name: String, text: String, warm: Boolean) {
         Kit.open(f, lang).use { d ->
             d.waitReady()
+            val adopted = d.main { it.engine!!.adopted }
+            Results.put("$key.prewarmed", adopted)
+            if (warm) assertTrue("the editor took over the pre-warmed page (${com.xrero.office.editor.EditorWarmup.lastLog})", adopted)
             Life.focusEditor(d)
             Life.commit(d, name, text)
             Life.waitFirstParagraph(d, text)

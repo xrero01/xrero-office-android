@@ -761,6 +761,17 @@ def slope(points):
     return sum((x - mx) * (y - my) for x, y in points) / den if den else None
 
 
+def devtools_targets(run):
+    """The app WebView's DevTools targets now (one /json call): (pages, kinds). pages = targets of type 'page' - a
+    WebView's document; the pre-warmed Word page that Home keeps behind it (EditorWarmup, F-014) is one. kinds = 'type
+    name' of EVERY target, for the record: a page's dedicated worker - the warm page starts its x2t worker at once
+    (web-android/xr-bridge-android.js startEarly) - is listed by the WebView as its own target of type 'worker', not
+    as a page (scripts/release/cdp_eval.py counts pages the same way)."""
+    ts = [t for t in run.cdp.targets() if "url" in t]
+    kinds = [f"{t.get('type', '?')} {t.get('url', '').split('?', 1)[0].rstrip('/').rsplit('/', 1)[-1][:60]}" for t in ts]
+    return len([t for t in ts if t.get("type") == "page"]), kinds
+
+
 @main_guard
 def s6_leaks(run, cycles):
     S = "6-open-close-leaks"
@@ -775,7 +786,8 @@ def s6_leaks(run, cycles):
     app_pid = pid()
     gc(app_pid)
     base = meminfo(app_pid)
-    run.add_series("leaks", {"cycle": 0, **base, "renderers": len(renderer_pids()), "pages": 0})
+    base_pages, base_kinds = devtools_targets(run)
+    run.add_series("leaks", {"cycle": 0, **base, "renderers": len(renderer_pids()), "pages": base_pages, "targets": base_kinds})
     run.info(S, "baseline (Home)", json.dumps(base))
     fails = restarts = 0
     open_ms = []
@@ -810,8 +822,8 @@ def s6_leaks(run, cycles):
             mi = meminfo(app_pid)
             rps = renderer_pids()
             rpss = sum((meminfo(rp).get("pss_kb") or 0) for rp, _ in rps)
-            pages = len([t for t in run.cdp.targets() if "url" in t])
-            pt = {"cycle": i, **mi, "renderers": len(rps), "renderer_pss_kb": rpss, "pages": pages}
+            pages, kinds = devtools_targets(run)
+            pt = {"cycle": i, **mi, "renderers": len(rps), "renderer_pss_kb": rpss, "pages": pages, "targets": kinds}
             run.add_series("leaks", pt)
             say(f"cycle {i}: pss {mi.get('pss_kb')} java {mi.get('java_kb')} act {mi.get('activities')} "
                 f"webviews {mi.get('webviews')} renderers {len(rps)} pages {pages}")
@@ -831,7 +843,8 @@ def s6_leaks(run, cycles):
               and last.get("pages", 0) <= 1,
               f"Activities {first.get('activities')} -> {last.get('activities')}, WebViews {first.get('webviews')} -> "
               f"{last.get('webviews')}, DevTools pages {first.get('pages')} -> {last.get('pages')}, renderers "
-              f"{first.get('renderers')} -> {last.get('renderers')}")
+              f"{first.get('renderers')} -> {last.get('renderers')}; DevTools targets {first.get('targets')} -> "
+              f"{last.get('targets')}")
     limit = 150.0
     run.check(S, f"PSS trend over cycles 20-{cycles} below {limit:.0f} KB per cycle", s_pss is not None and s_pss < limit,
               f"PSS slope {s_pss if s_pss is None else round(s_pss, 1)} KB/cycle; Java heap slope "
