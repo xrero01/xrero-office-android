@@ -450,6 +450,33 @@ class ExpectFail(unittest.TestCase):
         steps = {st.get('name') for st in BUILD['jobs']['checks']['steps']}
         self.assertIn(UNIT_STEP, steps, 'build.yml renamed its unit-test step: update expect_fail.ALLOWED (gradle-test)')
 
+    def test_bridge_js_checks_are_read_in_an_engine_proof(self):
+        # engine.yml: in a proof, bridge_js_test.js writes its checks as JUnit XML (XR_JUNIT) under a folder the proof's
+        # reports upload (*/build/test-results/), and a failed check does not fail the step: the verdict reads them
+        step = next(st for st in ENGINE['jobs']['build']['steps'] if 'bridge_js_test.js' in str(st.get('run', '')))
+        junit_path = str(step.get('env', {}).get('XR_JUNIT', ''))
+        self.assertIn("inputs.expect == 'fail'", junit_path, 'XR_JUNIT only in an expect=fail proof')
+        self.assertIn("github.ref != 'refs/heads/main'", junit_path)
+        rel = junit_path.split("&& '")[-1].split("'")[0]
+        self.assertRegex(rel, r'^[^/*]+/build/test-results/.+\.xml$', 'not under a */build/test-results/ folder')
+        proof_up = next(st for st in ENGINE['jobs']['build']['steps'] if (st.get('with') or {}).get('name') == PROOF)
+        self.assertIn('*/build/test-results/', str(proof_up['with']['path']))
+        self.assertIn('else\n  node scripts/engine/bridge_js_test.js\nfi', step['run'], 'a normal run fails on a failed check')
+        cls = 'scripts.engine.bridge_js_test'
+        xml = junit([(cls, "inWindow: asked once after 'loaded'", 'fail', 'inWindow never asked'),
+                     (cls, 'other commands go at once', 'pass', '')])
+        s = Scenario()
+        s.files({f'{PROOF}/{rel}': xml, f'{PROOF}/{expect_fail.GRADLE_LOG}': gradle_log([])})
+        for _n, _c, ups in EMU:
+            s.files({f'{ups[0]}/instrument-gate.txt': r_output([('com.xrero.office.engine.WebViewGateTest', 'a', 0, '')])})
+        ok, problems = s.verdict(r'bridge_js_test#inWindow: asked once', 'inWindow never asked')
+        self.assertTrue(ok, problems)
+        ok, problems = s.verdict(r'bridge_js_test#other commands')         # announced, but it passed
+        self.assertFalse(ok)
+        ok, problems = s.verdict(r'ProofTest#fails')                       # the bridge failure was not announced
+        self.assertFalse(ok)
+        self.assertTrue(any('bridge_js_test#inWindow' in p for p in problems), problems)
+
 
 if __name__ == '__main__':
     unittest.main()

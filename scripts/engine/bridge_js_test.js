@@ -15,7 +15,32 @@ const vm = require('vm');
 // BRIDGE_JS=<file>: the same checks on another copy of the bridge (e.g. main's, to see which fail there)
 const SRC = fs.readFileSync(process.env.BRIDGE_JS || path.join(__dirname, '..', '..', 'web-android', 'xr-bridge-android.js'), 'utf8');
 let failed = 0;
-function ok(cond, what) { if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
+const results = [];
+function ok(cond, what) { results.push([!!cond, what]); if (cond) console.log('PASS', what); else { failed++; console.log('FAIL', what); } }
+
+// XR_JUNIT=<file>: every check also as a JUnit XML testcase (classname scripts.engine.bridge_js_test, name = the check's
+// text up to its first ' [' / ' {' / ' (' - the measured values after it go into the failure message), so an
+// expect=fail proof's verdict (scripts/ci/expect_fail.py) reads these checks as it reads the Gradle and emulator tests
+const JUNIT_CLASS = 'scripts.engine.bridge_js_test';
+function junitName(what) { return String(what).replace(/\s[\[{(][\s\S]*$/, '').replace(/\s+/g, ' ').trim() || 'check'; }
+function writeJunit(file, crash) {
+  const esc = (t) => String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '?').replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const seen = {};
+  const cases = results.map(([pass, what]) => {
+    let name = junitName(what);
+    seen[name] = (seen[name] || 0) + 1;
+    if (seen[name] > 1) name += ' #' + seen[name];
+    return '  <testcase classname="' + JUNIT_CLASS + '" name="' + esc(name) + '">' +
+      (pass ? '' : '<failure message="' + esc(what) + '">' + esc(what) + '</failure>') + '</testcase>';
+  });
+  if (crash) cases.push('  <testcase classname="' + JUNIT_CLASS + '" name="exception"><failure message="' + esc(crash) + '">' +
+    esc(crash) + '</failure></testcase>');
+  const nfail = results.filter((r) => !r[0]).length + (crash ? 1 : 0);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="' + JUNIT_CLASS + '" tests="' + cases.length +
+    '" failures="' + nfail + '" errors="0" skipped="0">\n' + cases.join('\n') + '\n</testsuite>\n', 'utf8');
+}
 
 function load(cfg, opts) {
   opts = opts || {};
@@ -133,7 +158,11 @@ function loadEditor(cfg, o) {
       removeChild(e) { const i = appended.indexOf(e); if (i >= 0) appended.splice(i, 1); e.parentNode = null; return e; } },
     getElementById: (id) => (id === 'loading-mask' ? el('skeleton') : null),
     querySelector: (s) => (s === '.asc-loadmask-body' ? el('mask') : null),
+    // listeners on the document (the bridge's input watch): input(type) is the user's key / tap / scroll
+    addEventListener: (type, fn, opts) => { (inputs[type] = inputs[type] || []).push([fn, opts]); },
   };
+  const inputs = {};
+  const input = (type) => (inputs[type] || []).forEach((l) => l[0]({ type }));
   const clock = { t: 1000 };
   const performance = { timeOrigin: 5000, now: () => clock.t, getEntriesByType: () => [
     { name: ORIGIN + '/app/editors/sdkjs/word/sdk-all.js?_dc=1', startTime: 900, duration: 700 },
@@ -170,7 +199,8 @@ function loadEditor(cfg, o) {
   const logs = () => sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === 'log').map((m) => m.m);
   const calls = () => sent.map((m) => JSON.parse(m)).filter((m) => m.id > 0 && m.cmd !== 'log' && m.cmd !== 'ui');
   const reply = (o) => listener({ data: JSON.stringify(o) });
-  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document };
+  return { H: window.XreroHost, window, sent, ui, logs, calls, reply, fetched, workers, FakeWorker, dom, clock, appended, observers, document,
+           inputs, input };
 }
 
 // what xr-host.js does at open (LocalStartOpen + its x2t()), verbatim in substance
@@ -427,10 +457,12 @@ async function editorFrameTests() {
   await until(() => t.ui().length > 1 && t.logs().some((m) => m.indexOf('perf ') === 0));
   ok(t.ui().join() === 'loaded,ready', 'ready: once nothing covers the document, a page is laid out and drawn (one ready)');
   const lg = t.logs();
-  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3\)$/.test(m)), 'ready: logged as shown');
+  ok(lg.some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 3; by a drawn frame\)$/.test(m)),
+     'ready: logged as shown, by a drawn frame ' + JSON.stringify(lg.filter((m) => m.indexOf('shown') === 0)));
   const pl = lg.filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
-  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.pages === 3,
-     'ready: the profile line has the milestones (ms from the top frame start) ' + JSON.stringify(pl && pl.marks));
+  ok(pl && pl.marks.frame === 1000 && pl.marks.loaded === 1000 && pl.marks.shown === 1700 && pl.marks.drawn === 1700 && pl.pages === 3 &&
+     pl.by === 'frame', 'ready: the profile line has the milestones (ms from the top frame start) and the path ' +
+     JSON.stringify(pl && { marks: pl.marks, by: pl.by }));
   ok(pl && pl.res.length === 2 && pl.res[0][0] === 'word/sdk-all.js' && pl.res[0][2] === 700 && pl.lt.n === 0 && pl.sdkFetches === 1,
      'ready: the profile line has the slow resources ' + JSON.stringify(pl && pl.res));
   t.H.command('ready', '');
@@ -483,6 +515,9 @@ async function editorFrameTests() {
   ok(ps && ps.steps && ps.steps['doc.RecalculateFromStart'] === 700 && ps.steps['doc.End_SilentMode'] === 50 &&
      ps.steps['ev.asc_onUpdateChartStyles'] === 250 && !('ev.asc_onFocusObject' in ps.steps) && ps.steps.InitControl === 300,
      'steps: ... the document steps, the engine events over 20 ms and InitControl too');
+  await tick(300);
+  ok(!calls.some((c) => c[0] === 'styles'), 'styles: not right after ready');
+  t.clock.t += 3000;                                     // 3 s after ready, no input
   await until(() => calls.some((c) => c[0] === 'styles'));
   const st1 = calls.filter((c) => c[0] === 'styles');
   ok(st1.length === 1 && st1[0][1] === api && st1[0][2] === 7, 'styles: the gallery is built once after ready, as sdkjs asked (this, arguments)');
@@ -493,8 +528,11 @@ async function editorFrameTests() {
   ok(after === 1, 'steps: one profile line');
   await until(() => t.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
   const pas = t.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
-  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown, 'styles: the perf-after line has its time ' + JSON.stringify(pas && pas.styles));
-  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms\)$/.test(m)), 'styles: logged');
+  ok(pas && pas.styles && pas.styles.ms === 400 && pas.styles.at >= pas.shown && pas.styles.why === 'drawn, 3 s without input, idle' &&
+     pas.by === 'frame' && pas.drawn === pas.shown,
+     'styles: the perf-after line has its time and why, and how the page was shown ' + JSON.stringify(pas && { s: pas.styles, by: pas.by, drawn: pas.drawn }));
+  ok(t.logs().some((m) => /^styles: the style gallery built \d+ ms after the document was shown \(400 ms; drawn, 3 s without input, idle\)$/.test(m)),
+     'styles: logged');
 
   // F-014 round 2: the style gallery waits for the document to be on screen. Several calls during the open: one build,
   // the last call's, once the page is idle after 'ready'; none before 'ready'; without an idle callback, a timer
@@ -513,6 +551,9 @@ async function editorFrameTests() {
   t.dom.skeleton = false; t.dom.pages = 1;
   await until(() => t.ui().join() === 'loaded,ready');
   ok(sc.length === 0, 'styles: not in the same task as ready');
+  await tick(1300);
+  ok(sc.length === 0, 'styles: not in the first 3 s after ready (the user taps and types then)');
+  t.clock.t += 3000;
   await until(() => sc.length > 0, 3000);
   ok(sc.length === 1 && sc[0][0] === sa && sc[0][1] === 2 && sc[0][2] === 'loaded,ready',
      'styles: built once after ready, the last call (no idle callback: the timer) ' + JSON.stringify(sc.map((c) => [c[1], c[2]])));
@@ -532,6 +573,149 @@ async function editorFrameTests() {
   await until(() => t.ui().join() === 'loaded,ready');
   await tick(1300);
   ok(sn.length === 0 && !t.logs().some((m) => m.indexOf('styles:') === 0), 'styles: nothing asked, nothing built');
+
+  // F-014 round 3: the user's input in the editor frame is watched on the way down (capture, passive: nothing changes)
+  t = loadEditor(cfg);
+  ok(['keydown', 'beforeinput', 'compositionupdate', 'pointerdown', 'touchstart', 'touchmove', 'wheel'].every((k) =>
+     t.inputs[k] && t.inputs[k].length === 1 && t.inputs[k][0][1].capture === true && t.inputs[k][0][1].passive === true),
+     'input: keys, IME text, taps and scrolling are watched (capture, passive) ' + JSON.stringify(Object.keys(t.inputs)));
+  t = loadEditor(cfg, { path: '/app/editors/web-apps/apps/api/documents/xr-editor.html' });
+  ok(Object.keys(t.inputs).length === 0, 'input: not in the top frame');
+  // the style gallery builds when (1) a frame of the page was drawn, (2) the input is quiet for 1 s, (3) the page is idle
+  const stylesHarness = async (o) => {
+    const tt = loadEditor(cfg);
+    const frames = [];
+    if (o.heldFrames) tt.window.requestAnimationFrame = (fn) => { frames.push(fn); };
+    const idles = [];
+    tt.window.requestIdleCallback = o.heldIdle ? (fn) => { idles.push(fn); } : (fn) => setTimeout(fn, 5);
+    const built = [];
+    function GApi() {}
+    GApi.prototype.GenerateStyles = function () { built.push(tt.clock.t); };
+    tt.window.Asc = { asc_docs_api: GApi };
+    await tt.H.openFile();
+    new GApi().GenerateStyles();
+    tt.H.command('ready', '');
+    if (o.tapAtLoaded) tt.input('pointerdown');
+    tt.dom.skeleton = false; tt.dom.pages = 2;
+    await until(() => tt.ui().join() === 'loaded,ready', 3000);
+    const draw = () => { while (frames.length) frames.shift()(); };
+    const idle = () => { while (idles.length) idles.shift()(); };
+    return { tt, built, draw, idles, idle, styleLog: () => tt.logs().filter((m) => m.indexOf('styles:') === 0) };
+  };
+  // 'ready' by the 1 s timer (no frame drawn yet: a cold page has just joined the window): said so; the gallery waits
+  // for the frame
+  let sh = await stylesHarness({ heldFrames: true });
+  ok(sh.tt.logs().some((m) => /^shown: on screen \d+ ms after the engine had the document \(pages 2; by the 1 s timer: no frame drawn yet\)$/.test(m)),
+     'ready by the timer: logged as such ' + JSON.stringify(sh.tt.logs().filter((m) => m.indexOf('shown') === 0)));
+  const ptm = sh.tt.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+  ok(ptm && ptm.by === 'timer' && !('drawn' in ptm.marks), 'ready by the timer: the profile line says so ' + JSON.stringify(ptm && { by: ptm.by, marks: ptm.marks }));
+  sh.tt.clock.t += 3000;
+  await tick(700);
+  ok(sh.built.length === 0, 'styles: not before a frame of the page is drawn (3 s after ready, no input)');
+  sh.draw();
+  await until(() => sh.built.length > 0, 3000);
+  ok(sh.built.length === 1 && sh.styleLog().length === 1 && /\(\d+ ms; drawn, 3 s without input, idle\)$/.test(sh.styleLog()[0]),
+     'styles: built once a frame of the page was drawn ' + JSON.stringify(sh.styleLog()));
+  await until(() => sh.tt.logs().some((m) => m.indexOf('perf-after ') === 0), 8000);
+  const pat = sh.tt.logs().filter((m) => m.indexOf('perf-after ') === 0).map((m) => JSON.parse(m.slice(11)))[0];
+  ok(pat && pat.by === 'timer' && typeof pat.drawn === 'number', 'ready by the timer: the perf-after line has the path and the frame ' +
+     JSON.stringify(pat && { by: pat.by, drawn: pat.drawn, shown: pat.shown }));
+  // F-014 round 4: the app answers 'inWindow' (asked once, right after 'loaded'). A page in a visible window waits for
+  // its drawn frame up to 5 s - a cold page joins the window at 'loaded' and its first software-GL draw there can take
+  // more than 1 s, and 'ready' (F-017) must not come before the document is drawn; not in a window: the 1 s timer.
+  const windowHarness = async (inWin) => {
+    const tt = loadEditor(cfg);
+    const frames = [];
+    tt.window.requestAnimationFrame = (fn) => { frames.push(fn); };
+    await tt.H.openFile();
+    tt.H.command('ready', '');
+    tt.dom.skeleton = false; tt.dom.pages = 2;
+    await until(() => tt.calls().some((c) => c.cmd === 'inWindow'), 2000);
+    const q = tt.calls().filter((c) => c.cmd === 'inWindow');
+    if (q.length) tt.reply({ id: q[0].id, ok: true, value: inWin });
+    const t0 = Date.now();
+    const draw = () => { while (frames.length) frames.shift()(); };
+    const shown = () => tt.logs().filter((m) => m.indexOf('shown') === 0);
+    const perf = () => tt.logs().filter((m) => m.indexOf('perf ') === 0).map((m) => JSON.parse(m.slice(5)))[0];
+    return { tt, q, t0, draw, shown, perf };
+  };
+  let wh = await windowHarness(true);
+  ok(wh.q.length === 1, "inWindow: asked once after 'loaded' " + JSON.stringify(wh.tt.calls().map((c) => c.cmd)));
+  await tick(1700);
+  ok(wh.tt.ui().join() === 'loaded', "in the window, no frame drawn yet: no 'ready' 1.7 s after 'loaded' (not the 1 s timer) " +
+     JSON.stringify({ ui: wh.tt.ui(), shown: wh.shown() }));
+  wh.draw();
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 1000);
+  ok(wh.tt.ui().join() === 'loaded,ready' && wh.shown().length === 1 && /\(pages 2; by a drawn frame\)$/.test(wh.shown()[0]) &&
+     wh.perf() && wh.perf().by === 'frame',
+     "in the window: 'ready' once the frame is drawn, by a drawn frame " + JSON.stringify({ ui: wh.tt.ui(), shown: wh.shown() }));
+  wh = await windowHarness(true);
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 7000);
+  const whMs = Date.now() - wh.t0;
+  ok(wh.tt.ui().join() === 'loaded,ready' && whMs >= 4500 && whMs < 6500 &&
+     /\(pages 2; by the 5 s timer: in the window, no frame drawn yet\)$/.test(wh.shown()[0] || '') && wh.perf().by === 'timer',
+     "in the window, never a frame: 'ready' after 5 s by the timer, said so (" + whMs + ' ms) ' + JSON.stringify(wh.shown()));
+  wh = await windowHarness(false);
+  await until(() => wh.tt.ui().join() === 'loaded,ready', 3000);
+  const wfMs = Date.now() - wh.t0;
+  ok(wh.tt.ui().join() === 'loaded,ready' && wfMs < 1600 &&
+     /\(pages 2; by the 1 s timer: no frame drawn yet\)$/.test(wh.shown()[0] || ''),
+     "not in a window: the 1 s timer as before (" + wfMs + ' ms) ' + JSON.stringify(wh.shown()));
+  // the user taps and types right after 'ready': the gallery waits until the input has been quiet for 3 s
+  sh = await stylesHarness({ tapAtLoaded: true });
+  await tick(300);
+  ok(sh.built.length === 0, 'styles: not right after a tap');
+  sh.tt.clock.t += 2500; sh.tt.input('keydown'); sh.tt.input('beforeinput');
+  sh.tt.clock.t += 2900;
+  await tick(700);
+  ok(sh.built.length === 0, 'styles: not while the user types (5.4 s after ready, a key 2.9 s ago)');
+  sh.tt.clock.t += 200;
+  await until(() => sh.built.length > 0, 2000);
+  ok(sh.built.length === 1 && /\(\d+ ms; drawn, 3 s without input, idle\)$/.test(sh.styleLog()[0] || ''),
+     'styles: built once the input was quiet for 3 s ' + JSON.stringify(sh.styleLog()));
+  // input while it waits for the idle moment: it waits for quiet again
+  sh = await stylesHarness({ heldIdle: true });
+  sh.tt.clock.t += 3000;
+  await until(() => sh.idles.length > 0, 2000);
+  sh.tt.input('keydown');
+  sh.idle();
+  await tick(300);
+  ok(sh.built.length === 0, 'styles: a key while it waited for an idle moment -> not built');
+  sh.tt.clock.t += 3000;
+  await until(() => sh.idles.length > 0, 2000);
+  sh.idle();
+  ok(sh.built.length === 1, 'styles: ... built once the input was quiet again and the page idle');
+  // a style applied by name (the Aa sheet: xr-host.js's __xrStyle looks it up in the gallery's style list) while the
+  // gallery still waits for the input to pause: built first, then applied - same this, arguments and result
+  sh = await stylesHarness({ tapAtLoaded: true });
+  const applied = [];
+  sh.tt.window.__xrStyle = function (n) { applied.push([n, sh.built.length, this === sh.tt.window]); return 'ok'; };
+  await tick(200);
+  ok(sh.built.length === 0, 'styles: still waiting (input 0 ms ago)');
+  const sr = sh.tt.window.__xrStyle('Heading 1');
+  ok(sr === 'ok' && applied.length === 1 && applied[0][0] === 'Heading 1' && applied[0][1] === 1 && applied[0][2] === true &&
+     /\(\d+ ms; a style applied by name\)$/.test(sh.styleLog()[0] || ''),
+     'styles: a style applied by name builds the gallery first ' + JSON.stringify({ applied, log: sh.styleLog() }));
+  sh.tt.window.__xrStyle('Title');
+  ok(applied.length === 2 && sh.built.length === 1, 'styles: ... once');
+  // before 'ready' (still opening) nothing is built by it
+  t = loadEditor(cfg);
+  const pb2 = [];
+  function PApi() {}
+  PApi.prototype.GenerateStyles = function () { pb2.push(1); };
+  t.window.Asc = { asc_docs_api: PApi };
+  await t.H.openFile();
+  new PApi().GenerateStyles();
+  t.window.__xrStyle = function () { return 'x'; };
+  ok(t.window.__xrStyle('Heading 1') === 'x' && pb2.length === 0, 'styles: a style applied before ready does not build it');
+  // input without a 3 s pause: nothing forces the gallery in between the user's keys (the Aa sheet builds it on demand)
+  sh = await stylesHarness({ tapAtLoaded: true });
+  for (let i = 0; i < 4; i++) {
+    sh.tt.clock.t += 2500;
+    sh.tt.input(i % 2 ? 'touchmove' : 'keydown');
+    await tick(600);
+  }
+  ok(sh.built.length === 0 && sh.styleLog().length === 0, 'styles: not forced while the user keeps going (10 s of input, no 3 s pause)');
   // spreadsheets and presentations: untouched (Writer only)
   t = loadEditor(Object.assign({}, cfg, { title: 'a.xlsx' }), { noPages: true, path: '/app/editors/web-apps/apps/spreadsheeteditor/main/index.html' });
   const sx = [];
@@ -1071,5 +1255,10 @@ async function editorFrameTests() {
   await editorFrameTests();
 
   console.log(failed ? 'RESULT FAIL (' + failed + ')' : 'RESULT PASS');
+  if (process.env.XR_JUNIT) writeJunit(process.env.XR_JUNIT, null);
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.log('FAIL exception', e && e.stack || e); process.exit(1); });
+})().catch((e) => {
+  console.log('FAIL exception', e && e.stack || e);
+  if (process.env.XR_JUNIT) writeJunit(process.env.XR_JUNIT, String(e && e.stack || e));
+  process.exit(1);
+});

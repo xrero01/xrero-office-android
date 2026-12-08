@@ -5,10 +5,17 @@ Reads what scripts/perf/run-perf.sh pulled (device-out/<run>/*benchmarkData.json
 instrument-<run>.txt) and prints one table with the plan targets (docs/perf/PERF.md):
 
   cold start to Home, timeToInitialDisplayMs median   <= 2000 ms   (gated with --gate-startup: the normal profile)
-  editor ready (XR.editor.ready), median              <= 5000 ms   (new document and 50-page Arabic document)
+  editor ready (XR.editor.ready), median              <= 5000 ms   (new document and 50-page Arabic document; gated
+                                                                    on the signed-in rows - engine-contract - only)
   memory after opening the 50-page document           no app / renderer kill, no low-memory kill (PSS reported)
 
 Numbers come only from those files; a test the build could not run is SKIPPED with its reason, never estimated.
+With each cold-start row: whether the device had settled before it (quiet-<run>.txt of run-perf.sh: CPU idle %), and
+after the baseline-profile run what ART compiled the app with (dexopt-startup-bp.txt: "speed-profile" = the profile
+was applied).
+--require-signed-in (perf.yml's engine-contract rows): the row must be the signed-in user's (source.txt says the CI test
+session is on) and both editor rows must be measured - a SKIPPED editor row fails here: since the signed-out rows are
+reported only, these rows are the editor's only gate (zero measured is not green).
 Exit 1 when a measured value misses its target, a test failed or crashed, or a run produced no result at all."""
 import argparse
 import glob
@@ -53,11 +60,26 @@ def instrument_failures(out):
     return fails, crashed
 
 
+def text_of(out, name):
+    p = os.path.join(out, name)
+    return open(p, encoding="utf-8", errors="replace").read().strip() if os.path.exists(p) else ""
+
+
+def dexopt_status(text):
+    """the compiler filters ART reports for the app's base APK ("speed-profile", "verify", ...), in order, once each"""
+    seen = []
+    for f in re.findall(r"\[status=([\w-]+)\]", text):
+        if f not in seen:
+            seen.append(f)
+    return seen
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--label", default="")
     ap.add_argument("--gate-startup", action="store_true")
+    ap.add_argument("--require-signed-in", action="store_true")
     ap.add_argument("--md")
     ap.add_argument("--json")
     a = ap.parse_args()
@@ -88,9 +110,10 @@ def main():
         if verdict.startswith("FAIL"):
             bad.append(what)
 
-    def missing(what, test, target):
+    def missing(what, test, target, required=False):
         if test in skips:
-            row(what, test, "not measured", target, "SKIPPED: " + skips[test])
+            row(what, test, "not measured", target,
+                ("FAIL: skipped on a row that must measure it: " if required else "SKIPPED: ") + skips[test])
         elif test in fails:
             row(what, test, "-", target, "FAIL: " + fails[test])
         else:
@@ -101,10 +124,13 @@ def main():
     # tree with one (main d93e4c4 and later: the release TestSession is a no-op) and the M0 Home before it
     src = os.path.join(a.out, "source.txt")
     src = open(src, encoding="utf-8").read() if os.path.exists(src) else ""
-    home = ("the signed-in Home (CI test session)" if "TestSession = the debug one, switched on" in src
-            else "the first screen (account wall if the build has one)")
-    for test, what in (("coldStartToHomeBaselineProfile", "Cold start to %s, baseline profile (= Play install)" % home),
-                       ("coldStartToHomeNoProfile", "Cold start to %s, no profile (worst case)" % home)):
+    signed_in = "TestSession = the debug one, switched on" in src
+    if a.require_signed_in and not signed_in:
+        row("Signed-in row (source.txt: the CI test session is on)", "-", "no", "yes",
+            "FAIL: this row must measure the signed-in editor, and its source did not switch the test session on")
+    home = "the signed-in Home (CI test session)" if signed_in else "the first screen (account wall if the build has one)"
+    for test, what, run in (("coldStartToHomeBaselineProfile", "Cold start to %s, baseline profile (= Play install)" % home, "startup-bp"),
+                            ("coldStartToHomeNoProfile", "Cold start to %s, no profile (worst case)" % home, "startup-none")):
         b = benches.get(test)
         m = b and b["metrics"].get("timeToInitialDisplayMs")
         if not m:
@@ -115,15 +141,39 @@ def main():
         row(what + " - timeToInitialDisplay", test, fmt(m), "<= 2000 ms", verdict)
         if "timeToFullDisplayMs" in b["metrics"]:
             row(what + " - timeToFullDisplay", test, fmt(b["metrics"]["timeToFullDisplayMs"]), "-", "reported")
+        # the device before / during this run (run-perf.sh quiet): a busy emulator is not the app's start-up
+        q = text_of(a.out, "quiet-%s.txt" % run)
+        if q:
+            row("&nbsp;&nbsp;device: " + " / ".join(q.splitlines()).replace("|", "/"), test, "-", "-", "reported")
+        if run == "startup-bp":
+            d = text_of(a.out, "dexopt-startup-bp.txt")
+            st = dexopt_status(d)
+            row("&nbsp;&nbsp;ART after the baseline-profile run (dumpsys package dexopt)", test,
+                ", ".join(st) if st else "no status read", "speed-profile",
+                ("applied" if st and st[0] == "speed-profile" else "NOT applied (reported)") if d else "not read")
 
+    # The editor gate is the signed-in rows' (engine-contract). A signed-out row's editor sits behind the account
+    # wall (EditorActivity: AccountGate covers EditorChrome), never in a window: the bridge's "ready" then comes from its
+    # 1 s no-frame fallback (afterPaint) and the activity first lays out the wall - perf run 47776439248, branch /
+    # normal, new document, differences of medians: onCreate -> loadUrl 1251 ms, "loaded" -> "ready" 1220 ms, against
+    # 285 / 847 ms signed in (perf-fix run 47779994324, same commit). No user waits for that page: reported, not gated
+    # (PERF.md "CI rows").
+    q = text_of(a.out, "quiet-editor.txt")
+    if q:
+        row("Editor runs - device: " + " / ".join(q.splitlines()).replace("|", "/"), "EditorBenchmark", "-", "-", "reported")
     for test, what in (("editorReadyNewDocument", "Editor ready, new document (Arabic blank)"),
                        ("editorReadyArabic50Pages", "Editor ready, 50-page Arabic docx")):
         b = benches.get(test)
         m = b and b["metrics"].get("editorReadyFirstMs")
         if not m:
-            missing(what, test, "<= 5000 ms")
+            missing(what, test, "<= 5000 ms", required=a.require_signed_in)
             continue
-        row(what + " - XR.editor.ready", test, fmt(m), "<= 5000 ms", "PASS" if m["median"] <= EDITOR_TARGET else "FAIL")
+        ok = m["median"] <= EDITOR_TARGET
+        if signed_in:
+            verdict = "PASS" if ok else "FAIL"
+        else:
+            verdict = ("within target" if ok else "over target") + " (reported: signed out, the editor is behind the account wall)"
+        row(what + " - XR.editor.ready", test, fmt(m), "<= 5000 ms", verdict)
         for key, label in (("editorLoadFirstMs", "XR.editor.load (loadUrl -> ready)"),
                            ("editorLoadedFirstMs", "XR.editor.loaded (loadUrl -> the engine has the document)"),
                            ("editorWebViewFirstMs", "XR.editor.webview (WebView creation)")):

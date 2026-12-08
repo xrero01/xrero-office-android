@@ -587,11 +587,29 @@
     try { if (a && typeof a.getCountPages === 'function') n = a.getCountPages() | 0; } catch (e) {}
     return { skeleton: seen(q('getElementById', 'loading-mask')), mask: seen(q('querySelector', '.asc-loadmask-body')), pages: n };
   }
+  // fn('frame'): two animation frames came, i.e. a frame of the page was drawn; fn('timer'): none within 1 s (a hidden
+  // page draws no frames; a page that has just joined the window can take longer for its first one - F-014: a cold
+  // open's page joins it at 'loaded'). A frame that comes after the timer is still marked ('drawn'): the style gallery
+  // waits for it (stylesAfterShown).
+  // F-014 round 4: a page the app has put in a visible window (the 'inWindow' answer, asked right after 'loaded') waits
+  // for its frame up to FRAME_MAX_MS, not 1 s: a cold open's page joins the window at 'loaded' and its first draw there
+  // can take more than 1 s (software GL on the CI emulator, 2 GB profile up to 1.1 s), and 'ready' must not come
+  // before the document is drawn (F-017). A page that is not in a window (the signed-out editor behind the account
+  // wall, an app that does not answer) keeps the 1 s timer: it draws no frames.
+  var shownBy = null, inWindow = false, timerWhy = '';
+  var FRAME_MAX_MS = 5000;
   function afterPaint(fn) {
-    var done = false, go = function () { if (!done) { done = true; fn(); } };
+    var done = false, go = function (by) { if (!done) { done = true; fn(by); } };
     var raf = window.requestAnimationFrame;
-    if (typeof raf === 'function') raf(function () { raf(go); });
-    timer(go, 1000);                                     // a hidden page draws no frames
+    if (typeof raf === 'function') raf(function () { raf(function () { mark('drawn'); go('frame'); }); });
+    var waited = 1000;
+    timer(function more() {
+      if (done) return;
+      if (inWindow && waited < FRAME_MAX_MS) { waited += 100; timer(more, 100); return; }
+      timerWhy = inWindow ? 'by the ' + Math.round(waited / 1000) + ' s timer: in the window, no frame drawn yet'
+                          : 'by the 1 s timer: no frame drawn yet';
+      go('timer');
+    }, 1000);                                            // a hidden page draws no frames
   }
   // ms of [a, b] covered by the intervals (union): how much of a stretch had a fetch in flight / a long task running
   function busy(iv, a, b) {
@@ -603,7 +621,7 @@
     return Math.round(t + e - s);
   }
   function profile(s) {
-    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, res: [], lt: null, pack: null }, iv = [];
+    var o = { v: 1, frame: marks.frame, marks: marks, pages: s.pages, by: shownBy, res: [], lt: null, pack: null }, iv = [];
     try {
       var off = ((PERF && PERF.timeOrigin) || T0) - T0;
       PERF.getEntriesByType('resource').forEach(function (e) {
@@ -641,20 +659,27 @@
     readyStage = 1;
     mark('loaded');
     post({ cmd: 'ui', c: 'loaded', p: '' });
+    // after 'loaded' (the app puts a cold page in the window then): is the page in a visible window? (false / no answer:
+    // the 1 s timer as before)
+    inWindow = false;
+    call({ cmd: 'inWindow' }).then(function (v) { inWindow = v === true; }, function () {});
     var t0 = clock();
     (function check() {
       if (readyStage !== 1) return;
       var s = screenState(), waited = clock() - t0;
       var on = !s.skeleton && !s.mask && (s.pages !== 0 || waited >= NO_PAGE_MS);
       if (!on && waited < READY_MAX_MS) { timer(check, 50); return; }
-      afterPaint(function () {
+      afterPaint(function (by) {
         if (readyStage !== 1) return;
         readyStage = 2;
+        shownBy = by;
         mark('shown');
         moving();
-        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages + ')'
+        var how = by === 'frame' ? 'by a drawn frame' : (timerWhy || 'by the 1 s timer: no frame drawn yet');
+        log(on ? 'shown: on screen ' + Math.round(clock() - t0) + ' ms after the engine had the document (pages ' + s.pages +
+                 '; ' + how + ')'
                : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
-                 s.mask + ', pages ' + s.pages + '): ready reported anyway');
+                 s.mask + ', pages ' + s.pages + '; ' + how + '): ready reported anyway');
         try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
         post({ cmd: 'ui', c: 'ready', p: p });
         stylesAfterShown();
@@ -663,9 +688,9 @@
           var after = longTasks.filter(function (t) { return t[0] + t[1] > marks.shown; }), sum = 0;
           after.forEach(function (t) { sum += t[1]; });
           var o = profile(s);
-          log('perf-after ' + JSON.stringify({ shown: marks.shown, lt: { n: after.length, ms: sum,
-            top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack, ltAll: o.lt.ms,
-            styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles } : null }));
+          log('perf-after ' + JSON.stringify({ shown: marks.shown, by: shownBy, drawn: marks.drawn != null ? marks.drawn : null,
+            lt: { n: after.length, ms: sum, top: after.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 6) }, pack: o.pack,
+            ltAll: o.lt.ms, styles: stylesMs >= 0 ? { ms: stylesMs, at: marks.styles, why: stylesWhy } : null }));
         }, AFTER_MS);
       });
     })();
@@ -729,10 +754,33 @@
   // 47643695452, profile line 'steps'). Nothing on screen shows the gallery then (the Home tab's style list; the Aa
   // sheet's style row opens on a tap). So while the document is not shown yet, a call is remembered instead of run -
   // the last one (each builds from the document's styles as they are when it runs; sdkjs ignores its argument) - and
-  // runs once, when the page is idle after 'ready' (requestIdleCallback, at most STYLES_IDLE_MS later); every call
-  // after that runs at once. The open-end task, the rest of sdkjs's open and xr-host.js are unchanged.
-  var STYLES_IDLE_MS = 1000;
-  var stylesWait = null, stylesMs = -1;
+  // runs once after 'ready' (stylesAfterShown); every call after that runs at once. The open-end task, the rest of
+  // sdkjs's open and xr-host.js are unchanged.
+  //
+  // F-014 (round 3): when, after 'ready'. With the cold page off the window until 'loaded', the page's first frames
+  // since it joined the window are drawn (on the CI emulator in software, on the same 2 CPUs) right when the gallery
+  // was built - at the first idle moment after 'ready': 278 -> 974 ms of main thread (A/B run 47877861222), and the
+  // user's first tap waited for it (perf-fix 47893555103, FirstKeyTest: the gallery started ~150 ms after 'ready', the
+  // tap at +200 ms; tap -> input focused 358 ms on main, 948 ms with the gallery waiting only for a drawn frame and 1 s
+  // without input). The first seconds after 'ready' are when the user taps and types. So the gallery waits for (1) a
+  // drawn frame of the page (mark 'drawn'), (2) STYLES_QUIET_MS since 'ready' and since the last input in the frame
+  // (keys, IME text, taps, scrolling) and (3) an idle moment (requestIdleCallback, at most STYLES_IDLE_MS); input
+  // during (3) starts (2) again. Nothing forces it while the user keeps going: the one thing on screen that needs it
+  // (the Aa sheet's style row, xr-host.js __xrStyle) builds it first (below).
+  var STYLES_IDLE_MS = 1000, STYLES_QUIET_MS = 3000;
+  var stylesWait = null, stylesMs = -1, stylesWhy = null;
+  // the last input in this frame (clock()): seen on the way down (capture), nothing is changed or stopped
+  var lastInput = -1;
+  if (EDITOR) {
+    try {
+      var IN = window.document, seenInput = function () { lastInput = clock(); };
+      if (IN && typeof IN.addEventListener === 'function') {
+        ['keydown', 'beforeinput', 'compositionupdate', 'pointerdown', 'touchstart', 'touchmove', 'wheel'].forEach(function (k) {
+          IN.addEventListener(k, seenInput, { capture: true, passive: true });
+        });
+      }
+    } catch (e) {}
+  }
   function laterStyles(P) {
     var f = P && P.GenerateStyles;
     if (typeof f !== 'function' || f.__xrLater) return;
@@ -744,22 +792,53 @@
     g.__xrLater = true;
     P.GenerateStyles = g;
   }
+  function buildStyles(why) {
+    var w = stylesWait;
+    if (!w) return;
+    stylesWait = null;
+    stylesWhy = why;
+    var t = clock();
+    try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
+    stylesMs = Math.round(clock() - t);
+    mark('styles');
+    log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
+        stylesMs + ' ms; ' + why + ')');
+  }
+  // The Aa sheet's style row (xr-host.js window.__xrStyle, shared with iOS) looks the name up in the style list the
+  // gallery's build sends (asc_onInitEditorStyles): a style applied while the build still waits builds it first.
+  if (EDITOR) {
+    try {
+      var xrStyle;
+      Object.defineProperty(window, '__xrStyle', { configurable: true, enumerable: true,
+        get: function () { return xrStyle; },
+        set: function (f) {
+          xrStyle = typeof f !== 'function' ? f : function () {
+            if (readyStage === 2) buildStyles('a style applied by name');
+            return f.apply(this, arguments);
+          };
+        } });
+    } catch (e) {}
+  }
   function stylesAfterShown() {
     if (!stylesWait) return;
-    var go = function () {
-      var w = stylesWait;
-      if (!w) return;
-      stylesWait = null;
-      var t = clock();
-      try { w.self.GenerateStyles.apply(w.self, w.args); } catch (e) { log('styles: ' + (e && e.message || e)); }
-      stylesMs = Math.round(clock() - t);
-      mark('styles');
-      log('styles: the style gallery built ' + (marks.styles - marks.shown) + ' ms after the document was shown (' +
-          stylesMs + ' ms)');
+    var t0 = clock(), gen = 0;
+    var build = buildStyles;
+    var check = function () {
+      if (!stylesWait) return;
+      var now = clock(), quiet = now - Math.max(t0, lastInput);
+      if (marks.drawn == null || quiet < STYLES_QUIET_MS) { timer(check, Math.max(100, Math.min(500, STYLES_QUIET_MS - quiet))); return; }
+      var g = ++gen;
+      var idle = function () {
+        if (g !== gen || !stylesWait) return;
+        gen++;                                           // the other of the two callbacks does nothing
+        if (lastInput >= now) { timer(check, 100); return; }   // input meanwhile: quiet again first
+        build('drawn, ' + STYLES_QUIET_MS / 1000 + ' s without input, idle');
+      };
+      var ric = window.requestIdleCallback;
+      if (typeof ric === 'function') { try { ric(idle, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
+      timer(idle, STYLES_IDLE_MS + 100);                 // no idle callback here, or it never came
     };
-    var ric = window.requestIdleCallback;
-    if (typeof ric === 'function') { try { ric(go, { timeout: STYLES_IDLE_MS }); } catch (e) {} }
-    timer(go, STYLES_IDLE_MS + 100);                     // no idle callback here, or it never came
+    check();
   }
   function stepsOut() {
     if (!openSteps) return null;

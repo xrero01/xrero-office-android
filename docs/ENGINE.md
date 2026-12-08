@@ -30,6 +30,9 @@ the M4 format list exists, an editor "Save As" is answered "cancelled".
 - **Emulator jobs (API 36 and 29, `google_apis` x86_64, Pixel 6 profile):** `scripts/engine/run-engine-tests.sh`
   - `WebViewGateTest`: the editor runs, or the update screen shows (API 29 image: WebView 74 -> update screen);
   - `ColdOpenTest#word|cell|slide|pdf`, each in its own `am instrument` (cold process + renderer): open time, PSS;
+    F-014: each fails if its page went on screen only by the 10 s fallback ("on screen: the engine had no document");
+    `#offScreenUntilLoaded`: the editor WebView of a cold open stays off the window until the engine has the document,
+    and joins it at the size it was laid out at off the window (the engine's "on screen:" line, read before the attach);
   - `EngineSpikeTest`: the 7 iOS test documents + EN/AR blanks open and save; typing-safety EN and AR; ArrayBuffer vs
     base64 save; renderer kill -> last save reopens -> second kill -> too large; `ON_STOP` saves.
 - **Typing goes through the real keyboard path:** the test keyboard `ScriptIme` (androidTest, an input method in the

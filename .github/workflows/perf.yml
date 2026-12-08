@@ -182,9 +182,18 @@ jobs:
           set -uo pipefail
           echo "commit under test: $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-80))" | tee source.txt
           if [ "${{ matrix.source }}" = engine-contract ]; then
-            python3 scripts/perf/engine_trace_preview.py . | tee -a source.txt
-            RC=${PIPESTATUS[0]}
-            [ "$RC" = 2 ] && { echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            # engine_trace_preview.py (contract v2, fa2961e): exit 1 = the tree implements the contract (CI test
+            # session + diagnostic applied: measure), 2 = cannot apply (the row says NOT MEASURED, with why). Its exit
+            # code is caught with `|| RC=$?`: GitHub runs this step under `bash -e`, so the old
+            # `python3 ... | tee` + `RC=${PIPESTATUS[0]}` ended the step at the pipeline's exit 1 before RC was read
+            # (every engine-contract row NOT MEASURED). A Python error also exits 1: the script's own line decides.
+            RC=0; python3 scripts/perf/engine_trace_preview.py . > preview.txt 2>&1 || RC=$?
+            tee -a source.txt < preview.txt
+            if [ "$RC" = 2 ]; then echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ "$RC" != 1 ] || ! grep -q "implements the perf trace contract v2" preview.txt || grep -q "^Traceback" preview.txt; then
+              echo "::error::engine_trace_preview.py exit $RC without its 'implements the perf trace contract v2' line, or with a Python error (1 = applied, 2 = cannot apply)"
+              exit 1
+            fi
           fi
           python3 scripts/perf/check_trace_contract.py | tee -a source.txt
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -282,10 +291,17 @@ jobs:
           { echo "### Source: ${{ matrix.source }} / ${{ matrix.profile }}"; echo '```'; cat source.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ steps.src.outputs.ok }}" != true ]; then
             echo "NOT MEASURED: the source could not be prepared (see above)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # the signed-in (engine-contract) rows are the editor's only gate - the branch rows are signed out and only
+            # reported (report.py) - so one of them NOT MEASURED fails its job: zero measured is not green (F-014)
+            if [ "${{ matrix.source }}" = engine-contract ]; then
+              echo "::error::engine-contract / ${{ matrix.profile }} NOT MEASURED: the editor's 5 s gate did not run on this row"
+              exit 1
+            fi
             exit 0
           fi
           python3 scripts/perf/report.py out/bench --label "${{ matrix.source }} / ${{ matrix.profile }} (${{ matrix.ram }} RAM)" \
-            ${{ matrix.gate_startup && '--gate-startup' || '' }} --md out/bench/report.md --json out/bench/report.json; RC=$?
+            ${{ matrix.gate_startup && '--gate-startup' || '' }} ${{ matrix.source == 'engine-contract' && '--require-signed-in' || '' }} \
+            --md out/bench/report.md --json out/bench/report.json; RC=$?
           [ -f out/bench/report.md ] && cat out/bench/report.md >> "$GITHUB_STEP_SUMMARY"
           exit $RC
 

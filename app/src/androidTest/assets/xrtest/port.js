@@ -70,7 +70,9 @@
     }
     if (o.cmd === 'ui') push('__xrCmds', [String(o.c), String(o.p || '').slice(0, 300)]);
     else if (o.cmd === 'log') push('__xrLog', String(o.m).slice(0, 500));
-    if (o.id) reply(o.id, o.cmd === 'pick' ? null : true);   // no picture is ever picked here
+    // no picture is ever picked here; 'inWindow' (F-014): false, so this measured page keeps the bridge's 1 s rule for
+    // 'ready' as before (it is measured for keys, not for when the document is drawn)
+    if (o.id) reply(o.id, o.cmd === 'pick' ? null : o.cmd === 'inWindow' ? false : true);
   }
   window.xrNative = port;
 })();
