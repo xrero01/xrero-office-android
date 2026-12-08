@@ -4,7 +4,7 @@
 #   1. WebViewGateTest            - the editor runs, or (old WebView) the "Update Android System WebView" screen shows
 #   2. ColdOpenTest#word|cell|slide|pdf - each in its OWN `am instrument` call: a cold app process + renderer each;
 #      #offScreenUntilLoaded (F-014): a cold open keeps the editor WebView off the window until the engine has
-#      the document
+#      the document; #drawingPrimedWhileOffWindow (F-014 round 5): the drawing primer is drawn while the page boots
 #   3. EngineSpikeTest            - fixtures + blanks open/save, typing-safety EN/AR through the test keyboard,
 #                                   ArrayBuffer vs base64 saves, renderer kill -> recovery -> too large, ON_STOP save,
 #                                   rotation / dark / resize keep the page, a failed save keeps the editor open with
@@ -144,7 +144,7 @@ else
   has() { case "$SUITES" in *" $1 "*) return 0;; esac; return 1; }
   if has gate; then run gate -e class com.xrero.office.engine.WebViewGateTest; fi
   if has cold; then
-    for k in word cell slide pdf offScreenUntilLoaded; do
+    for k in word cell slide pdf offScreenUntilLoaded drawingPrimedWhileOffWindow; do
       adb shell am force-stop $PKG
       run cold-$k -e class com.xrero.office.engine.ColdOpenTest#$k
     done
