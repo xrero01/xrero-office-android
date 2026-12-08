@@ -38,7 +38,8 @@
  *     is lost; a composition that ended there stays open, and the next Enters go into it and vanish (engine CI run
  *     47626111711, API 36 tablet, typing-safety round 2: "مرحبا بالعالمBold", the five Enters gone).
  *     -> those events are held, in order, and replayed through the same handlers once the engine is free again
- *        (after its own replay). Nothing changes while the engine is not busy.
+ *        (after its own replay, in the same task, so the keyboard's next text cannot come before them). Nothing
+ *        changes while the engine is not busy.
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
  * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word, fix 4
@@ -56,7 +57,7 @@
     installed: false,
     opts: { context: 32 },
     stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
-             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, errors: 0, lastError: '' },
+             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, freed: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -258,7 +259,30 @@
     held.push(item);
     heldCtx = t;
     X.stats.held++;
+    arm(t);
+  }
+  // The replay runs as soon as the engine is free: sdkjs ends a long action (sync_EndAction ->
+  // decrementCounterLongAction) by calling the callbacks given to checkLongActionCallback, and then, in the same task,
+  // replays the field's text (asyncMethodCallback). The held events are replayed in a microtask queued by that
+  // callback: after the engine's own replay, before any other task - the keyboard's next text is a task of its own
+  // and came in before the 30 ms poll (typing order: "مرحبا بالعالمBold", the five Enters after it, builds 47849436878
+  // and 47978805345; "one twoend" in EngineSpikeTest#m, build 47979337320). The poll stays for an engine that is
+  // busy without a long action (a document action) and for sdkjs builds without the callback.
+  var heldHooked = false;
+  function arm(t) {
     if (!heldTimer) heldTimer = setTimeout(replayHeld, 30);
+    if (heldHooked) return;
+    try {
+      var api = t.Api;
+      if (api && typeof api.checkLongActionCallback === 'function' && api.checkLongActionCallback(onFree, null) === false) heldHooked = true;
+    } catch (e) { fail('hold', e); }
+  }
+  function onFree() {
+    heldHooked = false;
+    Promise.resolve().then(function () {
+      if (heldTimer) { clearTimeout(heldTimer); heldTimer = 0; }
+      if (held.length) { X.stats.freed++; replayHeld(); }
+    });
   }
   function noop() {}
   // Runs when the engine is free again - after its own replay of the field's text, which it makes in the same task
@@ -269,7 +293,7 @@
     heldTimer = 0;
     var t = heldCtx;
     while (t && held.length) {
-      if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
+      if (busy(t)) { arm(t); return; }                                  // still busy, or a replayed key made it busy
       var it = held.shift();
       try {
         if (it.input) {
