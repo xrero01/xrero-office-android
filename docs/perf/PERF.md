@@ -363,6 +363,72 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 
 ## Results
 
+### fix/perf-r2, round 6 (review of round 5: what is left of the 2 GB number; the baseline profile; a CI proof for the bridge)
+
+No app code changed in this round (the tree under `app/` and `web-android/` is round 4's, 556cd3b = ec25ad6).
+
+**The gate on the exact head.** perf.yml [48014652503](https://github.com/xrero01/xrero-office-android/actions/runs/48014652503)
+on ec25ad6 (n = 5 per editor row, n = 10 per cold start; medians, ms):
+
+| row | cold start, baseline profile | no profile | editor new document | editor 50-page Arabic |
+|---|---|---|---|---|
+| engine-contract / normal (signed in, gated) | 1029 | 1032 | 4038 PASS | 4498 PASS |
+| engine-contract / 2 GB (signed in, gated) | 1468 | 1348 | **5549 FAIL** | **6428 FAIL** |
+| branch / normal (signed out, reported) | 1325 | 1284 | 3464 | 3968 |
+| branch / 2 GB (signed out, reported) | 1266 | 1219 | 3290 | 3741 |
+
+The 2 GB signed-in job is red: **F-014's target (editor ready <= 5 s on the CI emulator and the 2 GB profile) is NOT
+met** on this head. In this run `loaded -> ready` on 2 GB is 2320 ms (new) and 2822 ms (50 pages): `XR.editor.load`
+4782 / 5593 minus `XR.editor.loaded` 2462 / 2771.
+
+**What the rest is (traces, not a guess).** Every first-iteration Perfetto trace of perf-fix 48008916974's base builds
+(round 4 = this head's app code; 2 GB and normal, the 4 editor tests x 2 rounds = 16 traces, read with the trace's own
+atrace slices) has the same shape: right after `XR.editor.loaded` ends, the app's RenderThread runs ONE DrawFrame of
+1135-2413 ms (2 GB: 1359-2413 ms), almost all of it `WebViewFunctor::drawGl` (the WebView's draw into the window, done
+in software on this emulator; 1215-2892 ms of functor time between `loaded` and `ready`), while the UI thread waits for
+it (`postAndWait` 0.8-1.7 s on 2 GB), and `ready` comes 0.05-0.55 s after that frame ends. It is the first draw of that WebView
+in the window: a page off the window draws nothing (round 3), and round 5 showed the cost is the editor WebView's own
+(a primer WebView drawn first did not shorten it). The signed-out rows show the same from the other side: there the
+editor stays behind the account wall and never draws, and its 2 GB editor opens take 3290 / 3741 ms in the same run.
+The trace's Chromium side (what the GPU thread does inside drawGl) is not recorded: Macrobenchmark's trace has no
+`webview` atrace category, so whether it is shader compilation, the first raster of every tile or something else is
+not established here.
+
+**Levers looked at, none taken:**
+- *Join the window when the page asks for the document* (round 5 review): the only time it could overlap is
+  `asks for the document -> engine has it`, 146 / 248 ms (2 GB, new / 50 pages, A/B 48008916974 base). Even if all of it
+  were saved, perf.yml's 2 GB rows need 549 / 1428 ms. Not tried (a measured run costs ~1 h of CI for a gain that cannot
+  close the gap).
+- *Join the window earlier in the boot*: brings back the redraws during the boot that round 3 removed; round 5's primer
+  (a static page drawn while the editor boots) was +1.2 to +1.9 s slower in every cold row.
+- *Fewer sdkjs boot fetches*: the boot (`frame -> asks`, 1.4-1.9 s on 2 GB) is web-apps + the 29 MB sdk-all.js, the
+  vendored editors package; changing it is engine work, not a defect fix of this track.
+- The 1 s after `loaded` that sometimes is not there: in the per-run logs, `loaded -> shown` on 2 GB falls into two
+  groups (about 0.5 s and about 1.5 s, both `by a drawn frame`); the traced first iterations are all in the slow group,
+  so what the fast runs do differently is not known.
+
+**Decision needed (owner), F-014 stays OPEN until then:** accept the 2 GB emulator number (5.5-6.4 s in perf.yml,
+4.4-5.3 s in the A/B) as a **disclosed limitation of the software-GL emulator** and take the target from the reference
+phone (plan M6), or keep the target on the emulator (then the next step is engine work: a Chromium trace of the first
+draw, and the editors package's boot). A phone draws with its GPU; how much of the 1.1-2.4 s a phone pays is not
+measured.
+
+**Baseline profile: no measured benefit on the emulator, not a perf win.** Applied on every row (`speed-profile`,
+quiet device), but the no-profile cold start is as fast or faster in this run (2 GB 1468 vs 1348 ms; normal 1029 vs 1032;
+branch rows 1325 vs 1284, 1266 vs 1219) as in round 3 (1072 vs 1115, 1264 vs 1219) and in every earlier run (Results
+below, "The baseline profile does not make the emulator's cold start faster"). The profile is still not committed; it
+stays the `baseline-profile` artifact until the two `StartupBenchmark` cases on a reference phone show it faster.
+
+**The bridge's fails-before proof is now on CI.** d4d71f6's 4 bridge checks ('ready' by a drawn frame for a page in the
+window) were proven failing before only locally, because expect_fail.py does not read node's output. 37cf9f6 makes an
+engine.yml expect=fail proof write bridge_js_test.js's checks as JUnit XML (docs/qa/CI-NOTIFICATIONS.md); e311ffe is
+this head with b12ddd5's bridge (before d4d71f6) and d4d71f6's checks, e5531ff puts d4d71f6's bridge back.
+Proof: engine.yml run [48032690226](https://github.com/xrero01/xrero-office-android/actions/runs/48032690226) on e311ffe
+(`-f suites=gate`): verdict **PASS** ("the announced tests failed, nothing else did"): exactly the 4 checks failed
+(`inWindow: asked once after 'loaded'` with `[]` - the old bridge never asks; the 3 `in the window ...` checks with
+`by the 1 s timer: no frame drawn yet`), 1080 other tests of the build leg passed, both emulator legs passed. On the
+head the same checks pass (228/228).
+
 ### fix/perf-r2, round 5 (a drawing primer tried and reverted; round 4's state is the result)
 
 Question: the head rows of round 4 spend 1.3-1.9 s between `loaded` and `ready` in ONE DrawFrame, the page's first
