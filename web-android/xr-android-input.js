@@ -58,7 +58,7 @@
     installed: false,
     opts: { context: 32 },
     stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
-             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, errors: 0, lastError: '' },
+             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, freed: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -262,7 +262,35 @@
     held.push(item);
     heldCtx = t;
     X.stats.held++;
+    arm(t);
+  }
+  // spike/rtl-table-layout 94743c8: the replay also runs as soon as the engine is free. sdkjs ends a long action
+  // (sync_EndAction -> decrementCounterLongAction) by calling the callbacks given to checkLongActionCallback, and then,
+  // in the same task, replays the field's text (asyncMethodCallback). The held events are replayed in a microtask
+  // queued by that callback: after the engine's own replay, before any other task. flushHeld (below) covers what still
+  // comes first (a keyboard event in the same task); the 30 ms poll stays for an engine busy without a long action
+  // (a document action) and for sdkjs builds without the callback.
+  // While that microtask is pending (`freeing`), the same task still runs sdkjs's own replay of the field - an
+  // onInput call through the wrapper (sdkjs 9.4 text_input2.js checkTextInput -> FontPickerByCharacter.loadFonts ->
+  // asyncFontsDocumentEndLoaded: sync_EndAction, then asyncMethodCallback -> this.onInput). flushHeld must not put the
+  // held keys before that text, which was typed before them; the microtask replays them right after it.
+  var heldHooked = false, freeing = false;
+  function arm(t) {
     if (!heldTimer) heldTimer = setTimeout(replayHeld, 30);
+    if (heldHooked) return;
+    try {
+      var api = t.Api;
+      if (api && typeof api.checkLongActionCallback === 'function' && api.checkLongActionCallback(onFree, null) === false) heldHooked = true;
+    } catch (e) { fail('hold', e); }
+  }
+  function onFree() {
+    heldHooked = false;
+    freeing = true;
+    Promise.resolve().then(function () {
+      freeing = false;
+      if (heldTimer) { clearTimeout(heldTimer); heldTimer = 0; }
+      if (held.length) { X.stats.freed++; replayHeld(); }
+    });
   }
   // An event that comes once the engine is free, while held events still wait for the replay poll (up to 30 ms):
   // the held ones are replayed first, now, so they keep their place before it. Build run 47989100778 (API 36 tablet,
@@ -270,7 +298,7 @@
   // composition at +5003 ms, and the four Enters held in that action landed after the word ("Bold", "", "", "", "").
   // If the engine is still busy (or a replayed key makes it busy again) nothing changes: the event is held behind them.
   function flushHeld(t) {
-    if (replaying || !held.length || heldCtx !== t || busy(t)) return;   // a replayed event itself never flushes
+    if (replaying || freeing || !held.length || heldCtx !== t || busy(t)) return;   // a replayed event itself never flushes
     if (heldTimer) { clearTimeout(heldTimer); heldTimer = 0; }
     replayHeld();
   }
@@ -288,7 +316,7 @@
   function replayLoop() {
     var t = heldCtx;
     while (t && held.length) {
-      if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
+      if (busy(t)) { arm(t); return; }                                  // still busy, or a replayed key made it busy
       var it = held.shift();
       try {
         if (it.input) {

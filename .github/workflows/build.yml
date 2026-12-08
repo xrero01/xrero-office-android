@@ -27,6 +27,10 @@ run-name: ${{ inputs.expect == 'fail' && format('build EXPECTED-FAIL proof - {0}
 #              flag (the unpatched file must not), and each table is saved with its effective direction, table styles
 #              without it, new tables with the owner decision's (rtl_tables_direction_test.js); emulator: the Arabic
 #              templates' right-to-left tables through save -> reopen -> save (RtlTablesTest)
+#   F-005 part 2 - checks: scripts/patch_rtl_table_layout.py's unit tests; apk: the layout fix is in the packaged
+#              word/sdk-all.js; emulator: right-to-left tables drawn mirrored - a real tap, Tab and typing safety in a
+#              right-to-left cell (RtlTablesTest#rightToLeftTablesAreDrawnMirrored); every table shape + left-to-right
+#              unchanged: rtl-tables.yml
 # No secrets and no signing here (debug builds only). Runs on main, on integrate/* branches and on pull requests.
 # ONE run per push (docs/qa/CI-NOTIFICATIONS.md): on a push to main or integrate/** this same run also calls every
 # module workflow (job "modules" -> engine, ui, files, ime, editor-chrome, scan, webview-gate, qa-gates-selftest; their
@@ -153,10 +157,11 @@ jobs:
       - name: check_engine.py self-test (known failures are XFAIL, never a pass; PDF reading order re-checked)
         run: python3 -m unittest discover -s scripts/engine -p "test_*.py" -v
 
-      - name: F-005 right-to-left tables - the patch script's unit tests + x2t carries w:bidiVisual both ways
+      - name: F-005 right-to-left tables - the patch scripts' unit tests (parts 1 + 2) + x2t carries w:bidiVisual both ways
         run: |
           set -euo pipefail
           python3 scripts/test_patch_rtl_tables.py
+          python3 scripts/test_patch_rtl_table_layout.py
           node scripts/engine/x2t_bidi_visual_test.js vendor/x2t-wasm/x2t.js web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/cv.docx
           python3 scripts/engine/make_rtl_direction_corpus.py "$RUNNER_TEMP/f005-direction-corpus"
           python3 scripts/engine/table_direction.py --kept web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/minutes.docx
@@ -295,6 +300,11 @@ jobs:
         # table give a new table the owner decision's direction (scripts/engine/rtl_tables_direction_test.js)
         id: f005direction
         run: node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+
+      - name: F-005 part 2 installed - right-to-left tables drawn mirrored by the packaged Word engine
+        # scripts/patch_rtl_table_layout.py (run by assemble_web.sh after part 1) must be in word/sdk-all.js (node --check
+        # of the same file: the step above); what it does on screen: rtl-tables.yml and RtlTablesTest on the emulator
+        run: python3 scripts/patch_rtl_table_layout.py --verify editors/src/main/assets/web/editors
 
       - uses: actions/setup-java@v6
         with:

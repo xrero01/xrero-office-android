@@ -58,7 +58,8 @@ ADAPTED = {
     "scripts/assemble_web.sh": "Android: the output folder is the 'editors' install-time asset pack "
                                "(editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; "
                                "scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep "
-                               "w:bidiVisual through save).",
+                               "w:bidiVisual through save); scripts/patch_rtl_table_layout.py applied and verified "
+                               "(F-005 part 2: right-to-left tables drawn mirrored).",
     "web/xr-host.js": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" "
                       "(the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, "
                       "after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md.",

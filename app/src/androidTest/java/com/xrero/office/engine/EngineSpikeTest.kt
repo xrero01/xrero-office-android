@@ -1013,8 +1013,8 @@ class EngineSpikeTest {
      * next word ('Bold') started its composition at +5003 ms - 18 ms after the end, before the layer's 30 ms replay
      * poll - so the word went in first and the Enters after it: the document read "مرحبا بالعالم", "Bold", "", "", "", "".
      * Main's push run 47849436878 failed this leg the same way. Here the window is certain: one script holds an Enter
-     * in an engine long action ([BUSY_ORDER_JS]), ends the action and starts the next word's composition in the same
-     * task, as the keyboard's events came then. The document must read "one", "end".
+     * in an engine long action ([BUSY_ORDER_JS]), ends the action and starts the next word's composition in the next
+     * task (before the 30 ms poll), as the keyboard's events came then. The document must read "one", "end".
      */
     @Test
     fun m2_aKeyHeldWhileBusyStaysBeforeTheNextWord() {
@@ -1248,6 +1248,55 @@ class EngineSpikeTest {
         return s
     }
 
+    /**
+     * Typing order (web-android/xr-android-input.js fix 4): Enters held while the engine was busy must come before
+     * the keyboard's next text. They were replayed by a 30 ms poll, and text that arrived as the engine freed went in
+     * first: "مرحبا بالعالمBold" with the five Enters after it (build 47849436878 API 36 tablet, 47978805345 API 33),
+     * "one twoend" in #m (build 47979337320). Here the page is kept busy (a 1.5 s script) right after the engine
+     * frees, so the next text is waiting when it is done - what a slow engine task does on a phone. The layer now
+     * replays in the task that ends the long action, so nothing can come in between.
+     */
+    @Test
+    fun m4_textTypedAsTheEngineFreesComesAfterTheHeldEnters() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy-order-slow")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("order-before", steps(
+                listOf("setComposingText", "one", 1), listOf("finishComposingText"), listOf("commitText", " ", 1),
+                listOf("setComposingText", "two", 1), listOf("finishComposingText"),
+            ), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one two' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one two" }
+            assertEquals("the engine is busy", "busy", d.js(BUSY_START_JS))
+            val during = imeRun("order-during", steps(listOf("commitText", "\n", 1), listOf("commitText", "\n", 1)), delay)
+            assertTrue("keyboard replay failed: $during".take(600), during.optBoolean("ok"))
+            Thread.sleep(800)
+            Results.put("order.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
+            assertEquals("the engine frees in 300 ms, then the page is busy for 1.5 s", "scheduled", d.js(FREE_THEN_SLOW_JS))
+            Thread.sleep(500)
+            imeRun("order-after", steps(listOf("commitText", "end", 1)), delay)
+            val want = listOf("one two", "", "end")
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            Kit.screenshot("busy-order")
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("order.got", JSONArray(got))
+            Results.put("order.layer", stats)
+            assertEquals("the two Enters held while the engine was busy come before the next text (layer: $stats)", want, fold(got))
+            d.save()
+            d.keepLog("xr-busy-order-slow.docx")
+        }
+        assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+    }
+
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
     private fun docxText(f: File): String {
         val z = java.util.zip.ZipFile(f)
@@ -1311,6 +1360,10 @@ class EngineSpikeTest {
         const val BUSY_END_JS = "var a=window.__xrApi,A=window.Asc;" +
             "a.sync_EndAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
             "return a.isLongAction()?'busy':'free';"
+        /** #m4: in 300 ms the long action ends, and the same task then keeps the page busy for 1.5 s */
+        const val FREE_THEN_SLOW_JS = "var a=window.__xrApi,A=window.Asc;if(!a||!A)return 'no api';setTimeout(function(){" +
+            "a.sync_EndAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
+            "var t=Date.now()+1500;while(Date.now()<t){}},300);return 'scheduled';"
 
         /**
          * #m3: the layer's replay timer (web-android/xr-android-input.js replayHeld, scheduled with the page's global
@@ -1340,9 +1393,9 @@ class EngineSpikeTest {
             "a.sync_StartAction(T,L);if(!a.isLongAction())return 'not busy';" +
             "t.onKeyDown(key('keydown'));t.onKeyUp(key('keyup'));" +
             "a.sync_EndAction(T,L);if(a.isLongAction())return 'still busy';" +
-            "t.onInput(ev('compositionstart',{data:''}));" +
+            "setTimeout(function(){t.onInput(ev('compositionstart',{data:''}));" +
             "t.setAreaValue(t.getAreaValue()+'end');" +
-            "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));" +
+            "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));},0);" +
             "return 'done';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */

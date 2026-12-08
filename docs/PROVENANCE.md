@@ -22,7 +22,7 @@ the iOS release asset named in `scripts/editors.lock` and checks its full SHA-25
 
 | File | iOS original SHA-256 | Why |
 |---|---|---|
-| `scripts/assemble_web.sh` | `7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea` | Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep w:bidiVisual through save). |
+| `scripts/assemble_web.sh` | `7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea` | Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep w:bidiVisual through save); scripts/patch_rtl_table_layout.py applied and verified (F-005 part 2: right-to-left tables drawn mirrored). |
 | `web/xr-contract.json` | `3b7993b37219b693e93987b6265650979cd484bd8d4a12ace622838a1f05b981` | Android first (F-015): the engine members pillFollow in web/xr-host.js relies on (WordControl.OnScroll, m_dScrollY, m_nZoomValue), 'why' marked XR-ANDROID. |
 | `web/xr-host.js` | `a44d16058bcd67c53869cdf93e924dd32f98d2c9751a541fd71b375cf0244366` | Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's "Page X of Y" (the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md. |
 
