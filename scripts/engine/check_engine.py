@@ -149,13 +149,26 @@ def paragraphs(path):
 
 
 def bold_runs(path, word):
+    """[bold?] of every run holding a letter of `word`, wherever it occurs in a paragraph. The engine may save one typed
+    word as several runs with the same properties (run 47897201732, EN-R3: "B" + "old", both bold), so the word is
+    looked for in the paragraph's text and every run it spans counts; [] when the word is not there."""
     import xml.etree.ElementTree as ET
     doc = ET.fromstring(zipfile.ZipFile(path).read("word/document.xml"))
     hits = []
-    for r in doc.iter(W + "r"):
-        if word in "".join(t.text or "" for t in r.iter(W + "t")):
-            rpr = r.find(W + "rPr")
-            hits.append(rpr is not None and (CS["on"](rpr.find(W + "b")) or CS["on"](rpr.find(W + "bCs"))))
+    for p in doc.iter(W + "p"):
+        runs, text = [], ""
+        for r in p.iter(W + "r"):
+            t = "".join(x.text or "" for x in r.iter(W + "t"))
+            if t:
+                runs.append((len(text), len(text) + len(t), r))
+                text += t
+        at = text.find(word)
+        while at >= 0:
+            for a, b, r in runs:
+                if a < at + len(word) and b > at:
+                    rpr = r.find(W + "rPr")
+                    hits.append(rpr is not None and (CS["on"](rpr.find(W + "b")) or CS["on"](rpr.find(W + "bCs"))))
+            at = text.find(word, at + 1)
     return hits
 
 

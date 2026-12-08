@@ -48,7 +48,7 @@
     <string name="xr_acct_title">Xrero account</string>
     <string name="xr_acct_account">Account</string>
     <string name="xr_acct_avatar">Account: %1$s</string>
-    <string name="xr_acct_footer">Your documents stay on this device. The account is only your name and email on xrero.com.</string>
+    <string name="xr_acct_footer">Your documents stay on this device. For your Xrero Office account, xrero.com keeps your name, email and a one-way hash of your password. The Privacy Policy lists everything we keep.</string>
     <string name="xr_acct_signout">Sign out</string>
     <string name="xr_acct_delete">Delete account</string>
     <string name="xr_acct_delete_title">Delete account?</string>
@@ -129,7 +129,7 @@
     <string name="xr_about_licences_note">Copyright and licence texts are shown in their original language (English).</string>
     <string name="xr_about_section_trademarks">Trademarks</string>
     <string name="xr_about_section_privacy">Privacy</string>
-    <string name="xr_about_privacy">Your documents are opened, edited and saved on this device; they are never uploaded. The free Xrero account you sign in with holds only your name and email.</string>
+    <string name="xr_about_privacy">Your documents are opened, edited and saved on this device; they are never uploaded. For the free Xrero Office account you sign in with, xrero.com keeps your name, email and a one-way hash of your password; the Privacy Policy lists everything we keep.</string>
     <string name="xr_about_copyright" translatable="false">© 2026 Xrero · xrero.com</string>
     <string name="xr_legal_licence">Xrero Office is free software under the GNU Affero General Public License v3 (AGPL-3.0). You may use, study, share and change it under that licence. It comes with no warranty.</string>
     <string name="xr_legal_source">Source code of this version</string>
