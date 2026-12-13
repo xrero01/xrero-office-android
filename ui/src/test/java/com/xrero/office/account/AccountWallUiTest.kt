@@ -3,6 +3,11 @@ package com.xrero.office.account
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -168,6 +173,54 @@ class AccountWallUiTest {
         compose.waitUntil(10_000) { !account.signedIn.value }
         assertEquals(AccountNotice.DELETED, account.state.value.notice)
         assertEquals("my-password", api.called(AccountApi.DELETE).single()["password"])
+    }
+
+    /**
+     * The server deletes the account, but the dialog that asked for it went away while the request ran (a rotation,
+     * a fold or a dark-mode switch re-creates Home's activity and with it the dialog's composition). The app must still
+     * sign out with the DELETED notice: before, the request ran in the dialog's own coroutine scope, the re-creation
+     * cancelled it after the POST had left, signOut never ran, and the user stayed signed in with a deleted account
+     * (a retry then said "Your sign-in has expired, so the account was not deleted" - untrue).
+     */
+    @Test
+    fun aDeleteTheServerDidSignsOutEvenWhenTheDialogWentAway() {
+        val api = SlowDeleteApi()
+        val account = XreroAccount(api, MemoryAccountStore(StoredAccount("stored-token", Fixed.account)))
+        val shown = mutableStateOf(true)
+        compose.showIn(phone) { XreroTheme { Surface { if (shown.value) DeleteAccountForm(account, {}) } } }
+        compose.onNodeWithTag(SheetTags.DELETE_PASSWORD).performTextInput("my-password")
+        compose.onNodeWithTag(SheetTags.DELETE_CONFIRM).performClick()
+        compose.waitForIdle()
+        assertTrue("the delete request never reached the server", api.reached.await(10, TimeUnit.SECONDS))
+        compose.runOnIdle { shown.value = false }     // the activity is re-created: the dialog's composition goes
+        compose.waitForIdle()
+        api.answer.countDown()                        // ... and the server answers: deleted
+        val until = System.currentTimeMillis() + 10_000
+        while (account.signedIn.value && System.currentTimeMillis() < until) {
+            compose.waitForIdle()
+            Thread.sleep(50)
+        }
+        assertTrue("the server deleted the account", api.deleted)
+        assertFalse("the server deleted the account, but the app is still signed in with its dead token", account.signedIn.value)
+        assertEquals(AccountNotice.DELETED, account.state.value.notice)
+    }
+
+    /**
+     * The real API's shape (HttpAccountApi): a blocking request inside withContext(IO). Cancelling the caller does not
+     * stop the request - it reaches the server and is answered - only the answer is thrown away.
+     */
+    private class SlowDeleteApi : AccountApi {
+        val reached = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        @Volatile var deleted = false
+
+        override suspend fun post(path: String, body: Map<String, String>): ApiAnswer = withContext(Dispatchers.IO) {
+            if (path != AccountApi.DELETE) return@withContext FakeApi.ok("name" to Fixed.account.name, "email" to Fixed.account.email)
+            reached.countDown()
+            answer.await(20, TimeUnit.SECONDS)
+            deleted = true
+            FakeApi.ok("deleted" to true)
+        }
     }
 
     @Test

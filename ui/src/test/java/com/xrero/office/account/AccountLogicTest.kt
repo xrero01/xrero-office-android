@@ -165,4 +165,18 @@ class AccountLogicTest {
         assertEquals("م", AccountInfo("مريم", "m@example.com").initials)
         assertEquals("T", AccountInfo("", "test@example.com").initials)
     }
+
+    /**
+     * An Arabic name gets ONE letter (as Google and Apple do): the first letters of two Arabic words join into a word
+     * of their own - "مريم المنصوري" gave "م" + "ا" = "ما" ("what") on the Home bar avatar, and any second word that
+     * starts with the article "ال" always gave "ا" (review-arabic-design, ar-font-2.0 03-home.png).
+     */
+    @Test
+    fun anArabicNameGetsOneLetterThatJoinsNothing() {
+        assertEquals("م", AccountInfo("مريم المنصوري", "m@example.com").initials)
+        assertEquals("ع", AccountInfo("عبدالله الكعبي", "a@example.com").initials)
+        assertEquals("ف", AccountInfo("  فاطمة   علي ", "f@example.com").initials)
+        // a Latin name keeps its two letters
+        assertEquals("MA", AccountInfo("Mariam Al Mansoori", "m@example.com").initials)
+    }
 }
