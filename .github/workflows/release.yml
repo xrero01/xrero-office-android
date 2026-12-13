@@ -475,6 +475,16 @@ jobs:
           gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Android ${VN} (${VC}) - unsigned AAB" \
             --notes-file notes.md -R "$GITHUB_REPOSITORY" \
             "out/$AAB_NAME" "out/$AAB_NAME.sha256" "out/XreroOffice-${VN}-${VC}-mapping.txt"
+          # the source tag About links to (AppInfo.sourceTag, "Source code of this build"; RELEASE-GATE G-source):
+          # created once at this commit, never moved - a later pre-release of the same versionCode keeps the first one
+          SRC_TAG="android-${VN}-b${VC}"
+          if OLD=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$SRC_TAG" --jq .object.sha 2>/dev/null); then
+            echo "source tag $SRC_TAG exists already at $OLD: kept as it is"
+            [ "$OLD" = "$GITHUB_SHA" ] || echo "::warning::source tag $SRC_TAG points at $OLD, not at this build's $GITHUB_SHA: About links to that commit; raise versionCode for a build whose source differs"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$SRC_TAG" -f sha="$GITHUB_SHA" > /dev/null
+            echo "source tag $SRC_TAG -> $GITHUB_SHA"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "published $TAG"
 
