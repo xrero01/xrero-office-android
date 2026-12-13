@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.xrero.office.settings.LanguageChoice
@@ -289,10 +291,67 @@ class HomeUiTest {
         compose.onNodeWithTag(EXTRA).assertExists()
     }
 
+    /**
+     * Tablet Recent grid (review round 2, ui-screenshots of run 49080946979): the name / date column is clipped to a
+     * 12 dp rounded shape and its text sat flush with that edge, so the corners cut the first glyph in EN ('Tenancy',
+     * '8:00', 'Dec 4') and the last one in AR. Every name and detail line must sit at least 2 dp inside the column.
+     */
+    @Test
+    fun onTabletsRecentNamesAndDatesSitInsideTheirRoundedCaption() = captionInsets(TABLET_EN)
+
+    @Test
+    fun onArabicTabletsRecentNamesAndDatesSitInsideTheirRoundedCaption() = captionInsets(TABLET_AR)
+
+    private fun captionInsets(qualifiers: String) {
+        home(qualifiers)
+        val min = 2f * context.resources.displayMetrics.density - 0.5f
+        val cols = compose.onAllNodesWithTag(HomeTags.RECENT_GRID_CAPTION, useUnmergedTree = true).fetchSemanticsNodes()
+        val names = compose.onAllNodesWithTag(HomeTags.RECENT_GRID_NAME, useUnmergedTree = true).fetchSemanticsNodes()
+        val details = compose.onAllNodesWithTag(HomeTags.RECENT_GRID_DETAIL, useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(4, cols.size)
+        assertEquals(cols.size, names.size)
+        assertEquals(cols.size, details.size)
+        cols.indices.forEach { i ->
+            val c = cols[i].boundsInRoot
+            val n = names[i].boundsInRoot
+            val d = details[i].boundsInRoot
+            val why = "$qualifiers item $i: caption $c, name $n, detail $d (min inset $min px)"
+            assertTrue("name flush with the caption's start/end edge - $why", n.left - c.left >= min && c.right - n.right >= min)
+            assertTrue("detail flush with the caption's start/end edge - $why", d.left - c.left >= min && c.right - d.right >= min)
+            assertTrue("name flush with the caption's top - $why", n.top - c.top >= min)
+            assertTrue("detail flush with the caption's bottom - $why", c.bottom - d.bottom >= min)
+        }
+    }
+
+    /**
+     * Arabic at 200 % font (ui-screenshots ar-font-2.0/03-home.png of run 49080946979): the New tiles cut their names to
+     * 'عرض تقد…' and 'جدول بيان..' - the word that says what the button makes was gone. No tile name may be cut.
+     */
+    @Test
+    fun atDoubleFontTheArabicNewTilesShowTheirWholeName() {
+        val account = signedOutAccount()
+        account.startLocalSession("Xrero Test", "test@example.invalid")
+        val services = testServices(account, files, launcher, outside)
+        compose.showIn(PHONE_AR, fontScale = 2f) { XreroOfficeApp(services, language) }
+        FileKind.entries.filter { kind ->
+            compose.onAllNodesWithTag(HomeTags.newTile(kind)).fetchSemanticsNodes().isNotEmpty()
+        }.also { assertEquals(3, it.size) }.forEach { kind ->
+            val node = compose.onNodeWithTag(HomeTags.newTileName(kind), useUnmergedTree = true).fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            val t = layouts.single()
+            assertFalse(
+                "the ${kind.id} tile's name '${t.layoutInput.text}' is cut at 200 % font (${t.lineCount} line(s))",
+                t.hasVisualOverflow,
+            )
+        }
+    }
+
     companion object {
         const val EXTRA = "xr-test-home-open-extra"
         const val PHONE_EN = "en-rUS-ldltr-w411dp-h891dp-port-notnight-xhdpi"
         const val PHONE_AR = "ar-ldrtl-w411dp-h891dp-port-notnight-xhdpi"
         const val TABLET_EN = "en-rUS-ldltr-w1280dp-h800dp-land-notnight-hdpi"
+        const val TABLET_AR = "ar-ldrtl-w1280dp-h800dp-land-notnight-hdpi"
     }
 }
