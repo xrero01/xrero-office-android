@@ -26,6 +26,10 @@ for i in $(seq 1 30); do
   sleep 2
 done
 adb shell ime list -a -s | tee "$OUT/ime-list.txt"
+# another app's "isn't responding" dialog would take the replay's injected touches (main push run 49145293818, API 33:
+# the launcher's, from 18:30:10): the system ends a hung app instead of asking, and a dialog already up is closed
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
 adb logcat -c || true
 ARGS=(-e modes "${IME_MODES:-baseline,fix}")
 [ -n "${IME_IDS:-}" ] && ARGS+=(-e ids "$IME_IDS")
