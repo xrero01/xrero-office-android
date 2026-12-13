@@ -363,6 +363,58 @@ With a device attached (API 33+, or rooted): `./gradlew :app:generateBaselinePro
 
 ## Results
 
+### fix/perf-r2, round 7 (on top of integrate/rc4: the gate on the merged code)
+
+fix/perf-r2 now contains integrate/rc4 63c4069 (merge 3bf261a: slides M3, polish F-015/F-038, harness, rotation-input
+F-011 + the held-key order, recent F-008, warm-page part 1). The F-014 app code is round 4's; the only other change is
+ee5743d (HostBridge.Host.inWindow has no default any more, as 'snapshot' - no behaviour change). Both perf runs below
+are on ee5743d; the later docs-only head has the same app code.
+
+**perf.yml [49086601898](https://github.com/xrero01/xrero-office-android/actions/runs/49086601898) on ee5743d: every job
+green** (n = 5 per editor row, n = 10 per cold start; medians, ms; from the job logs, not the badge):
+
+| row | cold start, baseline profile | no profile | editor new document | editor 50-page Arabic |
+|---|---|---|---|---|
+| engine-contract / normal (signed in, gated) | 855 | 876 | 3516 PASS (max 3795) | 3718 PASS (max 4730) |
+| engine-contract / 2 GB (signed in, gated) | 1058 | 1116 | **4057 PASS** (max 4229) | **4869 PASS** (max 5995) |
+| branch / normal (signed out, reported) | 1788 | 1845 | 4644 | 5373 (over, reported) |
+| branch / 2 GB (signed out, reported) | 1784 | 1672 | 4395 | 4918 |
+
+2 GB memory after the 50-page document: total PSS 481 MB (max 483), no OOM / renderer kill. Baseline profile applied
+(`speed-profile`) on every row.
+
+**A/B perf-fix [49081200561](https://github.com/xrero01/xrero-office-android/actions/runs/49081200561)** (base =
+integrate/rc4 63c4069 = the product without the F-014 rounds 3-6, head = ee5743d; same emulator per row, alternately,
+n = 10; medians (min-max)):
+
+| row | base | head |
+|---|---|---|
+| 2 GB, cold new document | 5464 (4209-5985) | **3656** (3519-4149) |
+| 2 GB, cold 50-page Arabic | 5781 (4396-13111) | **3788** (3478-3991) |
+| 2 GB, from Home, new document | 5458 (3800-5723) | 3180 (2971-3377) |
+| 2 GB, from Home, 50 pages | 5591 (5050-5889) | 3763 (3439-4705) |
+| normal, cold new document | 5554 (4591-6164) | 4354 (4032-4584) |
+| normal, cold 50-page Arabic | 6595 (5405-16276) | 4640 (4146-5935) |
+| normal, from Home, new document | 3867 (2301-4717) | 3588 (2360-3966) |
+| normal, from Home, 50 pages | 4686 (4492-5152) | 4279 (2932-4675) |
+
+Same run: F-017 ready signal pre-fix FAIL / head PASS (as designed); first keys after 'ready' (head vs base): every key
+sent -> in the document 27 vs 84.5 ms pooled median, long tasks in the 3 s after 'ready' 170 vs 1695 ms. Memory after
+the 50-page document: 499 vs 467 MB (2 GB host), 507 vs 476 MB (normal host) - about +30 MB, no OOM.
+
+**What this does and does not show (honest reading):**
+- On this run the F-014 target (editor ready <= 5 s, signed in, normal AND 2 GB) is **met** on the gate perf.yml. The
+  same app code minus rc4 failed it on 8 Dec (round 6: 2 GB 5549 / 6428 ms). The A/B base on these hosts (5464 / 5781
+  on 2 GB) is about 1.2-1.7 s faster than main was on 8 Dec's hosts (6701 / 7515), so part of the difference is the
+  runner, not the code; the A/B (same emulator, alternately) is the fair comparison and shows -33 % / -34 % on 2 GB.
+- The margin on the 2 GB 50-page row is thin: median 4869 ms, max 5995 ms. One perf.yml run; a slower runner can
+  put it over 5 s again. Not a phone number: the first draw after 'loaded' is still the WebView's software-GL draw
+  (1.1-1.7 s in this run's traces, `trace_draws`), which a phone's GPU does differently (plan M6, reference phone).
+- The signed-out branch rows (editor behind the account wall, never seen by a user, reported only) are slower in this
+  run (normal 50 pages 5373 ms) together with their cold starts (1784-1845 vs 1219-1325 ms on 8 Dec): runner load.
+- Baseline profile: still no measured benefit (2 GB 1058 vs 1116 ms, normal 855 vs 876; branch rows the other way).
+  Not claimed as a win; still not committed.
+
 ### fix/perf-r2, round 6 (review of round 5: what is left of the 2 GB number; the baseline profile; a CI proof for the bridge)
 
 No app code changed in this round (the tree under `app/` and `web-android/` is round 4's, 556cd3b = ec25ad6).
