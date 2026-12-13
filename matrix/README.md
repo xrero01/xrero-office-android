@@ -164,10 +164,32 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
 - **System restart:** if the emulator's system_server restarts (seen: its watchdog killing a hung GNSS HAL), the
   suite's log is kept as `instrument-<suite>-syscrash-<try>.txt`, the job waits until the activity and package
   managers answer again, and the suite runs once more.
-- **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is pressed
-  away with Wait and recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are left for crash-anr. The
-  check runs inside every wait (at most once a second), before every focus tap, before typing and in Gboard's settings:
-  in run 47602505034 the launcher's dialog came back four times over the foldables' first sub-cell.
+- **Other apps' dialogs:** a system "<app> isn't responding" dialog of ANOTHER app (seen: Pixel Launcher) is closed
+  with its "Close app" button ("Wait" only when there is none, and always for System UI / the system process) and
+  recorded (`other-app-anr`, INFO); the app's own crash / ANR dialogs are never touched and FAIL the cell through
+  `crash-anr`. The check runs inside every wait (at most once a second), before every focus tap, before typing and in
+  Gboard's settings: in run 47602505034 the launcher's dialog came back four times over the foldables' first sub-cell,
+  and on api34-tablet (main 47fad63) pressing Wait 37 / 60 times per cell never got rid of it.
+  A step that FAILS while such a dialog is up, or after the harness closed one since the previous step, is recorded
+  **INFRA** (the dialog covered the app or Gboard; the step's own FAIL text is kept in its detail). An editor with such
+  a step runs once more with a new document (the first attempt is kept under `retired`); if the dialog comes back in
+  the second attempt, that attempt's FAIL steps recorded AT OR AFTER the dialog first came up are INFRA too - a FAIL
+  before it stays the app's FAIL. The setup's keyboard read (`keyboard-field`) is done once more the same way.
+  The ACTIVE KEYBOARD's (Gboard) and the WEBVIEW PROVIDER's own "isn't responding" dialogs are NOT another app's: the
+  keyboard waits on the app's input connection, so the app can be what hangs it. The harness presses Wait on them so
+  the run goes on (`keyboard-webview-anr`, INFO), and every step under or after them stays FAIL, with a note. The rules
+  are in `module/.../Verdicts.kt` (plain Kotlin) and are tested on the JVM with a fake clock and fake dialogs:
+  `bash matrix/jvm-test/run.sh` (build.yml, checks).
+  The live path on demand (no run reproduces the launcher's dialog at will): `gh workflow run matrix.yml --ref <branch>
+  -f anr=word ...` gives every attempt of the listed editors a real "Matrix ANR probe isn't responding" dialog (the
+  matrix test package's `AnrProbe` blocks a foreground broadcast in its own process, `anr_show_background` on only until
+  the dialog is up), left up until `keyboard-up` is recorded (step `scripted-anr`: INFO with the dialog's text; FAIL
+  when no dialog came up, because then the run exercised nothing). `AnrProbe` is Java: its own process has no Kotlin
+  standard library (the Kotlin probe died with NoClassDefFoundError in run 47928705571; `matrix/test_module.py` keeps
+  every own-process component of the test module in Java). Expected:
+  `keyboard-up` INFRA in both attempts, the first attempt under `retired`, `other-app-anr` lists the probe, and
+  `crash-anr` stays PASS (the probe is `com.xrero.office.matrix:anrprobe`, never counted as the app). Test only: the
+  probe is in the test APK, never in the app.
 - **Gboard killed by the system:** Play services updates itself on a fresh image and the system kills its clients,
   Gboard among them (`Process com.google.android.inputmethod.latin ... has died`). An editor attempt whose keyboard
   steps failed while that happened is set aside (kept in `cell.json` under `retired`, listed by the summary under
@@ -197,6 +219,8 @@ from `dumpsys input_method`; MatrixSetup records the native wall field's for com
 - **Run:** the artifact `matrix-report` (`MATRIX-REPORT.md`, `matrix-results.json`) and the run summary.
 - **Verdicts:**
   - A cell is **FAIL** if any step failed or an instrumentation crashed.
+  - It is **INFRA** if nothing failed but a step failed under ANOTHER app's "isn't responding" dialog (see "Other
+    apps' dialogs"): never a PASS, never the app's FAIL. The app's own crash / ANR is always FAIL.
   - It is **BLOCKED** if a step could not run for an environment reason (for example the emulator image's WebView is below the editors' minimum) and nothing failed.
   - Otherwise it is **PASS**.
   - INFO steps are evidence only.

@@ -847,22 +847,10 @@
    "git_blob": "22399d6d5c87a2933bef9b252c94d608adae500c"
   },
   {
-   "path": "web/xr-contract.json",
-   "size": 34497,
-   "sha256": "3b7993b37219b693e93987b6265650979cd484bd8d4a12ace622838a1f05b981",
-   "git_blob": "53c65f9166f9d6e478663cf4499311d6d80bf5ca"
-  },
-  {
    "path": "web/xr-editor.html",
    "size": 5701,
    "sha256": "2248bf478a1471d9a385cec64740e4d61d24210e430ea9614705958cfe4a9f5f",
    "git_blob": "d69b967a7c396172229d6960d76f3729f4017544"
-  },
-  {
-   "path": "web/xr-host.js",
-   "size": 134445,
-   "sha256": "a44d16058bcd67c53869cdf93e924dd32f98d2c9751a541fd71b375cf0244366",
-   "git_blob": "50858f19b2da3ba1ed753579963b83e4e7354e16"
   }
  ],
  "adapted": [
@@ -871,6 +859,18 @@
    "ios_sha256": "7f2d7fc3d8f3b6dd0a2bdeb5b6d2d4079f718339f20d1495ac08254c455d22ea",
    "ios_git_blob": "1fc028aeee9c56b9329de15489f886b3a71ccccb",
    "why": "Android: the output folder is the 'editors' install-time asset pack (editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep w:bidiVisual through save)."
+  },
+  {
+   "path": "web/xr-contract.json",
+   "ios_sha256": "3b7993b37219b693e93987b6265650979cd484bd8d4a12ace622838a1f05b981",
+   "ios_git_blob": "53c65f9166f9d6e478663cf4499311d6d80bf5ca",
+   "why": "Android first (F-015): the engine members pillFollow in web/xr-host.js relies on (WordControl.OnScroll, m_dScrollY, m_nZoomValue), 'why' marked XR-ANDROID."
+  },
+  {
+   "path": "web/xr-host.js",
+   "ios_sha256": "a44d16058bcd67c53869cdf93e924dd32f98d2c9751a541fd71b375cf0244366",
+   "ios_git_blob": "50858f19b2da3ba1ed753579963b83e4e7354e16",
+   "why": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" (the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md."
   }
  ]
 }

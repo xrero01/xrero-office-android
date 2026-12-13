@@ -3,8 +3,9 @@
 
 Scans every res/values*/strings.xml (string, string-array item, plurals item) under the given folders with the
 same folded EN/AR rules as check_listing.py: open source / AGPL (owner decision D), offline, "no account",
-PDF to spreadsheet, other product names, AI, OCR (the Android app ships none); plus the Arabic brand spelling
-«إكسريرو أوفيس» and Western digits in Arabic strings.
+PDF to spreadsheet, other product names, AI, OCR (the Android app ships none), "the account is only your name and
+email" / "we collect no data" (L-DATASAFETY, F-038); plus the Arabic brand spelling «إكسريرو أوفيس» and Western
+digits in Arabic strings.
 
 The About licence notice (plan §9.5 H: the AGPL notice with the source link) is the one place that must name the
 licence: pass its string names with --exempt NAME (each exemption is printed, so a reviewer sees it).
@@ -22,7 +23,7 @@ import check_listing as L  # noqa: E402
 from textfold import fold, fold_rx  # noqa: E402
 
 APP_RULES = {'L-BAN-OPENSOURCE', 'L-BAN-OFFLINE', 'L-BAN-NOACCOUNT', 'L-BAN-PDF2SHEET', 'L-BAN-PRODUCTS',
-             'L-BAN-AI'}
+             'L-BAN-AI', 'L-DATASAFETY'}
 FORMAT_ARGS = re.compile(r'%(\d+\$)?[-#+ 0,(]*\d*(\.\d+)?[sdfx%]')
 
 

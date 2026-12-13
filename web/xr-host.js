@@ -1614,6 +1614,47 @@
     hub.on(api, 'asc_onCurrentPage', follow);
     if (!PDFED) hub.on(api, 'asc_onDocumentPlaceChanged', follow);
   }
+  /*XR-ANDROID*/ // F-015, Android first (the same change for iOS: docs/ios-notes/F-015.md). The status bar's
+  // "Page X of Y" (on phones the page pill of the bottom bar) names the page on screen while editing too. The editors'
+  // label follows asc_onCurrentPage, which sdkjs sends for the CARET's page only (HtmlPage.js OnCalculatePagesPlace
+  // reports the page in view only in its mobile / view modes), so after a scroll it still said "Page 75 of 200" with
+  // page 200 on screen (Android real-user run 47776416885, B12). Now:
+  //  - after a move of the view (WordControl.OnScroll: every scroll, zoom and page jump goes through it) the page in
+  //    view (wordVisiblePage: the reading capsule's rule, not GetCurrentVisiblePage's device-pixel slip) is reported
+  //    as the current page, once per change;
+  //  - the editor's own report of the caret's page is kept while that page is on screen (a tap, typing, Find, Go to
+  //    page); when it is not - the end of every recalculation repeats it (a long document still paginating) - the
+  //    page in view is reported again.
+  // Keystroke path: OnScroll also runs at the end of each recalculation, but the view has not moved (one compare), and
+  // the callback compares two numbers (hub.on keeps it in the measured budget). Test: scripts/engine/page_pill_test.js
+  // (node) and EngineSpikeTest#r_ (emulator).
+  function pillFollow(api) {
+    var wc = api && api.WordControl, dd = wc && wc.m_oDrawingDocument;
+    if (PDFED || !wc || !dd || typeof wc.OnScroll !== 'function' || wc.__xrPill) return;
+    wc.__xrPill = true;
+    var shown = -1, own = false, lastY = NaN, lastZ = NaN;
+    var tell = function (p) {
+      if (!(p >= 0) || p === shown) return;
+      own = true;
+      try { api.sendEvent('asc_onCurrentPage', p); } finally { own = false; }
+    };
+    hub.on(api, 'asc_onCurrentPage', function (i) {
+      shown = i;
+      if (own || (i >= dd.m_lDrawingFirst && i <= dd.m_lDrawingEnd)) return;
+      tell(wordVisiblePage(api) | 0);
+    });
+    var scrolled = wc.OnScroll;
+    wc.OnScroll = function () {
+      var r = scrolled.apply(this, arguments);
+      try {
+        if (wc.m_dScrollY !== lastY || wc.m_nZoomValue !== lastZ) {
+          lastY = wc.m_dScrollY; lastZ = wc.m_nZoomValue;
+          tell(wordVisiblePage(api) | 0);
+        }
+      } catch (e) { log('page pill', e && e.message || e); }
+      return r;
+    };
+  }
   // Word's view-scroll callback (asc_onDocumentPlaceChanged) on while reading only; off again on Edit, so editing
   // (where the engine scrolls with the caret) sends none
   function readScroll(on) {
@@ -1715,6 +1756,7 @@
   function readOpen() {
     read.ready = true;
     if (READS && window.__xrApi) { try { readWatch(window.__xrApi); } catch (e) {} }
+    if (READS && window.__xrApi) { try { pillFollow(window.__xrApi); } catch (e) { log('page pill', e && e.message || e); } }   /*XR-ANDROID*/ // F-015
     if (!READS || !read.want) return;
     try { readChrome(true); readKeyboard(true); } catch (e) { log('reading view: open', e && e.message || e); }
     setTimeout(function () {

@@ -23,7 +23,8 @@ class AccountSheetControlsTest {
      * account_sheet.open_from_home - tag xr-home-account - icon_button - required
      * Visible:
      *   A 32 dp teal circle with the account initial; tap opens the account sheet with name, email and the line "Your
-     *   documents stay on this device. The account is only your name and email on xrero.com."
+     *   documents stay on this device. For your Xrero Office account, xrero.com keeps your name, email and a one-way
+     *   hash of your password. The Privacy Policy lists everything we keep." (F-038)
      * Save + reopen (control_still_works):
      *   After save → close → reopen (non-editor screens: am force-stop + relaunch → back to this screen), the control
      *   is still shown and a second tap gives the same visible result.

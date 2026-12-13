@@ -43,6 +43,7 @@ class HostBridgeCrashTest {
         override fun save(name: String, bytes: ByteArray, done: (String?) -> Unit) = boom()
         override fun export(name: String, bytes: ByteArray, done: (String?) -> Unit) = boom()
         override fun media(name: String, bytes: ByteArray) = boom()
+        override fun snapshot(name: String, bytes: ByteArray, done: (String?) -> Unit) = boom()
         override fun pick(filter: String, done: (JSONObject?) -> Unit) = boom()
         override fun ui(c: String, p: String) = boom()
         override fun clip(text: String, html: String, done: (String?) -> Unit) = boom()

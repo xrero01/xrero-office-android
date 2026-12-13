@@ -32,9 +32,8 @@ IOS_SHIPPED_21_0 = "47e95bff752f19963957395716ea612a4314b828"
 SYNC = [
     "LICENSE",                                  # GNU AGPL-3.0 (the editors' licence)
     "licenses",                                 # AGPL-3.0, Apache-2.0, GPL-2.0, OFL-1.1, DejaVu: shown in About
-    "web/xr-host.js",                           # window.AscDesktopEditor stand-in (the editor host)
+    # web/xr-host.js (the editor host) and web/xr-contract.json (the engine contract): ADAPTED below
     "web/xr-editor.html",                       # the editor page (copied into web-apps/apps/api/documents/)
-    "web/xr-contract.json",                     # the engine contract (check_contract.py)
     "web/x2t-worker.js",                        # x2t WebAssembly converter in a Web Worker
     "web/templates",                            # Arabic right-to-left blanks + template gallery (EN/AR) + gallery.json
     "vendor/x2t-wasm",                          # x2t.js + x2t.wasm (+ .br copies, sha512 of the CryptPad build)
@@ -60,6 +59,11 @@ ADAPTED = {
                                "(editors/src/main/assets/web); unzip instead of ditto; web-android/*.js copied when present; "
                                "scripts/patch_rtl_tables.py applied and verified (F-005: right-to-left tables keep "
                                "w:bidiVisual through save).",
+    "web/xr-host.js": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" "
+                      "(the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, "
+                      "after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md.",
+    "web/xr-contract.json": "Android first (F-015): the engine members pillFollow in web/xr-host.js relies on "
+                            "(WordControl.OnScroll, m_dScrollY, m_nZoomValue), 'why' marked XR-ANDROID.",
 }
 
 

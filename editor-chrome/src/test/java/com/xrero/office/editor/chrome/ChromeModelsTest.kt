@@ -2,7 +2,9 @@ package com.xrero.office.editor.chrome
 
 import android.content.Context
 import com.xrero.office.editor.chrome.EditorBarStatus.StatusLine
+import com.xrero.office.editor.chrome.bridge.CallResult
 import com.xrero.office.editor.chrome.bridge.EditorState
+import com.xrero.office.editor.chrome.slides.SlidesModel
 import com.xrero.office.editor.chrome.testing.FakeEditorBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +15,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -116,5 +120,35 @@ class ChromeModelsTest {
         assertNull(memory.reading("f0"))
         assertEquals(true, memory.reading("f208"))
         assertEquals(false, memory.reading("f209"))
+    }
+
+    /**
+     * M3 (matrix run 47776487961): a thumbnail drawn while a new presentation's fonts were still loading broke the
+     * open. The page now answers 'not ready' until the engine has the document and its fonts; the strip must ask
+     * again a moment later by itself - not stay empty until the next change of the document.
+     */
+    @Test fun slide_thumbnails_wait_while_the_document_loads() {
+        var loaded = false
+        bridge.replies["__xrSlideThumbs"] = { CallResult(if (loaded) thumbsJson(3) else "not ready") }
+        val m = SlidesModel(controller)
+        m.stripOn = true                                      // the strip asks at once: the fonts are still loading
+        assertEquals(1, bridge.callsTo("__xrSlideThumbs").size)
+        assertTrue(m.thumbs.isEmpty())
+        loaded = true
+        ShadowLooper.idleMainLooper(2_000, TimeUnit.MILLISECONDS)
+        assertEquals("M3: the strip draws the slides once the document is loaded", 3, m.thumbs.size)
+    }
+
+    @Test fun slide_thumbnails_stop_asking_when_the_page_stays_not_ready() {
+        bridge.replies["__xrSlideThumbs"] = { CallResult(SlidesModel.NOT_READY) }
+        val m = SlidesModel(controller)
+        m.stripOn = true
+        ShadowLooper.idleMainLooper((SlidesModel.NOT_READY_MAX + 10) * SlidesModel.NOT_READY_RETRY_MS, TimeUnit.MILLISECONDS)
+        assertEquals("asked once, then once a second until it gives up", SlidesModel.NOT_READY_MAX + 1, bridge.callsTo("__xrSlideThumbs").size)
+        assertTrue(m.thumbs.isEmpty())
+        m.stripOn = false                                     // a strip that is off never asks
+        m.refresh(all = true)
+        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS)
+        assertEquals(SlidesModel.NOT_READY_MAX + 1, bridge.callsTo("__xrSlideThumbs").size)
     }
 }

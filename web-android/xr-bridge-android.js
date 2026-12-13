@@ -59,6 +59,50 @@
     }
   } catch (e) {}
 
+  // Android (F-011, stress runs 47887590715 / 47914165196 / 47922753733): the same round trip, started by a TAP on the
+  // page while the hidden field (#area_id) has the focus. Chromium follows the touch with a compatibility mousedown
+  // whose default action (sdkjs's Android touch path does not prevent it) moves the focus to #editor_sdk; sdkjs's
+  // document focus listener puts it straight back on #area_id, and Chromium restarts the keyboard's input connection
+  // for that "new" editable focus (StartInput APP_CALLED_RESTART_INPUT_API ~120 ms after every tap). A keyboard still
+  // working through its own resets (a rotation, a fold) then committed the next words to the replaced connection and
+  // Android dropped them ("commitText on inactive InputConnection": 12 of 12 words after one tap in 47914165196).
+  // When the hidden field already has the focus that focus move is skipped (the mousedown's default only - sdkjs still
+  // gets the event, and a tap still opens the keyboard); a tap on a control that takes the focus itself, a tap outside
+  // #editor_sdk, or any other focus is untouched. Never per keystroke: once per touch.
+  // NOT while the keyboard is composing a word when the touch begins: sdkjs ends its own composition on the touch's
+  // end (mobileTouchManagerBase.checkPointerMultiTouchRemove -> apiCompositeEnd, Android only), and the keyboard's
+  // composition must end with it - the round trip does that (Chromium ends the composition on the blur and the
+  // keyboard starts again on the new connection). Without it the keyboard's next commit replaced the composed word
+  // (engine run 47928724733, LifecycleTest#e2: "مسودة أكثر" became " أكثر"); Chromium restarts the connection for any
+  // composition it ends, so that tap keeps the restart either way.
+  try {
+    var MD = window.document;
+    if (MD && typeof MD.addEventListener === 'function') {
+      var composingAtDown = false;
+      var noteDown = function () {                    // pointerdown and touchstart: both come before the touch's end
+        var c = window.AscCommon && window.AscCommon.g_inputContext;
+        composingAtDown = !!(c && c.IsComposition);
+      };
+      MD.addEventListener('pointerdown', noteDown, true);
+      MD.addEventListener('touchstart', noteDown, true);
+      var takesFocus = function (el, root) {
+        for (; el && el !== root; el = el.parentElement) {
+          var t = el.tagName;
+          if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || t === 'BUTTON' || t === 'A' || t === 'IFRAME' ||
+              el.isContentEditable || el.tabIndex >= 0) return true;
+        }
+        return false;
+      };
+      MD.addEventListener('mousedown', function (e) {
+        var ae = MD.activeElement;
+        if (composingAtDown || !ae || ae.id !== 'area_id' || e.target === ae) return;
+        var sdk = MD.getElementById('editor_sdk');
+        if (!sdk || !sdk.contains(e.target) || takesFocus(e.target, sdk)) return;
+        e.preventDefault();
+      }, true);
+    }
+  } catch (e) {}
+
   // Android: every save of the page ends in DesktopOfflineAppDocumentEndSave(code) inside the editor frame (xr-host.js
   // LocalFileSave: 0 = this file written, 1 = a Save As / Export copy or a cancelled Save As - not this file -, 2 = the
   // converter or the app's write failed). sdkjs assigns it as window["DesktopOfflineAppDocumentEndSave"] = function
@@ -109,6 +153,51 @@
             try { v.execCommand = guarded; } catch (e) {}
           }
           shell = v;
+        } });
+    }
+  } catch (e) {}
+
+  // M3 (matrix run 47776487961, a new presentation on a busy emulator): the phone's slide strip (SlidesModel ->
+  // window.__xrSlideThumbs, xr-host.js) asked for slide 1's thumbnail while the presentation's fonts were still
+  // loading. The engine drew it without its font - the drawing failed, caught in __xrSlideThumbs - but sdkjs's text
+  // measurer (AscCommon.g_oTextMeasurer) had already noted that font as set up (m_oLastFont), with no font file behind
+  // it. When the fonts arrived, the open's own layout asked for the same font, got that nothing, threw ('m_pFaceInfo'
+  // of null, sdk-all.js CTextShaper.FlushWord) into window.onerror, and sdkjs ended the open with error -82: "An error
+  // has occurred while opening the file". xr-host.js (shared with iOS) assigns __xrSlideThumbs; the setter wraps it:
+  //  - until the engine has the document AND its fonts and pictures (api.isDocumentLoadComplete, set by sdkjs's
+  //    onDocumentContentReady) nothing is drawn: the answer is 'not ready' and the strip asks again a moment later;
+  //  - a drawing that fails anyway (a slide without its picture, or a throw) makes the measurer forget the font it
+  //    noted, so the engine's next measurement loads that font again instead of using nothing.
+  // The strip calls it on a slide change, a document change (1.5 s later) or a tap - never per keystroke.
+  var THUMBS_NOT_READY = 'not ready';
+  function forgetMeasuredFont() {
+    try {
+      var C = window.AscCommon, m = C && C.g_oTextMeasurer, f = m && m.m_oLastFont;
+      if (f && typeof f.Clear === 'function') {
+        f.Clear();
+        log('slide thumbs: a slide was not drawn - the text measurer forgets its font');
+      }
+    } catch (e) {}
+  }
+  try {
+    if (!Object.getOwnPropertyDescriptor(window, '__xrSlideThumbs')) {
+      var thumbs;
+      Object.defineProperty(window, '__xrSlideThumbs', { configurable: true, enumerable: true,
+        get: function () { return thumbs; },
+        set: function (fn) {
+          if (typeof fn !== 'function' || fn.__xrThumbs) { thumbs = fn; return; }
+          var guarded = function () {
+            var a = window.__xrApi;
+            if (a && a.isDocumentLoadComplete === false && /presentationeditor/.test(String(location.pathname || ''))) {
+              return THUMBS_NOT_READY;
+            }
+            var r;
+            try { r = fn.apply(this, arguments); } catch (e) { forgetMeasuredFont(); throw e; }
+            if (typeof r === 'string' && r.indexOf('"img":""') >= 0) forgetMeasuredFont();
+            return r;
+          };
+          guarded.__xrThumbs = true;
+          thumbs = guarded;
         } });
     }
   } catch (e) {}

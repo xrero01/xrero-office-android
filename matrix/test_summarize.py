@@ -66,6 +66,33 @@ class VerdictExitCode(unittest.TestCase):
         r = run(self.root, "--fail-on", "CRASH,FAIL")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_another_apps_anr_is_infra_not_a_pass_and_not_a_fail(self):
+        """api34-tablet (run of 47fad63): 'Pixel Launcher isn't responding' covered Gboard; the harness records the
+        steps that failed under it as INFRA: the cell is INFRA (never PASS), the emulator job does not fail on it"""
+        write_cell(self.root, "api34-tablet-en-light-1.0",
+                   PASS_STEPS + [{"step": "type", "editor": "word", "status": "INFRA",
+                                  "detail": "another app's 'isn't responding' dialog: Pixel Launcher isn't responding"},
+                                 {"step": "crash-anr", "editor": "app", "status": "PASS"}],
+                   "INSTRUMENTATION_CODE: -1\n")
+        write_cell(self.root, "api34-tablet-ar-dark-1.0", PASS_STEPS, "INSTRUMENTATION_CODE: -1\n")
+        r = run(self.root, "--fail-on", "CRASH,FAIL", "--json", str(self.root / "s.json"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cells = json.loads((self.root / "s.json").read_text(encoding="utf-8"))["cells"]
+        self.assertEqual(cells["api34-tablet-en-light-1.0"]["verdict"], "INFRA")
+        self.assertEqual(cells["api34-tablet-ar-dark-1.0"]["verdict"], "PASS")
+        self.assertIn("**INFRA**", r.stdout)
+
+    def test_own_anr_still_fails_the_cell_next_to_infra(self):
+        """the app's own ANR is never INFRA: crash-anr FAIL decides the cell even when other steps are INFRA"""
+        write_cell(self.root, "api34-tablet-en-light-1.0",
+                   PASS_STEPS + [{"step": "type", "editor": "word", "status": "INFRA", "detail": "Pixel Launcher"},
+                                 {"step": "crash-anr", "editor": "app", "status": "FAIL",
+                                  "detail": "app crashes 0, ANRs 1: ANR in com.xrero.office"}],
+                   "INSTRUMENTATION_CODE: -1\n")
+        r = run(self.root, "--fail-on", "CRASH,FAIL")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("api34-tablet-en-light-1.0 FAIL", r.stderr)
+
     def test_no_results_fails_the_step(self):
         """an emulator job whose cells wrote nothing at all has not passed"""
         r = run(self.root, "--fail-on", "CRASH,FAIL")

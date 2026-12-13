@@ -307,6 +307,12 @@ object EditorWarmup {
     /**
      * The bridge's host of a warm page: until an editor takes the page, its log lines and editor events are kept (and
      * handed to that editor, in order), its 'warm' question waits; then everything goes to the editor ([adopt]).
+     *
+     * It stays the page's ONLY host for the page's whole life (EditorEngine.adopt installs no bridge of its own: a
+     * listener added later reaches only pages loaded after it), so EVERY command of [HostBridge.Host] except 'warm'
+     * must be passed on to that editor. B1: 'snapshot' was not - the interface's default refused it, and no document
+     * opened from Home had its crash-recovery snapshot (stress run 47776422829: killed 1 s after Home, 0 of 40 words
+     * back). WarmHostForwardingTest walks every command of the interface, so a new one cannot be dropped again.
      */
     class WarmHost : HostBridge.Host {
         private var target: HostBridge.Host? = null
@@ -334,6 +340,17 @@ object EditorWarmup {
             if (q != null) q(document) else answer = document
         }
 
+        /**
+         * The editor that took the page closed and destroyed the page (EditorEngine.finishDestroy): this host lets go
+         * of it, so nothing reachable from the dead page's bridge listener keeps that editor's engine (and activity).
+         */
+        fun detach() {
+            target = null
+            question = null
+            answer = null
+            held.clear()
+        }
+
         override fun warm(done: (JSONObject?) -> Unit) {
             asked = true
             val a = answer
@@ -354,6 +371,10 @@ object EditorWarmup {
         override fun media(name: String, bytes: ByteArray) {
             target?.media(name, bytes)
         }
+
+        // F-002: the page's snapshot of the unsaved edits, kept on disk by the editor that took the page (B1)
+        override fun snapshot(name: String, bytes: ByteArray, done: (String?) -> Unit) =
+            target?.snapshot(name, bytes, done) ?: done("no document yet")
 
         override fun pick(filter: String, done: (JSONObject?) -> Unit) = target?.pick(filter, done) ?: done(null)
 

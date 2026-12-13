@@ -152,10 +152,60 @@ class RealUserFlowTest {
         else "the document was NOT on screen within 180 s")
     }
 
-    /** the status bar's page indicator ("Page X of Y") and the X in it */
+    /**
+     * The WEB status bar's page label ("Page X of Y") and the X in it. The reading view hides that bar (html.xr-read):
+     * for what the user sees there, see [visibleIndicator].
+     */
     private fun pill(ed: Ed): Pair<String, Int> {
         val t = (try { ed.js(Probes.PILL) } catch (e: AssertionError) { null })?.toString().orEmpty()
         return t to (Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1)
+    }
+
+    /** a page indicator as read: its text, the page in it (-1 none), where it was read */
+    private data class Indicator(val text: String, val page: Int, val source: String)
+
+    /**
+     * The page indicator the USER sees: the reading view's native capsule (tag xr-read-page, content description
+     * "Page X of Y", text "X / Y"), else the web status bar's label only while that bar is visible. In the reading
+     * view the web bar is hidden (html.xr-read) and its label keeps the caret's page: real-user run 47776416885
+     * (main 47fad63) read "Page 1 of 200" from it for B3.3 while the screenshot of the same row shows the capsule
+     * "200 / 200". The capsule fades 1.5 s after the page stops (ReadingChrome.PageCapsule): read it at once.
+     */
+    private fun visibleIndicator(ed: Ed, waitMs: Long = 1_500): Indicator {
+        var cap = ""
+        poll(waitMs, 100) {
+            cap = try { Ui.nativeTag("xr-read-page").orEmpty() } catch (e: Exception) { "" }
+            cap.isNotEmpty()
+        }
+        if (cap.isNotEmpty()) return Indicator(cap, firstNumber(cap), "the reading view's page capsule (xr-read-page)")
+        val w = try { ed.jsJson(Probes.PILL_SEEN) } catch (e: AssertionError) { JSONObject() }
+        val t = w.optString("text")
+        return if (w.optBoolean("visible")) Indicator(t, firstNumber(t), "the web status bar's label (visible)")
+        else Indicator("", -1, "no page indicator on screen (the web status bar is hidden; its label says '$t')")
+    }
+
+    private fun firstNumber(t: String): Int = Regex("""(\d+)\D+\d+""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+
+    /**
+     * B3.4 - F-015 where the user meets it: in EDIT mode (after Edit, B4.9) the web status bar is shown (xr-host.js
+     * hides it only under html.xr-read) with its "Page X of Y" label. A finger scrolls the view away from the caret
+     * (Find left it on page 180; toward page 1 from the second half, else toward the end), then the label is read while
+     * the bar is visible. F-015 is OPEN (the label follows the caret): the row is XFAIL, never a PASS, so the reading
+     * view's B3.3 (the native capsule, which shows the right page) cannot close F-015; when the label follows the page
+     * on screen the row FAILS until F-015 is closed in the ledger (Known.f015). Read only: nothing is typed, the caret
+     * does not move.
+     */
+    private fun pageLabelInEditMode(ed: Ed) {
+        val before = page(ed).optInt("page", -1)
+        val back = before > PAGES / 2
+        repeat(6) { if (back) ed.swipeDown(300) else ed.swipeUp(300); sleep(150) }
+        sleep(1200)
+        val onScreen = page(ed).optInt("page", -1)
+        val w = try { ed.jsJson(Probes.PILL_SEEN) } catch (e: AssertionError) { JSONObject() }
+        val s = Report.shot("page-label-edit-mode")
+        val row = Known.f015(w.optString("text"), w.optBoolean("visible"), before, onScreen)
+        Report.step("B3.4", "edit mode: the web status bar's page label after a finger scroll (known failure F-015)",
+            row.status, row.detail, shots = listOf(s))
     }
 
     /** the emulator renders with a software GPU (run-real-user.sh passes `-e gpu <emulator -gpu mode>`) */
@@ -189,6 +239,16 @@ class RealUserFlowTest {
     }
 
     private fun count(ed: Ed, text: String): Int = (ed.js(Probes.count(text)) as? Number)?.toInt() ?: -1
+
+    /**
+     * Home's Recent row of [file] - the button a user taps: on a phone the whole row, on a tablet the file's card. Its
+     * accessibility label starts with the file's name ("real-200p, Document (.docx), In another app · 7:08 PM";
+     * HomeScreen RecentRow / GridItem), and it has no text of its own: a text search finds no row on a phone and, on a
+     * tablet, only the name under the card, which does not open the file (run 47884478505: A4 and B10 phone found no
+     * row while the screenshots show them; B10 tablet tapped the name and nothing opened in 90 s).
+     */
+    private fun recentRow(file: String): androidx.test.uiautomator.BySelector =
+        androidx.test.uiautomator.By.descStartsWith(file.substringBeforeLast('.') + ", ").clickable(true)
 
     private fun memRow(id: String, title: String): JSONObject {
         val m = memory()
@@ -271,11 +331,21 @@ class RealUserFlowTest {
         // Recent on Home: every document opened above should be listed
         Kit.shell("am start -W -n $PKG/.MainActivity")
         poll(15_000) { activities().any { it.javaClass.simpleName == "MainActivity" } }
+        Ui.dev.wait(androidx.test.uiautomator.Until.hasObject(recentRow(PPTX)), 8_000)
         sleep(1500)
-        val listed = listOf(DOCX, XLSX, PPTX).filter { Ui.dev.hasObject(androidx.test.uiautomator.By.textContains(it.substringBeforeLast('.'))) }
+        val all = listOf(DOCX, XLSX, PPTX)
+        val listed = all.filter { Ui.dev.hasObject(recentRow(it)) }.toMutableList()
         val s = Report.shot("home-recent")
+        if (listed.size < all.size) {
+            // the oldest row may sit below the fold of a small screen: scroll Home once, as a user would
+            val x = Ui.dev.displayWidth / 2
+            Ui.dev.swipe(x, Ui.dev.displayHeight * 3 / 4, x, Ui.dev.displayHeight / 3, 20)
+            sleep(800)
+            all.filterTo(listed) { it !in listed && Ui.dev.hasObject(recentRow(it)) }
+        }
         Report.step("A4", "Home's Recent lists the documents opened with Open with",
-            if (listed.size == 3) "PASS" else "FAIL", "listed: $listed of [$DOCX, $XLSX, $PPTX]", shots = listOf(s))
+            if (listed.size == 3) "PASS" else "FAIL", "listed: ${all.filter { it in listed }} of [$DOCX, $XLSX, $PPTX]" +
+                (if (listed.size < 3) "; screen: ${Ui.dump().take(700)}" else ""), shots = listOf(s))
         end()
     }
 
@@ -344,6 +414,10 @@ class RealUserFlowTest {
             if (stuck >= 6) break
         }
         val scrollMs = now() - ts
+        // the page indicator as the user sees it, read before anything else (the capsule fades 1.5 s after the page stops)
+        var indicator = visibleIndicator(ed)
+        var indicatorPage = p.optInt("page")
+        var indicatorShot = Report.shot("page-indicator-after-scroll")
         val gfxRaw = Kit.shell("dumpsys gfxinfo $PKG")
         Report.keep("gfxinfo-scroll.txt", gfxRaw)
         val g = gfx(gfxRaw)
@@ -366,10 +440,20 @@ class RealUserFlowTest {
                 "${if (swipes > 0) scrollMs / swipes else 0} ms per swipe. The system Settings list on this emulator: " +
                 "${cal.optInt("frames")} frames, janky ${cal.optDouble("jankyPct", -1.0)}%, p50 ${cal.optInt("p50Ms")} ms, " +
                 "p90 ${cal.optInt("p90Ms")} ms")
-        val (pillText, pillPage) = pill(ed)
+        var nudged = ""
+        if (indicator.page <= 0) {
+            // gone before it was read (a slow screenshot): a short drag back shows it again, the page on screen is re-read
+            ed.nudgeBack()
+            indicator = visibleIndicator(ed)
+            indicatorPage = page(ed).optInt("page")
+            indicatorShot = Report.shot("page-indicator-after-nudge")
+            nudged = " (read again after a short drag back)"
+        }
+        val (webText, _) = pill(ed)
         Report.step("B3.3", "the page indicator shows the page on screen after scrolling",
-            if (pillPage > 0 && abs(pillPage - p.optInt("page")) <= 1) "PASS" else "FAIL",
-            "indicator '$pillText', page on screen ${p.optInt("page")}", shots = listOf(Report.shot("page-indicator-after-scroll")))
+            if (indicator.page > 0 && abs(indicator.page - indicatorPage) <= 1) "PASS" else "FAIL",
+            "indicator '${indicator.text}' from ${indicator.source}$nudged, page on screen $indicatorPage; the web " +
+                "status bar's label (hidden in the reading view) says '$webText'", shots = listOf(indicatorShot))
         memRow("B3.2", "memory after scrolling 200 pages")
 
         // B4: find a word (the editor's search; first match, then Find next twice)
@@ -393,6 +477,7 @@ class RealUserFlowTest {
 
         // B5: fix the typo on page 50 through the keyboard (first Edit: the document opened in the reading view)
         tapEdit("B4.9")
+        pageLabelInEditMode(ed)
         try { Ime.select() } catch (e: Throwable) { android.util.Log.w("XrRealUser", "ime select: $e") }
         val focused = ed.focus()
         Report.step("B5.0", "the editor takes the keyboard (tap on the page)", if (focused) "PASS" else "FAIL",
@@ -449,7 +534,7 @@ class RealUserFlowTest {
         Kit.shell("am start -W -n $PKG/.MainActivity")
         poll(15_000) { activities().any { it.javaClass.simpleName == "MainActivity" } }
         sleep(1500)
-        val row = Ui.dev.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.textContains("real-200p")), 8_000)
+        val row = Ui.dev.wait(androidx.test.uiautomator.Until.findObject(recentRow(DOCX)), 8_000)
         var reopened: Ed? = null
         val tr = now()
         if (row != null) {
@@ -458,7 +543,7 @@ class RealUserFlowTest {
         }
         val sr = Report.shot("reopen-from-recent")
         Report.step("B10", "reopen from Recent", if (reopened != null) "PASS" else "FAIL",
-            if (row == null) "'real-200p' is not in Home's Recent. In front: ${inFront()}"
+            if (row == null) "'real-200p' is not in Home's Recent. In front: ${inFront()}; screen: ${Ui.dump().take(700)}"
             else if (reopened == null) "the Recent row opened ${inFront()}, not the editor with $DOCX" else "ready in ${now() - tr} ms",
             now() - tr, listOf(sr))
         if (reopened == null) {

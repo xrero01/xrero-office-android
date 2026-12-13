@@ -10,10 +10,11 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.xrero.office.R
 import com.xrero.office.webview.GateKit.app
 import com.xrero.office.webview.WebViewGate.Verdict
@@ -59,7 +60,30 @@ class WebViewGateDeviceTest {
 
     private fun has(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun waitTag(tag: String, ms: Long = 15_000) = compose.waitUntil(ms) { has(tag) }
+    // while one activity replaces another (the probe opening the editor) there is a moment with no Compose hierarchy
+    // at all, and the lookup then throws instead of answering false (rc4 build 48155818371, API 29 / 30)
+    private fun waitTag(tag: String, ms: Long = 15_000) =
+        compose.waitUntil(ms) { try { has(tag) } catch (e: IllegalStateException) { false } }
+
+    private fun stageOf(a: android.app.Activity): Stage? {
+        var st: Stage? = null
+        GateKit.inst.runOnMainSync { st = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(a) }
+        return st
+    }
+
+    private fun waitStage(a: android.app.Activity, want: Stage, what: String, ms: Long = 20_000) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var st = stageOf(a)
+        while (st != want && android.os.SystemClock.uptimeMillis() - t0 < ms) { Thread.sleep(100); st = stageOf(a) }
+        assertEquals("$what (activities: ${testActivities()})", want, st)
+    }
+
+    /** androidx.test's own activities still alive in the test APK's task (evidence for the "away" step) */
+    private fun testActivities(): String =
+        Regex("""ActivityRecord\{\w+ u0 [\w.]+/androidx\.test\.core\.app\.InstrumentationActivityInvoker\$(\w+)""")
+            .findAll(GateKit.shell("dumpsys activity activities")).map { it.value.substringAfterLast('$') + "@" +
+                it.value.substringAfter("ActivityRecord{").substringBefore(' ') }.distinct().joinToString(", ")
+            .ifEmpty { "none" }
 
     // merged tree: a Button's label is merged into the button node that carries the tag
     private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag)
@@ -125,13 +149,30 @@ class WebViewGateDeviceTest {
         ActivityScenario.launch(WebViewGateProbeActivity::class.java).use { sc ->
             waitTag(WebViewGateTags.SCREEN)
             assertEquals(before, editorOpens.get())
-            sc.moveToState(Lifecycle.State.STARTED)    // the user is on Google Play: the screen is paused
+            // the user goes Home and on to Google Play: the screen is STOPPED by the system, not by androidx.test.
+            // ActivityScenario.moveToState(STARTED / CREATED) puts androidx.test's own Empty(Floating)Activity on top,
+            // and on a busy API 36 image the PREVIOUS scenario's EmptyActivity is still finishing in that task: the
+            // launch reuses it and its late finish closes the task again, so the screen comes straight back RESUMED
+            // (build 48143624447, logcat: STOPPED 19:49:36.995, "Duplicate finish request" 19:49:37.743, RESUMED
+            // 19:49:37.752) and the scenario waited 45 s ("never becomes requested state [CREATED] (last = RESUMED)";
+            // with STARTED: runs 47849436878, 47935497244). Home (a real key press) and a return through the launcher's
+            // own intent leave androidx.test's activities out of it.
+            GateKit.record("return", "testActivitiesBeforeAway", testActivities())
+            val probe = arrayOfNulls<android.app.Activity>(1)
+            sc.onActivity { probe[0] = it }
+            GateKit.shell("input keyevent KEYCODE_HOME")
+            waitStage(probe[0]!!, Stage.STOPPED, "away (Home): the screen is stopped")
             now = GateKit.status("136.0.7103.125")      // ... and updates Android System WebView there
-            // paused (another window has focus, so Compose test lookups see no hierarchy): the counter tells
+            // stopped (another app covers it, so Compose test lookups see no hierarchy): the counter tells
             Thread.sleep(1_500)
             GateKit.inst.waitForIdleSync()
-            assertEquals("paused: nothing re-checked yet", before, editorOpens.get())
-            sc.moveToState(Lifecycle.State.RESUMED)    // back to Xrero Office
+            assertEquals("away: nothing re-checked yet", before, editorOpens.get())
+            assertEquals("away: still stopped", Stage.STOPPED, stageOf(probe[0]!!))
+            // back to Xrero Office from the launcher / recents: the same task to the front, the same activity
+            app.startActivity(android.content.Intent(app, WebViewGateProbeActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            // the same screen restarts, re-checks on resume and opens the editor at once (the probe then replaces
+            // itself, so its RESUMED lasts ~100 ms: rc4 build 48151458674, API 33 logcat 20:27:39.053 -> .254 DESTROYED)
             waitTag(EDITOR_TAG)
             assertEquals("the editor opens once", before + 1, editorOpens.get())
             GateKit.screenshot("scripted-editor-after-return")

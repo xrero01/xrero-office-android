@@ -39,6 +39,9 @@ on:
       keyboard:
         description: "run the real-Gboard keyboard cases in the font-1.0 sub-cells"
         default: "true"
+      anr:
+        description: "TEST ONLY - editors (e.g. word) whose every attempt gets a scripted 'isn't responding' dialog of another app over its keyboard steps (the INFRA path, matrix/README.md); empty = never"
+        default: ""
 
 permissions:
   contents: read
@@ -213,6 +216,8 @@ jobs:
 
       - name: Matrix cells on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          XR_SCRIPTED_ANR: ${{ github.event.inputs.anr }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis_playstore
