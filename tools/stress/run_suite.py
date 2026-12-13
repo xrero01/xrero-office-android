@@ -122,6 +122,17 @@ def doc_ok(data):
         return None, f"{e.__class__.__name__}: {e}"
 
 
+def infra_cell(run, scenario, fn, *args):
+    """runs one cell; adb losing the emulator (xr.Infra: 'device offline' that did not come back, a failed pull) makes
+    the cell INFRA - never a PASS read from adb's error text, never a FAIL of the app (stress round 2, run
+    49124310030) - and the suite goes on with the next cell"""
+    try:
+        return fn(*args)
+    except xr.Infra as e:
+        run.record(scenario, "cell", "INFRA", f"{e}"[:600])
+        return None
+
+
 def editor_or_blocked(run, S, st, v):
     """True when the editor is ready; else records why and returns False. A WebView below the app's minimum (the
     gate's TOO_OLD) makes the scenario BLOCKED (as the matrix does: the emulator image, not the app) and the app must
@@ -1038,63 +1049,68 @@ def s5_lowram(run):
     mem = sys_mem()
     run.info(S0, "device memory", json.dumps(mem))
     for name in ("large.docx", "xlarge.docx", "ar_reading_50p.docx"):
-        S = f"{S0}-{name}"
-        hard_reset_app(run)
-        run.launch_home()
-        run.place(fx(name), name)
-        orig = docx_paragraphs(open(fx(name), "rb").read())
-        m = run.log.mark()
-        t0 = time.time()
-        st, v = run.open_editor(name, timeout=900)
-        dt = time.time() - t0
-        app = meminfo(pid() or PKG)
-        rend = [meminfo(p).get("pss_kb") for p, _ in renderer_pids()]
-        lmk = run.log.grep(r"lowmemorykiller|lmkd.*[Kk]ill|am_kill ", m)
-        gone = run.log.grep(r"XrEditor.*(web renderer ended|too large)", m)
-        run.add_series("lowram", {"doc": name, "state": st, "open_s": round(dt, 1), "app_pss_kb": app.get("pss_kb"),
-                                  "renderer_pss_kb": rend, "avail_kb": sys_mem().get("MemAvailable"), "lmk": len(lmk)})
-        if st == "too-old":
-            editor_or_blocked(run, S, st, v)
-            continue
-        run.check(S, f"opens on a {mem.get('MemTotal', 0) // 1024} MB device", st == "ready",
-                  f"{st} {v} after {dt:.0f} s; app PSS {app.get('pss_kb')} KB, renderer PSS {rend} KB; "
-                  f"renderer losses {len(gone)}: {' | '.join(g.split('XrEditor', 1)[-1][:90] for g in gone[:3])}; "
-                  f"LMK/am_kill lines {len(lmk)}", shot_name=f"s5-{name}-opened")
-        if lmk:
-            run.info(S, "low-memory kills while opening", " | ".join(x[-140:] for x in lmk[:8]))
-        if st != "ready":
-            continue
-        p = run.cdp.probe()
-        run.info(S, "pages in the editor", f"pages={p.get('pages')} paragraphs={p.get('nparas') or len(p.get('paras') or [])}")
-        for _ in range(4):
-            w, h = screen_size()
-            sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.25)} 300")
-            time.sleep(1)
-        run.shot(f"s5-{name}-scrolled")
-        ok, p = run.focus_editor()
-        type_words(words("lowr", 10))
-        time.sleep(2)
-        ws, _ = on_screen(run, words("lowr", 10))
-        run.info(S, "typed words on screen before Back", f"{len(ws)}/10")
-        out = sh(f"am send-trim-memory {PKG} RUNNING_CRITICAL")
-        time.sleep(3)
-        run.check(S, "onTrimMemory(RUNNING_CRITICAL) with the document open: app alive", pid() is not None,
-                  out.strip()[:120], shot_name=f"s5-{name}-after-trim")
-        m2 = run.log.mark()
-        closed = run.close_editor_back(900)
-        line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m2, 120)
-        data = run.pull_doc(name, f"s5-{name}")
-        paras, err = doc_ok(data)
-        lost = [q for q in orig if q.strip() and q not in set(paras or [])]
-        mw = miss(ws, paras or [])
-        run.check(S, "Back saves; every original paragraph and the typed words are in the saved file",
-                  closed and err is None and len(lost) <= 1 and not mw,
-                  f"closed={closed}; {line.split('XrEditor', 1)[-1][:100] if line else 'no save line'}; "
-                  f"{err or f'{len(paras)} paragraphs, {len(data)} bytes'}; original paragraphs lost {len(lost)} of "
-                  f"{len([q for q in orig if q.strip()])} (1 may hold the typing): {' || '.join(x[:60] for x in lost[:3])}; "
-                  f"typed {len(ws) - len(mw)}/{len(ws)}")
-        fat = run.fatals(m)
-        run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
+        infra_cell(run, f"{S0}-{name}", _s5_doc, run, S0, mem, name)
+
+
+def _s5_doc(run, S0, mem, name):
+    S = f"{S0}-{name}"
+    hard_reset_app(run)
+    run.launch_home()
+    run.place(fx(name), name)
+    orig = docx_paragraphs(open(fx(name), "rb").read())
+    m = run.log.mark()
+    t0 = time.time()
+    st, v = run.open_editor(name, timeout=900)
+    dt = time.time() - t0
+    app = meminfo(pid() or PKG)
+    rend = [meminfo(p).get("pss_kb") for p, _ in renderer_pids()]
+    lmk = run.log.grep(r"lowmemorykiller|lmkd.*[Kk]ill|am_kill ", m)
+    gone = run.log.grep(r"XrEditor.*(web renderer ended|too large)", m)
+    run.add_series("lowram", {"doc": name, "state": st, "open_s": round(dt, 1), "app_pss_kb": app.get("pss_kb"),
+                              "renderer_pss_kb": rend, "avail_kb": sys_mem().get("MemAvailable"), "lmk": len(lmk)})
+    if st == "too-old":
+        editor_or_blocked(run, S, st, v)
+        return
+    run.check(S, f"opens on a {mem.get('MemTotal', 0) // 1024} MB device", st == "ready",
+              f"{st} {v} after {dt:.0f} s; app PSS {app.get('pss_kb')} KB, renderer PSS {rend} KB; "
+              f"renderer losses {len(gone)}: {' | '.join(g.split('XrEditor', 1)[-1][:90] for g in gone[:3])}; "
+              f"LMK/am_kill lines {len(lmk)}", shot_name=f"s5-{name}-opened")
+    if lmk:
+        run.info(S, "low-memory kills while opening", " | ".join(x[-140:] for x in lmk[:8]))
+    if st != "ready":
+        return
+    p = run.cdp.probe()
+    run.info(S, "pages in the editor", f"pages={p.get('pages')} paragraphs={p.get('nparas') or len(p.get('paras') or [])}")
+    for _ in range(4):
+        w, h = screen_size()
+        sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.25)} 300")
+        time.sleep(1)
+    run.shot(f"s5-{name}-scrolled")
+    ok, p = run.focus_editor()
+    type_words(words("lowr", 10))
+    time.sleep(2)
+    ws, _ = on_screen(run, words("lowr", 10))
+    run.info(S, "typed words on screen before Back", f"{len(ws)}/10")
+    out = sh(f"am send-trim-memory {PKG} RUNNING_CRITICAL")
+    time.sleep(3)
+    run.check(S, "onTrimMemory(RUNNING_CRITICAL) with the document open: app alive", pid() is not None,
+              out.strip()[:120], shot_name=f"s5-{name}-after-trim")
+    m2 = run.log.mark()
+    closed = run.close_editor_back(900)
+    line = run.log.wait(r"XrEditor.*(saved to the document|save failed)", m2, 120)
+    data = run.pull_doc(name, f"s5-{name}")
+    on_device = f"on the device {run.last_pull['device_bytes']} B (pulled {run.last_pull['pulled_bytes']} B)"
+    paras, err = doc_ok(data)
+    lost = [q for q in orig if q.strip() and q not in set(paras or [])]
+    mw = miss(ws, paras or [])
+    run.check(S, "Back saves; every original paragraph and the typed words are in the saved file",
+              closed and err is None and len(lost) <= 1 and not mw,
+              f"closed={closed}; {line.split('XrEditor', 1)[-1][:100] if line else 'no save line'}; {on_device}; "
+              f"{err or f'{len(paras)} paragraphs, {len(data)} bytes'}; original paragraphs lost {len(lost)} of "
+              f"{len([q for q in orig if q.strip()])} (1 may hold the typing): {' || '.join(x[:60] for x in lost[:3])}; "
+              f"typed {len(ws) - len(mw)}/{len(ws)}")
+    fat = run.fatals(m)
+    run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
 
 
 # ============================================================================================ 6 leaks
@@ -1457,10 +1473,10 @@ def main():
                 s2_config(run)
             for mode in ("am-kill", "kill-1s", "dka", "dka-switch", "recents-swipe"):
                 if want(mode):
-                    s3_background(run, mode)
+                    infra_cell(run, f"3-background-{mode}", s3_background, run, mode)
             for how in ("sigkill", "sigsegv", "page-crash", "background", "during-save", "double"):
                 if want(how):
-                    s4_renderer(run, how)
+                    infra_cell(run, f"4-renderer-{how}", s4_renderer, run, how)
         elif a.suite == "lowram":
             s5_lowram(run)
         elif a.suite == "leaks":
@@ -1469,6 +1485,9 @@ def main():
             s7_network(run)
     except xr.InstallFailed as e:
         gone = e                          # recorded as ERROR by main_guard; the remaining scenarios are not run
+    except xr.Infra as e:
+        # adb lost the emulator outside a guarded cell: INFRA (not the app), the remaining scenarios are not run
+        run.record(a.suite, "suite stopped: adb lost the emulator", "INFRA", f"{e}"[:600])
     finally:
         try:
             if IME_OFF["ids"] or IME_OFF["pkgs"]:
@@ -1493,6 +1512,10 @@ def main():
         print(f"  {r['status']} {r['scenario']} / {r['check']}: {r['detail'][:300]}")
     for r in blocked:
         print(f"  BLOCKED {r['scenario']}: {r['detail'][:200]}")
+    for r in [r for r in run.results if r["status"] == "INFRA"]:
+        # not the app, and never a pass: the cell has to run again on a healthy emulator
+        print(f"::warning title=stress {a.suite} API {a.api}: INFRA (adb lost the emulator; not measured)::"
+              f"{r['scenario']} / {r['check']}: {r['detail'][:300]}", flush=True)
     sys.exit(1 if bad or gone is not None else 0)
 
 

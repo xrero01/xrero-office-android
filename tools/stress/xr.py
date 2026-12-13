@@ -58,12 +58,54 @@ def say(*a):
 
 # --------------------------------------------------------------------------------------------------------- adb
 
+class Infra(Exception):
+    """the device or adb failed, not the app: the cell is INFRA (never PASS, never FAIL)"""
+
+
+class AdbOffline(Infra):
+    """adb lost the emulator ('device offline', 'no devices', 'error: closed') and it did not come back"""
+
+
+# adb's own words when it has no device to talk to (stderr; also on stdout for some commands)
+OFFLINE_RX = re.compile(r"device offline|no devices/emulators found|error: device|device '[^']*' not found|"
+                        r"error: closed|error: protocol fault")
+
+
+def _offline(p):
+    return bool(OFFLINE_RX.search((p.stderr or b"").decode("utf-8", "replace")
+                                  + ("" if p.stdout and len(p.stdout) > 400 else (p.stdout or b"").decode("utf-8", "replace"))))
+
+
+def adb_proc(args, timeout=180, data=None):
+    """adb with its exit code (CompletedProcess, bytes); a device offline is waited for (adb wait-for-device, up to
+    120 s) and the command tried once more; still offline -> AdbOffline. A timeout returns returncode -1."""
+    for attempt in (1, 2):
+        try:
+            p = subprocess.run(["adb"] + list(args), input=data, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            say("adb timeout:", " ".join(args)[:200])
+            return subprocess.CompletedProcess(["adb"] + list(args), -1, b"", b"adb timeout")
+        if not _offline(p):
+            return p
+        say(f"adb: device offline ({' '.join(args)[:120]}), attempt {attempt}: waiting for the device")
+        if attempt == 1:
+            try:
+                subprocess.run(["adb", "wait-for-device"], capture_output=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(2)
+    raise AdbOffline(f"adb: device offline after wait-for-device: adb {' '.join(args)[:160]}: "
+                     f"{(p.stderr or b'').decode('utf-8', 'replace').strip()[:160]}")
+
+
 def adb(args, timeout=180, binary=False, data=None):
-    try:
-        p = subprocess.run(["adb"] + list(args), input=data, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        say("adb timeout:", " ".join(args)[:200])
-        return b"" if binary else ""
+    if list(args)[:1] == ["wait-for-device"]:
+        try:
+            p = subprocess.run(["adb"] + list(args), input=data, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return b"" if binary else ""
+    else:
+        p = adb_proc(args, timeout, data)
     if binary:
         return p.stdout
     return (p.stdout + p.stderr).decode("utf-8", "replace")
@@ -100,11 +142,12 @@ def root():
 
 
 def pid(name=PKG):
+    """the process id, None when it is not running; adb without the device raises Infra (never 'alive', never 'dead')"""
     out = sh(f"pidof {name}").strip().split()
     try:
         return int(out[0]) if out else None
     except ValueError:
-        return None
+        raise Infra(f"pidof {name} answered {' '.join(out)[:120]!r}, not a process id") from None
 
 
 def renderer_pids():
@@ -784,7 +827,33 @@ class Run:
         return out
 
     def pull_doc(self, name, keep_as=None):
-        data = adb(["exec-out", "run-as", PKG, "cat", f"files/Documents/{name}"], timeout=300, binary=True)
+        """files/Documents/<name> as the device has it. The bytes must be as many as the device lists for the file
+        (run-as stat); a failed or short pull (adb went offline mid-stream: round 1 BadZipFile, round 2 an empty
+        'file', runs 49104397546 / 49124310030) is tried once more after adb wait-for-device, then raises Infra - it
+        is never handed back as the document. A file that really is empty on the device is returned as b"" (the
+        scenario's FAIL). self.last_pull = what was seen (device_bytes, pulled_bytes, attempts)."""
+        path = f"files/Documents/{name}"
+        self.last_pull = {"name": name, "device_bytes": None, "pulled_bytes": None, "attempts": 0}
+        data = b""
+        for attempt in (1, 2):
+            self.last_pull["attempts"] = attempt
+            st = adb_proc(["shell", f"run-as {PKG} stat -c %s {path}"], timeout=60)
+            out = (st.stdout or b"").decode("utf-8", "replace").strip()
+            size = int(out) if st.returncode == 0 and out.isdigit() else None
+            self.last_pull["device_bytes"] = size
+            p = adb_proc(["exec-out", "run-as", PKG, "cat", path], timeout=300)
+            data = p.stdout or b""
+            self.last_pull["pulled_bytes"] = len(data)
+            if size is not None and p.returncode == 0 and len(data) == size:
+                break
+            say(f"pull {name}: device lists {size} B, pulled {len(data)} B (exit {p.returncode}), attempt {attempt}")
+            if attempt == 1:
+                adb(["wait-for-device"], timeout=120)
+                time.sleep(2)
+        else:
+            raise Infra(f"pull of {path} failed: the device lists {self.last_pull['device_bytes']} B, the pull gave "
+                        f"{self.last_pull['pulled_bytes']} B (exit {p.returncode}: "
+                        f"{(p.stderr or b'').decode('utf-8', 'replace').strip()[:120]}) after 2 attempts")
         if keep_as:
             os.makedirs(os.path.join(self.out, "docs"), exist_ok=True)
             with open(os.path.join(self.out, "docs", keep_as), "wb") as f:
