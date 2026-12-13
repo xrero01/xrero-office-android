@@ -5,12 +5,18 @@ import com.xrero.office.ui.R
 
 /** The signed-in account, for display (the token itself never leaves [AccountStore]). */
 data class AccountInfo(val name: String, val email: String, val plan: String = "free") {
-    /** The avatar letter(s): first letters of the first two words of the name (else the email), upper case. */
+    /**
+     * The avatar letter(s): first letters of the first two words of the name (else the email), upper case. An Arabic
+     * name gets its first letter only (as Google and Apple do): two Arabic letters side by side join into a word of
+     * their own ("مريم المنصوري" gave "ما", "what"; a second word with the article "ال" always gave "ا").
+     */
     val initials: String
         get() {
             val source = name.trim().ifEmpty { email.trim() }
             val parts = source.split(' ').filter { it.isNotEmpty() }
             val letters = parts.take(2).map { p -> p.substring(0, Character.charCount(p.codePointAt(0))) }
+            val first = letters.firstOrNull() ?: return ""
+            if (Character.UnicodeScript.of(first.codePointAt(0)) == Character.UnicodeScript.ARABIC) return first
             return letters.joinToString("").uppercase(java.util.Locale.ROOT)
         }
 }
