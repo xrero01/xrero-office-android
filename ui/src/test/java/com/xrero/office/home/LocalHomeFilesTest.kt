@@ -1,10 +1,15 @@
 package com.xrero.office.home
 
 import android.content.Context
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import com.xrero.office.testing.Fixed
 import kotlinx.coroutines.runBlocking
@@ -15,6 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 
@@ -141,6 +147,48 @@ class LocalHomeFilesTest {
         val afterReboot = files(app)
         afterReboot.refresh()
         assertTrue("a row whose grant ended is still listed", afterReboot.recents.value.isEmpty())
+    }
+
+    /**
+     * An "Open with" row from another app's EXPORTED provider that asks for no read permission: Android answers
+     * "granted" to the app's own checkUriPermission for every URI of it, so the held-grant check alone (F-008) kept a
+     * row whose file the other app has since deleted - listed forever, and a tap could not open it. The provider's
+     * own answer decides: a row it no longer has (an empty result) leaves Recent; one it still has stays.
+     */
+    @Test
+    fun anOpenWithRowFromAnExportedProviderLeavesRecentOnceItsFileIsGone() = runBlocking<Unit> {
+        Robolectric.buildContentProvider(ExportedFiles::class.java).create(ExportedFiles.AUTHORITY)
+        val app = HeldGrants(context)
+        val home = files(app)
+        val here = Uri.parse("content://${ExportedFiles.AUTHORITY}/item/here")
+        val gone = Uri.parse("content://${ExportedFiles.AUTHORITY}/item/gone")
+        app.held += here   // what Android answers for an exported provider without a read permission
+        app.held += gone
+        home.touch(OpenableFile(gone, "deleted.docx", FileKind.DOCUMENT))
+        home.touch(OpenableFile(here, "still-there.docx", FileKind.DOCUMENT))
+        home.refresh()
+        assertEquals(
+            "Recent after the other app deleted one of its files (exported provider, no read permission)",
+            listOf("still-there.docx"), home.recents.value.map { it.name },
+        )
+    }
+
+    /** Another app's exported provider: it still has `item/here`; `item/gone` was deleted (an empty result). */
+    class ExportedFiles : ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+                           selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+            val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME)
+            return MatrixCursor(cols).apply {
+                if (uri.lastPathSegment == "here") addRow(Array<Any?>(cols.size) { "still-there.docx" })
+            }
+        }
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+
+        companion object { const val AUTHORITY = "com.example.exported.files" }
     }
 
     /**

@@ -164,10 +164,15 @@ class LocalHomeFiles(
         } catch (e: RuntimeException) {
             emptySet()
         }
+        // asked outside the lock: a held-grant row asks its provider once (an IPC), never while touch / remove wait
+        val asked = items.value
+        val gone = asked.filterNot { e ->
+            if (e.own) File(documentsFolder(), e.key.removePrefix(OWN)).isFile
+            else e.key in held || (granted(e.key) && !providerSaysGone(e.key))
+        }.map { it.key }.toHashSet()
         synchronized(lock) {
-            val keep = items.value.filter { e ->
-                if (e.own) File(documentsFolder(), e.key.removePrefix(OWN)).isFile else e.key in held || granted(e.key)
-            }
+            // only rows found unreachable leave; a row touched meanwhile was not asked about and stays
+            val keep = items.value.filter { e -> e.key !in gone || asked.none { it === e } }
             if (keep.size != items.value.size) {
                 Log.i(TAG, "recent: ${items.value.size - keep.size} row(s) no longer reachable")
                 commit(keep)
@@ -212,6 +217,20 @@ class LocalHomeFiles(
         app.checkUriPermission(Uri.parse(key), Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
     } catch (e: RuntimeException) {
+        false
+    }
+
+    /**
+     * The provider of a held-grant row answers that it no longer has the file: an empty result for the row. That
+     * grant check also says "granted" for every URI of an exported provider that asks for no read permission, so
+     * without this a file the other app deleted stayed in Recent and could not be opened. Only a clear "no such row"
+     * counts: no answer (null), an error or a provider that cannot be reached keep the row, as before. Asks for the
+     * name only, never opens the file.
+     */
+    private fun providerSaysGone(key: String): Boolean = try {
+        app.contentResolver.query(Uri.parse(key), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { it.count == 0 } ?: false
+    } catch (e: Exception) {
         false
     }
 
