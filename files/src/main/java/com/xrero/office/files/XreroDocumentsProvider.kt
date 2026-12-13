@@ -177,7 +177,7 @@ class XreroDocumentsProvider : DocumentsProvider() {
                 }
             }
             notifyParent(f)
-            Log.i(TAG, "provider created ${f.name}")
+            Log.i(TAG, "provider created .${f.extension}")   // F-024: never the name in a release log
             return docIdFor(ctx, f) ?: throw IllegalStateException("outside the folder")
         }
     }

@@ -196,7 +196,7 @@ class DocumentSession(context: Context, initial: FileRef) {
         Thumbnails.moveCaptured(app, old.key, key)
         RecentFiles.get(app).replace(old.key, copy)
         old.staged?.parentFile?.let { if (Inbox.isInbox(app, it)) it.deleteRecursively() }
-        Log.i(TAG, "copy in Xrero Office: ${file.name} (${bytes.size} B), was ${old.origin}")
+        Log.i(TAG, "copy in Xrero Office: .${file.extension} (${bytes.size} B), was ${old.origin}")   // F-024: no name
     }
 
     private fun takeNotice(reason: CopyNotice.Reason): CopyNotice? {

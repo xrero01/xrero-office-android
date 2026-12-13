@@ -637,7 +637,7 @@ class EditorActivity : ComponentActivity() {
         if (!f.isFile || f.length() != stamp[0] || f.lastModified() != stamp[1]) return
         newFile = false
         if (f.delete()) {
-            Log.i(TAG, "untouched new file removed: ${f.name}")
+            Log.i(TAG, "untouched new file removed: .${f.extension}")   // F-024: never the name in a release log
             val key = docSession?.ref?.key
             if (key != null) {
                 val app = applicationContext

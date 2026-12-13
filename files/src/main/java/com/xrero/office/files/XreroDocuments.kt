@@ -66,7 +66,7 @@ object XreroDocuments {
         synchronized(this) {
             val f = freeFile(context, clean)
             writeAtomically(f, bytes)
-            Log.i(TAG, "created ${f.name} (${bytes.size} B)")
+            Log.i(TAG, "created .${f.extension} (${bytes.size} B)")   // F-024: never the name in a release log
             notifyChanged(context)
             return f
         }

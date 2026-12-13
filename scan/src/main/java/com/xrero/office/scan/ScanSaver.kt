@@ -87,12 +87,12 @@ class ScanSaver(
             val target = synchronized(LOCK) {
                 documents.freeFile("$title.pdf").also { moveInto(part, it) }
             }
-            Log.i(TAG, "scan saved ${target.name} pages=${pages.size} bytes=${target.length()}")
+            Log.i(TAG, "scan saved .${target.extension} pages=${pages.size} bytes=${target.length()}")   // F-024: no name
             // the system Files app and open pickers list the new PDF; the scan is saved whatever happens here
             try {
                 documents.changed(target)
             } catch (e: RuntimeException) {
-                Log.w(TAG, "could not announce ${target.name}", e)
+                Log.w(TAG, "could not announce the saved scan (.${target.extension})", e)   // F-024: no name
             }
             return target
         } catch (e: IllegalArgumentException) {
@@ -112,7 +112,7 @@ class ScanSaver(
             if (uri.scheme != ContentResolver.SCHEME_FILE) continue
             val file = File(uri.path ?: continue)
             val inCache = runCatching { file.canonicalPath.startsWith(cache) }.getOrDefault(false)
-            if (inCache && file.isFile && !file.delete()) Log.w(TAG, "could not delete scanned page ${file.name}")
+            if (inCache && file.isFile && !file.delete()) Log.w(TAG, "could not delete a scanned page (.${file.extension})")   // F-024: no name
         }
     }
 

@@ -75,7 +75,7 @@ class LocalHomeFiles(
                 writeAtomically(f, bytes)
                 f
             }
-            Log.i(TAG, "created ${file.name} (${bytes.size} B)")
+            Log.i(TAG, "created .${file.extension} (${bytes.size} B)")   // F-024: never the name in a release log
             OpenableFile(Uri.fromFile(file), file.name, kind)
         } catch (e: IOException) {
             Log.w(TAG, "create failed: $e")
