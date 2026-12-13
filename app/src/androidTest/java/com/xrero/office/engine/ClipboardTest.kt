@@ -222,6 +222,14 @@ class ClipboardTest {
             val sentinel = "xr-sentinel-$case-${SystemClock.uptimeMillis()}"
             setClip(d, sentinel)
             Thread.sleep(500)
+            // F-041 (tablet, build 49089876594): the style gallery is built once, 3 s after 'ready' with no input
+            // (F-014 round 3, ea541cf). This test's preparation is script only (asc_enterText, Select All), which the
+            // page does not count as input, so the long press below landed ~3 s after 'ready' - on that one-time
+            // 0.1-0.9 s main-thread task (logcat: touch-down 09:31:30.625, gallery built 30.630-31.156): the press
+            // reached the editor as a tap (editmenu sel:false). This test is about copying through the toolbar, so it
+            // presses after the gallery is built (at most 10 s). The race itself is recorded in F-041.
+            val gallery = waitSoft(10_000) { d.log().any { it.startsWith("styles: ") } }
+            Results.put("$case.galleryBuiltBeforePress", gallery)
             // the engine's 'editmenu' events (xr-host.js -> the selection toolbar), seen beside the chrome's own feed
             val menus = java.util.concurrent.CopyOnWriteArrayList<String>()
             d.main { a ->
