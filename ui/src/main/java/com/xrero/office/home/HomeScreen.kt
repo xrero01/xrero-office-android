@@ -83,6 +83,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -110,7 +112,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -606,13 +610,26 @@ private fun NewTiles(a: HomeActions) {
                     ) {
                         KindIcon(kind, 40.dp)
                         Spacer(Modifier.height(XrSpace.s))
-                        Text(
-                            stringResource(kind.nameRes),
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag(HomeTags.newTileName(kind)),
-                        )
+                        // at 200 % Arabic one line cut the word that names the kind ('عرض تقد…', 'جدول بيان..':
+                        // review round 2, ar-font-2.0 03-home.png): the name grows up to 130 % (as the editor bar,
+                        // f71ebac) and may take two centred lines
+                        val density = LocalDensity.current
+                        val nameDensity = if (density.fontScale > MAX_TILE_NAME_FONT_SCALE) {
+                            Density(density.density, MAX_TILE_NAME_FONT_SCALE)
+                        } else {
+                            density
+                        }
+                        CompositionLocalProvider(LocalDensity provides nameDensity) {
+                            Text(
+                                stringResource(kind.nameRes),
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                softWrap = true,
+                                textAlign = TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(HomeTags.newTileName(kind)),
+                            )
+                        }
                         Text(
                             "\u2066.${kind.ext}\u2069",
                             style = MaterialTheme.typography.labelSmall,
@@ -989,3 +1006,6 @@ private fun MoreMenu(
         }
     }
 }
+
+/** The New tiles' kind names grow with the font size up to 130 %, so the word that names the kind is never cut. */
+private const val MAX_TILE_NAME_FONT_SCALE = 1.3f
