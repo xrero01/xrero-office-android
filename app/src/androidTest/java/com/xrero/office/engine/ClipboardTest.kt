@@ -71,6 +71,11 @@ class ClipboardTest {
     @Test fun h_pdfArabic() = pdf("ar_letter.pdf", "ar")
     @Test fun i_longPressWordEnglish() = longPress("en")
     @Test fun j_longPressWordArabic() = longPress("ar")
+    // F-041: the same long press while the page is busy when the finger goes down (a long task of BUSY_MS at touch-down,
+    // as the CI tablet's stalled UI thread gave it in runs 47897201732 and 49163840054): the engine's touch manager
+    // times its 750 ms between its own handlers, so it sees about 1300 - BUSY_MS ms and takes the press for a tap
+    @Test fun k_longPressWordEnglishBusyPage() = longPress("en", BUSY_MS)
+    @Test fun l_longPressWordArabicBusyPage() = longPress("ar", BUSY_MS)
 
     /**
      * Word / PowerPoint: type the marker (the engine's own input: asc_enterText - in a blank presentation it goes into
@@ -207,8 +212,8 @@ class ClipboardTest {
      * TOOL_TYPE_FINGER through UiAutomation: the input system, the WebView, the engine's touch manager, xr-host.js's
      * edit menu) -> the floating selection toolbar -> a real tap on its Copy -> the clipboard.
      */
-    private fun longPress(lang: String) {
-        val case = "longpress_$lang"
+    private fun longPress(lang: String, busyMs: Int = 0) {
+        val case = if (busyMs > 0) "longpressbusy_$lang" else "longpress_$lang"
         val s = Steps(case)
         val marker = MARKER.getValue(lang)
         Kit.open(Kit.blank(OfficeKind.WORD, lang, "xr-clip-$case"), lang).use { d ->
@@ -229,14 +234,23 @@ class ClipboardTest {
                 val chrome = e.eventSink
                 e.eventSink = { ev -> if (ev.cmd == "editmenu") menus += ev.param; chrome?.invoke(ev) }
             }
+            if (busyMs > 0) {
+                // one long task on the page's thread at the finger's touch-down (a capture listener on the window: after
+                // xr-host.js's own, which only note the event's time; before the engine's handlers on the page)
+                Results.put("$case.busy", d.js("window.addEventListener('pointerdown',function f(e){if(e.pointerType!=='touch')return;" +
+                    "window.removeEventListener('pointerdown',f,true);var t=performance.now();while(performance.now()-t<$busyMs){}" +
+                    "window.__xrBusyDone=Math.round(performance.now()-t);},true);return 'armed';").toString())
+            }
             Touch.longPress(x, y, 1_300)
+            if (busyMs > 0) Results.put("$case.busyRan", d.js("return String(window.__xrBusyDone);").toString())
             val labels = labels(d, com.xrero.office.editor.chrome.R.string.xrc_copy)
             var button: Rect? = null
             waitSoft(8_000) { button = Touch.findNative(labels); button != null }
             Kit.screenshot("clip-$case-toolbar")
             Results.put("$case.editmenu", JSONArray(menus))
             val menu = menus.lastOrNull { it.isNotEmpty() }?.let { JSONObject(it) }
-            s.check("editMenuEvent", menu != null && menu.optBoolean("sel"), "editmenu events ${q(menus.joinToString(" / "))}")
+            s.check("editMenuEvent", menu != null && menu.optBoolean("sel"), "editmenu events ${q(menus.joinToString(" / "))}" +
+                if (busyMs > 0) " (longpress-busy: page busy $busyMs ms at touch-down)" else "")
             s.check("toolbarShown", button != null, "long press at $x,$y (${p}); native '${labels.joinToString("|")}' button: $button; " +
                 "log ${q(d.log().takeLast(6).joinToString(" / "))}")
             val b = button
@@ -540,6 +554,9 @@ class ClipboardTest {
             "return JSON.stringify({x:f.left+cx*s,y:f.top+cy*s,w:r.width,h:r.height,zooms:zs,scaled:s,dpr:window.devicePixelRatio," +
             "on:!!p,disabled:!!(b.disabled||b.classList.contains('disabled'))," +
             "hit:h?(h.tagName+'#'+h.id+'.'+String(h.className).slice(0,40)):null});"
+
+        /** F-041: the page's long task at the finger's touch-down in the busy-page long presses (k_, l_) */
+        const val BUSY_MS = 800
 
         /** Word: the middle of the selection's first line, in the app page's CSS px (the editor area + the frame) */
         const val SELECTION_POINT = "var a=__xrApi,b=a.asc_GetSelectionBounds();" +
