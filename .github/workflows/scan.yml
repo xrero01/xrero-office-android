@@ -123,9 +123,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
-            ./gradlew --no-daemon :scan:connectedDebugAndroidTest
+            bash scripts/ui/gradle-retry.sh --no-daemon :scan:connectedDebugAndroidTest
             mkdir -p results/off && cp -r scan/build/outputs/androidTest-results results/off/ && cp -r scan/build/reports/androidTests results/off/
-            ./gradlew --no-daemon -Pxr.scan.mlkit=true :scan:connectedDebugAndroidTest
+            bash scripts/ui/gradle-retry.sh --no-daemon -Pxr.scan.mlkit=true :scan:connectedDebugAndroidTest
             mkdir -p results/mlkit && cp -r scan/build/outputs/androidTest-results results/mlkit/ && cp -r scan/build/reports/androidTests results/mlkit/
             adb logcat -d -s XrScan:* TestRunner:* System.out:* > results/logcat-xrscan.txt || true
 

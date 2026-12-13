@@ -228,7 +228,9 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
+          # under the retry wrapper (429 retry + mirror; never retried on "There were failing tests"): run 49123579067
+          # died here on a 429 - the step above had passed through the mirror, so this bare call went to Central again
+          script: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
 
       - name: Matrix report from the real JUnit XML (today NOT READY, every control UNTESTED) + the device check
         if: ${{ always() }}
