@@ -4,6 +4,9 @@ import com.xrero.office.testing.FakeApi
 import com.xrero.office.testing.Fixed
 import com.xrero.office.testing.signedInAccount
 import com.xrero.office.testing.signedOutAccount
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,5 +181,62 @@ class AccountLogicTest {
         assertEquals("ف", AccountInfo("  فاطمة   علي ", "f@example.com").initials)
         // a Latin name keeps its two letters
         assertEquals("MA", AccountInfo("Mariam Al Mansoori", "m@example.com").initials)
+    }
+
+    /** An API whose validate of [slowToken] answers only when the test completes [answer]; [asked] = it was sent. */
+    private class SlowValidate(
+        private val slowToken: String,
+        private val others: FakeApi = FakeApi(),
+    ) : AccountApi {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<ApiAnswer>()
+        override suspend fun post(path: String, body: Map<String, String>): ApiAnswer {
+            if (path == AccountApi.VALIDATE && body["token"] == slowToken) {
+                asked.complete(Unit)
+                return answer.await()
+            }
+            return others.post(path, body)
+        }
+    }
+
+    /**
+     * Sign out while the start check (validate, up to 25 s on a slow network) is still running: its late 200 must not
+     * write the signed-out account back to storage and lift the wall again (review round 2, XreroAccount.refresh).
+     */
+    @Test
+    fun aSignOutDuringTheStartCheckIsNotUndoneByItsAnswer() = runBlocking<Unit> {
+        val api = SlowValidate("token-a")
+        val store = MemoryAccountStore(StoredAccount("token-a", Fixed.account))
+        val account = XreroAccount(api, store)
+        assertTrue(account.signedIn.value)
+        val check = launch(Dispatchers.Default) { account.refresh() }
+        api.asked.await()
+        account.signOut()
+        api.answer.complete(FakeApi.ok("name" to Fixed.account.name, "email" to Fixed.account.email))
+        check.join()
+        assertFalse("the late answer signed the account in again", account.signedIn.value)
+        assertNull("the late answer stored the signed-out account again", store.stored)
+    }
+
+    /** The old account's late 401 (its start check) must not sign out the account signed in since then. */
+    @Test
+    fun aLateExpiredAnswerForTheOldAccountDoesNotSignOutTheNewOne() = runBlocking<Unit> {
+        val others = FakeApi(
+            AccountApi.LOGIN to FakeApi.ok("token" to "token-b", "name" to "Badr"),
+            AccountApi.VALIDATE to FakeApi.ok("name" to "Badr", "email" to "badr@example.com"),
+        )
+        val api = SlowValidate("token-a", others)
+        val store = MemoryAccountStore(StoredAccount("token-a", Fixed.account))
+        val account = XreroAccount(api, store)
+        val check = launch(Dispatchers.Default) { account.refresh() }
+        api.asked.await()
+        account.signOut()
+        account.signIn("badr@example.com", "password-b")
+        assertTrue(account.signedIn.value)
+        api.answer.complete(FakeApi.error(401, "Invalid or expired token."))
+        check.join()
+        assertTrue("account A's late 401 signed out account B", account.signedIn.value)
+        assertEquals("token-b", store.stored?.token)
+        assertNull(account.state.value.notice)
     }
 }

@@ -141,6 +141,8 @@ object HomeTags {
     const val SEARCH_CLEAR = "xr-home-search-clear"
     const val SEARCH_EMPTY = "xr-home-search-empty"
     fun newTile(kind: FileKind) = "xr-home-new-${kind.id}"
+    // test-only handles (not controls: no xr- prefix, so no row in docs/qa/controls.json)
+    fun newTileName(kind: FileKind) = "test-home-new-name-${kind.id}"
     const val NEW_BLANK = "xr-new-menu-blank"
     const val NEW_TEMPLATE = "xr-new-menu-template"
     const val TEMPLATES = "xr-home-templates"
@@ -148,6 +150,9 @@ object HomeTags {
     const val PDF = "xr-home-pdf"
     const val RECENT_ROW = "xr-recent-row"
     const val RECENT_GRID_ITEM = "xr-recent-grid-item"
+    const val RECENT_GRID_CAPTION = "test-recent-grid-caption"
+    const val RECENT_GRID_NAME = "test-recent-grid-name"
+    const val RECENT_GRID_DETAIL = "test-recent-grid-detail"
     const val RECENT_MORE = "xr-recent-more"
     const val RECENT_OPEN = "xr-recent-open"
     const val RECENT_SHARE = "xr-recent-share"
@@ -606,6 +611,7 @@ private fun NewTiles(a: HomeActions) {
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(HomeTags.newTileName(kind)),
                         )
                         Text(
                             "\u2066.${kind.ext}\u2069",
@@ -825,6 +831,7 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
             Column(
                 Modifier
                     .weight(1f)
+                    .testTag(HomeTags.RECENT_GRID_CAPTION)
                     .clearAndSetSemantics { }
                     .clip(XrShape.Control)
                     .openable(enabled = !a.busy, hint = hint) { a.openRecent(entry) },
@@ -834,6 +841,7 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.testTag(HomeTags.RECENT_GRID_NAME),
                 )
                 Text(
                     detail,
@@ -841,6 +849,7 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag(HomeTags.RECENT_GRID_DETAIL),
                 )
             }
             RowMenu(entry, a)
