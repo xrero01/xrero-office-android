@@ -199,6 +199,10 @@ class RedElsewhere(unittest.TestCase):
         self.assertEqual(green.classify('Received status code 429 from server'), 'HTTP 429')
         self.assertIsNone(green.classify('Received status code 429\n12 tests completed, 1 failed'))
         self.assertIsNone(green.classify('toolbarShown FAIL native Copy button: null'))   # API 36: F-041, product
+        # build 49155608465 ui / API 29 (job 151216225328): the emulator's system crashed under the instrumentation
+        self.assertEqual(green.classify('INSTRUMENTATION_ABORTED: System has crashed.\nUI instrumented tests: FAIL'),
+                         'emulator system crashed')
+        self.assertIsNone(green.classify('INSTRUMENTATION_RESULT: shortMsg=Process crashed.'))  # the app's own: product
 
 
 if __name__ == '__main__':

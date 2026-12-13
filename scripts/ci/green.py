@@ -52,6 +52,8 @@ INFRA_RULES = [
                                     r'|The runner has received a shutdown signal|lost communication with the server')),
     ('emulator never booted', re.compile(r'could not connect to TCP port 5554|Timeout waiting for emulator to boot'
                                          r'|emulator did not boot')),
+    # the emulator's system_server died under the instrumentation (build 49155608465, ui / API 29, job 151216225328)
+    ('emulator system crashed', re.compile(r'INSTRUMENTATION_ABORTED: System has crashed')),
     ('HTTP 429', re.compile(r'429 Too Many Requests|status code 429')),
     ('dialog of another app', re.compile(r'Application Not Responding: (?!com\.xrero\.office\b)[\w.]+')),
     ('harness infra line', re.compile(r'^(?:\S+\s)?xr-infra: ', re.M)),
