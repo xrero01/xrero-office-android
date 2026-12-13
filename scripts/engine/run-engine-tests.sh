@@ -100,12 +100,33 @@ ime_ready || true
 adb shell ime list -s | tee "$OUT/ime-list.txt"
 adb logcat -c || true
 
+# the system killed the app because a Play services process it uses died (not the app's fault): ActivityManager
+# "Killing <pid>:com.xrero.office/... depends on provider com.google.android.gms/.fonts.provider.FontsProvider in dying
+# proc com.google.android.gms.persistent" under memory pressure (expect=fail proof 49170859766, API 33 clipboard leg,
+# job 151265033538: the typing-safety run ended "Process crashed" with no crash of the app). The same rule as
+# scripts/ci/run-crash-tests.sh: that run once more, the first output kept as instrument-<name>-envkill-1.txt
+# (crash_guard.py does not count *-envkill-* files).
+envkills() {
+  adb logcat -d 2>/dev/null | grep -cE "Killing [0-9]+:$PKG/.*(depends on provider|in dying proc)" || true
+}
+
 BAD=0
 run() {
   local name="$1"; shift
   echo "== am instrument $name ($*)"
   device_ready
+  local kills
+  kills=$(envkills)
   timeout 3600 adb shell am instrument -w -r "$@" $RUNNER > "$OUT/instrument-$name.txt" 2>&1
+  if grep -q "Process crashed" "$OUT/instrument-$name.txt" && [ "$(envkills)" -gt "$kills" ]; then
+    mv "$OUT/instrument-$name.txt" "$OUT/instrument-$name-envkill-1.txt"
+    echo "   the SYSTEM killed the app during '$name' (a Play services process it uses died: $(adb logcat -d 2>/dev/null | grep -m1 -oE "Killing [0-9]+:$PKG/.*(depends on provider|in dying proc)[^ ]*" | cut -c1-200)): '$name' once more (first output: instrument-$name-envkill-1.txt)" | tee -a "$OUT/retries.txt"
+    sleep 20
+    device_ready
+    ime_ready || true
+    adb shell am force-stop $PKG || true
+    timeout 3600 adb shell am instrument -w -r "$@" $RUNNER > "$OUT/instrument-$name.txt" 2>&1
+  fi
   # the emulator's own system process crashed under the run (not a test result): once more, and said in the report
   if grep -qE "INSTRUMENTATION_ABORTED: System has crashed|Failure calling service activity" "$OUT/instrument-$name.txt"; then
     mv "$OUT/instrument-$name.txt" "$OUT/instrument-$name.system-crash.txt"
