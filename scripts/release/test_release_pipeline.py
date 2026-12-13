@@ -128,6 +128,25 @@ class ReleaseWorkflow(unittest.TestCase):
                 self.assertNotIn('gh release create', body, name)
                 self.assertNotIn('GH_TOKEN: ${{ github.token }}', body if name != 'owner-script' else '', name)
 
+    def test_publish_creates_the_source_tag_about_links_to(self):
+        # About > "Source code of this build" opens .../tree/<AppInfo.sourceTag>; no workflow created that tag, so the
+        # link was a GitHub 404 and RELEASE-GATE G-source could never pass (review round 2, 13 Dec 2026)
+        kt = read('ui/src/main/java/com/xrero/office/settings/AppSettings.kt')
+        m = re.search(r'val sourceTag: String get\(\) = "([^"]+)"', kt)
+        self.assertIsNotNone(m, 'AppInfo.sourceTag not found')
+        tag = m.group(1).replace('$versionName', '${VN}').replace('$versionCode', '${VC}')
+        self.assertEqual(tag, 'android-${VN}-b${VC}')
+        pub = step_named(self.j['publish'], 'GitHub pre-release')
+        self.assertIn('SRC_TAG="%s"' % tag, pub)
+        self.assertIn('git/refs" -f ref="refs/tags/$SRC_TAG" -f sha="$GITHUB_SHA"', pub)
+        # created once, never moved: the existence check comes first and the create only in its else branch
+        self.assertIn('git/ref/tags/$SRC_TAG', pub)
+        self.assertLess(pub.index('git/ref/tags/$SRC_TAG'), pub.index('git/refs" -f ref='))
+        self.assertNotIn('-F force=true', pub)
+        self.assertNotIn('git/refs/tags/$SRC_TAG" -X PATCH', pub)
+        self.assertLess(pub.index('gh release create'), pub.index('git/refs" -f ref='),
+                        'the tag is made only after the pre-release itself was published')
+
     def test_qa_gate_missing_script_is_an_error(self):
         s = step_named(self.j['bundle'], 'QA track gates')
         else_branch = s[s.index('else'):s.index('fi\n')]
