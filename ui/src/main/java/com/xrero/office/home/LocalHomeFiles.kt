@@ -3,7 +3,9 @@ package com.xrero.office.home
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -27,7 +29,8 @@ import java.util.Locale
  * * Blanks and templates are read from the editors asset pack (`web/templates/...`, scripts/assemble_web.sh): the
  *   Arabic blanks are Xrero's right-to-left ones (Cairo, ar-AE).
  * * Recent lives in no-backup storage (a restored list could never reopen another app's file), newest first, at
- *   most [LIMIT] rows. Picked files keep a persisted URI permission; a row that leaves the list gives it back.
+ *   most [LIMIT] rows. Picked files keep a persisted URI permission; a row that leaves the list gives it back. A file
+ *   opened with "Open with" from another app keeps its row while the app still holds its grant (until a reboot).
  */
 class LocalHomeFiles(
     context: Context,
@@ -163,7 +166,7 @@ class LocalHomeFiles(
         }
         synchronized(lock) {
             val keep = items.value.filter { e ->
-                if (e.own) File(documentsFolder(), e.key.removePrefix(OWN)).isFile else e.key in held
+                if (e.own) File(documentsFolder(), e.key.removePrefix(OWN)).isFile else e.key in held || granted(e.key)
             }
             if (keep.size != items.value.size) {
                 Log.i(TAG, "recent: ${items.value.size - keep.size} row(s) no longer reachable")
@@ -197,6 +200,20 @@ class LocalHomeFiles(
     override fun showInFiles(context: Context, entry: RecentEntry): Boolean = false
 
     // ---- plumbing
+
+    /**
+     * The app still holds a grant to read another app's file that has no persisted permission: a file handed over with
+     * "Open with" (Downloads, the Files app, WhatsApp...), whose grant was not persistable and which the files layer
+     * re-granted to the app itself (XreroFiles.accept). That grant lasts until a reboot or a force-stop, or until the
+     * files layer gives it back (its row left its Recent, or the document moved to a copy); the files layer's Recent
+     * keeps its own row of the file by the same grant (RecentFiles / UriAccess.canRead). Never opens the file.
+     */
+    private fun granted(key: String): Boolean = try {
+        app.checkUriPermission(Uri.parse(key), Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+    } catch (e: RuntimeException) {
+        false
+    }
 
     /** Picked files removed from Recent whose permission is kept until Undo is no longer possible. */
     private val removedPending = mutableSetOf<String>()

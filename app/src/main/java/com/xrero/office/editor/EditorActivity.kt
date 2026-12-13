@@ -15,6 +15,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -242,6 +244,8 @@ class EditorActivity : ComponentActivity() {
         }
         // a re-created editor of the same files-layer session waits for this one's save (EditorEngine.start)
         token?.let { e.saveKey = "session:$it" }
+        // F-011: the document takes the window's focus as its page loads (a keyboard's keys then reach it, not the bar)
+        e.onPageStage = { stage -> focusEditorView("the page is $stage") }
         engine = e
         val bridge = EngineEditorBridge(e)          // before start(): it sees the first page load
         editorStarted = e.start()
@@ -365,8 +369,9 @@ class EditorActivity : ComponentActivity() {
     // editor closes itself - with the code path that asked for it - so a run where it left "by itself" says why
     private val keyTrail = ArrayDeque<String>()
 
-    // RestrictedApi: androidx.core's ComponentActivity marks its own override library-internal; this one only records
-    // the event and hands it on to it unchanged (Activity.dispatchKeyEvent is public platform API)
+    // RestrictedApi: androidx.core's ComponentActivity marks its own override library-internal; this one records the
+    // event, may move the focus to the editor first (F-011), and hands the event on to it unchanged (Activity.
+    // dispatchKeyEvent is public platform API)
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BuildConfig.DEBUG) {
@@ -379,7 +384,80 @@ class EditorActivity : ComponentActivity() {
                 (if (event.deviceId < 0) "(virtual)" else "") + (if (event.isCanceled) "(canceled)" else "") +
                 "@" + (currentFocus?.javaClass?.simpleName ?: "none"))
         }
+        keyToEditor(event)
         return super.dispatchKeyEvent(event)
+    }
+
+    // ---- F-011: a keyboard's keys go to the document, never to the top bar's Back button --------------------------
+
+    private val keyRouter = KeyRouter()
+
+    /**
+     * Before a key is dispatched: when the window's focus is not on the editor's WebView (nobody tapped the page yet,
+     * Android put its default focus on the top bar, the WebView was swapped after a renderer loss) and the key is the
+     * document's ([KeyRouting]), the WebView takes the focus first and gets the key. A text field keeps its keys; a
+     * control the user reached with Tab / the arrows keeps Space / Enter (keyboard access to the bar).
+     */
+    private fun keyToEditor(event: KeyEvent) {
+        val w = editorWebView() ?: return
+        if (w.hasFocus()) {                      // the usual case, every key while typing: nothing to do
+            keyRouter.movedToEditor()
+            return
+        }
+        val focused = currentFocus
+        if (focused != null && focused.onCheckIsTextEditor()) return     // a text field keeps its keys
+        val kind = KeyRouting.kind(event.keyCode, event.isPrintingKey, event.unicodeChar)
+        if (!keyRouter.toEditor(kind, event.action == KeyEvent.ACTION_DOWN, editorFocused = false)) return
+        if (w.requestFocus()) {
+            keyRouter.movedToEditor()
+            engine?.log("focus: the editor's - a ${KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")} key " +
+                "came while the focus was on ${focused?.javaClass?.simpleName ?: "nothing"}")
+        }
+    }
+
+    /**
+     * The editor's WebView takes the window's focus, as a tap on the page gives it: a keyboard's keys then go to the
+     * document from the first one. Called when the window gets the focus (the first time too: the page is still
+     * loading) and when a page has its document and is shown (each load: the first open, a pre-warmed page, a renderer
+     * recovery) - as early as possible, because each focus move restarts the keyboard's input connection and Gboard
+     * drops the hardware keys it handles while that happens (run 47876738955: the first word typed right after "ready").
+     * Not while the window lacks the focus, a text field has it, or the user is moving through the top bar with the
+     * keyboard. It shows no keyboard: the on-screen keyboard still comes only with a tap on the page (iOS: the same).
+     */
+    private fun focusEditorView(why: String) {
+        val w = editorWebView() ?: return
+        if (w.hasFocus() || !hasWindowFocus() || keyRouter.chromeByKeyboard) return
+        val focused = currentFocus
+        if (focused != null && focused.onCheckIsTextEditor()) return
+        if (w.requestFocus()) {
+            keyRouter.movedToEditor()
+            engine?.log("focus: the editor's ($why; it was on ${focused?.javaClass?.simpleName ?: "nothing"})")
+        }
+    }
+
+    /**
+     * The editor's WebView while the document is what the window shows and its keys belong to: not behind the
+     * account wall, About & Licences, the account sheet, the too-large screen or a slide show.
+     */
+    private fun editorWebView(): WebView? {
+        if (!editorStarted || page != null || accountSheet || deletingAccount) return null
+        if (!services.account.signedIn.value) return null
+        val c = chrome ?: return null
+        if (c.tooLarge || c.slides.presenting) return null
+        val w = engine?.web ?: return null
+        return w.takeIf { it.isAttachedToWindow && it.isShown }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        keyRouter.touched()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // posted: after the framework has told the input method about the window's focus (never at a forward
+        // navigation's first focus: that would show the keyboard by itself)
+        if (hasFocus) main.post { if (!isFinishing) focusEditorView("the window has the focus") }
     }
 
     /** debug builds: why the editor is closing, in the editor log (F-011) */

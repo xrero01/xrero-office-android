@@ -41,11 +41,22 @@ function load(cfg, opts) {
   };
   if (opts.Worker) window.Worker = opts.Worker;
   const files = opts.files || {};
-  // a minimal DOM for the Android focus guard: elements with an id, a focus() that moves document.activeElement
+  // a minimal DOM for the Android focus and tap guards: elements with an id (a tag, a parent, a tabIndex), a focus()
+  // that moves document.activeElement, the document's own listeners (type -> [{fn, capture}]) and getElementById
   const focused = [];
-  const document = { activeElement: null };
-  function El(id) { this.id = id; }
+  const byId = {};
+  const listeners = {};
+  const document = {
+    activeElement: null,
+    addEventListener: (type, fn, capture) => { (listeners[type] = listeners[type] || []).push({ fn, capture: capture === true }); },
+    getElementById: (id) => byId[id] || null,
+  };
+  function El(id, tag, parent) {
+    this.id = id; this.tagName = tag || 'DIV'; this.parentElement = parent || null; this.tabIndex = -1;
+    if (id) byId[id] = this;
+  }
   El.prototype.focus = function () { focused.push(this.id); document.activeElement = this; };
+  El.prototype.contains = function (o) { for (; o; o = o.parentElement) if (o === this) return true; return false; };
   window.HTMLElement = El;
   window.document = document;
   const ctx = {
@@ -65,7 +76,7 @@ function load(cfg, opts) {
   vm.createContext(ctx);
   // the script reads `window.*` and the globals the browser has
   vm.runInContext('(function(window, location){' + SRC + '\n}).call(window, window, location);', ctx);
-  return { H: window.XreroHost, window, sent, fetched, focused, El, document, webWrites,
+  return { H: window.XreroHost, window, sent, fetched, focused, El, document, webWrites, listeners,
            reply: (o) => listener({ data: JSON.stringify(o) }) };
 }
 
@@ -836,6 +847,43 @@ async function idleSnapshotTests(cfg0) {
     btn.focus();
     ok(t.document.activeElement === btn, 'focus guard: other elements focus normally');
   }
+  // the tap guard (F-011, stress 47914165196 / 47922753733): a tap's compatibility mousedown on the page while the
+  // hidden text field has the focus would move the focus to #editor_sdk (sdkjs puts it straight back, and Chromium
+  // restarts the keyboard's input connection); that focus move - the mousedown's default - is skipped, nothing else
+  {
+    const md = t.listeners.mousedown || [];
+    ok(md.length === 1 && md[0].capture, 'tap guard: one capture-phase mousedown listener on the document');
+    const sdk = new t.El('editor_sdk'), overlay = new t.El('id_viewer_overlay', 'DIV', sdk);
+    const area = new t.El('area_id', 'TEXTAREA', sdk), field = new t.El('', 'INPUT', sdk), link = new t.El('', 'A', overlay);
+    const tabbed = new t.El('', 'DIV', sdk), inTabbed = new t.El('', 'SPAN', tabbed), bar = new t.El('id-toolbar');
+    tabbed.tabIndex = 0;
+    // one touch: pointerdown + touchstart (the composition state when it began), then the tap's mousedown
+    const fire = (target) => {
+      ['pointerdown', 'touchstart'].forEach((ty) => (t.listeners[ty] || []).forEach((l) => l.fn({ type: ty, target })));
+      const e = { type: 'mousedown', target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      md.forEach((l) => l.fn(e));
+      return e.defaultPrevented;
+    };
+    ok((t.listeners.pointerdown || []).length === 1 && (t.listeners.touchstart || []).length === 1,
+       'tap guard: the touch start is watched (pointerdown, touchstart)');
+    area.focus();
+    ok(fire(overlay) && fire(sdk), 'tap guard: a tap on the page while #area_id has the focus keeps the focus there');
+    ok(!fire(area), 'tap guard: a tap on the hidden field itself is untouched');
+    ok(!fire(field) && !fire(link) && !fire(tabbed) && !fire(inTabbed), 'tap guard: a control that takes the focus itself is untouched');
+    ok(!fire(bar), 'tap guard: a tap outside #editor_sdk is untouched');
+    // a word being composed when the touch begins: sdkjs ends its composition on the touch's end, and the round trip
+    // ends the keyboard's (engine run 47928724733, LifecycleTest#e2) - that tap keeps the focus move
+    t.window.AscCommon = { g_inputContext: { IsComposition: true } };
+    ok(!fire(overlay), 'tap guard: a tap while a word is being composed moves the focus as before (the composition ends)');
+    t.window.AscCommon.g_inputContext.IsComposition = false;
+    ok(fire(overlay), 'tap guard: the next tap, with no composition, keeps the focus again');
+    delete t.window.AscCommon;
+    const btn = new t.El('id-toolbar-btn-italic', 'BUTTON', bar);
+    btn.focus();
+    ok(!fire(overlay), 'tap guard: with any other focus a tap on the page moves the focus as before');
+    t.document.activeElement = null;
+    ok(!fire(overlay), 'tap guard: with no focus a tap on the page moves the focus as before');
+  }
   // title:button: web-apps reports its header buttons on every dialog close ({"disabled":{"home":...}}); xr-host.js's
   // execCommand (shared with iOS) closes the editor on any title:button that mentions "home" - modelled here
   {
@@ -933,6 +981,46 @@ async function idleSnapshotTests(cfg0) {
     ok(r0 === 'engine' && calls.length === 1 && calls[0][0] === 2, 'EndSave: the engine function still runs');
     t.window.DesktopOfflineAppDocumentEndSave(0, '');
     ok(JSON.parse(t.sent[t.sent.length - 1]).p === '0' && calls.length === 2, 'EndSave(0) posts save-end 0');
+  }
+
+  // ---- M3 (matrix run 47776487961): no slide thumbnail before the presentation's fonts are loaded (a thumbnail drawn
+  // without its font left sdkjs's text measurer holding nothing for it, and the open threw when the fonts came); a
+  // drawing that fails anyway makes the measurer forget the font. xr-host.js assigns window.__xrSlideThumbs later.
+  {
+    t = load(cfg);
+    t.window.location.pathname = '/app/editors/web-apps/apps/presentationeditor/main/index.html';
+    const drawn = [];
+    const picture = JSON.stringify({ n: 1, cur: 0, w: 96, h: 54, slides: [{ i: 0, img: 'data:image/jpeg;base64,AA', hidden: false }] });
+    let answer = picture;
+    t.window.__xrSlideThumbs = function (a, b, w) { drawn.push([a, b, w]); return answer; };
+    const api = { isDocumentLoadComplete: false };
+    t.window.__xrApi = api;
+    let cleared = 0;
+    t.window.AscCommon = { g_oTextMeasurer: { m_oLastFont: { Clear() { cleared++; } } } };
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === 'not ready' && drawn.length === 0,
+       'M3: no slide thumbnail while the presentation and its fonts are still loading (answer: not ready)');
+    api.isDocumentLoadComplete = true;
+    ok(t.window.__xrSlideThumbs(0, 7, 96) === picture && drawn.length === 1 && drawn[0].join() === '0,7,96' && cleared === 0,
+       'M3: once the engine has the document and its fonts the thumbnails are drawn, the measurer is left alone');
+    answer = JSON.stringify({ n: 1, cur: 0, w: 96, h: 54, slides: [{ i: 0, img: '', hidden: false }] });
+    const before = t.sent.length;
+    t.window.__xrSlideThumbs(0, 0, 96);
+    const said = t.sent.length > before ? JSON.parse(t.sent[before]) : {};
+    ok(cleared === 1 && said.cmd === 'log' && /text measurer forgets/.test(said.m || ''),
+       'M3: a slide the engine could not draw makes the text measurer forget its font (and the log says so)');
+    t.window.__xrSlideThumbs = function () { throw new Error('boom'); };
+    let threw = null;
+    try { t.window.__xrSlideThumbs(0, 0, 96); } catch (e) { threw = e; }
+    ok(threw && threw.message === 'boom' && cleared === 2, 'M3: a throw while drawing: the measurer forgets its font, the error goes on');
+    const g = t.window.__xrSlideThumbs;
+    t.window.__xrSlideThumbs = g;
+    ok(t.window.__xrSlideThumbs === g, 'M3: the wrapped function assigned again is not wrapped twice');
+    answer = picture;
+    t.window.__xrSlideThumbs = function () { return answer; };
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === picture && cleared === 2, 'M3: a new __xrSlideThumbs is wrapped as well');
+    api.isDocumentLoadComplete = false;
+    t.window.location.pathname = '/app/editors/web-apps/apps/documenteditor/main/index.html';
+    ok(t.window.__xrSlideThumbs(0, 0, 96) === picture, 'M3: outside the presentation editor nothing is held back');
   }
 
   // ---- Back: an open web menu or window of the page closes first; 'none' when nothing is open

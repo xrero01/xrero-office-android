@@ -7,8 +7,11 @@ instrumentation, plus instrument-*.txt from matrix/run-device.sh) and prints the
      reopen ... with the cell's verdict;
   2. the app rows of each cell (device settings, account wall, Home, direction, crash / ANR);
   3. the real-Gboard keyboard cases, one column per cell that ran them.
-A cell is FAIL if any step FAILed or its instrumentation crashed, BLOCKED if a step was blocked (e.g. the emulator's
-WebView is too old for the editors) and nothing failed, PASS otherwise. INFO steps never decide a verdict.
+A cell is FAIL if any step FAILed or its instrumentation crashed, INFRA if a step failed only while ANOTHER app's
+"isn't responding" system dialog covered the screen (Kit.dismissForeignAnr closed it; the app's own ANR / crash is never
+INFRA: the crash-anr step and a crashed instrumentation stay FAIL / CRASH) and nothing else failed, BLOCKED if a step was
+blocked (e.g. the emulator's WebView is too old for the editors) and nothing failed, PASS otherwise. INFO steps never
+decide a verdict; INFRA and BLOCKED are never a pass.
 --fail-on: exit 1 (after printing everything) when a cell's verdict is one of these, or when no cell wrote anything -
 the per-emulator step uses it so a crashed cell fails its job (F-029); the report over every job does not.
 """
@@ -23,7 +26,7 @@ EDITOR_STEPS = ["new", "open", "editor-ui-direction", "keyboard-up", "type", "ca
                 "saved-bold", "saved-bold-cs", "saved-direction", "reopen"]
 APP_STEPS = ["locale", "theme", "font", "gboard", "gboard-layouts", "wall", "wall-rtl", "home", "home-rtl", "crash-anr"]
 EDITOR_NAMES = {"word": "Word", "cell": "Excel", "slide": "PowerPoint"}
-RANK = {"FAIL": 3, "CRASH": 4, "BLOCKED": 2, "PASS": 1, "INFO": 0, "": 0}
+RANK = {"CRASH": 5, "FAIL": 4, "INFRA": 3, "BLOCKED": 2, "PASS": 1, "INFO": 0, "": 0}
 
 
 def load(p):
@@ -99,6 +102,8 @@ def verdict(statuses):
         return "CRASH"
     if "FAIL" in statuses:
         return "FAIL"
+    if "INFRA" in statuses:
+        return "INFRA"
     if "BLOCKED" in statuses:
         return "BLOCKED"
     if "PASS" in statuses:
@@ -156,7 +161,7 @@ def main():
             md.append(f"| {label} | {EDITOR_NAMES.get(k, k)} | " + " | ".join(row) + f" | **{v}** |")
             for st in EDITOR_STEPS + ["harness"]:
                 s = sm.get(st)
-                if s and s.get("status") in ("FAIL", "BLOCKED"):
+                if s and s.get("status") in ("FAIL", "INFRA", "BLOCKED"):
                     details.append(f"- {label} / {EDITOR_NAMES.get(k, k)} / {st}: **{s['status']}** - {short(s.get('detail'), 400)}"
                                    + (f" (screenshot `{s['shot']}`)" if s.get("shot") else ""))
         # app rows
@@ -167,7 +172,7 @@ def main():
             app_statuses.append(crash_status(crash))
             details.append(f"- {label} / editors instrumentation: **{crash_status(crash)}** - {crash}")
         for st, s in app_sm.items():
-            if s.get("status") in ("FAIL", "BLOCKED"):
+            if s.get("status") in ("FAIL", "INFRA", "BLOCKED"):
                 details.append(f"- {label} / app / {st}: **{s['status']}** - {short(s.get('detail'), 400)}"
                                + (f" (screenshot `{s['shot']}`)" if s.get("shot") else ""))
         kb = c["suites"].get("kb")
@@ -202,7 +207,7 @@ def main():
     for cid, s in sorted(summary["cells"].items(), key=lambda kv: (-kv[1].get("api", 0), kv[0])):
         ed = {**s["editors"], **s.get("editors_note", {})}
         app_v = verdict([v for v in s["app"].values() if v])
-        kb = [v for v in s["keyboard"].values() if v in ("PASS", "FAIL", "BLOCKED")]
+        kb = [v for v in s["keyboard"].values() if v in ("PASS", "FAIL", "INFRA", "BLOCKED")]
         kb_txt = f"{kb.count('PASS')} / {len(kb)}" if kb else "-"
         md_compact.append(f"| {s['label']} | {ed.get('word', '-')} | {ed.get('cell', '-')} | {ed.get('slide', '-')} | "
                           f"{app_v} | {kb_txt} | **{s['verdict']}** |")
@@ -241,13 +246,14 @@ def main():
                     break
     # ---------------------------------------------------------------------------------------- details
     if details:
-        md += ["", "### FAIL / BLOCKED details", ""] + details
-    # editor attempts set aside by the harness (the system killed Gboard mid-typing) and run again: listed, never counted
+        md += ["", "### FAIL / INFRA / BLOCKED details", ""] + details
+    # editor attempts set aside by the harness (the system killed Gboard mid-typing, another app's ANR dialog) and run
+    # again: listed, never counted
     retired = []
     for cid, c in sorted(cs.items()):
         for suite in c["suites"].values():
             for r in (suite or {}).get("retired", []) or []:
-                bad = [f"{x.get('step')} {x.get('status')}" for x in r.get("steps", []) if x.get("status") in ("FAIL", "BLOCKED")]
+                bad = [f"{x.get('step')} {x.get('status')}" for x in r.get("steps", []) if x.get("status") in ("FAIL", "INFRA", "BLOCKED")]
                 retired.append(f"- {cell_label(cid)[0]} / {EDITOR_NAMES.get(r.get('editor'), r.get('editor'))}: "
                                f"{short(r.get('why'), 300)} (set-aside steps: {len(r.get('steps', []))}"
                                + (f"; {', '.join(bad)}" if bad else "") + ")")

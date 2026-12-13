@@ -194,6 +194,8 @@ def parse_leg_dir(d, leg):
         parse_junit(p, leg, rel.split('/build/test-results/')[0] if '/build/test-results/' in rel else None)
     quarantine = quarantined_runs(d)
     for p in sorted(glob.glob(os.path.join(d, '**', 'instrument*.txt'), recursive=True)):
+        # a system crash's first output (the repeat is authoritative); a run that ended in its own test's planned
+        # SIGKILL (LifecycleKillTest phase 1: "Process crashed." by design, crash_guard.py skips it too)
         if p.endswith('.system-crash.txt') or p.endswith('.plannedkill.txt'):
             continue
         text = pathlib.Path(p).read_text(encoding='utf-8', errors='replace')

@@ -112,6 +112,83 @@ function load(editorId) {
   const r3 = L.seen.filter((s) => s[0] === 'keydown' && !s[2]).length;
   ok(r3 === 2 && L.X.stats.replayed === 2, 'busy again during the replay: the second Enter waits and still arrives (' + r3 + ')');
 
+  // ---- typing goes on right after the engine frees, before the 30 ms replay timer has run (Chromium runs input
+  // tasks before timers): EngineSpikeTest#m on API 36 (run 47979337320 job 147199265265) saved
+  // [one twoend, , ] - 'end', typed after the free, came before the two Enters held while busy - and
+  // EngineSpikeTest#b on main (run 47849436878, tablet) saved 'Bol' before three held Enters. The held events must
+  // reach the engine before anything that comes after them.
+  L = load('word');
+  L.busy(true);
+  L.key(13); L.key(13);
+  L.busy(false);
+  L.key(229); L.input('input');                                  // the keyboard's next text ('end'), at once
+  await sleep(120);
+  const r4 = L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ');
+  ok(r4 === 'keydown:13 keyup:13 keydown:13 keyup:13 keydown:229 input:input',
+     'a key typed right after the engine frees comes after the held Enters: ' + r4);
+  ok(L.X.stats.replayed === 2, 'both held Enters replayed once: ' + JSON.stringify(L.X.stats));
+
+  // the same with an input event that comes without a key press before it (a composition's end)
+  L = load('word');
+  L.busy(true);
+  L.key(13);
+  L.busy(false);
+  L.input('compositionend');
+  await sleep(120);
+  const r5 = L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ');
+  ok(r5 === 'keydown:13 keyup:13 input:compositionend',
+     'an input event right after the engine frees comes after the held Enter: ' + r5);
+
+  // a replayed key that makes the engine busy again while typing goes on: what comes then waits too
+  L = load('word');
+  L.busy(true);
+  L.key(13); L.key(13);
+  L.busy(false);
+  let again = true;
+  const p6 = Object.getPrototypeOf(L.t);
+  const w6 = p6.onKeyDown;
+  p6.onKeyDown = function (e) {
+    const r = w6.apply(this, arguments);
+    if (again && e.keyCode === 13 && !this.Api.isLongAction()) { again = false; L.busy(true); setTimeout(() => L.busy(false), 100); }
+    return r;
+  };
+  L.key(229);                                                    // flushes: the first Enter makes the engine busy
+  L.input('input');                                              // held behind the second Enter
+  await sleep(300);
+  p6.onKeyDown = w6;
+  // the first Enter's keyup comes while the engine is busy again: compare key downs and input events
+  const r6 = L.seen.filter((s) => !s[2] && s[1] !== 229 && s[0] !== 'keyup').map((s) => s[0] + ':' + s[1]).join(' ');
+  ok(r6 === 'keydown:13 keydown:13 input:input',
+     'busy again during that replay: the second Enter and the text after it keep their order: ' + r6);
+  // ---- the engine frees and the next word comes before the 30 ms replay poll (build run 47989100778, API 36 tablet:
+  //      endAction +4985 ms, the next composition +5003 ms; "Bold" landed before the four held Enters)
+  L = load('word');
+  L.input('compositionstart');
+  L.busy(true);
+  L.input('compositionend');
+  for (let i = 0; i < 4; i++) { L.key(13); }
+  const mark4 = L.seen.length;
+  L.busy(false);
+  L.input('compositionstart'); L.input('compositionupdate'); L.input('compositionend');   // same task, no timer ran
+  const order = L.seen.slice(mark4).map((s) => s[0] + ':' + s[1]).join(' ');
+  const want4 = 'input:compositionend' + ' keydown:13 keyup:13'.repeat(4) +
+    ' input:compositionstart input:compositionupdate input:compositionend';
+  ok(order === want4, 'free again, next word at once: the held composition end + Enters come before it: ' + order);
+  await sleep(80);
+  ok(L.seen.length - mark4 === 12 && L.X.stats.replayed === 5, 'nothing replayed twice by the timer afterwards (' +
+     (L.seen.length - mark4) + ' events, replayed ' + L.X.stats.replayed + ')');
+  // a key (not an input event) right after the end flushes the same way
+  L = load('word');
+  L.busy(true); L.key(13); L.busy(false); L.key(8);
+  ok(L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ') === 'keydown:13 keyup:13 keydown:8',
+     'free again, a key at once: the held Enter comes before it');
+  // still busy: the new event is held behind the others, never ahead of them
+  L = load('word');
+  L.busy(true); L.key(13); L.input('input'); L.busy(false);
+  await sleep(80);
+  ok(L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ') === 'keydown:13 keyup:13 input:input',
+     'still busy when the next event came: held behind the Enter, replayed after it');
+
   // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
   L = load('cell');
   L.busy(true); L.key(13); L.busy(false);

@@ -46,7 +46,7 @@
     <string name="xr_acct_title">حساب إكسريرو</string>
     <string name="xr_acct_account">الحساب</string>
     <string name="xr_acct_avatar">الحساب: %1$s</string>
-    <string name="xr_acct_footer">مستنداتك تبقى على هذا الجهاز. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com.</string>
+    <string name="xr_acct_footer">مستنداتك تبقى على هذا الجهاز. ولحسابك في إكسريرو أوفيس نحتفظ على xrero.com باسمك وبريدك الإلكتروني وبتجزئة أحادية الاتجاه لكلمة المرور. وتذكر سياسة الخصوصية كل ما نحتفظ به.</string>
     <string name="xr_acct_signout">تسجيل الخروج</string>
     <string name="xr_acct_delete">حذف الحساب</string>
     <string name="xr_acct_delete_title">حذف الحساب؟</string>
@@ -121,7 +121,7 @@
     <string name="xr_about_licences_note">نصوص حقوق النشر والتراخيص معروضة بلغتها الأصلية (الإنجليزية).</string>
     <string name="xr_about_section_trademarks">العلامات التجارية</string>
     <string name="xr_about_section_privacy">الخصوصية</string>
-    <string name="xr_about_privacy">تُفتح مستنداتك وتُحرَّر وتُحفظ على هذا الجهاز ولا تُرفع إلى أي خادم. حساب إكسريرو المجاني الذي تسجّل الدخول به يحفظ اسمك وبريدك الإلكتروني فقط.</string>
+    <string name="xr_about_privacy">تُفتح مستنداتك وتُحرَّر وتُحفظ على هذا الجهاز ولا تُرفع إلى أي خادم. ولحساب إكسريرو أوفيس المجاني الذي تسجّل الدخول به نحتفظ على xrero.com باسمك وبريدك الإلكتروني وبتجزئة أحادية الاتجاه لكلمة المرور، وتذكر سياسة الخصوصية كل ما نحتفظ به.</string>
     <string name="xr_legal_licence">إكسريرو أوفيس برنامج حر مرخّص وفق رخصة جنو أفيرو العمومية العامة، الإصدار 3 (AGPL-3.0). يحق لك استخدامه ودراسته ومشاركته وتعديله وفق هذه الرخصة، ويُقدَّم دون أي ضمان.</string>
     <string name="xr_legal_source">الشيفرة المصدرية لهذا الإصدار</string>
     <string name="xr_legal_engine">محررات المستندات والجداول والعروض التقديمية وملفات PDF مبنية على ONLYOFFICE Docs من شركة Ascensio System SIA وفق رخصة AGPL-3.0، وعدّلتها إكسريرو لدعم النص العربي وهواتف Android وأجهزته اللوحية. ONLYOFFICE علامة تجارية لشركة Ascensio System SIA، وإكسريرو أوفيس غير تابع لها ولا معتمد منها.</string>

@@ -1,3 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Test APK of the device + keyboard matrix; the instrumentation targets com.xrero.office (targetProjectPath). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- TEST ONLY, never in the app: a scripted "isn't responding" dialog of ANOTHER app (AnrProbe.java). Its process is
+         this test package's own (:anrprobe), so the dialog names this label, never Xrero; only the shell (DUMP) can
+         trigger it (matrix/run-device.sh with -e anr, CellFlow.scriptedAnr). -->
+    <application android:label="Matrix ANR probe">
+        <receiver
+            android:name=".AnrProbe"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:process=":anrprobe" />
+    </application>
+</manifest>

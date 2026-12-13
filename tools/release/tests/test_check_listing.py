@@ -251,6 +251,25 @@ class CheckListingTest(unittest.TestCase):
     def test_adults_only(self):
         self.expect_fail(lambda g: self.add_en(g, 'For adults only.'), 'L-BAN-ADULT')
 
+    # F-038: what the account keeps must match the privacy policy and the Data safety answers
+    def test_account_only_name_and_email_en(self):
+        self.expect_fail(lambda g: self.add_en(g, 'The account is only your name and email on xrero.com.'), 'L-DATASAFETY')
+
+    def test_account_holds_only_name_en(self):
+        self.expect_fail(lambda g: self.add_en(g, 'Your account holds only your name and email.'), 'L-DATASAFETY')
+
+    def test_no_data_collected_en(self):
+        self.expect_fail(lambda g: self.add_en(g, "We don't collect any data."), 'L-DATASAFETY')
+
+    def test_account_only_name_and_email_ar(self):
+        self.expect_fail(lambda g: self.add_ar(g, 'الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com.'), 'L-DATASAFETY')
+
+    def test_account_keeps_only_name_and_email_ar(self):
+        self.expect_fail(lambda g: self.add_ar(g, 'يحفظ الحساب اسمك وبريدك الإلكتروني فقط.'), 'L-DATASAFETY')
+
+    def test_no_data_collected_ar(self):
+        self.expect_fail(lambda g: self.add_ar(g, 'لا نجمع أي بيانات.'), 'L-DATASAFETY')
+
     # ---------------------------------------------------------------- title rules
 
     def test_title_free(self):

@@ -2,7 +2,7 @@
 
 Generated from `listing.json` by `check_listing_lengths.py --write-md` (do not edit by hand). Nothing was entered in Play Console. The owner pastes each block into **Grow users > Store presence > Main store listing**.
 
-Counts (Play limits): App name 12/30; Short description 80/80; Full description 1850/4000; What's new (release notes) 173/500; Full description + Scan bullet 1906/4000.
+Counts (Play limits): App name 12/30; Short description 80/80; Full description 1939/4000; What's new (release notes) 173/500; Full description + Scan bullet 1995/4000.
 
 ## App name
 
@@ -19,7 +19,7 @@ Arabic-first documents, spreadsheets, presentations and PDF forms on your phone.
 ## Full description
 
 ```text
-A free Xrero account is required. Sign in or create your account on the first screen. The account is only your name and email address on xrero.com, and you can delete it in the app at any time.
+A free Xrero account is required. Sign in or create your account on the first screen. For your account, xrero.com keeps your name, email address and a one-way hash of your password (the privacy policy lists everything we keep), and you can delete the account in the app at any time.
 
 Xrero Office is a free office app for documents, spreadsheets, presentations and PDF files, made Arabic-first. It has no ads.
 

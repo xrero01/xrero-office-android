@@ -5,7 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.xrero.office.settings.LanguageChoice
 import com.xrero.office.settings.SettingsTags
@@ -236,6 +241,27 @@ class HomeUiTest {
         compose.onAllNodesWithTag(HomeTags.RECENT_GRID_ITEM).onFirst().performClick()
         compose.waitForIdle()
         assertEquals(OpenOrigin.RECENT, launcher.requests.single().origin)
+    }
+
+    /**
+     * F-008 / M1 (real-user run 47884478505, tablet B10): a tap on the file's NAME under a tablet Recent card opened
+     * nothing - only the card was a button. On iOS the whole cell opens the file. TalkBack still has one stop per file.
+     */
+    @Test
+    fun onTabletsTheNameUnderARecentCardOpensTheFileToo() {
+        home(TABLET_EN)
+        val card = compose.onAllNodesWithTag(HomeTags.RECENT_GRID_ITEM).onFirst()
+        val label = card.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].first()
+        // the name's row sits XrSpace.s (8 dp) under the card; its first line is about 12 dp further down
+        card.performTouchInput { click(Offset(centerX, height + 20.dp.toPx())) }
+        compose.waitForIdle()
+        val r = launcher.requests.singleOrNull()
+        assertTrue("F-008: a tap on the name under the tablet Recent card '$label' opened nothing", r != null)
+        assertEquals(OpenOrigin.RECENT, r!!.origin)
+        assertTrue("the card's own file opened ($label / ${r.name})", label.startsWith(r.name.substringBeforeLast('.') + ", "))
+        val name = label.substringBefore(", ") + ", "
+        val stops = compose.onAllNodes(hasClickAction() and hasContentDescription(name, substring = true))
+        assertEquals("TalkBack: one stop per file (the card)", 1, stops.fetchSemanticsNodes().size)
     }
 
     @Test

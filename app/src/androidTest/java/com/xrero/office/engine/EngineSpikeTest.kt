@@ -25,6 +25,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -46,7 +47,8 @@ import java.io.File
  *  (6) the editor's lifecycle (review findings): rotation + dark mode + a new window size keep the page (no reload,
  *      same WebView, Undo still has the typing); a save that fails keeps the editor open with the "Couldn't save"
  *      dialog; Back closes the page's own window first; after the process was ended the session comes back with the
- *      copy the edits went to, and the next save goes there.
+ *      copy the edits went to, and the next save goes there;
+ *  (7) F-015: while editing, the status bar's "Page X of Y" names the page on screen after a finger scroll.
  * Numbers (open time, PSS, save time) go to engine-out/engine-results-spike.json.
  */
 @RunWith(AndroidJUnit4::class)
@@ -1065,7 +1067,23 @@ class EngineSpikeTest {
      */
     @Test
     fun m_keysWhileTheEngineIsBusyAreNotLost() {
-        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy")
+        busyKeys("xr-busy", lateReplay = false)
+    }
+
+    /**
+     * The same, with the keyboard's next text ('end') arriving after the engine frees but BEFORE the layer's replay
+     * timer has run - Chromium runs input tasks before timers, so a fast typist gets there first. That race made #m
+     * flaky on API 36: run 47979337320 (job 147199265265) saved [one twoend, , ], and #b on main (run 47849436878,
+     * tablet) saved 'Bol' before three held Enters. Here the replay timer is made late on purpose (only the layer's
+     * replayHeld timer, held back 5 s), so the race is certain: the held Enters must still come before 'end'.
+     */
+    @Test
+    fun m3_keysTypedRightAfterTheEngineFreesComeAfterTheHeldOnes() {
+        busyKeys("xr-busy-late", lateReplay = true)
+    }
+
+    private fun busyKeys(name: String, lateReplay: Boolean) {
+        val f = Kit.blank(OfficeKind.WORD, "en", name)
         val delay = corpus().optInt("keyDelayMs", 60)
         fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
         Ime.select()
@@ -1084,25 +1102,271 @@ class EngineSpikeTest {
             val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
             Kit.waitFor("'one tw' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one tw" }
             assertEquals("the engine is busy", "busy", d.js(BUSY_START_JS))
+            if (lateReplay) assertEquals("the layer's replay timer held back", "late", d.js(LATE_REPLAY_JS))
             val during = imeRun("busy-during", steps(listOf("commitText", "two", 1), listOf("commitText", "\n", 1), listOf("commitText", "\n", 1)), delay)
             assertTrue("keyboard replay failed: $during".take(600), during.optBoolean("ok"))
             Thread.sleep(1000)
-            Results.put("busy.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
+            Results.put(if (lateReplay) "busyLate.during" else "busy.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
             assertEquals("the engine is free", "free", d.js(BUSY_END_JS))
             imeRun("busy-after", steps(listOf("commitText", "end", 1)), delay)
+            if (lateReplay) assertEquals("the replay timer back to normal", "restored", d.js(REPLAY_TIMER_BACK_JS))
             val want = listOf("one two", "", "end")
             var got: List<String> = emptyList()
             runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
             got = paras(d.jsJson(Doc.WORD_PROBE))
-            Kit.screenshot("busy-keys")
+            Kit.screenshot(if (lateReplay) "busy-keys-late" else "busy-keys")
             val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
-            Results.put("busy.got", JSONArray(got))
-            Results.put("busy.layer", stats)
+            val key = if (lateReplay) "busyLate" else "busy"
+            Results.put("$key.got", JSONArray(got))
+            Results.put("$key.layer", stats)
             assertEquals("the commit and both Enters typed while the engine was busy (layer: $stats)", want, fold(got))
             d.save()
-            d.keepLog("xr-busy.docx")
+            d.keepLog("$name.docx")
         }
         assertEquals("the saved file", "one two|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+    }
+
+    /**
+     * A key held while the engine was busy stays before the word typed right after the engine is free again
+     * (web-android/xr-android-input.js fix 4, the order). Build run 47989100778, API 36 tablet, typing-safety round 1
+     * (EngineSpikeTest#b): the first Arabic letter made the engine load its font (long action, page trace startAction
+     * 1:2 at +4524 ms, endAction at +4985 ms); four of the five Enters came during it and were held. The keyboard's
+     * next word ('Bold') started its composition at +5003 ms - 18 ms after the end, before the layer's 30 ms replay
+     * poll - so the word went in first and the Enters after it: the document read "مرحبا بالعالم", "Bold", "", "", "", "".
+     * Main's push run 47849436878 failed this leg the same way. Here the window is certain: one script holds an Enter
+     * in an engine long action ([BUSY_ORDER_JS]), ends the action and starts the next word's composition in the same
+     * task, as the keyboard's events came then. The document must read "one", "end".
+     */
+    @Test
+    fun m2_aKeyHeldWhileBusyStaysBeforeTheNextWord() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy-order")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("busy-order-before", steps(listOf("setComposingText", "one", 1), listOf("finishComposingText")), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one" }
+            val r = d.js(BUSY_ORDER_JS)?.toString() ?: "null"
+            Results.put("busyOrder.script", r)
+            assertEquals("the Enter held in a long action, then the next word at once", "done", r)
+            val want = listOf("one", "end")
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 10_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("busyOrder.got", JSONArray(got))
+            Results.put("busyOrder.layer", stats)
+            Kit.screenshot("busy-order")
+            assertEquals("busy order: the Enter held while the engine was busy comes before the next word (layer: $stats)",
+                want, fold(got))
+        }
+    }
+
+    /**
+     * M3 (matrix run 47776487961, API 33 phone, WebView 109, a busy emulator): a new presentation ended in the
+     * editor's "An error has occurred while opening the file". The phone's slide strip asked for slide 1's thumbnail
+     * while the presentation's fonts were still loading; the engine drew it without its font ('slide thumb 0 Cannot
+     * read properties of null (reading 'm_pFaceInfo')'), its text measurer kept that font as set up with no font file
+     * behind it, and when the fonts arrived the open's own layout threw the same error into window.onerror: engine
+     * error -82, the open ended. Here every font file is held [FONT_DELAY_MS] ([EditorEngine.debugFontDelayMs]) and,
+     * while they load, slide 1's thumbnail is asked for (the hook the strip calls, then the strip itself): the open
+     * must end ready, with no uncaught error, no thumbnail drawn before the fonts, and slide 1's picture in the strip
+     * once they are there (the phone; a tablet has no strip).
+     */
+    @Test
+    fun t_aNewPresentationWhoseFontsArriveLateOpensWithoutAnError() {
+        val f = Kit.blank(OfficeKind.SLIDE, "en", "xr-late-fonts")
+        EditorEngine.debugFontDelayMs = FONT_DELAY_MS
+        try {
+            val d = Kit.open(f, "en")
+            try {
+                // the moment the bug needs: the presentation is in the engine, its fonts are not
+                var seen = ""
+                Kit.waitFor("the new presentation in the engine", 120_000, 100) {
+                    seen = runCatching { d.js(FONTS_PENDING_JS, 5_000)?.toString() ?: "" }.getOrDefault("")
+                    seen == "pending" || seen == "complete"
+                }
+                Results.put("lateFonts.seen", seen)
+                assertEquals("the presentation was in the engine while its fonts were held $FONT_DELAY_MS ms", "pending", seen)
+                val early = runCatching { d.js(SLIDE_THUMB_JS, 10_000)?.toString() ?: "null" }.getOrElse { "js: ${it.message}" }
+                val strip = d.main { a -> a.chromeSession?.slides?.let { s -> s.refresh(all = true); s.stripOn } ?: false }
+                Results.put("lateFonts.earlyThumb", early.take(160))
+                Results.put("lateFonts.strip", strip)
+                val e = d.engine()
+                Kit.waitFor("the editor ready, or an engine error", 120_000, 300) {
+                    d.main { _ -> e.ready || e.logSnapshot().any { line -> ENGINE_ERROR.containsMatchIn(line) } }
+                }
+                Thread.sleep(2_000)                                  // what the open's end still throws
+                val log = d.log()
+                val errors = log.filter { ENGINE_ERROR.containsMatchIn(it) }
+                val drawn = log.filter { THUMB_FAILED.containsMatchIn(it) }
+                Results.put("lateFonts.errors", JSONArray(errors.take(6)))
+                Results.put("lateFonts.thumbFailed", JSONArray(drawn.take(6)))
+                Results.put("lateFonts.openMs", d.main { e.openMs })
+                assertTrue("M3: an uncaught engine error while the fonts arrived late: ${errors.take(4)}", errors.isEmpty())
+                assertTrue("M3: a slide thumbnail was drawn before the fonts arrived: ${drawn.take(2)}", drawn.isEmpty())
+                assertTrue("the editor is ready", d.main { e.ready })
+                if (strip) {
+                    Kit.waitFor("M3: the strip draws slide 1 once the fonts are there", 20_000, 300) {
+                        d.main { a -> a.chromeSession?.slides?.thumbs?.containsKey(0) == true }
+                    }
+                }
+                Kit.screenshot("late-fonts")
+            } finally {
+                d.close()
+            }
+        } finally {
+            EditorEngine.debugFontDelayMs = 0
+        }
+    }
+
+    /**
+     * M3: the page that ended in that error was the THIRD load of the open. The watchdog had reloaded the editor twice,
+     * 40 s after each start, while its resources were still arriving (the spreadsheet opened before it needed 52 s and
+     * the same two reloads; its profile: 217 resources over 39 s of boot). A load that keeps making progress must not
+     * be reloaded: here the page's font files come one at a time, [FONT_DRIP_MS] apart ([EditorEngine.debugFontDripMs]),
+     * so the open takes well over 40 s while a font arrives every few seconds. It must end ready, in its first load.
+     * (Build run 47890810509 held EVERY request of the page instead: sdk-all.js came after 90 s, past the 60 s xr-host.js
+     * patches the engine for, and that page stalled for good - a page that no longer makes progress is reloaded,
+     * rightly. The fonts come after the engine is patched.)
+     */
+    @Test
+    fun u_aSlowButProgressingOpenIsNotReloaded() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-slow-open")
+        EditorEngine.debugFontsDripped = 0
+        EditorEngine.debugFontDripMs = FONT_DRIP_MS
+        try {
+            val d = Kit.open(f, "en")
+            try {
+                val e = d.engine()
+                var reload: String? = null
+                Kit.waitFor("the slow open ends ready or is reloaded", SLOW_OPEN_LIMIT_MS, 500) {
+                    d.main { _ ->
+                        reload = e.logSnapshot().firstOrNull { line -> line.startsWith("editor not ready after") }
+                        reload != null || e.ready
+                    }
+                }
+                EditorEngine.debugFontDripMs = 0
+                val ms = d.main { e.openMs }
+                val loads = d.main { e.loads }
+                Results.put("slowOpen.openMs", ms)
+                Results.put("slowOpen.loads", loads)
+                Results.put("slowOpen.fontsDripped", EditorEngine.debugFontsDripped)
+                Results.put("slowOpen.reload", reload ?: "none")
+                assertNull("M3: the page was reloaded while it was still loading: $reload", reload)
+                assertEquals("M3: the page was reloaded while it was still loading (loads)", 1, loads)
+                assertTrue("the drip held the open past the watchdog's ${EditorEngine.WATCHDOG_MS} ms (it took $ms ms)",
+                    ms > EditorEngine.WATCHDOG_MS)
+            } finally {
+                d.close()
+            }
+        } finally {
+            EditorEngine.debugFontDripMs = 0
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------- (7) page label, F-015
+
+    /**
+     * F-015: while EDITING, the status bar's "Page X of Y" (web-apps #label-pages; on a phone xr-host.js restyles the
+     * same label as the bottom bar's page pill) names the page on screen after the user scrolls - not the caret's page.
+     * sdkjs sends asc_onCurrentPage, the label's only input, for the caret's page while editing; real-user run
+     * 47776416885 B12 (edit mode) showed "Page 75 of 200" with page 200 on screen.
+     * reading_6p.docx (6 pages) is opened for editing with the caret on page 1, then:
+     *  1. real finger swipes (`input swipe`) until a later page fills the view: the label names that page (the page
+     *     with most of its height in the view, xr-host's wordVisiblePage rule);
+     *  2. a full recalculation (what sdkjs runs when a late font arrives or a long document is still paginating), which
+     *     repeats the caret's page: the label still names the page on screen;
+     *  3. a tap on the page (the caret goes there): the label names a page that is on screen.
+     */
+    @Test
+    fun r_thePageLabelNamesThePageOnScreenAfterAScroll() {
+        val f = Kit.fixture("reading_6p.docx")
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var s = d.jsJson(PILL_JS)
+            Kit.waitFor("reading_6p.docx laid out (6 pages)", 60_000, 300) { s = d.jsJson(PILL_JS); s.optInt("pages") == 6 }
+            Results.put("pill.open", s)
+            assertTrue("setup: no page label in the editor ($s)", s.optInt("labelPage") > 0)
+            var swipes = 0
+            while (s.optInt("page") < 4 && swipes < 30) {
+                swipeUp(d)
+                swipes++
+                Thread.sleep(400)
+                s = d.jsJson(PILL_JS)
+            }
+            s = settled(d)
+            Kit.screenshot("page-label-1-scrolled")
+            Results.put("pill.scrolled", s.put("swipes", swipes))
+            assertTrue("setup: $swipes swipes did not bring page 4 or later on screen ($s)", s.optInt("page") >= 4)
+            s = labelOnPage(d)
+            Results.put("pill.scrolledLabel", s)
+            assertEquals("F-015: after a finger scroll the label says '${s.optString("label")}' while page ${s.optInt("page")} " +
+                "is on screen (caret on page ${s.optInt("caret")}; $s)", s.optInt("page"), s.optInt("labelPage"))
+
+            // 2. a full recalculation repeats the caret's page (DrawingDocument.OnEndRecalculate)
+            assertEquals("setup: page reports recorded", "ok", d.js(PAGE_LOG_JS))
+            assertEquals("setup: full recalculation", "ok", d.js(RECALC_JS))
+            Thread.sleep(3000)
+            val log = d.js("return JSON.stringify(window.__xrPageLog||[]);").toString()
+            s = labelOnPage(d)
+            Kit.screenshot("page-label-2-recalculated")
+            Results.put("pill.recalculated", s.put("reports", log))
+            assertTrue("setup: the recalculation reported no page to the label (reports $log, $s)", log != "[]")
+            assertEquals("F-015: after a recalculation (reports $log) the label says '${s.optString("label")}' while page " +
+                "${s.optInt("page")} is on screen ($s)", s.optInt("page"), s.optInt("labelPage"))
+
+            // 3. a tap puts the caret on the page in view: the label names a page that is on screen
+            d.tap(0.5f, 0.45f)
+            Thread.sleep(1500)
+            s = settled(d)
+            Kit.screenshot("page-label-3-tapped")
+            Results.put("pill.tapped", s)
+            assertTrue("F-015: after a tap the label says '${s.optString("label")}' but pages ${s.optInt("first")}-" +
+                "${s.optInt("last")} are on screen ($s)", s.optInt("labelPage") in s.optInt("first")..s.optInt("last"))
+        }
+    }
+
+    /** a finger swipe up the editor page (scrolls the document down), through the input system */
+    private fun swipeUp(d: Doc) {
+        val (x, top, h) = d.main { a ->
+            val w = a.engine!!.web ?: throw AssertionError("no WebView")
+            val loc = IntArray(2)
+            w.getLocationOnScreen(loc)
+            Triple(loc[0] + w.width / 2, loc[1], w.height)
+        }
+        Kit.shell("input swipe $x ${top + (h * 0.75).toInt()} $x ${top + (h * 0.30).toInt()} 300")
+    }
+
+    /** [PILL_JS] once the view stopped moving (the same scroll position three reads in a row, at most 10 s) */
+    private fun settled(d: Doc): JSONObject {
+        var s = d.jsJson(PILL_JS)
+        var same = 0
+        val end = System.currentTimeMillis() + 10_000
+        while (same < 3 && System.currentTimeMillis() < end) {
+            Thread.sleep(400)
+            val n = d.jsJson(PILL_JS)
+            same = if (n.optInt("y", -1) == s.optInt("y", -2)) same + 1 else 0
+            s = n
+        }
+        return s
+    }
+
+    /** [PILL_JS] once the label names the page on screen, or after 5 s (then the caller's assertion shows both) */
+    private fun labelOnPage(d: Doc): JSONObject {
+        var s = settled(d)
+        val end = System.currentTimeMillis() + 5_000
+        while (s.optInt("labelPage") != s.optInt("page") && System.currentTimeMillis() < end) {
+            Thread.sleep(300)
+            s = d.jsJson(PILL_JS)
+        }
+        return s
     }
 
     /** the text of word/document.xml's paragraphs (non-empty ones, joined by '|') */
@@ -1155,6 +1419,27 @@ class EngineSpikeTest {
         const val BOOTED_AGAIN = "var w=window,b=w.__xrBoot;if(!b)return 'nothing to restore';w.Asc=b.asc;w.editor=b.ed;" +
             "w.DesktopOfflineAppDocumentStartSave=b.save;delete w.__xrBoot;return 'restored';"
 
+        /** #t: how long every font file of the page is held (the presentation is open before its fonts are) */
+        const val FONT_DELAY_MS = 5_000L
+        /** #t: 'pending' while the engine has the presentation (a slide) but not yet its fonts, then 'complete' */
+        const val FONTS_PENDING_JS = "var a=window.__xrApi;if(!a||!a.getCountPages)return 'no api';var n=0;" +
+            "try{n=a.getCountPages()|0;}catch(e){}if(n<1)return 'no slides';" +
+            "return a.isDocumentLoadComplete?'complete':'pending';"
+        /** #t: what the strip asks for (EditorChromeController.slideThumbs), slide 1 only */
+        const val SLIDE_THUMB_JS = "return window.__xrSlideThumbs ? __xrSlideThumbs(0, 0, 96) : 'no slides';"
+        /** #t: the page's uncaught errors and the engine's own error (xr-host.js window.onerror / asc_onError) */
+        val ENGINE_ERROR = Regex("^error: Uncaught|^engine error id=|changesError")
+        /** #t: a thumbnail the engine failed to draw (xr-host.js __xrSlideThumbs: 'slide thumb <i> <error>') */
+        val THUMB_FAILED = Regex("^slide thumb \\d+ ")
+        /**
+         * #u: the page's font files come one at a time, this long apart: a blank Word document reads about 10-20 of them
+         * (its open's profile: 15 requests), so they alone take about 60-120 s - over the 40 s, within LoadWatchdog's
+         * 3 min
+         */
+        const val FONT_DRIP_MS = 6000L
+        /** #u: the longest the slow open may take */
+        const val SLOW_OPEN_LIMIT_MS = 240_000L
+
         /** the Android keyboard layer in the editor frame: 'installed' | 'present' | 'missing' */
         const val LAYER_JS = "var X=window.__xrAndroidInput;return X?(X.installed?'installed':'present'):'missing';"
 
@@ -1165,6 +1450,39 @@ class EngineSpikeTest {
         const val BUSY_END_JS = "var a=window.__xrApi,A=window.Asc;" +
             "a.sync_EndAction(A.c_oAscAsyncActionType.BlockInteraction,A.c_oAscAsyncAction.LoadDocumentFonts);" +
             "return a.isLongAction()?'busy':'free';"
+
+        /**
+         * #m3: the layer's replay timer (web-android/xr-android-input.js replayHeld, scheduled with the page's global
+         * setTimeout) held back 5 s, so what is typed right after the engine frees comes before it runs.
+         * Only that timer: every other one of the page keeps its time. [REPLAY_TIMER_BACK_JS] puts setTimeout back.
+         */
+        const val LATE_REPLAY_JS = "var w=window;if(!w.__xrSetTimeout){var st=w.setTimeout;w.__xrSetTimeout=st;" +
+            "w.setTimeout=function(fn,ms){var a=[].slice.call(arguments);if(fn&&fn.name==='replayHeld')a[1]=5000;" +
+            "return st.apply(w,a);};}return 'late';"
+        const val REPLAY_TIMER_BACK_JS = "var w=window;if(w.__xrSetTimeout){w.setTimeout=w.__xrSetTimeout;delete w.__xrSetTimeout;}" +
+            "return 'restored';"
+
+        /**
+         * #m2, one task: an Enter (keydown + keyup, as Chromium turns the keyboard's "\n" into) arrives in an engine long
+         * action and is held; the action ends; the keyboard's next word 'end' comes at once as a composition
+         * (compositionstart, the field's value + compositionupdate, compositionend) - through the editor input's own
+         * handlers (sdkjs CTextInput2, wrapped by the layer), what its textarea listeners call.
+         */
+        const val BUSY_ORDER_JS = "var t=window.AscCommon&&AscCommon.g_inputContext,a=window.__xrApi,A=window.Asc;" +
+            "if(!t||!a||!A||!a.sync_StartAction)return 'no input context';" +
+            "function ev(type,x){var o={type:type,preventDefault:function(){},stopPropagation:function(){}," +
+            "stopImmediatePropagation:function(){},target:t.HtmlArea,srcElement:t.HtmlArea,getModifierState:function(){return false;}};" +
+            "for(var k in x)o[k]=x[k];return o;}" +
+            "function key(type){return ev(type,{keyCode:13,which:13,charCode:0,key:'Enter',code:'Enter',altKey:false," +
+            "ctrlKey:false,metaKey:false,shiftKey:false,repeat:false,isComposing:false});}" +
+            "var T=A.c_oAscAsyncActionType.BlockInteraction,L=A.c_oAscAsyncAction.LoadDocumentFonts;" +
+            "a.sync_StartAction(T,L);if(!a.isLongAction())return 'not busy';" +
+            "t.onKeyDown(key('keydown'));t.onKeyUp(key('keyup'));" +
+            "a.sync_EndAction(T,L);if(a.isLongAction())return 'still busy';" +
+            "t.onInput(ev('compositionstart',{data:''}));" +
+            "t.setAreaValue(t.getAreaValue()+'end');" +
+            "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));" +
+            "return 'done';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */
         const val OPEN_WINDOW_JS = "var C=window.Common,w=null;if(!C||!C.UI)return 'no Common.UI';" +
@@ -1204,6 +1522,30 @@ class EngineSpikeTest {
             "window.addEventListener('blur',function(ev){if(ev.target===window)r('windowBlur','');},true);" +
             "window.addEventListener('focus',function(ev){if(ev.target===window)r('windowFocus','');},true);" +
             "return 'ok';"
+
+        /**
+         * #r (F-015): the status bar's page label ("Page X of Y", web-apps #label-pages) and the X in it; the page count;
+         * the page with most of its height in the view (xr-host.js wordVisiblePage's rule, CSS px); the drawn pages;
+         * the caret's page; the vertical scroll position. Pages are 1-based.
+         */
+        const val PILL_JS = "var a=window.__xrApi;if(!a||!a.WordControl)return JSON.stringify({err:'no api'});" +
+            "var l=document.querySelector('#statusbar #label-pages')||document.getElementById('label-pages');" +
+            "var t=l?String(l.textContent||'').trim():'',m=/(\\d+)\\D+(\\d+)/.exec(t),r={label:t,labelPage:m?+m[1]:-1};" +
+            "try{r.pages=a.getCountPages()|0;}catch(e){r.pages=-1;}" +
+            "try{var wc=a.WordControl,dd=wc.m_oDrawingDocument,el=wc.m_oEditor.HtmlElement,pg=dd.m_arrPages," +
+            "f=dd.m_lDrawingFirst,e=dd.m_lDrawingEnd,h=el.clientHeight||el.getBoundingClientRect().height,best=f,most=-1e9;" +
+            "for(var i=f;i<=Math.max(f,e)&&i<pg.length;i++){var p=pg[i]&&pg[i].drawingPage;if(!p)continue;" +
+            "var s=Math.min(p.bottom,h)-Math.max(p.top,0);if(s>most){most=s;best=i;}}" +
+            "r.page=best+1;r.first=f+1;r.last=e+1;r.caret=dd.m_lCurrentPage+1;r.y=Math.round(wc.m_dScrollY);}" +
+            "catch(x){r.err=String(x);}return JSON.stringify(r);"
+
+        /** #r: every page report the label gets from now on (asc_onCurrentPage, 0-based), into window.__xrPageLog */
+        const val PAGE_LOG_JS = "var a=window.__xrApi;if(!a)return 'no api';window.__xrPageLog=[];" +
+            "a.asc_registerCallback('asc_onCurrentPage',function(i){window.__xrPageLog.push(i);});return 'ok';"
+
+        /** #r: a full recalculation of the Word document (sdkjs's own, as after a late font or while paginating) */
+        const val RECALC_JS = "var a=window.__xrApi,ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!ld||!ld.RecalculateFromStart)return 'no document';ld.RecalculateFromStart(false);return 'ok';"
 
         /** the iOS repo's test documents (tests/, synced byte for byte) */
         val FIXTURES = listOf(

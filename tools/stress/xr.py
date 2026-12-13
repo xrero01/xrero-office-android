@@ -17,6 +17,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from collections import Counter
 from xml.etree import ElementTree as ET
 
 PKG = "com.xrero.office"
@@ -29,6 +30,22 @@ TMP = "/data/local/tmp/xr-stress"
 LAUNCH = f"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n {MAIN}"
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+# The app's WebView gate (app/.../webview/WebViewGate.kt, tag XrWebViewGate) decides before the editor exists: on an
+# image whose WebView is below the minimum it logs "... (major 74, minimum 105): TOO_OLD - older than 105" and the
+# EditorActivity shows the "Update Android System WebView" screen; EditorEngine (its old "XrEditor ... -> too old"
+# line) never starts. UNAVAILABLE is not matched: "WebView just changed, loading it in a moment" passes by itself.
+GATE_TOO_OLD_RX = r"XrWebViewGate: .*: TOO_OLD - "
+# what open_editor waits for: the editor's own verdict, or the gate's TOO_OLD
+OPEN_RX = r"XrEditor.*(ready in \d+ ms|-> too old|cannot open)|" + GATE_TOO_OLD_RX
+# the update screen's title and button, EN + AR (app/src/main/res/values*/strings_webview.xml: xr_webview_title_old,
+# xr_webview_update)
+UPDATE_SCREEN_TITLES = ("Update Android System WebView", "حدِّث Android System WebView")
+UPDATE_SCREEN_BUTTONS = ("Update on Google Play", "التحديث من Google Play")
+
+
+class InstallFailed(Exception):
+    """the subject APK is not installed on the emulator: every scenario would die on 'run-as: unknown package'"""
 
 
 def now():
@@ -122,10 +139,76 @@ def key(code):
     sh(f"input keyevent {code}")
 
 
+# key codes of the characters the harness types (android.view.KeyEvent): a-z, 0-9, space
+KEYCODES = {**{chr(ord("a") + i): 29 + i for i in range(26)}, **{str(i): 7 + i for i in range(10)}, " ": 62}
+
+STALE_RX = r"InputDispatcher.*Dropped event because it is stale"
+
+# ---- the input method's side of a typing loss (F-011, stress 47887590715): Android drops every call an input method
+# makes on an input connection the app has already replaced - logged in the APP's process by RemoteInputConnectionImpl
+# ("commitText on inactive InputConnection"): a commit there is a typed text lost before it reached the page
+INACTIVE_RX = r"RemoteInputConnectionImpl: (\w+) on inactive InputConnection"
+INACTIVE_EDITS = ("commitText", "setComposingText", "finishComposingText", "deleteSurroundingText", "sendKeyEvent",
+                  "commitCompletion", "commitCorrection", "replaceText", "setComposingRegion")
+# the system's configuration changes (rotate / fold / dark) and the keyboard's (Gboard's) own handling of them: each
+# one resets its views and asks the editor for its text again (blocking calls, up to 500 ms each - "Waited 500
+# milliseconds" in InputConnectionWrapper); more system changes than keyboard resets = the keyboard is that far behind
+SYS_CFG_RX = r"ActivityTaskManager: Config changes="
+IME_CFG_RX = r"GoogleInputMethodService\.onConfigurationChanged\(\):\d+ onConfigurationChanged\(\) : NewConfig"
+IME_WAIT_RX = r"InputConnectionWrapper\.waitForInputConnectionFutureInternal\(\)"
+IME_TIMEOUT_RX = r"InputMethodManager: Timeout waiting for IME to handle input event"
+IME_DECODE_RX = r"GoogleInputMethodService\.|intention=DECODE"
+# the keyboard's process not answering / killed / dead (system_server events): Android then finishes the keys it had
+# not answered as unhandled, so the page types them too - and the keyboard may have committed some already
+IME_DEATH_RX = r"I (am_anr|am_kill|am_proc_died)\s*: \[[^\]]*inputmethod"
+
+
+def ime_ids():
+    """the enabled input methods' ids"""
+    return [x.strip() for x in sh("ime list -s").splitlines() if "/" in x and " " not in x.strip()]
+
+
+def ime_current():
+    """the system's current input method id ('' when there is none)"""
+    v = sh("settings get secure default_input_method").strip()
+    return "" if v in ("", "null") else v
+
+
+def ime_active():
+    """the current input method's id when it can take keys (its process runs), else ''"""
+    cur = ime_current()
+    return cur if cur and pid(cur.split("/")[0]) else ""
+
+
+def ime_shown():
+    """True when the system shows the input method's window (dumpsys input_method mInputShown), None if not read"""
+    m = re.search(r"mInputShown=(true|false)", sh("dumpsys input_method", timeout=90))
+    return None if not m else m.group(1) == "true"
+
+
+def kill_monkey():
+    """the device-side monkey of a seed whose `adb shell monkey` timed out keeps running after adb gave up; the next
+    seed would overlap it. Returns the pids it found (empty when none was left)."""
+    left = sh("pidof com.android.commands.monkey").split()
+    if left:
+        sh("kill -9 " + " ".join(left))
+    return left
+
+
 def type_text(text):
-    """types ASCII words as key events through the input system (spaces as %s)"""
-    safe = re.sub(r"[^A-Za-z0-9 ]", "", text).replace(" ", "%s")
-    sh(f"input text '{safe}'", timeout=120)
+    """types ASCII words as key events through the input system, EACH key stamped when it is sent - the way a hardware
+    keyboard stamps a key when it is pressed. One `input keyevent` call per text: every key gets its own event time
+    there, while one `input text` call gives ALL its key events the call's time, and Android's input dispatcher drops a
+    key event that waited more than 10 s as stale before any app sees it - the whole tail of a long call when the
+    input method is slow (F-011: stress run 47776422829 lost exactly those tails, 395 stale drops). Capitals (and
+    anything outside a-z 0-9 space) still go through `input text`."""
+    safe = re.sub(r"[^A-Za-z0-9 ]", "", text)
+    if not safe:
+        return
+    if all(c in KEYCODES for c in safe):
+        sh("input keyevent " + " ".join(str(KEYCODES[c]) for c in safe), timeout=180)
+    else:
+        sh(f"input text '{safe.replace(' ', '%s')}'", timeout=120)
 
 
 def top_activity():
@@ -627,13 +710,36 @@ class Run:
             "heapsize": sh("getprop dalvik.vm.heapsize").strip(),
             "low_ram": sh("getprop ro.config.low_ram").strip(),
         }
-        out = adb(["install", "-r", "-t", "-g", apk], timeout=600)
-        facts["install"] = out.strip()[-200:]
-        self.log = Logcat(os.path.join(self.out, "logcat.txt"))
-        self.record("setup", "device", "INFO", json.dumps(facts), data=facts)
+        ok, tries = self.install(apk)
+        facts["install"] = " | ".join(t.strip()[-200:] for t in tries)
         with open(os.path.join(self.out, "device.json"), "w") as f:
             json.dump(facts, f, indent=1)
+        if not ok:
+            # loud, once, before any scenario: without the app every scenario dies on "run-as: unknown package"
+            # (run 47776422829, API 29 lifecycle: "Broken pipe (32)" from adb install went unnoticed)
+            self.record("setup", "the subject APK is installed", "FAIL",
+                        f"adb install failed {len(tries)} time(s), `pm path {PKG}` names no APK: " + facts["install"])
+            raise InstallFailed(f"{PKG} is not installed on the emulator after {len(tries)} adb install attempt(s): "
+                                + facts["install"])
+        self.log = Logcat(os.path.join(self.out, "logcat.txt"))
+        self.record("setup", "device", "INFO", json.dumps(facts), data=facts)
         return facts
+
+    def install(self, apk, attempts=3, pause=10):
+        """adb install, checked: 'Success' in adb's answer AND the package manager names the app's APK. A failed
+        attempt (e.g. 'cmd: Failure calling service package: Broken pipe (32)' while the package service is still
+        starting) is tried again after [pause] s. Returns (installed, adb's answers)."""
+        tries = []
+        for i in range(attempts):
+            out = adb(["install", "-r", "-t", "-g", apk], timeout=600)
+            tries.append(out)
+            if "Success" in out and "package:" in sh(f"pm path {PKG}"):
+                return True, tries
+            say(f"install attempt {i + 1} failed: {out.strip()[-200:]}")
+            if i + 1 < attempts:
+                time.sleep(pause)
+                adb(["wait-for-device"], timeout=300)
+        return False, tries
 
     def collect(self):
         """crash buffer, dropbox crash / ANR entries, ANR traces and tombstone names"""
@@ -666,6 +772,9 @@ class Run:
         data = open(local, "rb").read()
         adb(["exec-in", f"run-as {PKG} sh -c 'mkdir -p files/Documents && cat > files/Documents/{name}'"], timeout=300, data=data)
         out = sh(f"run-as {PKG} ls -l files/Documents/{name}")
+        if "unknown package" in out:
+            raise InstallFailed(f"could not place {name}: {PKG} is not installed on the emulator (run-as: unknown "
+                                f"package) - see the setup row and device.json 'install'")
         if str(len(data)) not in out:
             adb(["push", local, f"{TMP}/{name}"], timeout=300)
             sh(f"chmod 755 {TMP}; chmod 644 {TMP}/{name}")
@@ -684,7 +793,8 @@ class Run:
 
     def open_editor(self, name, lang="en", timeout=300):
         """starts EditorActivity on files/Documents/<name> (root shell: the activity is not exported); returns
-        ('ready', ms) | ('too-old', line) | ('failed', why)"""
+        ('ready', ms) | ('too-old', line) | ('failed', why). 'too-old' = the WebView gate's TOO_OLD verdict (the app
+        shows its update screen instead of the editor; GATE_TOO_OLD_RX) or the editor's own "-> too old" line."""
         m = self.log.mark()
         args = f"-n {EDITOR} --es {EXTRA_FILE} {DOCS}/{name} --es {EXTRA_LANG} {lang}"
         out = sh(f"am start -W {args}", timeout=180)
@@ -693,24 +803,101 @@ class Run:
             out2 = sh(f"run-as {PKG} am start {args}", timeout=180)
             if "Error" in out2 or "Exception" in out2:
                 return "failed", (out.strip()[:200] + " / run-as: " + out2.strip()[:200])
-        line = self.log.wait(r"XrEditor.*(ready in \d+ ms|-> too old|cannot open)", m, timeout)
+        line = self.log.wait(OPEN_RX, m, timeout)
         if not line:
             return "failed", f"no 'ready' in {timeout} s"
+        if re.search(GATE_TOO_OLD_RX, line):
+            return "too-old", "XrWebViewGate: " + line.split("XrWebViewGate:", 1)[-1].strip()[:200]
         if "too old" in line:
             return "too-old", line.split("XrEditor", 1)[-1][:200]
         mm = re.search(r"ready in (\d+) ms", line)
         return "ready", int(mm.group(1)) if mm else -1
 
-    def focus_editor(self):
-        """taps the page (a real touch) until the editor's own input has the focus"""
+    def update_screen(self, timeout=20):
+        """the app's "Update Android System WebView" screen on top (the gate's TOO_OLD answer): its title and its
+        Google Play button in the accessibility tree, and the editor activity in front. (shown, detail)"""
+        end = time.time() + timeout
+        detail = "no accessibility tree"
+        while True:
+            nodes = uia_dump()
+            title = next((t for t in UPDATE_SCREEN_TITLES if uia_find(nodes, text=t)), None)
+            button = next((t for t in UPDATE_SCREEN_BUTTONS if uia_find(nodes, text=t)), None)
+            top = top_activity()
+            detail = (f"title {title!r}, button {button!r}, top activity {top or '?'}, {len(nodes)} nodes; texts: "
+                      + " | ".join(n["text"] for n in nodes if n["text"])[:300])
+            if title and button and ".editor.EditorActivity" in top:
+                return True, detail
+            if time.time() >= end:
+                return False, detail
+            time.sleep(2)
+
+    def focus_editor(self, end=False):
+        """taps the page (a real touch) until the editor's own input has the focus; end=True then puts the caret at
+        the document's end (the tap leaves it where it landed - inside a word of a full page: stress 47887590715 typed
+        'nkr000' after the 'c' of 'cfd045', and the word checks saw 'cnkr000')"""
+        p = {}
         for attempt in range(5):
             w, h = screen_size()
             tap(w * 0.5, h * (0.35 + 0.05 * attempt))
             time.sleep(2)
             p = self.cdp.probe()
             if p.get("focus"):
+                if end:
+                    p["end"] = self.caret_to_end()
                 return True, p
         return False, p
+
+    def caret_to_end(self):
+        """Word: the caret to the end of the document through the page (sdkjs MoveCursorToEndPos, as ClipboardTest
+        does) - test setup, not a user action; 'ok' or why not"""
+        v, err = self.cdp.frame("var a=window.__xrApi,ld=a&&a.WordControl&&a.WordControl.m_oLogicDocument;"
+                                "if(!ld||!ld.MoveCursorToEndPos)return 'no Word document';ld.MoveCursorToEndPos(false);"
+                                "return 'ok';")
+        return v if not err else err
+
+    def ime_diag(self, since):
+        """the input method's side since the logcat mark [since]: calls Android dropped on a replaced (inactive)
+        input connection in the app's process - edits (typed text lost) and the rest -, system configuration changes vs
+        the keyboard's resets for them, the keyboard's 500 ms waits on the editor's answers, Android's 2500 ms
+        'Timeout waiting for IME' fallbacks (the key then goes to the page AND later to the keyboard: doubled)"""
+        app = pid()
+        txt = [ln for ln in self.log.grep(INACTIVE_RX, since) if app is None or f" {app} " in ln[:40]]
+        calls = Counter(m.group(1) for m in (re.search(INACTIVE_RX, ln) for ln in txt) if m)
+        edits = {k: v for k, v in calls.items() if k in INACTIVE_EDITS}
+        first = txt[0][:18] if txt else ""
+        last = txt[-1][:18] if txt else ""
+        return {"inactive_edits": sum(edits.values()), "inactive_edit_calls": edits,
+                "inactive_other": sum(v for k, v in calls.items() if k not in INACTIVE_EDITS),
+                "inactive_from": first, "inactive_to": last,
+                "sys_config_changes": len(self.log.grep(SYS_CFG_RX, since)),
+                "ime_config_resets": len(self.log.grep(IME_CFG_RX, since)),
+                "ime_500ms_waits": len(self.log.grep(IME_WAIT_RX, since)),
+                "ime_timeouts_2500ms": len(self.log.grep(IME_TIMEOUT_RX, since)),
+                "ime_deaths": [ln[6:18] + " " + ln.split(":", 3)[-1].strip()[:70] for ln in
+                               self.log.grep(IME_DEATH_RX, since)][:6]}
+
+    def start_inputs(self, label):
+        """`dumpsys input_method` (kept as ime/<n>-<label>.txt) and its StartInput history: every input connection
+        the system started for an app window - when, why (reason=..., e.g. APP_CALLED_RESTART_INPUT_API = the page's
+        WebView restarted it; WINDOW_FOCUS_GAIN...; BOUND_TO_IMMS = the keyboard was bound again), restarting, the
+        app; [(time, reason, restarting, package)] of com.xrero.office"""
+        out = sh("dumpsys input_method", timeout=90)
+        d = os.path.join(self.out, "ime")
+        os.makedirs(d, exist_ok=True)
+        self.ime_n = getattr(self, "ime_n", 0) + 1
+        with open(os.path.join(d, f"{self.ime_n:02d}-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)}.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write(out)
+        res = []
+        for chunk in re.split(r"StartInput #\d+:", out)[1:]:
+            t = re.search(r"time=([^(]+?)\s*\(", chunk)
+            r = re.search(r"reason=(\S+)", chunk)
+            rs = re.search(r"restarting=(\w+)", chunk)
+            pk = re.search(r"targetWin=\S+ \[([^\]]*)\]", chunk)
+            if r and (not pk or PKG in pk.group(1)):
+                res.append((t.group(1).strip() if t else "?", r.group(1), rs.group(1) if rs else "?",
+                            pk.group(1) if pk else "?"))
+        return res
 
     def probe_words(self):
         p = self.cdp.probe()
@@ -758,6 +945,8 @@ def main_guard(fn):
         except Exception as e:  # noqa: BLE001
             import traceback
             run.record(name, "harness exception", "ERROR", f"{e.__class__.__name__}: {e}\n" + traceback.format_exc()[-1500:])
+            if isinstance(e, InstallFailed):
+                raise                     # no app on the device: the suite stops here (run_suite.main says why)
             return None
     return wrapped
 
