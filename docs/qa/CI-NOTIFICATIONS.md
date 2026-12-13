@@ -196,6 +196,12 @@ title is not an EXPECTED-FAIL proof. Pull-request runs never count (they test a 
 leg failed or is missing), NOT-CALLED (the call job was skipped: dispatch without that module), PARTIAL (webview-gate
 `[gate-only]` push: scan / chromium / verdict skipped; accepted with `--allow-gate-only`), NO-EVIDENCE. Exit 0 only
 when build and every requested module are GREEN; it prints the run id, attempt, event and every job id it relied on.
+**Red elsewhere (since repair round 3):** it also reads every other run of build.yml and of the target modules'
+workflows on the sha (every attempt; expected-fail proofs left out) and lists each failed / timed-out job (run id,
+attempt, job id). A red leg is INFRA only by an explicit rule on its log (`INFRA_RULES`: runner I/O error, emulator
+never booted, HTTP 429 with no failed test, a dialog of another app, a harness `xr-infra:` line); anything else is
+UNCLASSIFIED and the answer is **GREEN-WITH-RED, exit 3**, not 0. On 8ff1db6 the old "some run is green" answer was 0
+while main's own push run 49145293818 had the F-041 failure. Integrators quote every red run it lists in the hand-off.
 For a commit from before this layout (e.g. 8c1ffaa) it checks build + the workflows whose push could fire on main at
 that commit; `--modules` names others.
 

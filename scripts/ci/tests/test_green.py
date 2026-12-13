@@ -20,8 +20,12 @@ SHA = 'a' * 40
 class FakeGitHub:
     repo = 'o/r'
 
-    def __init__(self, runs, jobs):
-        self.runs, self.jobs, self.calls = runs, jobs, 0
+    def __init__(self, runs, jobs, logs=None):
+        self.runs, self.jobs, self.calls, self.logs = runs, jobs, 0, logs or {}
+
+    def job_log(self, job_id):
+        self.calls += 1
+        return self.logs.get(job_id, '')
 
     def api(self, path):
         self.calls += 1
@@ -143,6 +147,58 @@ class Green(unittest.TestCase):
         ok, rep = green.check(FakeGitHub([r], {1: umbrella_jobs()}), SHA)
         self.assertFalse(ok)
         self.assertEqual(rep['targets']['build']['status'], 'NO-EVIDENCE')
+
+
+class RedElsewhere(unittest.TestCase):
+    """repair round 3: 8ff1db6 was GREEN from an integrate push while main's push run on the same sha had red legs."""
+    T36 = 'Emulator API 36 tablet (engine + UI + wiring)'
+
+    def two_runs(self, log):
+        green_run = run(1, '.github/workflows/build.yml')
+        red_run = run(2, '.github/workflows/build.yml')
+        red_jobs = umbrella_jobs(start=3000)
+        bad = next(j for j in red_jobs if j['name'] == self.T36)
+        bad['conclusion'] = 'failure'
+        return FakeGitHub([green_run, red_run], {1: umbrella_jobs(), 2: red_jobs}, {bad['id']: log}), bad
+
+    def test_green_run_plus_red_run_on_the_same_sha_is_not_plain_green(self):
+        gh, bad = self.two_runs('ClipboardTest > j_longPressWordArabic FAILED\nINSTRUMENTATION_STATUS_CODE: -2\n')
+        ok, rep = green.check(gh, SHA)
+        self.assertFalse(ok)
+        self.assertEqual(rep['state'], 'GREEN-WITH-RED')
+        self.assertEqual([(x['run'], x['job'], x['class']) for x in rep['red_elsewhere']], [(2, bad['id'], 'UNCLASSIFIED')])
+
+    def test_infra_red_leg_elsewhere_keeps_green(self):
+        gh, _bad = self.two_runs("emulator: ERROR: could not connect to TCP port 5554: Connection refused\n")
+        ok, rep = green.check(gh, SHA)
+        self.assertTrue(ok, rep)
+        self.assertEqual(rep['state'], 'GREEN')
+        self.assertEqual(rep['red_elsewhere'][0]['class'], 'INFRA (emulator never booted)')
+
+    def test_exit_codes(self):
+        gh, _bad = self.two_runs('a product failure')
+        orig = green.GitHub
+        green.GitHub = lambda repo: gh
+        try:
+            self.assertEqual(green.main([SHA]), 3)
+        finally:
+            green.GitHub = orig
+
+    def test_classify_saved_log_lines(self):
+        # lines from the failed legs of main's push run 49145293818 (8ff1db6) and from the rules' other sources
+        io = "OSError: [Errno 5] Input/output error: '/usr/lib/python3/dist-packages/PyJWT-2.7.0.dist-info'"
+        self.assertEqual(green.classify(io), 'runner I/O error')                       # webview-gate Chromium 79
+        inj = ('INSTRUMENTATION_RESULT: error=java.lang.IllegalArgumentException: Targeted input event injection from '
+               'pid 4434 was not directed at a window owned by uid 10174.')
+        self.assertIsNone(green.classify(inj))                                           # API 33: needs the ANR line
+        anr = ('Dropping injected touch event: window "Application Not Responding: com.google.android.apps.nexuslauncher"'
+               ' has focus')
+        self.assertEqual(green.classify(inj + '\n' + anr), 'dialog of another app')
+        self.assertIsNone(green.classify('window "Application Not Responding: com.xrero.office" has focus'))
+        self.assertEqual(green.classify('2026-12-13T18:30:11Z xr-infra: foreign ANR dialog'), 'harness infra line')
+        self.assertEqual(green.classify('Received status code 429 from server'), 'HTTP 429')
+        self.assertIsNone(green.classify('Received status code 429\n12 tests completed, 1 failed'))
+        self.assertIsNone(green.classify('toolbarShown FAIL native Copy button: null'))   # API 36: F-041, product
 
 
 if __name__ == '__main__':

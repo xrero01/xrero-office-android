@@ -16,14 +16,26 @@ continue-on-error), its expect-verdict job is absent or skipped and the run titl
 Pull-request runs are never evidence (they test a merge commit, not <sha>).
 Not green: RED (a leg failed / is missing), NOT-CALLED (the call job was skipped), PARTIAL (webview-gate run with
 [gate-only]: its scan / chromium / verdict jobs skipped; accepted with --allow-gate-only), NO-EVIDENCE (no run, no
-jobs). Exit 0 only when build and every requested module are GREEN; the evidence (run id, attempt, event, every job
-id and name relied on) is printed.
+jobs). The evidence (run id, attempt, event, every job id and name relied on) is printed.
+
+Red elsewhere (repair round 3): "some run is green" must not hide a red run of the same workflows on the same sha
+(8ff1db6: green.py said GREEN from an integrate/repair-r4-2 push while main's own push run 49145293818 had three red
+legs, one of them the product defect F-041). Every other completed push / dispatch run of build.yml or of a target
+module's workflow on the sha (every attempt; expected-fail proofs left out) is read, and each of its failed or
+timed-out jobs is listed with its run id, attempt and job id. Each is classified INFRA only by an explicit rule
+(INFRA_RULES, matched on the job's log): runner I/O errors, an emulator that never booted, HTTP 429, a dialog of
+another app ('Application Not Responding: <not com.xrero.office>'), or a harness 'xr-infra:' line. Anything else is
+UNCLASSIFIED.
+Exit: 0 = build and every requested module GREEN and no unclassified red leg on the sha; 3 = GREEN-WITH-RED (green
+evidence exists, but some other run on the sha has an unclassified red leg: quote those runs in the hand-off); 1 = not
+green.
 """
 import argparse
 import base64
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -33,6 +45,32 @@ import wflib  # noqa: E402
 UMBRELLA = '.github/workflows/build.yml'
 VERDICT_JOB = 'expect-verdict'
 RANK = {'GREEN': 5, 'PARTIAL': 4, 'RED': 3, 'NOT-CALLED': 2, 'NO-EVIDENCE': 1}
+RED_CONCLUSIONS = ('failure', 'timed_out')
+# (name, regex on the failed job's log): the only ways a red leg is called infrastructure, never a product failure
+INFRA_RULES = [
+    ('runner I/O error', re.compile(r'Input/output error|System\.IO\.IOException|No space left on device'
+                                    r'|The runner has received a shutdown signal|lost communication with the server')),
+    ('emulator never booted', re.compile(r'could not connect to TCP port 5554|Timeout waiting for emulator to boot'
+                                         r'|emulator did not boot')),
+    ('HTTP 429', re.compile(r'429 Too Many Requests|status code 429')),
+    ('dialog of another app', re.compile(r'Application Not Responding: (?!com\.xrero\.office\b)[\w.]+')),
+    ('harness infra line', re.compile(r'^(?:\S+\s)?xr-infra: ', re.M)),
+]
+
+
+# a 429 that gradle-retry.sh got past does not excuse a test that failed afterwards
+TEST_FAILED = re.compile(r'tests completed, \d+ failed|There were failing tests|FAILURES!!!|INSTRUMENTATION_CODE: -1\b'
+                         r'|INSTRUMENTATION_STATUS_CODE: -2\b')
+
+
+def classify(log):
+    """the INFRA rule that matches a failed job's log, or None (UNCLASSIFIED)."""
+    for name, rx in INFRA_RULES:
+        if rx.search(log or ''):
+            if name == 'HTTP 429' and TEST_FAILED.search(log):
+                continue
+            return name
+    return None
 
 
 class GitHub:
@@ -48,6 +86,12 @@ class GitHub:
         if out.returncode != 0:
             raise RuntimeError(f'gh api {path}: {out.stderr.strip()}')
         return json.loads(out.stdout)
+
+    def job_log(self, job_id):
+        self.calls += 1
+        out = subprocess.run(['gh', 'api', f'repos/{self.repo}/actions/jobs/{job_id}/logs'], capture_output=True,
+                             text=True, encoding='utf-8', errors='replace')
+        return out.stdout if out.returncode == 0 else ''
 
     def read(self, sha, path):
         out = subprocess.run(['git', 'show', f'{sha}:{path}'], capture_output=True, text=True, encoding='utf-8')
@@ -176,10 +220,10 @@ def check(gh, sha, modules_arg=None, allow_gate_only=False):
     runs.sort(key=lambda r: r.get('created_at') or '', reverse=True)
     jobs_cache = {}
 
-    def jobs_of(r):
-        key = (r['id'], r.get('run_attempt') or 1)
+    def jobs_of(r, attempt=None):
+        key = (r['id'], attempt or r.get('run_attempt') or 1)
         if key not in jobs_cache:
-            base = f"repos/{gh.repo}/actions/runs/{r['id']}/attempts/{r.get('run_attempt') or 1}/jobs?per_page=100"
+            base = f"repos/{gh.repo}/actions/runs/{r['id']}/attempts/{key[1]}/jobs?per_page=100"
             d = gh.api(base)
             js = list(d.get('jobs') or [])
             p = 1
@@ -225,10 +269,27 @@ def check(gh, sha, modules_arg=None, allow_gate_only=False):
                                            'title': r.get('display_title')},
             'jobs': [{'id': j['id'], 'name': j.get('name'), 'conclusion': j.get('conclusion')} for j in relied],
         }
+    # red elsewhere: every failed / timed-out job of every other run of these workflows on the sha, every attempt
+    paths = {UMBRELLA} | {p for _n, p, _x in targets}
+    red = []
+    for r in runs:
+        if wf_path(r) not in paths or 'EXPECTED-FAIL' in (r.get('display_title') or ''):
+            continue
+        for att in range(1, int(r.get('run_attempt') or 1) + 1):
+            for j in jobs_of(r, att):
+                if j.get('conclusion') not in RED_CONCLUSIONS or (j.get('name') or '').endswith('Expected-fail verdict'):
+                    continue
+                rule = classify(gh.job_log(j['id']))
+                red.append({'run': r['id'], 'attempt': att, 'event': r.get('event'), 'branch': r.get('head_branch'),
+                            'job': j['id'], 'name': j.get('name'), 'conclusion': j.get('conclusion'),
+                            'class': f'INFRA ({rule})' if rule else 'UNCLASSIFIED'})
+    report['red_elsewhere'] = red
     report['api_calls'] = gh.calls
-    ok = all(t['status'] == 'GREEN' for t in report['targets'].values())
-    report['green'] = ok
-    return ok, report
+    green_all = all(t['status'] == 'GREEN' for t in report['targets'].values())
+    unclassified = [x for x in red if x['class'] == 'UNCLASSIFIED']
+    report['state'] = ('GREEN-WITH-RED' if unclassified else 'GREEN') if green_all else 'NOT-GREEN'
+    report['green'] = report['state'] == 'GREEN'
+    return report['green'], report
 
 
 def print_report(rep):
@@ -242,8 +303,14 @@ def print_report(rep):
         print(f"  {t['status']:<11} {name:<18} {where}: {t['detail']}")
         for j in t['jobs']:
             print(f"      job {j['id']} {j['conclusion']:<8} {j['name']}")
-    print(f"green.py: {'GREEN - build and every module' if rep['green'] else 'NOT GREEN'} on {rep['sha']} "
-          f"({rep['api_calls']} API calls)")
+    if rep['red_elsewhere']:
+        print('  red legs in other runs on this sha (quote them in the hand-off):')
+        for x in rep['red_elsewhere']:
+            print(f"      {x['class']:<34} run {x['run']} attempt {x['attempt']} ({x['event']}, {x['branch']}) "
+                  f"job {x['job']} {x['conclusion']}: {x['name']}")
+    verdict = {'GREEN': 'GREEN - build and every module', 'NOT-GREEN': 'NOT GREEN',
+               'GREEN-WITH-RED': 'GREEN-WITH-RED - green evidence, but unclassified red legs in other runs on this sha'}
+    print(f"green.py: {verdict[rep['state']]} on {rep['sha']} ({rep['api_calls']} API calls)")
 
 
 def main(argv=None):
@@ -263,7 +330,9 @@ def main(argv=None):
     print_report(rep)
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(rep, indent=1), encoding='utf-8')
-    return 0 if ok else 1
+    if 'error' in rep:
+        return 1
+    return {'GREEN': 0, 'GREEN-WITH-RED': 3}.get(rep['state'], 1)
 
 
 if __name__ == '__main__':
