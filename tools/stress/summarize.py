@@ -45,10 +45,11 @@ def main():
     for f in failures:
         lines.append(f"- **API {f['api']} {f['suite']}** {f['scenario']} / {f['check']}: {f['detail'][:600]}"
                      + (f" (shots: {', '.join(f['dir'] + '/' + s for s in f['shots'])})" if f.get("shots") else ""))
-    lines += ["", "## BLOCKED (the emulator image cannot run the editor: never a pass) and SKIP", ""]
+    lines += ["", "## BLOCKED (the emulator image cannot run the editor: never a pass), INFRA (adb lost the emulator: "
+              "not measured, never a pass) and SKIP", ""]
     for d in runs:
         for r in d["results"]:
-            if r["status"] in ("BLOCKED", "SKIP"):
+            if r["status"] in ("BLOCKED", "INFRA", "SKIP"):
                 lines.append(f"- {r['status']} API {d['api']} {d['suite']} {r['scenario']} / {r['check']}: {r['detail'][:300]}")
     lines += ["", "## Series", ""]
     for d in runs:
