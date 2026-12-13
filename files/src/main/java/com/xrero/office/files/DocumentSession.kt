@@ -155,6 +155,7 @@ class DocumentSession(context: Context, initial: FileRef) {
      * original is written back when the file is empty, not a whole document or cut short; the edits of that save are
      * kept as a new Xrero Office copy (listed in Recent; the user is told on the first edit). Never throws.
      */
+    @Synchronized
     private fun recoverInterruptedSave(r: FileRef) {
         try {
             val j = journal(app)
