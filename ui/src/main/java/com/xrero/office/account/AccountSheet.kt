@@ -38,10 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import com.xrero.office.design.XrShape
 import com.xrero.office.design.XrSpace
 import com.xrero.office.ui.R
-import kotlinx.coroutines.launch
 
 /** Test tags of the account sheet and the delete dialog (iOS identifiers / the QA matrix). */
 object SheetTags {
@@ -218,7 +218,7 @@ private fun SheetRow(
 fun DeleteAccountDialog(account: XreroAccount, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     BasicAlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        onDismissRequest = { if (!busy) { account.clearDeleteProblem(); onDismiss() } },
         modifier = Modifier.testTag(SheetTags.DELETE_DIALOG),
     ) {
         Surface(
@@ -243,32 +243,23 @@ fun DeleteAccountForm(
     onBusy: (Boolean) -> Unit = {},
 ) {
     var password by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<AccountProblem?>(null) }
-    val scope = rememberCoroutineScope()
+    // the request and its answer live in the account, not here: a re-created activity (rotation, fold, dark mode)
+    // re-creates this form and must neither cancel the delete nor lose its answer
+    val attempt by account.deleteAttempt.collectAsState()
+    val busy = attempt.busy
+    val problem = attempt.problem
     val focus = LocalFocusManager.current
 
-    fun working(b: Boolean) {
-        busy = b
-        onBusy(b)
+    LaunchedEffect(busy) {
+        onBusy(busy)
+        if (!busy) password = ""          // each answer empties the field, as before
     }
 
     // the field gives up focus (and the keyboard) before the request, as on the wall
     fun confirm() {
         if (busy || password.isEmpty()) return
         focus.clearFocus()
-        working(true)
-        problem = null
-        scope.launch {
-            try {
-                account.deleteAccount(password)
-            } catch (e: AccountException) {
-                problem = e.problem
-            } finally {
-                working(false)
-                password = ""
-            }
-        }
+        account.requestDelete(password)
     }
 
     Column(modifier.widthIn(min = 280.dp, max = 560.dp).padding(24.dp)) {
@@ -294,7 +285,7 @@ fun DeleteAccountForm(
         Spacer(Modifier.height(XrSpace.l))
         OutlinedTextField(
             value = password,
-            onValueChange = { password = it; problem = null },
+            onValueChange = { password = it; account.clearDeleteProblem() },
             label = { Text(stringResource(R.string.xr_acct_password)) },
             singleLine = true,
             enabled = !busy,
@@ -328,7 +319,7 @@ fun DeleteAccountForm(
             modifier = Modifier.fillMaxWidth(),
         ) {
             TextButton(
-                onClick = onCancel,
+                onClick = { account.clearDeleteProblem(); onCancel() },
                 enabled = !busy,
                 modifier = Modifier.heightIn(min = XrSpace.touch).testTag(SheetTags.DELETE_CANCEL),
             ) { Text(stringResource(R.string.xr_cancel)) }

@@ -109,6 +109,51 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
         return true
     }
 
+    private val _deleteAttempt = MutableStateFlow(SignInAttempt())
+
+    /**
+     * The delete dialog's request while it runs, then its answer. Kept here, not in the dialog, as [attempt] is for
+     * the wall (F-020): a rotation, a fold or a dark-mode switch re-creates Home's activity and the dialog with it. A
+     * request the dialog's own scope ran was cancelled after the POST had left, so the server deleted the account but
+     * the app never signed out (and a retry wrongly said the account was not deleted).
+     */
+    val deleteAttempt: StateFlow<SignInAttempt> = _deleteAttempt
+
+    /**
+     * The delete dialog's "Delete permanently": [deleteAccount] in the account's own scope - it outlives the dialog.
+     * The answer arrives in [deleteAttempt] (a wrong password as its problem; a deleted account as the wall's notice).
+     * False when a delete is already running (one at a time).
+     */
+    fun requestDelete(password: String): Boolean {
+        synchronized(_deleteAttempt) {
+            if (_deleteAttempt.value.busy) return false
+            _deleteAttempt.value = SignInAttempt(busy = true)
+        }
+        background.launch {
+            val answer = try {
+                deleteAccount(password)
+                SignInAttempt()
+            } catch (e: AccountException) {
+                SignInAttempt(problem = e.problem)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "delete: ${e.javaClass.simpleName}")
+                SignInAttempt(problem = AccountProblem.GENERIC)
+            }
+            synchronized(_deleteAttempt) { _deleteAttempt.value = answer }
+        }
+        return true
+    }
+
+    /** The delete dialog was changed or closed: its last refusal is no longer shown. */
+    fun clearDeleteProblem() {
+        synchronized(_deleteAttempt) {
+            val a = _deleteAttempt.value
+            if (!a.busy && a.problem != null) _deleteAttempt.value = SignInAttempt()
+        }
+    }
+
     /** The user changed the form (Sign in / Create account): the last refusal is no longer shown. */
     fun clearAttemptProblem() {
         synchronized(_attempt) {
