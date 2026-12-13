@@ -1048,6 +1048,50 @@ class EngineSpikeTest {
     }
 
     /**
+     * Text typed after a held key IN THE SAME busy window stays after it (web-android/xr-android-input.js fix 4, the
+     * field values). Build run 49086375011, API 36 tablet, EngineSpikeTest#b typing-safety EN round 2: the first
+     * Arabic letter made the engine load its font (page trace startAction +4839 ms, endAction +5331 ms) and the rest of
+     * the Arabic sentence, the five Enters AND the word 'Bold' all came during it. The field holds no order: the
+     * replay's first input event read the field's final text, so 'Bold' was typed with the Arabic sentence and the
+     * Enters after it - the saved file read "مرحبا بالعالمBold", "", "", "", "", "". Here the window is certain: one
+     * script ([BUSY_MIXED_JS]) holds an Enter in an engine long action, types the next word's composition in the same
+     * action, then ends it; the layer's own replay timer replays them. The document must read "one", "end".
+     */
+    @Test
+    fun m4_textTypedAfterAHeldKeyInTheSameBusyWindowStaysAfterIt() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-busy-mixed")
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(vararg calls: List<Any>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("busy-mixed-before", steps(listOf("setComposingText", "one", 1), listOf("finishComposingText")), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one" }
+            val r = d.js(BUSY_MIXED_JS)?.toString() ?: "null"
+            Results.put("busyMixed.script", r)
+            assertEquals("an Enter and the next word held in one long action", "done", r)
+            val want = listOf("one", "end")
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 10_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("busyMixed.got", JSONArray(got))
+            Results.put("busyMixed.layer", stats)
+            Kit.screenshot("busy-mixed")
+            assertEquals("busy mixed: the word typed after the held Enter in the same long action comes after it (layer: $stats)",
+                want, fold(got))
+            d.save()
+            d.keepLog("xr-busy-mixed.docx")
+        }
+        assertEquals("the saved file", "one|end", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+    }
+
+    /**
      * M3 (matrix run 47776487961, API 33 phone, WebView 109, a busy emulator): a new presentation ended in the
      * editor's "An error has occurred while opening the file". The phone's slide strip asked for slide 1's thumbnail
      * while the presentation's fonts were still loading; the engine drew it without its font ('slide thumb 0 Cannot
@@ -1343,6 +1387,28 @@ class EngineSpikeTest {
             "t.onInput(ev('compositionstart',{data:''}));" +
             "t.setAreaValue(t.getAreaValue()+'end');" +
             "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));" +
+            "return 'done';"
+
+        /**
+         * #m4, one task: in an engine long action an Enter (keydown + keyup) arrives and is held, then the keyboard's
+         * next word 'end' (compositionstart, the field's value + compositionupdate, compositionend) - held too; then the
+         * action ends. The layer's replay timer replays them after this script.
+         */
+        const val BUSY_MIXED_JS = "var t=window.AscCommon&&AscCommon.g_inputContext,a=window.__xrApi,A=window.Asc;" +
+            "if(!t||!a||!A||!a.sync_StartAction)return 'no input context';" +
+            "function ev(type,x){var o={type:type,preventDefault:function(){},stopPropagation:function(){}," +
+            "stopImmediatePropagation:function(){},target:t.HtmlArea,srcElement:t.HtmlArea,getModifierState:function(){return false;}};" +
+            "for(var k in x)o[k]=x[k];return o;}" +
+            "function key(type){return ev(type,{keyCode:13,which:13,charCode:0,key:'Enter',code:'Enter',altKey:false," +
+            "ctrlKey:false,metaKey:false,shiftKey:false,repeat:false,isComposing:false});}" +
+            "var T=A.c_oAscAsyncActionType.BlockInteraction,L=A.c_oAscAsyncAction.LoadDocumentFonts;" +
+            "a.sync_StartAction(T,L);if(!a.isLongAction())return 'not busy';" +
+            "t.onKeyDown(key('keydown'));t.onKeyUp(key('keyup'));" +
+            "t.onInput(ev('compositionstart',{data:''}));" +
+            "t.setAreaValue(t.getAreaValue()+'end');" +
+            "t.onInput(ev('compositionupdate',{data:'end'}));t.onInput(ev('compositionend',{data:'end'}));" +
+            "if(!a.isLongAction())return 'not busy at the end';" +
+            "a.sync_EndAction(T,L);if(a.isLongAction())return 'still busy';" +
             "return 'done';"
 
         /** a window of the page itself (what a dialog of the editor is), opened over the document */

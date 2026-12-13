@@ -57,6 +57,93 @@ function load(editorId) {
   };
 }
 
+// A stand-in that keeps a document (paragraphs, the caret at the end) and the field, as sdkjs CTextInput2 does: a
+// composition types the field's text after the text it started with (TextBeforeComposition), text outside a
+// composition is the field's new text after the old (this.Text), an Enter ends a composition, starts a paragraph and
+// empties the field (clear). Every handler drops the event while the engine is busy.
+function loadDoc() {
+  let longAction = 0;
+  const WORD = 0;
+  const D = { paras: [''], sets: 0 };
+  let comp = '';                                                    // the composite text in the document
+  function typeAtEnd(drop, add) {
+    const p = D.paras.length - 1;
+    D.paras[p] = D.paras[p].slice(0, D.paras[p].length - drop) + add;
+  }
+  function CTextInput(api) { this.Api = api; this.IsComposition = false; this.HtmlArea = { id: 'area_id', value: '' };
+    this.Text = ''; this.TextBeforeComposition = ''; }
+  CTextInput.prototype = {
+    onKeyDown(e) {
+      if (this.Api.isLongAction()) return false;
+      if (e.keyCode === 13) {
+        if (this.IsComposition) this.compositeEnd();
+        D.paras.push('');
+        this.clear();
+      }
+    },
+    onKeyUp() { if (this.Api.isLongAction()) return false; },
+    onInput(e) {
+      if (this.Api.isLongAction()) return false;
+      const type = e.type, v = this.getAreaValue();
+      if (type === 'compositionstart' && this.IsComposition) this.compositeEnd();
+      if ((type === 'compositionstart' || type === 'compositionupdate') && !this.IsComposition) {
+        this.TextBeforeComposition = this.Text; this.compositeStart();
+      }
+      if (this.IsComposition) {
+        if (v.length >= this.TextBeforeComposition.length) {
+          const t = v.substr(this.TextBeforeComposition.length);
+          typeAtEnd(comp.length, t); comp = t;
+        }
+        if (type === 'compositionend') { this.compositeEnd(); this.Text = v; }
+      } else {
+        let k = 0;
+        while (k < this.Text.length && k < v.length && this.Text[k] === v[k]) k++;
+        typeAtEnd(this.Text.length - k, v.substr(k));
+        this.Text = v;
+      }
+    },
+    compositeStart() { this.IsComposition = true; comp = ''; },
+    compositeEnd() { this.IsComposition = false; comp = ''; },
+    addTextCodes() {},
+    clear() { this.TextBeforeComposition = ''; this.Text = ''; this.compositeEnd(); this.HtmlArea.value = ''; },
+    getAreaValue() { return this.HtmlArea.value; },
+    setAreaValue(v) { D.sets++; this.HtmlArea.value = v; },
+  };
+  const api = { editorId: WORD, WordControl: { m_oLogicDocument: {} }, isLongAction: () => longAction > 0 };
+  const window = {
+    AscCommon: { CTextInput, c_oEditorId: { Word: WORD, Spreadsheet: 1 } },
+    AscWord: { ParaRun: function () {}, Paragraph: function () {} },
+  };
+  const ctx = {
+    window, navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome/133' },
+    location: { pathname: '/app/editors/web-apps/apps/documenteditor/main/index.html' },
+    setTimeout, clearTimeout, setInterval, clearInterval, JSON, Math, String, Object,
+  };
+  ctx.window.window = window;
+  vm.createContext(ctx);
+  vm.runInContext('(function(window, navigator, location){' + SRC + '\n}).call(window, window, navigator, location);', ctx);
+  const t = new CTextInput(api);
+  D.X = window.__xrAndroidInput;
+  D.X.set({ context: 0 });                                          // no context refill (it reads the real document)
+  D.t = t;
+  D.busy = (v) => { longAction = v ? 1 : 0; };
+  // a predicting keyboard's word: composition start, the field's value grows letter by letter, composition end
+  // (afterFirst: runs right after the first letter was handled)
+  D.compose = (word, afterFirst) => {
+    t.onInput({ type: 'compositionstart' });
+    let n = 0;
+    for (const ch of word) {
+      t.HtmlArea.value += ch;
+      t.onInput({ type: 'compositionupdate' });
+      if (n++ === 0 && afterFirst) afterFirst();
+    }
+    t.onInput({ type: 'compositionend' });
+  };
+  // the keyboard's "\n": Chromium's Enter key press (the field does not change)
+  D.enter = () => { t.onKeyDown({ keyCode: 13, key: 'Enter', code: 'Enter' }); t.onKeyUp({ keyCode: 13, key: 'Enter', code: 'Enter' }); };
+  return D;
+}
+
 (async () => {
   // ---- the failing typing-safety round: a composition ends and five Enters come while the engine loads a font
   let L = load('word');
@@ -188,6 +275,62 @@ function load(editorId) {
   await sleep(80);
   ok(L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ') === 'keydown:13 keyup:13 input:input',
      'still busy when the next event came: held behind the Enter, replayed after it');
+
+  // ---- text typed after a held key in the same busy window (build run 49086375011, API 36 tablet, EngineSpikeTest#b
+  //      typing-safety EN round 2: the first Arabic letter loaded its font; the five Enters AND the word "Bold" came
+  //      during that long action, and the saved file read "مرحبا بالعالمBold", "", "", "", "", ""). Here the stand-in
+  //      keeps a document and a field the way sdkjs does: a composition types the field's text after the text it
+  //      started with, an Enter starts a paragraph and empties the field.
+  //      As on the tablet: the sentence's composition began while the engine was free (its first letter made the
+  //      engine busy), its other letters, the Enters and the next word all came during the long action.
+  for (const [what, first, word] of [['en', 'one', 'end'], ['ar', 'مرحبا', 'عريض']]) {
+    const D = loadDoc();
+    D.compose(first, () => D.busy(true));                           // busy from the first letter on
+    D.enter(); D.enter();                                           // held
+    D.compose(word);                                                // typed into the field after them, also held
+    D.busy(false);
+    await sleep(80);
+    ok(JSON.stringify(D.paras) === JSON.stringify([first, '', word]),
+       'text typed after held Enters in the same busy window stays after them (' + what + '): ' + JSON.stringify(D.paras));
+    ok(D.t.getAreaValue() === word && D.t.Text === word,
+       'the field ends as the keyboard left it, moved past the Enters (' + what + '): ' + JSON.stringify([D.t.getAreaValue(), D.t.Text]));
+    ok(D.X.stats.errors === 0, 'no layer errors (' + what + '): ' + D.X.stats.lastError);
+  }
+  {
+    // the whole first word typed while free, then Enters and the next word while busy
+    const D = loadDoc();
+    D.compose('one');
+    D.busy(true);
+    D.enter(); D.enter();
+    D.compose('end');
+    D.busy(false);
+    await sleep(80);
+    ok(JSON.stringify(D.paras) === JSON.stringify(['one', '', 'end']),
+       'a word typed after held Enters (the word before them typed while free) is kept, after them: ' + JSON.stringify(D.paras));
+  }
+  {
+    // the same, and more typed right after the engine frees, before the replay poll: it comes last
+    const D = loadDoc();
+    D.compose('one');
+    D.busy(true);
+    D.enter();
+    D.compose('two');
+    D.busy(false);
+    D.compose(' three');                                            // its compositionstart flushes what was held
+    ok(JSON.stringify(D.paras) === JSON.stringify(['one', 'two three']),
+       'held Enter, text after it, then text after the engine freed: in that order: ' + JSON.stringify(D.paras));
+  }
+  {
+    // no key held: the field's final text is typed as before (nothing shown differently)
+    const D = loadDoc();
+    D.compose('one');
+    D.busy(true);
+    D.compose(' two');
+    D.busy(false);
+    await sleep(80);
+    ok(JSON.stringify(D.paras) === JSON.stringify(['one two']) && D.sets === 0,
+       'only text held: typed once, the field never set by the layer: ' + JSON.stringify(D.paras) + ' sets ' + D.sets);
+  }
 
   // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
   L = load('cell');
