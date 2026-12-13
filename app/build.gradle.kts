@@ -59,13 +59,12 @@ android {
                 "proguard-release.pro", // WebView bridge keep rules (release track)
             )
         }
-        // CI ONLY, never uploaded or shipped: the release build exactly (R8 full mode, resource shrinking, the same keep
-        // rules, not debuggable, the editors asset pack in the bundle) with the test session compiled IN
-        // (src/ciRelease/: the same code as src/debug/, plus the CI smoke entry). Two users:
-        //  - release.yml "smoke": an emulator gets past the account wall and opens the editor through the R8-processed
-        //    bridge (AGP signs the bundle with the debug key; release.yml re-signs the smoke APK with a throw-away key);
+        // CI ONLY, never uploaded or shipped: the release build (R8 full mode, resource shrinking, release's keep rules
+        // PLUS proguard-ci.pro, not debuggable, the editors asset pack in the bundle) with the test session compiled IN
+        // (src/ciRelease/: the same code as src/debug/, plus the CI smoke entry). One user:
         //  - build.yml "ciRelease": the instrumented engine tests run on what R8 makes of the app (-Pxr.testBuildType=
         //    ciRelease, bundletool --local-testing on an emulator, scripts/ci/ci-release-suite.sh).
+        //  (release.yml's smoke used this build type until repair round 3; it now runs on ciSmoke below.)
         // Its own application id (.ci) installs next to the real app and can never replace it. The Play bundle stays
         // :app:bundleRelease (no-op session in src/release/; gate G-testsession checks its dex).
         create("ciRelease") {
@@ -75,10 +74,44 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
             matchingFallbacks += listOf("release")
-            // the classes and members the instrumented tests call (R8 would remove what only the tests use)
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-ci.pro")
+            // the classes and members the instrumented tests call (R8 would remove what only the tests use).
+            // proguardFiles() ADDS to the list initWith(release) copied (release's three files stay first); the
+            // check below makes sure, so ciRelease = release's keep rules + proguard-ci.pro's broad test keeps. Because
+            // of those extra keeps ciRelease is NOT the shipped R8 output: the smoke of release.yml runs on ciSmoke.
+            proguardFiles("proguard-ci.pro")
             // its test APK goes through R8 as well: missing compile-only annotations, the tests kept whole
             testProguardFiles("proguard-ci-test.pro")
+        }
+        // CI ONLY, never uploaded or shipped (repair round 3): release.yml's emulator smoke - past the account wall,
+        // a blank document open in the editor through the R8-processed bridge - on R8 output made with EXACTLY the
+        // release keep rules (no proguard-ci.pro: its kotlin.** / files.** / editor.chrome.** / EditorWarmup / WebViewGate
+        // keeps would hide an R8 regression such as run 47650319965's dropped WebViewGate.INSTANCE). Test session and
+        // the CI smoke entry from src/ciRelease (sourceSets below), application id .ci, the debug key. Gated: its
+        // proguardFiles must equal release's (here) and its R8 configuration.txt must equal release's apart from the
+        // manifest's own aapt keeps (scripts/release/r8_config_diff.py in release.yml).
+        create("ciSmoke") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "TEST_SESSION_ENABLED", "true")
+            matchingFallbacks += listOf("release")
+        }
+        val releaseRules = getByName("release").proguardFiles.map { it.name }
+        check(getByName("ciSmoke").proguardFiles.map { it.name } == releaseRules) {
+            "ciSmoke must use exactly the release keep rules $releaseRules, not ${getByName("ciSmoke").proguardFiles.map { it.name }}"
+        }
+        val ciRules = getByName("ciRelease").proguardFiles.map { it.name }
+        check(ciRules.take(releaseRules.size) == releaseRules) {
+            "ciRelease must start with the release keep rules $releaseRules, not $ciRules"
+        }
+    }
+
+    // ciSmoke has the same CI-only code and manifest as ciRelease (the test session + CiSmokeActivity)
+    sourceSets {
+        getByName("ciSmoke") {
+            kotlin.srcDir("src/ciRelease/java")
+            manifest.srcFile("src/ciRelease/AndroidManifest.xml")
         }
     }
 

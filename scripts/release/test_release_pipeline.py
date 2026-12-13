@@ -163,13 +163,25 @@ class ReleaseWorkflow(unittest.TestCase):
                     self.assertIn('persist-credentials: false', st, name)
         self.assertGreaterEqual(n, 4)
 
-    def test_smoke_runs_the_ci_release_build(self):
+    def test_smoke_runs_the_ci_smoke_build_with_the_release_keep_rules(self):
+        # repair round 3: the smoke ran on ciRelease, whose proguard-ci.pro keeps kotlin.**, files.**, ... whole - not
+        # the shipped R8 output. It runs on ciSmoke (release's proguardFiles exactly) and the two R8 configurations
+        # are compared rule by rule
         s = self.j['smoke']
         self.assertIn('emulator_smoke_ci.sh smoke/DO-NOT-UPLOAD-ci-release-universal.apk', s)
         self.assertIn("XR_REQUIRE_EDITOR: ${{ inputs.prerelease && '1' || '0' }}", s)
-        b = step_named(self.j['bundle'], 'ciRelease build')
-        self.assertIn(':app:bundleCiRelease', b)
+        b = step_named(self.j['bundle'], 'ciSmoke build')
+        self.assertIn(':app:bundleCiSmoke', b)
+        self.assertNotIn(':app:bundleCiRelease', b)
+        self.assertIn('CI_AAB=app/build/outputs/bundle/ciSmoke/app-ciSmoke.aab', b)
         self.assertIn('XR_CI_SMOKE', b)
+        self.assertRegex(b, r'r8_config_diff\.py app/build/outputs/mapping/release/configuration\.txt \\\n\s*'
+                            r'app/build/outputs/mapping/ciSmoke/configuration\.txt')
+        gradle = open(os.path.join(ROOT, 'app', 'build.gradle.kts'), encoding='utf-8').read()
+        smoke = gradle[gradle.index('create("ciSmoke")'):]
+        smoke = smoke[:smoke.index('\n        }\n')]
+        self.assertNotIn('proguardFiles', smoke)          # initWith(release) only: release's rules exactly
+        self.assertNotIn('proguard-ci', smoke)
 
     def test_release_bundle_forbids_the_ci_entry(self):
         s = step_named(self.j['bundle'], 'Release gates')
@@ -192,7 +204,7 @@ class ReleaseWorkflow(unittest.TestCase):
         # run 47569344575: "no SDK debug keystore at /home/runner/.android/debug.keystore" although AGP had signed the
         # ciRelease bundle with its debug key (META-INF/ANDROIDD.RSA). The smoke APK is signed with a
         # throw-away key made in $RUNNER_TEMP of this step (masked random password, deleted at step end).
-        b = step_named(self.j['bundle'], 'ciRelease build')
+        b = step_named(self.j['bundle'], 'ciSmoke build')
         code = '\n'.join(l for l in b.splitlines() if not l.lstrip().startswith('#'))
         self.assertNotIn('debug.keystore', code)
         self.assertNotIn('androiddebugkey', code)

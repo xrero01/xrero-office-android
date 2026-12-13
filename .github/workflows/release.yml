@@ -6,7 +6,7 @@ name: release
 #                 and scripts/release/test_release_pipeline.py checks this workflow, the owner doc and the test session
 #   bundle        assemble the editors web assets -> :app:bundleRelease (R8, shrunk, NOT debuggable, UNSIGNED)
 #                 -> release gates -> bundletool validate -> throw-away-key proof (sign + verify + universal APK)
-#                 -> :app:bundleCiRelease (the same release code + R8 with the test session compiled in, application id
+#                 -> :app:bundleCiSmoke (the same release code + R8 with EXACTLY the release keep rules, the test session compiled in, application id
 #                    com.xrero.office.ci, NEVER uploaded) -> its universal APK for the smoke (throw-away key)
 #   smoke         (emulator) the release build: install + launch; the ciRelease build: launch with the test session,
 #                 open a blank document, wait until the editor has it on screen (needs the editor, feat/engine)
@@ -295,11 +295,17 @@ jobs:
       # test session and the CI smoke entry (src/ciRelease), application id com.xrero.office.ci; AGP signs
       # the bundle with its debug key, the smoke APK gets a throw-away key made in the step.
       # NEVER uploaded: Play only ever gets the bundleRelease .aab above, whose gates forbid both markers.
-      - name: ciRelease build (release code + R8 + test session, com.xrero.office.ci) and its universal APK
+      - name: ciSmoke build (release code + R8 with EXACTLY the release keep rules + test session, com.xrero.office.ci) and its universal APK
+        # repair round 3: the smoke used ciRelease, whose proguard-ci.pro keeps kotlin.**, files.**, editor.chrome.**,
+        # EditorWarmup, WebViewGate ... whole: a different R8 output from the shipped bundle. ciSmoke (app/build.gradle.kts)
+        # has release's proguardFiles exactly (checked when Gradle configures), and the next lines compare the two R8
+        # configurations rule by rule (scripts/release/r8_config_diff.py; only aapt's manifest keeps may differ)
         run: |
-          ./gradlew --no-daemon --stacktrace :app:bundleCiRelease -Pxrero.versionCode=${{ steps.ver.outputs.version_code }}
-          CI_AAB=app/build/outputs/bundle/ciRelease/app-ciRelease.aab
+          ./gradlew --no-daemon --stacktrace :app:bundleCiSmoke -Pxrero.versionCode=${{ steps.ver.outputs.version_code }}
+          CI_AAB=app/build/outputs/bundle/ciSmoke/app-ciSmoke.aab
           ls -la "$CI_AAB"
+          python3 scripts/release/r8_config_diff.py app/build/outputs/mapping/release/configuration.txt \
+            app/build/outputs/mapping/ciSmoke/configuration.txt | tee out/r8-config-diff.txt
           # R8 positive control: the dex scan of G-testsession must SEE the CI entry's marker in R8 output
           set +e
           python3 scripts/release/check_aab_minimal.py "$CI_AAB" --bundletool "$BT" --package com.xrero.office.ci \
@@ -460,7 +466,7 @@ jobs:
             echo "- source branch: main"
             echo "- source commit: ${GITHUB_SHA}"
             echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "- emulator smoke: release build started; ciRelease build opened a blank document in the editor"
+            echo "- emulator smoke: release build started; ciSmoke build (release keep rules exactly) opened a blank document in the editor"
             echo "- test session in the ciRelease build (TestSession used by app code): $(cat out/ci-release-testsession.txt)"
             echo
             echo "Gates:"
