@@ -54,6 +54,8 @@ sealed class SaveResult {
  * - OWN: saved in place (temp file + rename, read back).
  * - ORIGINAL: saved in place through the provider ("rwt", else "wt"), then read back and compared; when that fails the
  *   bytes are saved as a copy in the Xrero Office folder and the user is told ([CopyNotice.Reason.SAVE_FAILED]).
+ *   F-050: the file's current bytes are journalled first ([SaveJournal], filesDir/xr-journal) and written back when
+ *   the write fails; a save the app did not live to finish is repaired at the next open ([openInput]).
  * - READ_ONLY: never written. On the first edit ([noteEdited], or the first save) the source is copied into the Xrero
  *   Office folder ("Report.docx", "Report 2.docx"... never replacing a file) and every later save goes to the copy;
  *   the notice is returned once.
@@ -71,6 +73,9 @@ class DocumentSession(context: Context, initial: FileRef) {
     private var noticeGiven = false
     private var closed = false
 
+    /** F-050: the next open found an interrupted save; its edits were kept as this copy (told on the first edit). */
+    private var recovered: CopyNotice? = null
+
     init {
         openKeys.add(initial.key)
         RecentFiles.get(app).add(initial)
@@ -85,6 +90,7 @@ class DocumentSession(context: Context, initial: FileRef) {
     @WorkerThread
     fun openInput(): InputStream {
         val r = ref
+        if (r.origin == Origin.ORIGINAL && r.uri != null) recoverInterruptedSave(r)
         r.file?.let { return FileInputStream(it) }
         r.staged?.let { return FileInputStream(it) }
         val uri = r.uri ?: throw FileNotFoundException("no source")
@@ -99,6 +105,7 @@ class DocumentSession(context: Context, initial: FileRef) {
     @WorkerThread
     @Synchronized
     fun noteEdited(): CopyNotice? {
+        recovered?.let { recovered = null; if (!noticeGiven) { noticeGiven = true; return it } }
         if (ref.origin != Origin.READ_ONLY) return null
         return try {
             val bytes = openInput().use { it.readBytes() }
@@ -123,11 +130,13 @@ class DocumentSession(context: Context, initial: FileRef) {
                     SaveResult.Saved(r)
                 }
                 Origin.ORIGINAL -> try {
-                    writeVerified(app, r.uri ?: throw IOException("no uri"), bytes)
+                    val uri = r.uri ?: throw IOException("no uri")
+                    journal(app).save(r.key, target(app, uri), bytes)
                     SaveResult.Saved(r)
                 } catch (e: Exception) {
                     Log.w(TAG, "save in place failed (${r.place}): $e")
                     promote(bytes)
+                    journal(app).editsKept(r.key)
                     SaveResult.SavedAsCopy(ref, takeNotice(CopyNotice.Reason.SAVE_FAILED))
                 }
                 Origin.READ_ONLY -> {
@@ -138,6 +147,29 @@ class DocumentSession(context: Context, initial: FileRef) {
         } catch (e: Exception) {
             Log.e(TAG, "save failed: $e")
             SaveResult.Failed(e)
+        }
+    }
+
+    /**
+     * F-050: a save of this file that the app did not live to finish (journal left in filesDir/xr-journal). The
+     * original is written back when the file is empty, not a whole document or cut short; the edits of that save are
+     * kept as a new Xrero Office copy (listed in Recent; the user is told on the first edit). Never throws.
+     */
+    private fun recoverInterruptedSave(r: FileRef) {
+        try {
+            val j = journal(app)
+            if (!j.has(r.key)) return
+            val rec = j.recover(r.key, target(app, r.uri!!)) { SaveJournal.looksWhole(r.format.ext, it) } ?: return
+            Log.w(TAG, "interrupted save of ${r.place} found: ${rec.reason}")
+            val edits = rec.edits ?: return
+            val file = XreroDocuments.create(app, r.name, r.format, edits, XreroFiles.defaultBase(app, r.kind))
+            val key = XreroDocuments.keyFor(app, file) ?: return
+            val copy = FileRef(key = key, name = file.name, format = r.format, origin = Origin.OWN, file = file)
+            RecentFiles.get(app).add(copy, behindFirst = true)
+            XreroDocuments.notifyChanged(app)
+            recovered = CopyNotice(copy, CopyNotice.Reason.SAVE_FAILED)
+        } catch (e: Exception) {
+            Log.w(TAG, "interrupted-save recovery failed: $e")
         }
     }
 
@@ -179,6 +211,17 @@ class DocumentSession(context: Context, initial: FileRef) {
         private val openKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
         fun isOpen(key: String) = openKeys.contains(key)
+
+        /** F-050: journals of saves over other apps' files (filesDir/xr-journal). */
+        fun journal(context: Context) = SaveJournal(java.io.File(context.applicationContext.filesDir, "xr-journal"))
+
+        /** The user's file behind [uri] as a [SaveJournal.Target]: read, and the verified truncating write. */
+        fun target(context: Context, uri: Uri) = object : SaveJournal.Target {
+            override fun read(): ByteArray = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IOException("no stream for ${uri.authority}")
+
+            override fun write(bytes: ByteArray) = writeVerified(context, uri, bytes)
+        }
 
         /**
          * Writes `bytes` into another app's file and reads them back ("rwt", else "wt": a plain "w" never truncates,
