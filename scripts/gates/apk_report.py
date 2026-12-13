@@ -17,7 +17,10 @@ Fails (exit 1) when:
     ABIs (arm64-v8a, x86_64): every ELF LOAD segment aligned to >= 16 KB and, when the library is stored
     uncompressed, its data 16 KB-aligned in the zip (what `zipalign -c -P 16` checks). A library not in
     ALLOWED_NATIVE fails, so a new native dependency is a deliberate, reviewed change;
-  - the launcher activity com.xrero.office.MainActivity is not in the APK's code.
+  - the launcher activity com.xrero.office.MainActivity is not in the APK's code;
+  - any asset holds an absolute path of a Windows build PC ('C:/Users/...', any case; F-023): the bundled font
+    tools' outputs (fonts-gen/fonts.log, AllFonts.native.js, font_selection.bin) carried the build PC's folders and
+    user name into the public APK / AAB. scripts/assemble_web.sh drops those three files (the app never reads them).
 Writes a Markdown report (size by part) to --out; CI appends it to the job summary."""
 import argparse, os, struct, sys, zipfile
 
@@ -42,6 +45,12 @@ PARTS = [  # (label, test on the entry name) - first match wins
     ("Other", lambda n: True),
 ]
 MB = 1_000_000
+BUILD_PATH = b"c:/users/"   # F-023: compared with each asset's bytes in lower case
+
+
+def build_path_leaks(entries):
+    """entries: (name, bytes) pairs. The names of those holding a Windows build PC's absolute path (F-023)."""
+    return [n for n, data in entries if BUILD_PATH in data.lower()]
 
 
 def load_aligns(elf):
@@ -146,6 +155,10 @@ def main():
     dex = b"".join(z.read(i.filename) for i in infos if i.filename.startswith("classes") and i.filename.endswith(".dex"))
     if b"Lcom/xrero/office/MainActivity;" not in dex:
         errors.append("com.xrero.office.MainActivity is not in the APK's code")
+
+    leaks = build_path_leaks((i.filename, z.read(i.filename)) for i in infos if i.filename.startswith("assets/"))
+    for n in leaks[:20]:
+        errors.append("asset holds a build PC's absolute path ('C:/Users/...', F-023): " + n)
 
     limit = int(a.limit_mb * MB)
     aab_rows = []

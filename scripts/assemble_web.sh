@@ -27,6 +27,10 @@ cp "$ROOT/web/xr-editor.html" "$OUT/editors/web-apps/apps/api/documents/xr-edito
 mkdir -p "$OUT/x2t"
 cp "$ROOT/web/x2t-worker.js" "$ROOT/vendor/x2t-wasm/x2t.js" "$ROOT/vendor/x2t-wasm/x2t.wasm" "$OUT/x2t/"
 cp -R "$ROOT/fonts-gen" "$OUT/fonts-gen"
+# F-023: the font tools' own outputs carry the build PC's absolute paths (its user name); the app never reads them
+# (AssetRoutes serves fonts-gen/fonts, images and AllFonts.js only) - keep them out of the public APK / AAB.
+# scripts/gates/apk_report.py fails any asset that still holds 'C:/Users/...'.
+rm -f "$OUT/fonts-gen/font_selection.bin" "$OUT/fonts-gen/AllFonts.native.js" "$OUT/fonts-gen/fonts.log"
 # Android only: the JavaScript half of window.XreroHost (plan 2.2, injected at document start), when it exists
 if compgen -G "$ROOT/web-android/*.js" >/dev/null; then cp "$ROOT"/web-android/*.js "$OUT/"; fi
 "$PY" "$ROOT/scripts/patch_amd_deps.py" "$OUT/editors/web-apps"
