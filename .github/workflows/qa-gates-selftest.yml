@@ -209,7 +209,7 @@ jobs:
           EOF
 
       - name: Root unit tests + lint (as build.yml runs them, now with :qa-tests included) + both APKs
-        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace testDebugUnitTest lint :app:assembleDebug :qa-tests:assembleDebug
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace testDebugUnitTest lint :app:assembleDebug :qa-tests:assembleDebug :qa-tests:assembleDebugAndroidTest
 
       - name: Enable KVM
         run: |
@@ -228,7 +228,9 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
+          # under the retry wrapper (429 retry + mirror; never retried on "There were failing tests"): run 49123579067
+          # died here on a 429 resolving the androidTest classpath, which the step above now resolves first
+          script: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest
 
       - name: Matrix report from the real JUnit XML (today NOT READY, every control UNTESTED) + the device check
         if: ${{ always() }}
