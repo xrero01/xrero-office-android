@@ -222,5 +222,122 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(json.loads(js.read_text(encoding="utf-8")), [])
 
 
+def proc(rc=0, out=b"", err=b""):
+    return subprocess.CompletedProcess(args=["adb"], returncode=rc, stdout=out, stderr=err)
+
+
+OFFLINE = proc(1, b"", b"adb: device offline\n")
+
+
+class AdbOfflineTest(unittest.TestCase):
+    """Stress round 2 (run 49124310030, API 36 lowram, main d80fa65): 'adb: device offline' was read as an answer -
+    pidof's error text as "app alive" (a false PASS) and an empty `exec-out cat` as an empty document (a false
+    data-loss FAIL, '5-low-ram-large.docx ... empty file; original paragraphs lost 2240 of 2240')."""
+
+    def adb_with(self, answers):
+        calls = []
+        plan = list(answers)
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[1:2] == ["wait-for-device"]:
+                return proc()
+            return plan.pop(0) if plan else OFFLINE
+
+        return calls, mock.patch.object(xr.subprocess, "run", side_effect=fake_run)
+
+    def test_offline_is_waited_for_once_then_raises_never_an_answer(self):
+        calls, p = self.adb_with([OFFLINE, OFFLINE])
+        with p, mock.patch.object(xr.time, "sleep"):
+            with self.assertRaises(xr.AdbOffline):
+                xr.sh("pidof com.xrero.office")
+        self.assertIn(["adb", "wait-for-device"], calls, "a device offline is waited for before giving up")
+
+    def test_pid_is_never_alive_while_offline(self):
+        _, p = self.adb_with([OFFLINE, OFFLINE])
+        with p, mock.patch.object(xr.time, "sleep"):
+            with self.assertRaises(xr.Infra):
+                xr.pid()
+
+    def test_offline_then_back_gives_the_real_answer(self):
+        _, p = self.adb_with([OFFLINE, proc(0, b"3316\n")])
+        with p, mock.patch.object(xr.time, "sleep"):
+            self.assertEqual(xr.pid(), 3316)
+
+    def test_pidof_without_the_app_is_none_not_offline(self):
+        _, p = self.adb_with([proc(1, b"", b"")])
+        with p:
+            self.assertIsNone(xr.pid())
+
+
+class PullDocTest(unittest.TestCase):
+    """pull_doc compares the bytes with the size the device lists for the file; a short or failed pull is INFRA."""
+
+    DOC = b"PK\x03\x04" + b"x" * 5000
+
+    def pull_with(self, size_answers, cat_answers):
+        sizes, cats = list(size_answers), list(cat_answers)
+
+        def fake_run(cmd, **kw):
+            if cmd[1:2] == ["wait-for-device"]:
+                return proc()
+            if "stat" in cmd[-1:] or any("stat -c" in c for c in cmd if isinstance(c, str)):
+                return sizes.pop(0) if sizes else OFFLINE
+            if "cat" in cmd:
+                return cats.pop(0) if cats else OFFLINE
+            return proc()
+
+        run = xr.Run(tmpdir(self), "36", "lowram")
+        return run, mock.patch.object(xr.subprocess, "run", side_effect=fake_run)
+
+    def test_empty_pull_of_a_full_file_is_infra_not_an_empty_document(self):
+        run, p = self.pull_with([proc(0, b"10486089\n")] * 3, [OFFLINE, proc(1, b"", b"error: closed\n")] * 2)
+        with p, mock.patch.object(xr.time, "sleep"):
+            with self.assertRaises(xr.Infra):
+                run.pull_doc("large.docx")
+
+    def test_short_pull_is_retried_once(self):
+        n = str(len(self.DOC)).encode()
+        run, p = self.pull_with([proc(0, n + b"\n")] * 2, [proc(0, self.DOC[:100]), proc(0, self.DOC)])
+        with p, mock.patch.object(xr.time, "sleep"):
+            self.assertEqual(run.pull_doc("large.docx"), self.DOC)
+        self.assertEqual(run.last_pull["device_bytes"], len(self.DOC))
+
+    def test_a_file_that_really_is_empty_on_the_device_is_returned_as_empty(self):
+        # real data loss must stay a FAIL of the scenario, never hidden as INFRA
+        run, p = self.pull_with([proc(0, b"0\n")], [proc(0, b"")])
+        with p, mock.patch.object(xr.time, "sleep"):
+            self.assertEqual(run.pull_doc("large.docx"), b"")
+        self.assertEqual(run.last_pull["device_bytes"], 0)
+
+
+class InfraVerdictTest(unittest.TestCase):
+    def test_device_offline_in_a_cell_is_infra_not_fail_or_pass(self):
+        r = FakeRun(screen_shown=False)
+
+        def cell():
+            r.check("5-low-ram-large.docx", "onTrimMemory(RUNNING_CRITICAL) with the document open: app alive",
+                    xr.pid() is not None)
+
+        with mock.patch.object(xr, "sh", side_effect=xr.AdbOffline("adb: device offline (after wait-for-device)")):
+            run_suite.infra_cell(r, "5-low-ram-large.docx", cell)
+        statuses = [s for _, _, s, _ in r.rows]
+        self.assertEqual(statuses, ["INFRA"], r.rows)
+        self.assertIn("device offline", r.rows[0][3])
+
+    def test_summary_lists_infra(self):
+        root = pathlib.Path(tmpdir(self))
+        d = root / "stress-out-api36-lowram" / "api36-lowram"
+        d.mkdir(parents=True)
+        (d / "results.json").write_text(json.dumps({"api": "36", "suite": "lowram", "series": {}, "results": [
+            {"scenario": "5-low-ram-large.docx", "check": "cell", "status": "INFRA", "detail": "adb: device offline",
+             "shots": []}]}), encoding="utf-8")
+        md, js = root / "s.md", root / "f.json"
+        p = subprocess.run([sys.executable, str(HERE / "summarize.py"), str(root), "--md", str(md), "--json", str(js)],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("- INFRA API 36 lowram 5-low-ram-large.docx", md.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
