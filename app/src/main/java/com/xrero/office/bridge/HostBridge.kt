@@ -79,6 +79,8 @@ class HostBridge(private val host: Host) {
             receive(message, reply)
         } catch (e: Exception) {
             uncaught(reply, 0, "message", e)
+        } catch (e: OutOfMemoryError) {
+            outOfMemory(reply, 0, "message", e)
         }
     }
 
@@ -108,6 +110,8 @@ class HostBridge(private val host: Host) {
             command(o, id, cmd, reply)
         } catch (e: Exception) {
             uncaught(reply, id, cmd, e)
+        } catch (e: OutOfMemoryError) {
+            outOfMemory(reply, id, cmd, e)
         }
     }
 
@@ -124,6 +128,12 @@ class HostBridge(private val host: Host) {
                 val n = o.optInt("n", 0)
                 val i = o.optInt("i", -1)
                 if (n <= 0 || i !in 0 until n) return
+                // n comes from the page: never allocate more parts than the largest document can have
+                if (n > MAX_CHUNKS) {
+                    chunks.remove(key(reply, id))
+                    fail(reply, id, "too large: $n parts (at most $MAX_CHUNKS)")
+                    return
+                }
                 val parts = chunks.getOrPut(key(reply, id)) { arrayOfNulls(n) }
                 if (parts.size == n) parts[i] = o.optString("data")
             }
@@ -151,6 +161,8 @@ class HostBridge(private val host: Host) {
             commandWithBytes(head, id, bytes, reply)
         } catch (e: Exception) {
             uncaught(reply, id, head.optString("cmd"), e)
+        } catch (e: OutOfMemoryError) {
+            outOfMemory(reply, id, head.optString("cmd"), e)
         }
     }
 
@@ -200,8 +212,23 @@ class HostBridge(private val host: Host) {
         }
     }
 
+    /**
+     * The heap ran out while a command ran (a save of a document too large for this device: the base64 path holds about
+     * 4-5x the document at once). An OutOfMemoryError is an Error, not an Exception, so it needs its own catch here: let
+     * out, it aborts the process like any other throwable (F-029). The parts of every transfer in flight are dropped
+     * (that memory is the likeliest to free), and the page gets an ordinary failure answer, so a save shows the
+     * editor's normal save-failed message. Never throws.
+     */
+    private fun outOfMemory(reply: JavaScriptReplyProxy, id: Int, cmd: String, e: OutOfMemoryError) {
+        chunks.clear()
+        try {
+            uncaught(reply, id, cmd, e, "out of memory: the document is too large to save on this device")
+        } catch (ignored: OutOfMemoryError) {   // nothing more can be said, but nothing leaves the callback either
+        }
+    }
+
     /** A command handler threw (a bug): logged loudly, the page gets the error instead of a dead app. Never throws. */
-    private fun uncaught(reply: JavaScriptReplyProxy, id: Int, cmd: String, e: Exception) {
+    private fun uncaught(reply: JavaScriptReplyProxy, id: Int, cmd: String, e: Throwable, error: String = e.toString()) {
         val line = "bridge: UNCAUGHT in '$cmd' (message $id): $e"
         try {
             host.log(line)
@@ -211,12 +238,15 @@ class HostBridge(private val host: Host) {
             Log.e(TAG, line, e)                     // release builds too (the engine's own log is debug-only)
         } catch (ignored: RuntimeException) {       // JVM unit tests: android.util.Log is a stub
         }
-        if (id > 0) post(reply, JSONObject().put("id", id).put("ok", false).put("error", e.toString()).toString())
+        if (id > 0) post(reply, JSONObject().put("id", id).put("ok", false).put("error", error).toString())
     }
 
     companion object {
         /** window.xrNative in the editor's frames (the iOS name is webkit.messageHandlers.xr) */
         const val JS_OBJECT = "xrNative"
+        /** base64 parts of one transfer at most: xr-bridge-android.js sends 4 MB of bytes per part, and no document
+         *  over Inbox.MAX_BYTES (300 MB, 75 parts) is opened; 128 leaves room */
+        const val MAX_CHUNKS = 128
         private const val TAG = "XrBridge"
     }
 }
