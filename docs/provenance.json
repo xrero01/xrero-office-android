@@ -870,7 +870,7 @@
    "path": "web/xr-host.js",
    "ios_sha256": "a44d16058bcd67c53869cdf93e924dd32f98d2c9751a541fd71b375cf0244366",
    "ios_git_blob": "50858f19b2da3ba1ed753579963b83e4e7354e16",
-   "why": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" (the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md."
+   "why": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" (the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md. F-041 (Android first, the same change for iOS: docs/ios-notes/F-041.md): a long press the busy page handled as a tap (the touch manager times its 750 ms between its own handlers) still selects the word and shows the edit menu when the finger's own event times say it was held 750 ms or more (editMenu 'late')."
   }
  ]
 }

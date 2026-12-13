@@ -851,10 +851,12 @@
         window.addEventListener('pointerdown', function (e) {
           if (e.pointerType !== 'touch') return;
           // the first finger starts a new gesture; any other finger down while it lasts makes it a multi-finger one
-          if (e.isPrimary) { downAt = e.timeStamp; upAt = -1; multi = false; } else multi = true;
+          if (e.isPrimary) { downAt = e.timeStamp; upAt = -1; multi = false; late.down(e); } else multi = true;   /*XR-ANDROID*/ // F-041: late.down
         }, opts);
+        window.addEventListener('pointermove', function (e) { if (e.pointerType === 'touch' && e.isPrimary) late.move(e); }, opts);   /*XR-ANDROID*/ // F-041
+        window.addEventListener('pointercancel', function (e) { if (e.pointerType === 'touch' && e.isPrimary) late.cancel(); }, opts);   /*XR-ANDROID*/ // F-041
         window.addEventListener('pointerup', function (e) {
-          if (e.pointerType === 'touch' && e.isPrimary && downAt >= 0) upAt = e.timeStamp;
+          if (e.pointerType === 'touch' && e.isPrimary && downAt >= 0) { upAt = e.timeStamp; late.up(e); }   /*XR-ANDROID*/ // F-041: late.up
         }, opts);
       } else {
         window.addEventListener('touchstart', function (e) {
@@ -866,8 +868,50 @@
         }, opts);
       }
     }
+    /*XR-ANDROID*/ // F-041, Android first (the same change for iOS: docs/ios-notes/F-041.md). The other half of the
+    // rule above: a LONG press the busy page handled late. The touch manager's 750 ms are counted between its own
+    // touch-down and touch-up handlers, so when the page's thread is busy as the finger goes down (a long task, or the
+    // app's UI thread stalled: the CI tablet's 650 ms stall at touch-down in runs 47897201732 and 49163840054), a finger
+    // held 1.3 s reaches it as a ~0.6 s press: a tap - the caret goes to the finger, no menu, no word selected. So the
+    // finger's own times decide here too: a primary finger held still on the document view for 750 ms or more by its
+    // events' timeStamp, whose gesture raised no long press in the engine (take() not called), gets the long press's
+    // result after the engine's own tap has put the caret at the finger: the word under it selected, the edit menu.
+    var late = (function () {
+      var gesture = null;   // {x, y, view, moved, taken} of the primary finger's current gesture
+      var SLOP = 10;        // CSS px a finger may wander and still be held still (the engine's own MoveMinDist is 20)
+      function inView(t) {
+        var v = document.getElementById('id_main_view');
+        return !!t && (t.id === 'id_viewer' || t.id === 'id_viewer_overlay' || (!!v && v.contains(t)));
+      }
+      return {
+        down: function (e) { gesture = { x: e.clientX, y: e.clientY, view: inView(e.target), moved: false, taken: false }; },
+        move: function (e) {
+          if (gesture && (Math.abs(e.clientX - gesture.x) > SLOP || Math.abs(e.clientY - gesture.y) > SLOP)) gesture.moved = true;
+        },
+        cancel: function () { gesture = null; },
+        taken: function () { if (gesture) gesture.taken = true; },
+        up: function (e) {
+          var g = gesture;
+          if (!g || !word || H.editMenu === '0' || !g.view || g.moved || multi) return;
+          var held = upAt - downAt;
+          if (!(held >= 750)) return;
+          var ux = e.clientX, uy = e.clientY;
+          // after every handler of this lift (the engine's touch-end runs after these capture listeners)
+          setTimeout(function () {
+            if (g.taken || g !== gesture || open) return;
+            gesture = null;
+            var m = window.AscCommon && window.AscCommon.global_mouseEvent;
+            if (!m) return;
+            var a = document.getElementById('editor_sdk'), r = a && a.getBoundingClientRect();
+            log('edit menu: a ' + Math.round(held) + ' ms long press reached the engine as a tap (the page was busy) - menu shown');
+            show(ux - (r ? r.left : 0), uy - (r ? r.top : 0), m.X, m.Y);
+          }, 0);
+        }
+      };
+    })();
     function take(data) {
       if (!word || H.editMenu === '0' || !fromTouch()) return false;
+      late.taken();   /*XR-ANDROID*/ // F-041: the engine saw this long press itself
       if (multi) {
         // a pinch / two-finger gesture: no menu, no word selected (see (3) above)
         stats.multi++;
@@ -903,10 +947,13 @@
       try {
         // a press on a selection keeps it (that is "tap on a selection"); otherwise the word under the finger - only
         // when the finger is on text (on blank paper: the caret the right click put at the nearest text, no selection)
-        if (ld && !(ld.IsSelectionUse() && !ld.IsSelectionEmpty()) && onText(api, ld, mx, my) && ld.SelectCurrentWord()) {
+        var had = !!ld && ld.IsSelectionUse() && !ld.IsSelectionEmpty(), on = null, picked = null;   /*XR-ANDROID*/ // F-041: why no word (log below)
+        if (ld && !had && (on = onText(api, ld, mx, my)) && (picked = ld.SelectCurrentWord())) {
           ld.UpdateSelection(); ld.UpdateInterface();
         }
         sel = !!ld && ld.IsSelectionUse() && !ld.IsSelectionEmpty();
+        // F-041 (CI run 49145293818): a long press on a word once gave the menu with no word selected; say why
+        if (!sel) log('edit menu: no selection - had=' + had + ' onText=' + on + ' word=' + picked + ' at ' + Math.round(mx) + ',' + Math.round(my));   /*XR-ANDROID*/
       } catch (e) { log('edit menu: select word', e && e.message || e); }
       // web view points: the menu's point is relative to the editor area (#editor_sdk, where the desktop menu is
       // placed), the editor area to this frame, the frame to the app's page (which never scrolls)

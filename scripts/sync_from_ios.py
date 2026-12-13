@@ -62,7 +62,11 @@ ADAPTED = {
                                "(F-005 part 2: right-to-left tables drawn mirrored).",
     "web/xr-host.js": "Android first, marked /*XR-ANDROID*/ (F-015): while editing, the status bar's \"Page X of Y\" "
                       "(the phone's page pill) names the page on screen after a scroll, not the caret's page (pillFollow, "
-                      "after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md.",
+                      "after readWatch; started in readOpen). The same change for iOS: docs/ios-notes/F-015.md."
+                      " F-041 (Android first, the same change for iOS: docs/ios-notes/F-041.md): a long press the busy page"
+                      " handled as a tap (the touch manager times its 750 ms between its own handlers) still selects the"
+                      " word and shows the edit menu when the finger's own event times say it was held 750 ms or more"
+                      " (editMenu 'late').",
     "web/xr-contract.json": "Android first (F-015): the engine members pillFollow in web/xr-host.js relies on "
                             "(WordControl.OnScroll, m_dScrollY, m_nZoomValue), 'why' marked XR-ANDROID.",
 }
