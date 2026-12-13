@@ -37,6 +37,9 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
     @Volatile private var localSession = false
     private val startChecked = AtomicBoolean(false)
 
+    /** One lock for every change of the session (token, storage, published state): see [refresh]. */
+    private val session = Any()
+
     /** Work that must outlive a screen (the start check survives rotation and the activity going away). */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -169,21 +172,36 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
     suspend fun refresh() {
         val t = token ?: return
         if (localSession) return                       // the local test session never reaches xrero.com
+        // The answer may come up to 25 s later: it counts only for the session it was asked for. A sign-out, a
+        // deleted account or another sign-in in the meantime must not be undone (stored again, wall lifted) or
+        // signed out by it (review round 2).
         try {
             val r = post(AccountApi.VALIDATE, mapOf("token" to t))
-            val now = _state.value.info
-            remember(
-                t,
-                AccountInfo(
-                    name = r.optString("name").ifEmpty { now?.name.orEmpty() },
-                    email = r.optString("email").ifEmpty { now?.email.orEmpty() },
-                    plan = r.optString("plan").ifEmpty { "free" },
-                ),
-            )
+            synchronized(session) {
+                if (token != t || localSession) {
+                    Log.i(TAG, "refresh: answer for a session that is gone, ignored")
+                    return
+                }
+                val now = _state.value.info
+                remember(
+                    t,
+                    AccountInfo(
+                        name = r.optString("name").ifEmpty { now?.name.orEmpty() },
+                        email = r.optString("email").ifEmpty { now?.email.orEmpty() },
+                        plan = r.optString("plan").ifEmpty { "free" },
+                    ),
+                )
+            }
         } catch (e: HttpFailure) {
             if (e.status == 401 || e.status == 403) {
-                Log.i(TAG, "refresh: ${e.status}, signing out")
-                signOut(if (e.status == 403) AccountNotice.DISABLED else AccountNotice.EXPIRED)
+                synchronized(session) {
+                    if (token != t) {
+                        Log.i(TAG, "refresh: ${e.status} for a session that is gone, ignored")
+                        return
+                    }
+                    Log.i(TAG, "refresh: ${e.status}, signing out")
+                    signOut(if (e.status == 403) AccountNotice.DISABLED else AccountNotice.EXPIRED)
+                }
             }
         } catch (e: AccountException) {
             // no connection or a server hiccup: keep the stored account
@@ -197,10 +215,12 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
 
     /** Sign out (the user's own, or [notice]: why the account went away). The wall covers Home and any editor. */
     fun signOut(notice: AccountNotice? = null) {
-        localSession = false
-        token = null
-        store.clear()
-        publish(AccountState(info = null, notice = notice))
+        synchronized(session) {
+            localSession = false
+            token = null
+            store.clear()
+            publish(AccountState(info = null, notice = notice))
+        }
         Log.i(TAG, "signed-out" + (notice?.let { " ($it)" } ?: ""))
     }
 
@@ -252,16 +272,20 @@ class XreroAccount(private val api: AccountApi, private val store: AccountStore)
     }
 
     private fun remember(t: String, info: AccountInfo) {
-        token = t
-        if (!localSession) store.save(StoredAccount(t, info))
-        publish(AccountState(info, notice = null, local = localSession))
+        synchronized(session) {
+            token = t
+            if (!localSession) store.save(StoredAccount(t, info))
+            publish(AccountState(info, notice = null, local = localSession))
+        }
     }
 
     private suspend fun finishSignIn(r: JSONObject, email: String) {
         val t = r.optString("token")
         if (t.isEmpty()) throw AccountException(AccountProblem.GENERIC, 200, "no token")
-        localSession = false
-        remember(t, AccountInfo(r.optString("name"), email.lowercase(Locale.ROOT), "free"))
+        synchronized(session) {
+            localSession = false
+            remember(t, AccountInfo(r.optString("name"), email.lowercase(Locale.ROOT), "free"))
+        }
         Log.i(TAG, "signed-in")
         refresh()
     }
