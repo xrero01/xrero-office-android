@@ -229,7 +229,7 @@ def clipboard(eo, res):
         line(False, "clipboard test ran (engine-results-clipboard.json)")
         return
     # every case must report (a crash part-way through the class leaves the later cases without results)
-    cases = ["%s_%s" % (k, l) for k in ("word", "cell", "slide", "pdf", "longpress") for l in ("en", "ar")]
+    cases = ["%s_%s" % (k, l) for k in ("word", "cell", "slide", "pdf", "longpress", "longpressbusy") for l in ("en", "ar")]
     missing = [c for c in cases if not isinstance(cb.get(c), dict)]
     line(not missing, "clipboard: all %d cases reported" % len(cases), ("missing: " + ", ".join(missing)) if missing else "")
     for case in sorted(k for k, v in cb.items() if isinstance(v, dict) and "failures" in v):
