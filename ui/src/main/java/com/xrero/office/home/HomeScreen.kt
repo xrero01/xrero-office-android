@@ -823,7 +823,7 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
         ) {
             Box(contentAlignment = Alignment.Center) { KindIcon(entry.kind, 56.dp) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = XrSpace.s)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = XrSpace.s - 2.dp)) {
             // The name and detail under the card open the file too, as the whole cell does on iOS (real-user run
             // 47884478505, tablet B10: a tap on the name opened nothing). TalkBack keeps ONE stop per file - the card,
             // which carries the same label - so this column's semantics (and its click action) are cleared: the
@@ -834,7 +834,10 @@ private fun GridItem(entry: RecentEntry, a: HomeActions, arabic: Boolean) {
                     .testTag(HomeTags.RECENT_GRID_CAPTION)
                     .clearAndSetSemantics { }
                     .clip(XrShape.Control)
-                    .openable(enabled = !a.busy, hint = hint) { a.openRecent(entry) },
+                    .openable(enabled = !a.busy, hint = hint) { a.openRecent(entry) }
+                    // inside the clip: text flush with the 12 dp rounded edge lost its first (EN) or last (AR) glyph
+                    // to the corners (review round 2, tablet ui-screenshots); the Row's top padding gives back the 2 dp
+                    .padding(horizontal = XrSpace.xs, vertical = 2.dp),
             ) {
                 Text(
                     isolate(entry.baseName),
