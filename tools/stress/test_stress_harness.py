@@ -222,5 +222,26 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(json.loads(js.read_text(encoding="utf-8")), [])
 
 
+    def test_xfail_is_counted_listed_and_never_a_failure(self):
+        """F-002 part 2b: the kill-1s 'ON_STOP save' check is XFAIL (a known ledger finding): it has its own
+        column and section, it is not a PASS, and it is not written to the failures json."""
+        root = pathlib.Path(tmpdir(self))
+        d = root / "stress-out-api36-lifecycle" / "api36-lifecycle"
+        d.mkdir(parents=True)
+        (d / "results.json").write_text(json.dumps({"api": "36", "suite": "lifecycle", "series": {}, "results": [
+            {"scenario": "3-background-kill-1s", "check": "no data loss", "status": "PASS", "detail": "", "shots": []},
+            {"scenario": "3-background-kill-1s", "check": "the ON_STOP save wrote the typed text before the app went away",
+             "status": "XFAIL", "detail": "F-002 part 2b", "shots": []}]}), encoding="utf-8")
+        md, js = root / "s.md", root / "f.json"
+        p = subprocess.run([sys.executable, str(HERE / "summarize.py"), str(root), "--md", str(md), "--json", str(js)],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        text = md.read_text(encoding="utf-8")
+        self.assertIn("| INFO | XFAIL | folder |", text)
+        self.assertIn("| 36 | lifecycle | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", text)  # ... BLOCKED SKIP INFO XFAIL
+        self.assertIn("## XFAIL", text)
+        self.assertIn("3-background-kill-1s / the ON_STOP save wrote the typed text", text)
+        self.assertEqual(json.loads(js.read_text(encoding="utf-8")), [])
+
 if __name__ == "__main__":
     unittest.main()

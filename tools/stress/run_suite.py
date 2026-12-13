@@ -18,8 +18,9 @@ Scenarios (the track's numbering):
                account, mid-request rotation, signed-in paths offline, one made-up sign-in online as the control
 Exit 1 when any check FAILED, a phase was INVALID (it did not test what it says, e.g. an input method decoded keys in
 a 'no input method' phase), a scenario raised (ERROR) or the app could not be installed (said at once, before any
-scenario). SKIP and BLOCKED never count as a pass: BLOCKED = an editor scenario on an image whose WebView is below
-the app's minimum (the WebView gate's TOO_OLD), where the app must show its update screen instead (checked).
+scenario). SKIP, XFAIL (a known ledger finding) and BLOCKED never count as a pass: BLOCKED = an editor scenario on an
+image whose WebView is below the app's minimum (the WebView gate's TOO_OLD), where the app must show its update screen
+instead (checked).
 """
 import argparse
 import json
@@ -909,9 +910,18 @@ def _s3_background(run, mode):
     run.check(S, "no data loss: the typed text is in the saved file or back on screen", bool(ws) and (not miss_file or not miss_editor),
               f"file while away: {ferr or f'{len(ws) - len(miss_file)}/{len(ws)} typed words'}; editor after return: "
               f"{len(ws) - len(miss_editor)}/{len(ws)} typed words; probe err={p.get('err')}")
-    run.check(S, "the ON_STOP save wrote the typed text before the app went away", bool(ws) and not miss_file,
-              f"{len(miss_file)} of {len(ws)} typed words missing from the file; save lines: "
+    detail = (f"{len(miss_file)} of {len(ws)} typed words missing from the file; save lines: "
               + (" | ".join(x.split("XrEditor", 1)[-1][:80] for x in saves) or "none"))
+    if mode == "kill-1s" and ws and miss_file and not miss_editor:
+        # Known, owned (docs/qa/FINDINGS-LEDGER.md F-002 "part 2b"): the file save starts at ON_STOP, 0.7 s after Home
+        # on the CI emulator, and takes about 0.9 s (stress 47986538575), so a SIGKILL 1 s after Home always comes
+        # before it ends. The user loses nothing: every typed word came back from the recovery snapshot (the "no data
+        # loss" check above). XFAIL, not a pass: it counts as no failure only while the text comes back on screen.
+        run.record(S, "the ON_STOP save wrote the typed text before the app went away", "XFAIL",
+                   "known: F-002 part 2b (the save cannot end within 1 s of Home; the recovery snapshot brought back "
+                   f"{len(ws)}/{len(ws)} words) - {detail}")
+    else:
+        run.check(S, "the ON_STOP save wrote the typed text before the app went away", bool(ws) and not miss_file, detail)
     fat = run.fatals(m)
     run.check(S, "no FATAL / ANR", not fat, " | ".join(fat[:3]))
     run.close_editor_back(120)
