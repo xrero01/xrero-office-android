@@ -58,8 +58,9 @@ class HostBridge(private val host: Host) {
         /** A pre-warmed page asks for its document ([EditorWarmup]); every other page never asks: no document. */
         fun warm(done: (answer: JSONObject?) -> Unit) = done(null)
 
-        /** Is the page in a visible window (its frames are drawn)? Pages without a screen: false. */
-        fun inWindow(done: (Boolean) -> Unit) = done(false)
+        /** Is the page in a visible window (its frames are drawn)? No default (as 'snapshot', fix/warm-page): every
+         *  host answers it itself, so a host that forwards commands cannot silently answer for its editor. */
+        fun inWindow(done: (Boolean) -> Unit)
     }
 
     /** base64 parts per (frame, message id) while a fallback transfer is in flight */
