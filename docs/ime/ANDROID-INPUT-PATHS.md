@@ -125,9 +125,14 @@ the font loader replays only the field's text. Enters (Chromium turns the keyboa
 Enters after the Arabic sentence. The layer holds such key presses and input events in order (consecutive input
 events folded to one: the field is read when it is handled) and passes them to the same handlers once the engine is
 free, every 30 ms, waiting again if a replayed key starts another long action. A keyboard's text (keyCode 229) is not
-held: it is read from the field. Limit: text typed after a held key within the same busy window can reach the
-document before that key. Tests: `scripts/engine/input_layer_test.js` (node, checks job) and
-`EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost` (a long action started on purpose in the shipped editor).
+held: it is read from the field. Each held event keeps the field's value of its time; when an input event was held
+after a held key (text typed after a key within the same busy window), the replay shows the engine each event's own
+value, carried over onto what the engine left in the field after each replayed event (an Enter empties it, the
+context refill puts the words before the caret back), and the field ends with the keyboard's text. Without that, text
+typed after a held key reached the document before it (build run 49086375011, API 36 tablet, EngineSpikeTest#b EN
+round 2: "مرحبا بالعالمBold" before the five Enters). Tests: `scripts/engine/input_layer_test.js` (node, checks job),
+`EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost` (a long action started on purpose in the shipped editor) and
+`EngineSpikeTest#m4_textTypedAfterAHeldKeyInTheSameBusyWindowStaysAfterIt`.
 
 It reads the document only through what the engine exports: `AscWord.ParaRun`, `AscWord.ParaMath`,
 `AscWord.Paragraph` and the run elements' own `IsText` / `IsSpace` / `IsTab` / `IsBreak` / `GetCodePoint`. The

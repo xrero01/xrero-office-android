@@ -40,7 +40,12 @@
  *     -> those events are held, in order, and replayed through the same handlers once the engine is free again
  *        (after its own replay). Nothing changes while the engine is not busy. An event that comes after the engine
  *        is free but before the replay ran first replays what was held, so a held Enter stays before the next word
- *        (build run 47989100778, API 36 tablet: "Bold" landed before the four held Enters).
+ *        (build run 47989100778, API 36 tablet: "Bold" landed before the four held Enters). Text typed after a held
+ *        key in the same busy window stays after it: each held event keeps the field's value of its time, and the
+ *        replay shows the engine that value (moved onto what the engine left in the field after each replayed event),
+ *        not the field's final text (build run 49086375011, API 36 tablet, typing-safety EN round 2: the five Enters
+ *        and the word "Bold" all came while the first Arabic letter loaded its font, and "Bold" was typed first:
+ *        "مرحبا بالعالمBold", "", "", "", "", "").
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
  * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word, fix 4
@@ -250,15 +255,26 @@
   }
 
   // ---- fix 4: what arrived while the engine was busy, in order: {input: event type} or a key ({keyCode, ...})
-  var held = [], heldCtx = null, heldTimer = 0, replaying = false;
+  // mixed: an input event was held after a held key (the field's final text holds the text typed after that key, so
+  // the replay shows the engine each event's own field value instead - see replayLoop)
+  var held = [], heldCtx = null, heldTimer = 0, replaying = false, mixed = false;
   function busy(t) {
     try { return !!(t.Api && typeof t.Api.isLongAction === 'function' && t.Api.isLongAction()); } catch (e) { return false; }
   }
+  function area(t) { try { return String(t.getAreaValue()); } catch (e) { return null; } }
+  function setArea(t, v) { try { t.setAreaValue(v); return true; } catch (e) { fail('replay field', e); return false; } }
   function hold(t, item) {
     var last = held[held.length - 1];
+    item.area = area(t);                                               // the field as it is when the event came
     // the field's text is read when an input event is handled: of several input / update events in a row one is enough
-    if (item.input && last && last.input === item.input && (item.input === 'input' || item.input === 'compositionupdate')) return;
+    if (item.input && last && last.input === item.input && (item.input === 'input' || item.input === 'compositionupdate')) {
+      last.area = item.area;                                           // ... read as it is at the last of them
+      return;
+    }
     if (held.length >= 200) return;                                    // an engine that never frees: keep memory bounded
+    if (item.input && !mixed) {
+      for (var i = 0; i < held.length; i++) if (!held[i].input) { mixed = true; break; }
+    }
     held.push(item);
     heldCtx = t;
     X.stats.held++;
@@ -277,19 +293,37 @@
   function noop() {}
   // Runs when the engine is free again - after its own replay of the field's text, which it makes in the same task
   // that ends the long action - through the same handlers, as if the events came now. Typed text (input events) is
-  // always typed by then: an Enter held after it lands after it; only text typed after a held key in the same busy
-  // window comes before that key (the field holds no order).
+  // always typed by then: an Enter held after it lands after it. Text typed after a held key in the same busy window
+  // (mixed) would come before that key, as the field holds no order: then each event is replayed with the field's
+  // value of its own time, and whatever the engine does to the field while handling it (an Enter empties it and the
+  // context refill puts the words before the caret back) is carried over to the values of the events still held.
   function replayHeld() {
     heldTimer = 0;
     if (replaying) return;
     replaying = true;
     try { replayLoop(); } finally { replaying = false; }
   }
+  // v began with from: the same text after to (null when it did not)
+  function moved(v, from, to) {
+    return v != null && from != null && to != null && v.substr(0, from.length) === from ? to + v.substr(from.length) : null;
+  }
   function replayLoop() {
     var t = heldCtx;
+    var live = mixed && t ? area(t) : null;                            // the field as the keyboard left it
+    try { replayItems(t, live === null ? null : { v: live }); }
+    finally {
+      if (!held.length) mixed = false;
+    }
+  }
+  function replayItems(t, live) {
     while (t && held.length) {
-      if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
+      if (busy(t)) {                                                   // still busy, or a replayed key made it busy
+        if (live && area(t) !== live.v) setArea(t, live.v);            // the keyboard's text back while it waits
+        heldTimer = setTimeout(replayHeld, 30);
+        return;
+      }
       var it = held.shift();
+      if (live && it.area != null && area(t) !== it.area && !setArea(t, it.area)) live = null;
       try {
         if (it.input) {
           t.onInput({ type: it.input, preventDefault: noop, stopPropagation: noop });
@@ -306,7 +340,19 @@
         }
         X.stats.replayed++;
       } catch (e) { fail('replay', e); }
+      if (live && it.area != null) {
+        var now = area(t);
+        if (now !== it.area) {                                         // the engine changed the field (Enter: emptied)
+          for (var i = 0; i < held.length; i++) {
+            var m = moved(held[i].area, it.area, now);
+            if (m !== null) held[i].area = m;
+          }
+          var lv = moved(live.v, it.area, now);
+          if (lv === null) live = null; else live.v = lv;              // no common start: as before (the field as it is)
+        }
+      }
     }
+    if (live && area(t) !== live.v) setArea(t, live.v);               // the field ends as the keyboard expects it
   }
 
   function recompose(t, e) {
