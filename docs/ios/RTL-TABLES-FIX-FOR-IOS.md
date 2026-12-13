@@ -157,6 +157,10 @@ sdkjs 9.4 has no right-to-left table layout (no `BidiVisual` / `IsRtl` in `v20/s
 round-1 CI run, the screenshots of the fixed and the unpatched editor are pixel-identical. «المنتج» is in the leftmost
 column of `rtl_table.docx` in both.
 
+Android spike (7 Dec 2026, branch `spike/rtl-table-layout`): a build-time patch run after part 1,
+`scripts/patch_rtl_table_layout.py`, with no sdkjs rebuild. Design, edits, known limits and how to apply it on iOS:
+`docs/ios-notes/F-005-part2.md`.
+
 The fix belongs in the sdkjs source:
 
 * When the compiled `Pr.BidiVisual` is true, the `CTable` layout must mirror the grid columns and swap the left and
