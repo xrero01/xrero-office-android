@@ -119,6 +119,51 @@ class LifecycleTest {
     @Test
     fun a3_homeSnapshotInAPreWarmedEditor() = homeSnapshot("a3", "en", "xr-life-home-warm", "Kept from the warm page", warm = true)
 
+    /**
+     * F-002 part 2b (stress 49146802420, API 36, 3-background-kill-1s: "file while away: 0/40 typed words", "save
+     * lines: none"; the words came back only through the crash-recovery snapshot). Leaving with Home, the save must
+     * start at ON_PAUSE: ON_STOP comes 0.35 - 0.7 s later (engine run 49258713718: +362 ms; stress logcat: +699 ms) and
+     * a process ended about 1 s after Home had not started writing the file. Before that save the page serializes its
+     * document at most once: the snapshot asked at top-resumed lost is not asked again at ON_PAUSE ~60 ms later (stress
+     * logcat: two "snapshot ...: sent 245938" 400 ms apart, the ON_STOP save queued behind both).
+     */
+    @Test
+    fun a4_homeTheSaveStartsAtThePause() {
+        val text = "Saved from the pause"
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-home-pause")
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            Life.focusEditor(d)
+            Life.commit(d, "life-home-pause", text)
+            Life.waitFirstParagraph(d, text)
+            val from = d.log().size
+            Kit.shell("input keyevent KEYCODE_HOME")
+            val saved = runCatching { d.waitLog(Regex("^saved to the document:"), from, 60_000) }.isSuccess
+            val lines = d.log().drop(from)
+            val tagged = lines.filter { it.contains("sav") || it.contains("snapshot") }
+            Results.put("homePause.lines", JSONArray(tagged))
+            d.keepFile("xr-life-home-pause.docx")
+            Life.back(d)
+            val first = lines.firstOrNull { it.startsWith("background save (") }
+            assertTrue(
+                "leaving with Home: the save starts at ON_PAUSE, not only at ON_STOP: first background save '$first'; " +
+                    "lines: $tagged",
+                first != null && first.contains("(pause)"),
+            )
+            val start = lines.indexOfFirst { it.startsWith("save start") }
+            val serialized = lines.take(if (start < 0) lines.size else start)
+                .count { Regex("^snapshot \\([^)]*\\): sent \\d+").containsMatchIn(it) }
+            assertTrue(
+                "before the save starts the page serializes its document at most once (a second snapshot delays the " +
+                    "save): $serialized; lines: $tagged",
+                serialized <= 1,
+            )
+            assertTrue("the save wrote the file: $tagged", saved)
+            assertEquals("the file after Home", text, Life.docxText(f))
+        }
+    }
+
     private fun homeSnapshot(key: String, lang: String, name: String, text: String, warm: Boolean = false) {
         val f = Kit.blank(OfficeKind.WORD, lang, name)
         Ime.select()
