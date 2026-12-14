@@ -172,7 +172,7 @@ object EditorWarmup {
         val t0 = SystemClock.elapsedRealtime()
         val ctx = MutableContextWrapper(activity)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)   // as EditorEngine.createWebView
-        val w = PerfTrace.webView { WebView(ctx) }
+        val w = PerfTrace.webView { EditorWebView(ctx) }              // as EditorEngine.createWebView (F-011)
         EditorEngine.configure(w, theme)
         // the renderer as important as the app while it is on screen (Home); the editor screen sets its own policy
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)

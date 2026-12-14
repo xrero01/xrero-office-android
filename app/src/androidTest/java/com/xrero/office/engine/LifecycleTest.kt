@@ -64,6 +64,8 @@ import kotlin.concurrent.thread
  *      chrome), the window left touch mode (h1), the focus released from the WebView in keyboard mode (h2). Before the fix
  *      the editor's WebView never took the window's focus by itself: the first typing key gave it to the first
  *      focusable of the window, the bar's Back button, whose SPACE key-up closed the editor (run 47762374837);
+ *  (h5, h6) F-011, the 'KK22' of (h): a keyboard that answers a key after Android's 2.5 s wait (the key then goes to
+ *      the app as well) - each key typed once, whether the keyboard then types it itself (h5) or leaves it (h6);
  *  (i) back from Overview within ~300 ms, 48 words typed and one keyboard Paste at once: none lost (a save running
  *      there would drop them - sdkjs ignores input during a long action). i2: the same in Arabic;
  *  (j) leaving again while a save of the first leave still runs: the edit made in between reaches the file;
@@ -720,6 +722,73 @@ class LifecycleTest {
         }
     }
 
+    // ------------------- (h5, h6) F-011: a key the keyboard answers after Android stopped waiting for it, typed once
+
+    /**
+     * (h5) F-011, the 'KK22' of build 49178052359 (job 151288024913, LifecycleTest#h with Gboard, 0 stale drops): during
+     * the rotate / fold storm Android killed Gboard ("ANR in com.google.android.inputmethod.latin ... bg anr", 00:03:29)
+     * and the new Gboard process was still starting when `input text K22 ` came. Android waits 2.5 s for the keyboard to
+     * answer each key event ("Timeout waiting for IME to handle input event after 2500 ms", 00:03:36.037, the K of K22,
+     * "spent 2504ms processing KeyEvent"), then gives the key to the app; the editor's page typed the K, and the keyboard,
+     * once it caught up, typed the same K through its input connection: 'KK22'. Here the test keyboard answers every
+     * typing key 3 s late and types it itself (ScriptIme ACTION_KEYS commit), deterministically: each key must be in the
+     * document once (before the fix: every character twice).
+     */
+    @Test
+    fun h5_aKeyTheKeyboardTypesLateIsTypedOnce() = lateKeyboard("h5", commit = true)
+
+    /**
+     * (h6) The other answer a late keyboard can give: it leaves the key to the app (ScriptIme ACTION_KEYS decline), so
+     * the key Android handed to the app after its 2.5 s wait is the only one - it must be typed, once, in order (a fix
+     * for h5 must not drop it). Passes before the fix too.
+     */
+    @Test
+    fun h6_aKeyTheKeyboardDeclinesLateIsTypedOnce() = lateKeyboard("h6", commit = false)
+
+    private fun lateKeyboard(key: String, commit: Boolean) {
+        val name = "xr-life-late-$key"
+        val f = Kit.blank(OfficeKind.WORD, "en", name)
+        Ime.select()
+        try {
+            Kit.open(f, "en").use { d ->
+                d.waitReady()
+                Life.focusEditor(d)
+                Thread.sleep(1500)                                   // the focus's own connection calls are over
+                val set = Ime.slowKeys(LATE_KEY_MS, commit)
+                assertTrue("test keyboard: slow keys not set: $set", set.optInt("keyStallMs") == LATE_KEY_MS)
+                val text = "K1 K2"
+                val t0 = SystemClock.uptimeMillis()
+                val sent = Life.keys(d, text)
+                val ms = SystemClock.uptimeMillis() - t0
+                val ime = Ime.ping()                                 // its counts (KEYS resets them) ...
+                Ime.slowKeys(0, true)                                // ... then the keyboard back to normal
+                var paras = emptyList<String>()
+                runCatching {
+                    Kit.waitFor("'$text' in the document", 20_000, 300) {
+                        paras = Life.paras(d.jsJson(Doc.WORD_PROBE)); paras.firstOrNull() == text
+                    }
+                }
+                Thread.sleep(3000)                                   // a late second copy would come now
+                paras = Life.paras(d.jsJson(Doc.WORD_PROBE))
+                val r = JSONObject().put("answer", if (commit) "commit" else "decline").put("stallMs", LATE_KEY_MS)
+                    .put("keysSent", sent).put("ms", ms).put("paras", JSONArray(paras)).put("ime", ime)
+                    .put("lateKeyLines", JSONArray(d.log().filter { it.contains("late key") }.takeLast(20)))
+                Results.put("late_$key", r)
+                Kit.screenshot(name)
+                d.save()
+                val saved = Life.docxText(d.keepFile("$name.docx"))
+                r.put("saved", saved)
+                Results.put("late_$key", r)
+                assertTrue("precondition: the test keyboard answered no key late: $r".take(4000), ime.optInt("keysStalled") >= 5)
+                assertEquals("F-011: keys the keyboard answered ${LATE_KEY_MS} ms late (${if (commit) "and typed itself" else "and left to the app"}): " +
+                    "each must be typed once, in order; $r".take(4000), text, paras.firstOrNull())
+                assertEquals("the saved file", text, saved)
+            }
+        } finally {
+            runCatching { Ime.slowKeys(0, true) }
+        }
+    }
+
     // --------------------------------------------- (h3) F-011: a tap on the focused page keeps the keyboard's connection
 
     /**
@@ -1019,6 +1088,9 @@ class LifecycleTest {
         /** words typed while the screen rotates / folds (the stress run typed 48) */
         const val WORDS = 48
 
+        /** h5 / h6: how late the test keyboard answers a key (Android waits 2.5 s, InputMethodManager) */
+        const val LATE_KEY_MS = 3000
+
         /** the editor log lines of the close diagnostics (EditorActivity / EditorEngine / xr-bridge-android.js) */
         val CLOSE_DIAGNOSTICS = listOf("close", "leave", "page command", "keys", "account")
 
@@ -1117,9 +1189,10 @@ object Life {
     }
 
     /** the class name of the view that has the editor window's focus ("none" when no view has it) */
-    fun focusName(d: Doc): String = d.main { it.currentFocus?.javaClass?.simpleName ?: "none" }
+    fun focusName(d: Doc): String =
+        d.main { it.currentFocus?.let { v -> if (v is android.webkit.WebView) WEB_VIEW else v.javaClass.simpleName } ?: "none" }
 
-    /** the editor's page (android.webkit.WebView) and the chrome (Compose's host view), as [focusName] names them */
+    /** the editor's page (an android.webkit.WebView: EditorWebView) and the chrome (Compose's host view), as [focusName] names them */
     const val WEB_VIEW = "WebView"
     const val COMPOSE_VIEW = "AndroidComposeView"
 
