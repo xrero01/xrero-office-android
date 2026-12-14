@@ -223,10 +223,10 @@ class EditorEngine(
 
     // ---- F-002 round 2: the unsaved edits on disk ([RecoveryStore]) - a snapshot of the page's own bytes when the
     // screen loses the front (no save there: a save blocks the editor's input while it runs), reopened by the next
-    // editor of the document after the process died. Only for a Word document that is a FILE ([RecoveryStore.eligible]:
-    // its length + time tell whether the file changed since the snapshot; a content:// document has no such stamp, so
-    // a snapshot of it could silently bring an old version back over a newer one made elsewhere). Every other document
-    // keeps the ON_STOP save alone, as before.
+    // editor of the document after the process died. Only for a Word document, spreadsheet or presentation that is a
+    // FILE ([RecoveryStore.eligible]: its length + time tell whether the file changed since the snapshot; a content://
+    // document has no such stamp, so a snapshot of it could silently bring an old version back over a newer one made
+    // elsewhere). PDFs and content:// documents keep the ON_STOP save alone, as before.
     private val recovery: RecoveryStore? = RecoveryStore.keysOf(document)
         .takeIf { it.isNotEmpty() && RecoveryStore.eligible(document.file, document.kind) }
         ?.let { RecoveryStore(activity.filesDir, it) }

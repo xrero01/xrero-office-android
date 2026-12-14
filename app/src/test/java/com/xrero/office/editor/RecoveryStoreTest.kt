@@ -29,15 +29,18 @@ class RecoveryStoreTest {
     private val now get() = System.currentTimeMillis()
 
     @Test
-    fun onlyAWordDocumentThatIsAFileGetsSnapshots() {
+    fun onlyAnOfficeDocumentThatIsAFileGetsSnapshots() {
         // a content:// document (no file, no stamp): a snapshot of it would be reopened even after the document changed
         // elsewhere (find cannot tell), and the ON_STOP save would then write the old version over the new one
         assertFalse("content:// Word document", RecoveryStore.eligible(null, OfficeKind.WORD))
         val f = doc()
         assertTrue("a Word file", RecoveryStore.eligible(f, OfficeKind.WORD))
         assertFalse("a PDF file", RecoveryStore.eligible(f, OfficeKind.PDF))
-        assertFalse("a spreadsheet file", RecoveryStore.eligible(f, OfficeKind.CELL))
-        assertFalse("a presentation file", RecoveryStore.eligible(f, OfficeKind.SLIDE))
+        // F-002 part 2b (round 7): spreadsheets and presentations get the same snapshot as Word (LifecycleKillTest b5 / b6)
+        assertTrue("a spreadsheet file", RecoveryStore.eligible(f, OfficeKind.CELL))
+        assertTrue("a presentation file", RecoveryStore.eligible(f, OfficeKind.SLIDE))
+        assertFalse("content:// spreadsheet", RecoveryStore.eligible(null, OfficeKind.CELL))
+        assertFalse("content:// presentation", RecoveryStore.eligible(null, OfficeKind.SLIDE))
         // what find does with a stampless snapshot: it is reopened whatever the document holds now (why content://
         // documents get none)
         val keys = listOf("uri:content://com.example.docs/document/42")

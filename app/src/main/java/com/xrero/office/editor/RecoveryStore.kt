@@ -192,14 +192,17 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
         const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
         /**
-         * Whether an editor keeps snapshots of a document at all (integrate/rc3): only a Word document that is a FILE
-         * (the app's own documents, the direct ways in). A file's length + time tell whether it changed since a
-         * snapshot ([find] drops a stale one); a content:// document has no such stamp, so its snapshot could silently
-         * bring an old version back over a newer one made elsewhere (a cloud document edited on another device) and
-         * the next ON_STOP save would write it there. Spreadsheets, presentations and PDFs: the reopen path is proven
-         * for Word only (LifecycleKillTest). All of these keep the ON_STOP save alone, as before.
+         * Whether an editor keeps snapshots of a document at all: a Word document, a spreadsheet or a presentation that
+         * is a FILE (the app's own documents, the direct ways in). A file's length + time tell whether it changed since
+         * a snapshot ([find] drops a stale one); a content:// document has no such stamp, so its snapshot could
+         * silently bring an old version back over a newer one made elsewhere (a cloud document edited on another
+         * device) and the next ON_STOP save would write it there. Spreadsheets and presentations since F-002 part 2b
+         * (round 7): the page's snapshot and reopen path is the same for the three editors (Editor.bin XLSY / PPTY,
+         * asc_nativeGetFile3, xr-bridge-android.js cfg.restore), proven by LifecycleKillTest b5 / b6 - before, their
+         * edits not yet written by the ON_STOP save were lost when the process ended ~1 s after Home. PDFs and
+         * content:// documents keep the ON_STOP save alone, as before.
          */
-        fun eligible(file: File?, kind: OfficeKind): Boolean = file != null && kind == OfficeKind.WORD
+        fun eligible(file: File?, kind: OfficeKind): Boolean = file != null && kind != OfficeKind.PDF
 
         /** the names an editor of [doc] is found by again after the process died (none: no snapshots for it) */
         fun keysOf(doc: EditorDocument): List<String> =
