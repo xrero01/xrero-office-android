@@ -48,6 +48,11 @@ if compgen -G "$ROOT/web-android/*.js" >/dev/null; then cp "$ROOT"/web-android/*
 # scripts/patch_rtl_table_layout.py (after part 1, which it needs; anchors must match exactly, or the build fails).
 # For iOS / Windows: docs/ios-notes/F-005-part2.md
 "$PY" "$ROOT/scripts/patch_rtl_table_layout.py" "$OUT/editors"
+# Android (F-042): in a right-to-left (Arabic) sheet the touch selection handles sit on the selected cell (they were
+# drawn and hit-tested at its mirror image, so a second tap could select the neighbour and the typed text went there).
+# scripts/patch_rtl_sheet_touch.py edits cell/sdk-all.js of this copy (anchor must match exactly once, or the build
+# fails). For iOS / Windows: docs/ios-notes/F-042.md
+"$PY" "$ROOT/scripts/patch_rtl_sheet_touch.py" "$OUT/editors"
 # The Windows build paints its modern-theme header in the Office kind colours with white text
 # (/*XR-HEADER*/ ... /*XR-HEADER-END*/ in each editor's app.css). The phone / tablet chrome is neutral, with Xrero's
 # own kind accents (xr-host.js neutralChrome) - drop that block from this bundle only; Windows is unchanged.
@@ -68,6 +73,7 @@ test -f "$OUT/editors/web-apps/apps/documenteditor/main/index.html"
 test -f "$OUT/editors/sdkjs/word/sdk-all-min.js"
 "$PY" "$ROOT/scripts/patch_rtl_tables.py" --verify "$OUT/editors"
 "$PY" "$ROOT/scripts/patch_rtl_table_layout.py" --verify "$OUT/editors"
+"$PY" "$ROOT/scripts/patch_rtl_sheet_touch.py" --verify "$OUT/editors"
 test -f "$OUT/editors/web-apps/apps/pdfeditor/main/index.html"         # PDF editor (packages from 20.0.10 on)
 test -f "$OUT/editors/sdkjs/pdf/src/engine/drawingfile.wasm"
 test -f "$OUT/templates/en/new.docx" && test -f "$OUT/templates/ar/new.docx"

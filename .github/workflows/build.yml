@@ -162,6 +162,7 @@ jobs:
           set -euo pipefail
           python3 scripts/test_patch_rtl_tables.py
           python3 scripts/test_patch_rtl_table_layout.py
+          python3 scripts/test_patch_rtl_sheet_touch.py
           node scripts/engine/x2t_bidi_visual_test.js vendor/x2t-wasm/x2t.js web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/cv.docx
           python3 scripts/engine/make_rtl_direction_corpus.py "$RUNNER_TEMP/f005-direction-corpus"
           python3 scripts/engine/table_direction.py --kept web/templates/ar/gallery/minutes.docx web/templates/ar/gallery/minutes.docx
@@ -300,6 +301,20 @@ jobs:
         # table give a new table the owner decision's direction (scripts/engine/rtl_tables_direction_test.js)
         id: f005direction
         run: node scripts/engine/rtl_tables_direction_test.js editors/src/main/assets/web/editors/sdkjs/word/sdk-all.js
+
+      - name: F-042 fix installed - touch selection handles on the selected cell of a right-to-left sheet
+        # scripts/patch_rtl_sheet_touch.py (run by assemble_web.sh) must be in cell/sdk-all.js; the cell touch delegate
+        # cut from the packaged file puts the handles where the sheet shows the selection, both corners hitting it
+        # (scripts/engine/rtl_sheet_touch_test.js); the unpatched file from the pinned package must still show the
+        # defect. On the emulator: RtlSheetTapTest (engine run 'rtl-sheet')
+        run: |
+          set -euo pipefail
+          SDK=editors/src/main/assets/web/editors/sdkjs/cell/sdk-all.js
+          python3 scripts/patch_rtl_sheet_touch.py --verify editors/src/main/assets/web/editors
+          node --check "$SDK"
+          node scripts/engine/rtl_sheet_touch_test.js "$SDK"
+          unzip -p "dl/$EDITORS_ASSET" editors/sdkjs/cell/sdk-all.js > "$RUNNER_TEMP/cell-sdk-all.unpatched.js"
+          node scripts/engine/rtl_sheet_touch_test.js "$RUNNER_TEMP/cell-sdk-all.unpatched.js" --expect-defect
 
       - name: F-005 part 2 installed - right-to-left tables drawn mirrored by the packaged Word engine
         # scripts/patch_rtl_table_layout.py (run by assemble_web.sh after part 1) must be in word/sdk-all.js (node --check
