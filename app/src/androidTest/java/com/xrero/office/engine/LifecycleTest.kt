@@ -760,7 +760,8 @@ class LifecycleTest {
                 val t0 = SystemClock.uptimeMillis()
                 val sent = Life.keys(d, text)
                 val ms = SystemClock.uptimeMillis() - t0
-                val ime = Ime.slowKeys(0, true)                     // its counts, and the keyboard back to normal
+                val ime = Ime.ping()                                 // its counts (KEYS resets them) ...
+                Ime.slowKeys(0, true)                                // ... then the keyboard back to normal
                 var paras = emptyList<String>()
                 runCatching {
                     Kit.waitFor("'$text' in the document", 20_000, 300) {
