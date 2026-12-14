@@ -22,6 +22,7 @@ repair up to round 5.2; F-060 (round 5.3, below) is fixed in main only once main
 | F-014 | The editor can take 5-7 s to be ready, above the 5 s target, when a document is opened from another app ("Open with", Files, an attachment) while Xrero Office is not running, and on low-memory phones (2 GB). Opening from the app's Home takes about 1.5-2 s. CI emulator numbers on 8ff1db6 (perf 49146809512, new Arabic document / 50-page Arabic docx): 5.5 / 5.8 s (4 GB), 5.4 / 5.7 s (2 GB), 6.2 / 6.8 s on the 2 GB low-RAM profile (round 2: 4.2 / 4.8 s; not yet confirmed - the 2 GB emulators were unstable in that run). | Open (known limit). | None needed: wait for the document to appear. |
 | F-031 | Copying Arabic text from a PDF gives the letters in the wrong order. | Open (known, recorded as expected failure in CI). | Copy Arabic text from a Word copy of the document instead. |
 | D5 | Gboard autocorrect suggestions are not applied inside the editors. | Open (known limit). | Type the word in full, or pick the suggestion again. |
+| F-011 part 3 | **Hardware keyboard (a tablet or Chromebook keyboard) while the keyboard app hangs:** if the keyboard app (for example Gboard) stops responding for more than about 10 seconds - seen on a heavily loaded test emulator while the screen was rotated and folded again and again - Android itself throws away the key presses made meanwhile before they reach any app, so those letters do not appear. | Open (Android limit, outside the app). | If letters stop appearing while you type on a hardware keyboard, wait a moment and retype them; check the last words before you save. |
 | D11 | Tablet in landscape with the keyboard up: a slide can show at 15% zoom, and the spreadsheet shows one row. | Open (known limit). | Close the keyboard to see more, or turn the tablet upright. |
 | D12 | A folding phone's outer (folded) screen keeps the large-screen layout. | Open (known limit). | Unfold the phone, or use the app on the inner screen. |
 
@@ -56,6 +57,8 @@ first letters - was saved before the Enter keys pressed just before it, e.g. "م
 own line; now the word stays after the Enters). F-050 is now also checked on a device through another app's real
 storage provider (SaveJournalDeviceTest), in the state a kill in the middle of the save leaves.
 
+Fixed on `fix/f-011-r6` (not yet in main; a limitation of every build without it): F-011 part 2 - typing on a hardware keyboard while the keyboard app was slow to answer (for example Gboard restarting after Android closed it during rotations / folds) could type a letter TWICE (CI build 49178052359: "KK22" for "K22"); now each key is typed once.
+
 Not a limitation but a release blocker (21.0 is not released while it is open): F-006 (the delete-account and privacy
 web pages are not live yet). F-047 (a low-memory stress run read an empty large document after Back) was the test
 harness: the run on the fix (49133999200) saved and read back the full 10 MB document with the typed words. F-005 part 2 (right-to-left Word tables drawn mirrored) is fixed in main
@@ -74,6 +77,7 @@ d80fa65 (spike/rtl-table-layout, green build 49080946979) and is no longer a lim
 | F-014 | قد يحتاج المحرر 5 إلى 7 ثوانٍ ليجهز، أكثر من هدف 5 ثوانٍ، عند فتح مستند من تطبيق آخر («فتح باستخدام» أو الملفات أو مرفق) والتطبيق غير مفتوح، وعلى الهواتف ذات الذاكرة القليلة (2 جيجابايت). الفتح من الشاشة الرئيسية للتطبيق يأخذ نحو ثانية ونصف إلى ثانيتين. أرقام محاكي CI على 8ff1db6: 5.5 إلى 5.8 ثانية (4 جيجابايت)، و6.2 إلى 6.8 ثانية على ملف الذاكرة القليلة (2 جيجابايت). | معروف. | انتظر ظهور المستند. |
 | F-031 | نسخ نص عربي من ملف PDF يعطي الحروف بترتيب خاطئ. | معروف. | انسخ النص من نسخة Word من المستند. |
 | D5 | تصحيحات لوحة Gboard التلقائية لا تُطبَّق داخل المحررات. | معروف. | اكتب الكلمة كاملة. |
+| F-011 الجزء 3 | **لوحة مفاتيح فعلية (لوحة جهاز لوحي أو Chromebook) أثناء تعليق تطبيق لوحة المفاتيح:** إذا توقف تطبيق لوحة المفاتيح (مثل Gboard) عن الاستجابة أكثر من 10 ثوانٍ تقريباً - ظهر ذلك على محاكي اختبار مثقل أثناء تدوير الشاشة وطيّها مراراً - يتخلّص أندرويد نفسه من ضغطات المفاتيح في تلك المدة قبل أن تصل إلى أي تطبيق، فلا تظهر تلك الحروف. | معروف (حدّ في أندرويد خارج التطبيق). | إذا توقفت الحروف عن الظهور أثناء الكتابة بلوحة مفاتيح فعلية، انتظر لحظة ثم أعد كتابتها، وراجع آخر الكلمات قبل الحفظ. |
 | D11 | الجهاز اللوحي بالعرض مع لوحة المفاتيح: قد تظهر الشريحة بتكبير 15% ويظهر صف واحد في الجدول. | معروف. | أغلق لوحة المفاتيح أو أدر الجهاز عمودياً. |
 | D12 | الشاشة الخارجية للهاتف القابل للطي تبقى بتصميم الشاشة الكبيرة. | معروف. | افتح الهاتف واستخدم الشاشة الداخلية. |
 
@@ -109,6 +113,8 @@ d80fa65 (spike/rtl-table-layout, green build 49080946979) and is no longer a lim
 ملاحظة: هذا الملف يصف البناء الموجود في الـ commit الذي يحويه. عبارة «أُصلح في main» تصحّ فقط بعد نقل main إلى ذلك الـ commit،
 ولا يُنقل إلا بعد نجاح `scripts/ci/green.py` عليه. main على 87755e8 يحوي كل الإصلاحات حتى الجولة 5.2؛ و F-060 (الجولة 5.3)
 يُعدّ مُصلحاً في main فقط بعد أن يتجاوز main الـ commit 87755e8.
+
+أُصلح على فرع `fix/f-011-r6` (ليس في main بعد، ويبقى قيداً في أي نسخة بدونه): F-011 الجزء 2 - الكتابة بلوحة مفاتيح فعلية بينما يتأخر تطبيق لوحة المفاتيح في الاستجابة (مثل إعادة تشغيل Gboard بعد أن أغلقه أندرويد أثناء التدوير أو الطي) كانت قد تكتب الحرف مرتين (بناء CI رقم 49178052359: «KK22» بدل «K22»)؛ الآن يُكتب كل حرف مرة واحدة.
 
 ليس قيداً بل مانع إصدار (لا يُطرح 21.0 وهو مفتوح): F-006 (صفحتا حذف الحساب وسياسة الخصوصية على الموقع لم تُنشرا بعد).
 أما F-047 (اختبار الذاكرة القليلة قرأ ملفاً كبيراً فارغاً بعد الرجوع) فكان خطأ في أداة الاختبار: التشغيل بعد الإصلاح حفظ
