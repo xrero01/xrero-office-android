@@ -111,7 +111,10 @@ class SettingsUiTest {
         val shown = { compose.onAllNodes(androidx.compose.ui.test.hasText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true))
             .fetchSemanticsNodes().isNotEmpty() }
         try {
-            compose.waitUntil(5_000) { shown() }
+            // 20 s, not 5: checks job 151331564237 (run 49192757860) timed out at 5 s with the text still empty ('0 chars')
+            // while the ui job of the same commit showed it in 0.08 s - the IO read + the 34 KB text's first layout on a
+            // loaded runner (F-036 history: 47650345406 twice); a wrong / missing asset still fails above and here
+            compose.waitUntil(20_000) { shown() }
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             // say what the screen shows instead (CI run 47650345406 timed out here twice with no other clue)
             val texts = compose.onAllNodes(androidx.compose.ui.test.hasText("", substring = true), useUnmergedTree = true)
