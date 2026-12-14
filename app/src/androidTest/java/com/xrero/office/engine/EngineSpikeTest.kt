@@ -1011,7 +1011,8 @@ class EngineSpikeTest {
             Results.put("$name.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
             assertEquals("the engine is free", "free", d.js(BUSY_END_JS))
             if (after.isNotEmpty()) imeRun("$name-after", steps(after), delay)
-            val want = listOf("one two", "", word)
+            // both sides folded: a paragraph's first letter may come back capitalised or not (keyboard auto-caps)
+            val want = fold(listOf("one two", "", word))
             var got: List<String> = emptyList()
             runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
             got = paras(d.jsJson(Doc.WORD_PROBE))
@@ -1024,7 +1025,7 @@ class EngineSpikeTest {
             d.save()
             d.keepLog("$name.docx")
         }
-        assertEquals("the saved file", "one two|$word", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+        assertEquals("the saved file", "one two|" + ImeInstrumentation.sentenceFold(word), docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
     }
 
     private fun busyKeys(name: String, lateReplay: Boolean) {
