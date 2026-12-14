@@ -95,6 +95,11 @@ class LifecycleKillTest {
         Kit.waitFor("the edit is in the ${case.noun}", 20_000, 300) { shown(d, case) == TEXT }
         Results.put("editBeforeLeaving", shown(d, case))
         EditorEngine.debugWriteDelayMs = HELD_WRITE_MS
+        // the edit drawn: on the CI emulator (software GL) the page's frames after an edit hold the app's main thread
+        // 1.5 - 1.9 s each for a few seconds (engine runs 49351602936 / 49373231952: ON_PAUSE came 0.45 - 1.9 s after
+        // the Home key, so the planned kill came before the page was even asked for its snapshot). The Word cases
+        // leave ~5 s after their last frame; these wait until the main thread answers at once again
+        Results.put("mainQuietAfterMs", Kill.mainQuiet(d))
         Kill.prepare(case, f, d)
         val t0 = SystemClock.elapsedRealtime()
         Kit.shell("input keyevent ${case.key}")
@@ -390,6 +395,23 @@ object Kill {
             return i
         }
         return -1
+    }
+
+    /**
+     * Waits (at most 30 s) until the app's main thread answers a posted task within 50 ms four times in a row, 250 ms
+     * apart (no frame of the page holds it); returns the ms waited.
+     */
+    fun mainQuiet(d: Doc): Long {
+        val t0 = SystemClock.elapsedRealtime()
+        Thread.sleep(2_000)
+        var quiet = 0
+        while (quiet < 4 && SystemClock.elapsedRealtime() - t0 < 30_000) {
+            val a = SystemClock.elapsedRealtime()
+            d.main { }
+            quiet = if (SystemClock.elapsedRealtime() - a <= 50) quiet + 1 else 0
+            Thread.sleep(250)
+        }
+        return SystemClock.elapsedRealtime() - t0
     }
 
     /** waits up to [ms] for a snapshot of [f]; the ms after [t0] when it was first seen, -1 when none came */
