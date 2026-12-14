@@ -325,7 +325,9 @@ class EditorEngine(
         // before the constructor, as before configure() existed: this call starts Chromium's provider, so
         // XR.editor.webview keeps timing the constructor alone (run 47656330490: +118-137 ms there when it came after)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        val w = PerfTrace.webView { WebView(activity) }
+        // EditorWebView: a plain WebView + F-011's late-key filter (a key the keyboard answered late is typed once)
+        val w = PerfTrace.webView { EditorWebView(activity) }
+        w.log = { log(it) }
         configure(w, theme())
         // plan 2.3 / risk 2: the renderer stays important while the editor is on screen
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
@@ -346,6 +348,7 @@ class EditorEngine(
      */
     private fun adopt(warm: EditorWarmup.Warm) {
         val w = warm.web
+        (w as? EditorWebView)?.log = { log(it) }
         w.webViewClient = client
         w.webChromeClient = chrome
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)

@@ -1188,9 +1188,10 @@ object Life {
     }
 
     /** the class name of the view that has the editor window's focus ("none" when no view has it) */
-    fun focusName(d: Doc): String = d.main { it.currentFocus?.javaClass?.simpleName ?: "none" }
+    fun focusName(d: Doc): String =
+        d.main { it.currentFocus?.let { v -> if (v is android.webkit.WebView) WEB_VIEW else v.javaClass.simpleName } ?: "none" }
 
-    /** the editor's page (android.webkit.WebView) and the chrome (Compose's host view), as [focusName] names them */
+    /** the editor's page (an android.webkit.WebView: EditorWebView) and the chrome (Compose's host view), as [focusName] names them */
     const val WEB_VIEW = "WebView"
     const val COMPOSE_VIEW = "AndroidComposeView"
 
