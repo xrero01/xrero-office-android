@@ -961,6 +961,72 @@ class EngineSpikeTest {
         busyKeys("xr-busy-late", lateReplay = true)
     }
 
+    /**
+     * F-046 (build 49183670559, API 33 clipboard + typing leg, b_typingSafetyEnglishBlank 3 of 3 rounds): the next
+     * word's first letters came while the engine was still busy, after the held Enters. The field holds no order, so
+     * replaying the held text read the whole field and typed 'B' before the Enters, and the keyboard's composition went
+     * on in the new paragraph: 'مرحبا بالعالمB', '', '', '', '', 'Bold'. Here the engine's own long action makes the
+     * window certain: the commit, two Enters AND the start of the next word ('B', still composing) come during it,
+     * the word is finished after. The document must read "one two", "", "Bold".
+     */
+    @Test
+    fun m4_aWordStartedAfterHeldEntersStaysAfterThem() {
+        busyTail("xr-busy-tail", listOf(listOf("setComposingText", "B", 1)),
+            listOf(listOf("setComposingText", "Bo", 1), listOf("setComposingText", "Bol", 1),
+                listOf("setComposingText", "Bold", 1), listOf("finishComposingText")), "Bold")
+    }
+
+    /**
+     * F-046, round 1 of that build: the whole next word was typed (composed and committed) while the engine was busy,
+     * after the held Enters - it was saved before them ('مرحبا بالعالمBold', '', '', '', '', ''). Here 'end' is
+     * committed in the engine's long action after two Enters. The document must read "one two", "", "end".
+     */
+    @Test
+    fun m5_aWordCommittedAfterHeldEntersStaysAfterThem() {
+        busyTail("xr-busy-tail-word", listOf(listOf("commitText", "end", 1)), emptyList(), "end")
+    }
+
+    private fun busyTail(name: String, tail: List<List<Any>>, after: List<List<Any>>, word: String) {
+        val f = Kit.blank(OfficeKind.WORD, "en", name)
+        val delay = corpus().optInt("keyDelayMs", 60)
+        fun steps(calls: List<List<Any>>) = JSONArray().apply { calls.forEach { put(JSONArray(it)) } }
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            var layer: Any? = null
+            runCatching { Kit.waitFor("android input layer installed", 30_000, 300) { layer = d.js(LAYER_JS); layer == "installed" } }
+            assertEquals("web/xr-android-input.js in the Word editor", "installed", layer)
+            focusEditor(d)
+            imeRun("$name-before", steps(listOf(
+                listOf("setComposingText", "one", 1), listOf("finishComposingText"), listOf("commitText", " ", 1),
+                listOf("setComposingText", "tw", 1),
+            )), delay)
+            val fold = { g: List<String> -> g.map(ImeInstrumentation::sentenceFold) }
+            Kit.waitFor("'one tw' typed", 15_000, 300) { fold(paras(d.jsJson(Doc.WORD_PROBE))).firstOrNull() == "one tw" }
+            assertEquals("the engine is busy", "busy", d.js(BUSY_START_JS))
+            val during = imeRun("$name-during", steps(listOf(listOf("commitText", "two", 1), listOf("commitText", "\n", 1),
+                listOf("commitText", "\n", 1)) + tail), delay)
+            assertTrue("keyboard replay failed: $during".take(600), during.optBoolean("ok"))
+            Thread.sleep(1000)
+            Results.put("$name.during", JSONArray(paras(d.jsJson(Doc.WORD_PROBE))))
+            assertEquals("the engine is free", "free", d.js(BUSY_END_JS))
+            if (after.isNotEmpty()) imeRun("$name-after", steps(after), delay)
+            val want = listOf("one two", "", word)
+            var got: List<String> = emptyList()
+            runCatching { Kit.waitFor("$want in the document", 15_000, 300) { got = paras(d.jsJson(Doc.WORD_PROBE)); fold(got) == want } }
+            got = paras(d.jsJson(Doc.WORD_PROBE))
+            Kit.screenshot(name)
+            val stats = d.js("return JSON.stringify(window.__xrAndroidInput.stats);").toString()
+            Results.put("$name.got", JSONArray(got))
+            Results.put("$name.layer", stats)
+            assertEquals("F-046: the word typed after the Enters held while the engine was busy stays after them (layer: $stats)",
+                want, fold(got))
+            d.save()
+            d.keepLog("$name.docx")
+        }
+        assertEquals("the saved file", "one two|$word", docxText(f).split('|').map(ImeInstrumentation::sentenceFold).joinToString("|"))
+    }
+
     private fun busyKeys(name: String, lateReplay: Boolean) {
         val f = Kit.blank(OfficeKind.WORD, "en", name)
         val delay = corpus().optInt("keyDelayMs", 60)

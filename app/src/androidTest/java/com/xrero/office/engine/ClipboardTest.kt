@@ -278,10 +278,40 @@ class ClipboardTest {
             s.check("tapStaysTap", later.isEmpty() && selected == "false" && Touch.findNative(labels) == null &&
                 squash(typed).count { it == 'Z' } == 1 && squash(typed).replace("Z", "") == squash(marker),
                 "tap at $bx,$by: editmenu ${q(later.joinToString(" / "))} selected=$selected text ${q(typed)}")
+            if (busyMs == 0) lineSpacingPress(d, s, case, menus)
             d.keepLog("longpress-$lang")
             leave(d, s)
         }
         s.finish()
+    }
+
+    /**
+     * F-041, the case that is still open: a long press in the line spacing just above the letters gives the edit menu
+     * with no word. The selection's line box is taller than its letters; on the API 36 tablet its middle - where
+     * [longPress] pressed before 42c3934 - is ~20 CSS px above them (runs 49145293818, 49178052359: xr-host.js 'edit
+     * menu: no selection - had=false onText=false'), and the edit menu's word rule (xr-host.js onText = the engine's
+     * IsInText) calls that blank paper. Kept as a KNOWN check: XFAIL while F-041 is open, XPASS fails the test (the fix
+     * then closes the ledger row and makes this a normal check). The press lands in the middle of the line box's rows
+     * above its first row on the text ([BAND_POINT]); a band under 8 CSS px is not pressed (recorded as such).
+     */
+    private fun lineSpacingPress(d: Doc, s: Steps, case: String, menus: MutableList<String>) {
+        selectAll(d)
+        val p = d.jsJson(BAND_POINT)
+        Results.put("$case.band", p)
+        if (p.optInt("band", 0) < 8) {
+            Results.put("$case.lineSpacingPress.skipped", "line spacing band above the letters ${p.optInt("band", 0)} CSS px")
+            return
+        }
+        val (x, y) = screenPoint(d, p.optDouble("x"), p.optDouble("y"), p.optDouble("dpr", 1.0))
+        val before = menus.size
+        Touch.longPress(x, y, 1_300)
+        waitSoft(6_000) { menus.drop(before).any { it.isNotEmpty() } }
+        Thread.sleep(800)
+        val menu = menus.drop(before).lastOrNull { it.isNotEmpty() }?.let { JSONObject(it) }
+        Kit.screenshot("clip-$case-linespacing")
+        s.known("lineSpacingPress", "F-041", menu != null && menu.optBoolean("sel"),
+            "long press in the line spacing at $x,$y ($p): editmenu ${q(menus.drop(before).joinToString(" / "))} " +
+                "log ${q(d.log().takeLast(4).joinToString(" / "))}")
     }
 
     // ------------------------------------------------------------------------------------------------ steps
@@ -567,6 +597,21 @@ class ClipboardTest {
          * from top to bottom with the engine's own hit test (the one editMenu's onText uses) and the middle of the
          * rows that are ON the text is pressed; the box's middle only when no row is (recorded as textRows 0).
          */
+        /**
+         * F-041 [lineSpacingPress]: the middle of the rows of the selection's first line box above its first row on the
+         * text (the engine's own hit test, as [SELECTION_POINT] scans it), in the app page's CSS px; band = their count.
+         */
+        const val BAND_POINT = "var a=__xrApi,b=a.asc_GetSelectionBounds();" +
+            "var e=document.getElementById('editor_sdk').getBoundingClientRect();" +
+            "var f=window.frameElement?window.frameElement.getBoundingClientRect():{left:0,top:0};" +
+            "var x=(b[0][0]+b[2][0])/2,y0=Math.ceil(Math.min(b[0][1],b[1][1])),y1=Math.max(b[0][1],b[1][1]),first=-1;" +
+            "try{var ld=a.WordControl.m_oLogicDocument,dd=a.WordControl.m_oDrawingDocument;" +
+            "for(var yy=y0;yy<=y1;yy++){var q=dd.ConvertCoordsFromCursor2(e.left+x,e.top+yy);" +
+            "if(q&&q.Page>=0&&ld.IsInText(q.X,q.Y,q.Page)){first=yy;break;}}}catch(err){}" +
+            "var band=first<0?0:first-y0;" +
+            "return JSON.stringify({x:f.left+e.left+x,y:f.top+e.top+(y0+first-1)/2,dpr:window.devicePixelRatio,band:band," +
+            "first:first,y0:y0,bounds:b});"
+
         const val SELECTION_POINT = "var a=__xrApi,b=a.asc_GetSelectionBounds();" +
             "var e=document.getElementById('editor_sdk').getBoundingClientRect();" +
             "var f=window.frameElement?window.frameElement.getBoundingClientRect():{left:0,top:0};" +
