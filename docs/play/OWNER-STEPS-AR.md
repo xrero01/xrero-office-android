@@ -77,6 +77,7 @@
 
 27. استنى رسالة من Claude فيها: **التاج** (شكله `android-aab-21.0-b<رقم>-r<رقم>`)، ورقم النسخة (versionCode)، والكوميت من **main**، وكلمة **READY** لبوابة الاختبار الداخلي، ورابط تشغيل الـ CI. ← عندك تاج.
     (Claude بيبعت تاج بس لنسخة مبنية من main وعدّت الاختبارات. عمره ما هيبعت تاج نسخة PLACEHOLDER.)
+    (إزاي النسخة بتوصل لـ main: Claude بيشتغل على فرع، والـ CI بيبني ويختبر نفس الكوميت بالظبط، وmain بيتقدّم لنفس الكوميت (fast-forward) بس لما `scripts/ci/green.py` يقول GREEN عليه. أول رفع لأي نسخة بيكون على **Internal testing** دايمًا، مش Closed testing. بعد ما تتسطب من جوجل بلاي اعمل فحص الـ10 دقايق في [PHONE-CHECK-AR.md](PHONE-CHECK-AR.md).)
 28. في PowerShell (نفس المجلد بتاع الخطوة 3) اكتب: `git pull` ← `Already up to date.` أو ملفات اتحدّثت.
 29. اكتب: `powershell -ExecutionPolicy Bypass -File .\scripts\android\sign-aab.ps1 -Tag <التاج>` وحط التاج مكان `<التاج>` بالظبط زي ما Claude بعته. ← سطر `release : <التاج>`، وبعده `OK: built from main.`، وبعده تحميل حوالي 130 ميجا، وبعده `OK: the file is exactly the one CI built.`، وبعده `Enter Passphrase for keystore:`.
 30. اكتب كلمة سر مفتاح الرفع واضغط Enter. ← `jar verified.` وبعده `matches upload_cert_sha256.txt`، وبعدهم مربع أخضر **READY FOR PLAY CONSOLE** فيه مسار الملف: `Desktop\XreroOffice-Android-upload\XreroOffice-21.0-<رقم>-signed.aab`.
