@@ -47,6 +47,16 @@ public final class ScriptIme extends InputMethodService {
     static final String ACTION_RUN = "com.xrero.office.engine.ime.RUN";
     static final String ACTION_PING = "com.xrero.office.engine.ime.PING";
     static final String ACTION_DONE = "com.xrero.office.engine.ime.DONE";
+    /**
+     * KEYS {token, stall: ms, answer: commit | decline}: from now on every typing key event (a character, Space,
+     * Enter; no Ctrl / Alt / Meta) that Android hands to this keyboard - a hardware keyboard's keys, `input` key
+     * events - keeps the keyboard busy for `stall` ms before it answers, as Gboard does while it rebuilds itself after
+     * a rotation / fold or restarts after Android killed it (F-011: build 49178052359, Gboard ANR-killed at 00:03:29,
+     * "Timeout waiting for IME to handle input event after 2500 ms" for the K of K22, the document then held 'KK22').
+     * commit = it then types the key's character itself (commitText, as Gboard does) and takes the key; decline = it
+     * leaves the key to the app (returns false). stall 0 = off (the default: keys are the app's, unchanged).
+     */
+    static final String ACTION_KEYS = "com.xrero.office.engine.ime.KEYS";
 
     /** the app under test: this test APK's package without ".test" (com.xrero.office, or com.xrero.office.ci) */
     private String appPackage() {
@@ -60,12 +70,27 @@ public final class ScriptIme extends InputMethodService {
     private int run;                         // the running replay (a new RUN cancels the old one)
     private JSONArray events;                // the running replay's call log: framework callbacks go in too
     private long eventsT0;
+    private int keyStallMs;                  // KEYS: 0 = off
+    private boolean keyCommit = true;        // KEYS: commit (true) or decline (false) after the stall
+    private int keysStalled;                 // typing key events answered late since the last KEYS
+    private int keysCommitted;               // ... and typed here (commitText returned true)
+    private final java.util.HashSet<Integer> keysTaken = new java.util.HashSet<>();   // their key-ups are ours too
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             String token = intent.getStringExtra("token");
             if (ACTION_PING.equals(intent.getAction())) {
+                done(token, info());
+                return;
+            }
+            if (ACTION_KEYS.equals(intent.getAction())) {
+                keyStallMs = Math.max(0, intent.getIntExtra("stall", 0));
+                keyCommit = !"decline".equals(intent.getStringExtra("answer"));
+                keysStalled = 0;
+                keysCommitted = 0;
+                keysTaken.clear();
+                Log.i(TAG, "keys: stall " + keyStallMs + " ms, then " + (keyCommit ? "commit" : "decline"));
                 done(token, info());
                 return;
             }
@@ -91,6 +116,7 @@ public final class ScriptIme extends InputMethodService {
         IntentFilter f = new IntentFilter();
         f.addAction(ACTION_RUN);
         f.addAction(ACTION_PING);
+        f.addAction(ACTION_KEYS);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(receiver, f);
         Log.i(TAG, "created");
@@ -117,6 +143,38 @@ public final class ScriptIme extends InputMethodService {
 
     @Override
     public boolean onEvaluateFullscreenMode() { return false; }
+
+    /**
+     * KEYS (see ACTION_KEYS): a typing key event answered after Android's 2.5 s wait for the keyboard
+     * (InputMethodManager: "Timeout waiting for IME to handle input event"). The main thread is busy for the stall, as
+     * a keyboard that is rebuilding itself is; Android then gives the key to the app, and the late answer is ignored.
+     */
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        int stall = keyStallMs;
+        int ch = event.getUnicodeChar(event.getMetaState());
+        if (stall <= 0 || ch <= 0 || event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed()) {
+            return super.onKeyDown(keyCode, event);
+        }
+        SystemClock.sleep(stall);
+        keysStalled++;
+        if (!keyCommit) {
+            Log.i(TAG, "keys: " + KeyEvent.keyCodeToString(keyCode) + " answered after " + stall + " ms: declined");
+            return false;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        boolean typed = ic != null && ic.commitText(new String(Character.toChars(ch)), 1);
+        if (typed) keysCommitted++;
+        keysTaken.add(keyCode);
+        Log.i(TAG, "keys: " + KeyEvent.keyCodeToString(keyCode) + " answered after " + stall + " ms: commitText=" + typed);
+        return true;
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keysTaken.remove(keyCode)) return true;          // the key this keyboard typed: its key-up is its own
+        return super.onKeyUp(keyCode, event);
+    }
 
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
@@ -164,7 +222,9 @@ public final class ScriptIme extends InputMethodService {
                 .put("inputType", info != null ? info.inputType : 0)
                 .put("imeOptions", info != null ? info.imeOptions : 0)
                 .put("initialSel", info != null ? info.initialSelStart + "," + info.initialSelEnd : "")
-                .put("shown", isInputViewShown());
+                .put("shown", isInputViewShown())
+                .put("keyStallMs", keyStallMs).put("keyAnswer", keyCommit ? "commit" : "decline")
+                .put("keysStalled", keysStalled).put("keysCommitted", keysCommitted);
         } catch (Exception ignored) { }
         return o;
     }

@@ -388,6 +388,13 @@ object Ime {
 
     fun ping(): JSONObject = send(ScriptIme.ACTION_PING, emptyMap(), 15_000)
 
+    /**
+     * F-011: the keyboard answers every typing key event [stallMs] late, then types it itself ([commit]) or leaves it
+     * to the app (ScriptIme.ACTION_KEYS); 0 = off. Returns ScriptIme's state.
+     */
+    fun slowKeys(stallMs: Int, commit: Boolean): JSONObject =
+        send(ScriptIme.ACTION_KEYS, mapOf("stall" to stallMs, "answer" to if (commit) "commit" else "decline"), 15_000)
+
     /** replays [steps]; returns ScriptIme's report (every call with its return value) */
     fun run(steps: JSONArray, delayMs: Int, timeoutMs: Long = 180_000): JSONObject =
         send(ScriptIme.ACTION_RUN, mapOf("steps" to steps.toString(), "delay" to delayMs), timeoutMs)
