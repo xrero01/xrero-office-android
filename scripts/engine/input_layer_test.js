@@ -57,6 +57,132 @@ function load(editorId) {
   };
 }
 
+// F-046: a stand-in with the field, the document and the keyboard. CTextInput here follows sdkjs CTextInput2
+// (common/text_input2.js): onInput reads the field (getAreaValue) and types what is new since this.Text - inside a
+// composition from TextBeforeComposition, outside it by the common start; an Enter key adds a paragraph and clears the
+// field (clear: Text and TextBeforeComposition emptied, the composition ended, the field emptied); a space / period /
+// comma typed outside a composition clears it too; the first Arabic letter makes the engine load a font (a long action
+// of fontMs; afterwards sdkjs runs onInput again itself, as its loadFonts callback does). The keyboard is Chromium's
+// view of it: setComposingText replaces the composing region, commitText ends it, "\n" is an Enter key press whose
+// default sdkjs prevents (no text), and ANY write of the field by the page cancels the composing region (the next
+// setComposingText starts a new composition at the caret) - the behaviour that turned the replayed Enters'
+// field clear into a doubled 'B' in build 49183670559.
+function loadField(fontMs) {
+  const doc = { paras: [''], anchor: null };
+  const ctl = { busy: 0, arabic: false, writes: 0, comp: null, cbWhileBusy: false };
+  const WORD = 0;
+  const cps = (s) => Array.from(s).map((c) => c.codePointAt(0));
+  const last = () => doc.paras.length - 1;
+  const api = {
+    editorId: WORD, WordControl: { m_oLogicDocument: {} },
+    isLongAction: () => ctl.busy > 0,
+    Begin_CompositeInput() { doc.anchor = doc.paras[last()].length; },
+    Replace_CompositeText(codes) { doc.paras[last()] = doc.paras[last()].slice(0, doc.anchor) + String.fromCodePoint(...codes); },
+    End_CompositeInput() { doc.anchor = null; },
+    asc_correctEnterText() { return false; },
+    asc_enterText(codes) { doc.paras[last()] += String.fromCodePoint(...codes); },
+    onKeyDown(e) { if (e.keyCode === 13) doc.paras.push(''); },
+  };
+  function CTextInput(a) {
+    this.Api = a; this.IsComposition = false; this.Text = ''; this.TextBeforeComposition = '';
+    const area = { _v: '' };
+    Object.defineProperty(area, 'value', { get() { return this._v; }, set(v) { this._v = v; ctl.writes++; ctl.comp = null; } });
+    this.HtmlArea = area;
+  }
+  CTextInput.prototype = {
+    onKeyDown(e) {
+      if (this.Api.isLongAction()) return false;
+      this.Api.onKeyDown(e);
+      if (e.keyCode === 13) this.clear();
+    },
+    onKeyUp() { if (this.Api.isLongAction()) return false; },
+    onInput(e) {
+      if (this.Api.isLongAction()) return false;
+      const type = String(e.type).toLowerCase();
+      const v = this.getAreaValue();
+      if (type === 'compositionstart' && this.IsComposition) this.compositeEnd();
+      if ((type === 'compositionstart' || type === 'compositionupdate') && !this.IsComposition) {
+        this.TextBeforeComposition = this.Text;
+        this.compositeStart();
+      }
+      let lastSymbol = 0, isAsync = false;
+      if (this.IsComposition) {
+        if (v.length >= this.TextBeforeComposition.length) {
+          const codes = cps(v.substr(this.TextBeforeComposition.length));
+          if (codes.length) lastSymbol = codes[codes.length - 1];
+          isAsync = this.checkTextInput(codes);
+        }
+      } else {
+        const o = cps(this.Text), n = cps(v);
+        let eq = 0;
+        while (eq < o.length && eq < n.length && o[eq] === n[eq]) eq++;
+        const rem = o.length > eq ? o.slice(eq) : undefined, add = n.slice(eq);
+        if (add.length) lastSymbol = add[add.length - 1];
+        if (lastSymbol === 10) { this.clear(); return; }
+        isAsync = this.checkTextInput(add, rem);
+      }
+      if (type === 'compositionend' && this.IsComposition) this.compositeEnd();
+      if (!isAsync) this.Text = v;
+      if (!this.IsComposition && !isAsync && (lastSymbol === 32 || lastSymbol === 46 || lastSymbol === 44)) this.clear();
+    },
+    checkTextInput(codes, rem) {
+      if (!ctl.arabic && codes.some((c) => c >= 0x600 && c <= 0x6FF)) {
+        ctl.busy++;
+        setTimeout(() => {
+          ctl.arabic = true;
+          const again = () => this.onInput({ type: this.IsComposition ? 'compositionupdate' : 'input', preventDefault() {}, stopPropagation() {} });
+          if (ctl.cbWhileBusy) { again(); ctl.busy--; } else { ctl.busy--; again(); }
+        }, fontMs);
+        return true;
+      }
+      if (this.IsComposition) this.compositeReplace(codes); else this.addTextCodes(codes, rem);
+      return false;
+    },
+    compositeStart() { if (this.IsComposition) return; this.IsComposition = true; this.Api.Begin_CompositeInput(); },
+    compositeReplace(codes) { this.Api.Replace_CompositeText(codes); },
+    compositeEnd() { if (!this.IsComposition) return; this.IsComposition = false; this.Api.End_CompositeInput(); this.TextBeforeComposition = ''; },
+    addTextCodes(codes) { if (codes && codes.length) this.Api.asc_enterText(codes); },
+    removeText() {},
+    clear() { this.TextBeforeComposition = ''; this.Text = ''; this.compositeEnd(); this.HtmlArea.value = ''; },
+    getAreaValue() { return this.HtmlArea.value; },
+    setAreaValue(v) { this.HtmlArea.value = v; },
+  };
+  const window = {
+    AscCommon: { CTextInput, c_oEditorId: { Word: WORD } },
+    AscWord: { ParaRun: function () {}, Paragraph: function () {} },
+  };
+  const ctx = {
+    window, navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome/133' },
+    location: { pathname: '/app/editors/web-apps/apps/documenteditor/main/index.html' },
+    setTimeout, clearTimeout, setInterval, clearInterval, JSON, Math, String, Object,
+  };
+  ctx.window.window = window;
+  vm.createContext(ctx);
+  vm.runInContext('(function(window, navigator, location){' + SRC + '\n}).call(window, window, navigator, location);', ctx);
+  const t = new CTextInput(api);
+  const ev = (type) => t.onInput({ type, preventDefault() {}, stopPropagation() {} });
+  const kb = {
+    compose(text) {                                               // setComposingText
+      const v = t.HtmlArea._v;
+      if (ctl.comp === null) { ctl.comp = v.length; ev('compositionstart'); }
+      t.HtmlArea._v = v.slice(0, ctl.comp) + text;
+      ev('compositionupdate'); ev('input');
+    },
+    commit(text) {                                                // commitText ("\n": an Enter key press)
+      if (text === '\n') { t.onKeyDown({ keyCode: 13, key: 'Enter', code: 'Enter' }); t.onKeyUp({ keyCode: 13 }); return; }
+      const v = t.HtmlArea._v, was = ctl.comp !== null, at = was ? ctl.comp : v.length;
+      t.HtmlArea._v = v.slice(0, at) + text;
+      ctl.comp = null;
+      if (was) ev('compositionend');
+      ev('input');
+    },
+    finish() { if (ctl.comp === null) return; ctl.comp = null; ev('compositionend'); },
+    word(w, end) { for (let i = 1; i <= w.length; i++) this.compose(w.slice(0, i)); this.commit(w); if (end) this.commit(end); },
+  };
+  return { X: window.__xrAndroidInput, t, doc, ctl, kb };
+}
+const AR1 = 'مرحبا', AR2 = 'بالعالم';   // مرحبا بالعالم
+
 (async () => {
   // ---- the failing typing-safety round: a composition ends and five Enters come while the engine loads a font
   let L = load('word');
@@ -189,6 +315,66 @@ function load(editorId) {
   ok(L.seen.filter((s) => !s[2]).map((s) => s[0] + ':' + s[1]).join(' ') === 'keydown:13 keyup:13 input:input',
      'still busy when the next event came: held behind the Enter, replayed after it');
 
+  // ---- F-046 (build 49183670559, API 33, typing-safety EN: 3 of 3 rounds). The first Arabic letter makes the engine
+  // load its font; the rest of the Arabic line, the five Enters (held) AND the start of the next word all come in
+  // that window. The field holds the next word's letters too; replaying the held composition end read the whole
+  // field and typed them before the Enters. Rounds saved 'مرحبا بالعالمB' / 'مرحبا بالعالمBo' (the letters doubled
+  // in the last paragraph, where the keyboard's next setComposingText started again) and 'مرحبا بالعالمBold'.
+  const F046 = [
+    ['round 2: B composed while busy, the word ends after', 1, false],
+    ['round 3: Bo composed while busy, the word ends after', 2, false],
+    ['round 1: the whole word composed AND committed while busy', 4, true],
+  ];
+  for (const [what, n, done] of F046) {
+    for (const cbWhileBusy of [false, true]) {
+      const F = loadField(60);
+      F.ctl.cbWhileBusy = cbWhileBusy;
+      F.kb.compose(AR1.slice(0, 1));                              // the first Arabic letter: the font loads
+      ok(F.ctl.busy === 1, 'F-046 ' + what + ': the engine is busy after the first Arabic letter');
+      for (let i = 2; i <= AR1.length; i++) F.kb.compose(AR1.slice(0, i));
+      F.kb.commit(AR1); F.kb.commit(' ');
+      F.kb.word(AR2);
+      for (let i = 0; i < 5; i++) F.kb.commit('\n');
+      for (let i = 1; i <= n; i++) F.kb.compose('Bold'.slice(0, i));
+      if (done) F.kb.finish();
+      const writes = F.ctl.writes;
+      await sleep(150);                                           // the font is there, the held events replayed
+      for (let i = n + 1; i <= 4; i++) F.kb.compose('Bold'.slice(0, i));
+      F.kb.finish();
+      await sleep(80);
+      const got = JSON.stringify(F.doc.paras);
+      const want = JSON.stringify([AR1 + ' ' + AR2, '', '', '', '', 'Bold']);
+      ok(got === want, 'F-046 ' + what + (cbWhileBusy ? ' (sdkjs re-reads the field before the action ends)' : '') +
+         ': ' + got + ' (want ' + want + ')');
+      ok(F.ctl.writes === writes, 'F-046 ' + what + ': the replay never wrote the field the keyboard composes in (' +
+         (F.ctl.writes - writes) + ' writes)');
+    }
+  }
+  // text between held keys keeps its place too, and a space typed before a key (sdkjs clears the field after it)
+  {
+    const F = loadField(60);
+    F.kb.compose(AR1.slice(0, 1));
+    F.kb.commit(AR1); F.kb.commit(' ');
+    F.kb.commit('\n'); F.kb.commit('two'); F.kb.commit('\n'); F.kb.commit('three'); F.kb.commit(' ');
+    F.kb.commit('\n'); F.kb.word('four');
+    await sleep(150);
+    const got = JSON.stringify(F.doc.paras);
+    const want = JSON.stringify([AR1 + ' ', 'two', 'three ', 'four']);
+    ok(got === want, 'F-046 text between held Enters stays between them: ' + got + ' (want ' + want + ')');
+  }
+  // nothing typed after the held keys: as before (the field cleared and refilled by the replayed Enter)
+  {
+    const F = loadField(60);
+    F.kb.compose(AR1.slice(0, 1));
+    F.kb.commit(AR1);
+    F.kb.commit('\n'); F.kb.commit('\n');
+    await sleep(150);
+    F.kb.word('end');
+    await sleep(50);
+    const got = JSON.stringify(F.doc.paras);
+    ok(got === JSON.stringify([AR1, '', 'end']) && F.t.HtmlArea._v === 'end',
+       'F-046 nothing typed after the held Enters: unchanged behaviour: ' + got + ' field ' + JSON.stringify(F.t.HtmlArea._v));
+  }
   // ---- not Word / layer off: the engine's own behaviour (dropped), nothing held
   L = load('cell');
   L.busy(true); L.key(13); L.busy(false);

@@ -109,8 +109,8 @@ layout.
 | Double-space period, undo autocorrect with Backspace, smart punctuation after a picked word | the keyboard reads the text before the caret: the field is empty | the feature does nothing (`"Hi  "`, `"the "` stays, `"hello ,"`) |
 | Keyboard moves the caret inside the field (`setSelection`) and types | prefix diff re-types the tail (correct if the history gate accepts) | lost or doubled when the gate refuses |
 
-`web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps four
-`CTextInput2` methods (`addTextCodes`, `onInput`, `clear`; fix 4 adds `onKeyDown`), Word documents only. Fix 1 also turns a single backspace the field cannot place (after Undo,
+`web-android/xr-android-input.js` addresses the four "lost" rows (its header explains each fix). It wraps
+`CTextInput2` methods (`addTextCodes`, `onInput`, `clear`; fix 4 adds `onKeyDown` and `getAreaValue`), Word documents only. Fix 1 also turns a single backspace the field cannot place (after Undo,
 Paste or Select All the field still holds older text than the document) into one engine Backspace. Any other removal
 it cannot place (two or more characters, or a replacement) is REFUSED: nothing is deleted and the keyboard's new text
 is typed, as sdkjs itself does - that deletion is lost (`KEYBOARD-CORPUS.md` section 5). In both cases it leaves the
@@ -125,9 +125,20 @@ the font loader replays only the field's text. Enters (Chromium turns the keyboa
 Enters after the Arabic sentence. The layer holds such key presses and input events in order (consecutive input
 events folded to one: the field is read when it is handled) and passes them to the same handlers once the engine is
 free, every 30 ms, waiting again if a replayed key starts another long action. A keyboard's text (keyCode 229) is not
-held: it is read from the field. Limit: text typed after a held key within the same busy window can reach the
-document before that key. Tests: `scripts/engine/input_layer_test.js` (node, checks job) and
-`EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost` (a long action started on purpose in the shipped editor).
+held: it is read from the field. Text typed after a held key within the same busy window (F-046) stays after it:
+the field holds no order, so each held key keeps the field's value of its time, and while a held event is replayed
+`getAreaValue` answers the value of the first key held at or after it (only when the keyboard typed more since); a
+replayed key's `clear` then only clears the engine's state (`Text` = that value) and never writes the field, so the
+keyboard's composing region stays and the word it is still composing goes on in the new paragraph. Before the fix
+(build 49183670559, API 33, typing-safety EN 3 of 3 rounds) the replay of the held text read the whole field and the
+next word's letters were saved before the five Enters ('مرحبا بالعالمB', '', '', '', '', 'Bold'; the letters doubled
+where the keyboard's next `setComposingText` started a new composition after the replayed Enter emptied the field).
+A first attempt (ebbc0de) wrote the field during the replay and was left out. Limit: a replayed event whose text makes
+the engine load another font is re-run by sdkjs later and then reads the field as it is. Tests:
+`scripts/engine/input_layer_test.js` (node, checks job: a stand-in that follows CTextInput2 with the field, the
+document and Chromium's composing region; it reproduces the three saved shapes of that build before the fix),
+`EngineSpikeTest#m_keysWhileTheEngineIsBusyAreNotLost`, `#m4_aWordStartedAfterHeldEntersStaysAfterThem` and
+`#m5_aWordCommittedAfterHeldEntersStaysAfterThem` (a long action started on purpose in the shipped editor).
 
 It reads the document only through what the engine exports: `AscWord.ParaRun`, `AscWord.ParaMath`,
 `AscWord.Paragraph` and the run elements' own `IsText` / `IsSpace` / `IsTab` / `IsBreak` / `GetCodePoint`. The

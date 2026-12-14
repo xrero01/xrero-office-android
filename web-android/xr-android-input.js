@@ -41,6 +41,16 @@
  *        (after its own replay). Nothing changes while the engine is not busy. An event that comes after the engine
  *        is free but before the replay ran first replays what was held, so a held Enter stays before the next word
  *        (build run 47989100778, API 36 tablet: "Bold" landed before the four held Enters).
+ *     -> F-046: text the keyboard typed AFTER a held key in the same busy window stays after it. The field holds no
+ *        order: replaying the first held input event read the whole field and typed the next word's letters before
+ *        the held Enters (build 49183670559, API 33, typing-safety EN, 3 of 3 rounds: "مرحبا بالعالمB" / "...Bo" /
+ *        "...Bold" before the five Enters; the 'B' / 'Bo' doubled in the last paragraph, because the replayed Enter's
+ *        field clear cancelled the keyboard's composition and its next setComposingText started a new one). Each held
+ *        key keeps the field's value of its time; while a held event is replayed the engine reads the field as it was
+ *        when the first key held at or after it came, and a replayed key's field clear only clears the engine's own
+ *        state (its text so far = that value). The field itself is never written then - the keyboard's composing
+ *        region stays, so the word it is still composing goes on in the new paragraph. Only when the keyboard typed
+ *        after a held key; otherwise nothing changes. (ebbc0de wrote the field instead and was left out.)
  *
  * Word documents only (the corpus covers Word; spreadsheet cells and slide text keep the engine's own behaviour).
  * Cost: nothing per keystroke on the normal path (fix 1 / 2 run only when text is removed, fix 3 once per word, fix 4
@@ -58,7 +68,7 @@
     installed: false,
     opts: { context: 32 },
     stats: { corrected: 0, deleted: 0, replaced: 0, refused: 0, forcedBackspace: 0, recomposed: 0,
-             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, errors: 0, lastError: '' },
+             recomposeRefused: 0, context: 0, kept: 0, held: 0, replayed: 0, ordered: 0, errors: 0, lastError: '' },
     set: function (o) {
       o = o || {};
       for (var k in o) { if (k === 'on') X.on = !!o.on; else X.opts[k] = o[k]; }
@@ -228,15 +238,35 @@
         if (held.length && wordApi(this)) flushHeld(this);            // what was held first, then this key
         if (e && e.keyCode && e.keyCode !== 229 && wordApi(this) && busy(this)) {
           hold(this, { keyCode: e.keyCode, key: e.key, code: e.code, altKey: !!e.altKey, ctrlKey: !!e.ctrlKey,
-                       metaKey: !!e.metaKey, shiftKey: !!e.shiftKey });
+                       metaKey: !!e.metaKey, shiftKey: !!e.shiftKey, before: rawValue(this) });   // F-046: the field now
         }
         return onKeyDown.apply(this, arguments);
+      };
+    }
+
+    // ---- fix 4 (F-046): while a held event is replayed, the engine reads the field as it was when it came
+    var getAreaValue = P.getAreaValue;
+    if (typeof getAreaValue === 'function') {
+      rawGet = getAreaValue;
+      P.getAreaValue = function () {
+        if (virt !== null && this === heldCtx) return virt;
+        return getAreaValue.apply(this, arguments);
       };
     }
 
     // ---- fix 3: the field keeps the words before the caret
     var clear = P.clear;
     P.clear = function () {
+      if (virt !== null && this === heldCtx) {
+        // F-046: a replayed key (Enter) or text end clears the field while the field also holds what the keyboard
+        // typed after that key: only the engine's state is cleared - the field (and the keyboard's composing region
+        // in it) stays, and what the engine has typed of it so far is the value it was shown
+        this.TextBeforeComposition = '';
+        if (this.compositeEnd) this.compositeEnd();
+        this.Text = virt;
+        X.stats.ordered++;
+        return;
+      }
       var prev = '';
       try { prev = this.getAreaValue() || ''; } catch (e) {}
       var r = clear.apply(this, arguments);
@@ -250,7 +280,19 @@
   }
 
   // ---- fix 4: what arrived while the engine was busy, in order: {input: event type} or a key ({keyCode, ...})
-  var held = [], heldCtx = null, heldTimer = 0, replaying = false;
+  // virt (F-046): the field's value the engine reads while a held event is replayed (null = the field as it is)
+  var held = [], heldCtx = null, heldTimer = 0, replaying = false, virt = null, rawGet = null;
+  function rawValue(t) { try { return rawGet ? String(rawGet.call(t)) : null; } catch (e) { return null; } }
+  // F-046: what the engine may read from the field while `it` (already taken off `held`) is replayed: the field's
+  // value when the first key held at or after it came, if the keyboard has typed more since (the field is that value
+  // + more). null = the field as it is: nothing was typed after that key, or the field changed otherwise (as before).
+  function fieldFor(t, it) {
+    var k = it.input ? null : it;
+    for (var i = 0; !k && i < held.length; i++) if (!held[i].input) k = held[i];
+    if (!k || typeof k.before !== 'string') return null;
+    var cur = rawValue(t);
+    return cur !== null && cur.length > k.before.length && cur.substr(0, k.before.length) === k.before ? k.before : null;
+  }
   function busy(t) {
     try { return !!(t.Api && typeof t.Api.isLongAction === 'function' && t.Api.isLongAction()); } catch (e) { return false; }
   }
@@ -277,8 +319,8 @@
   function noop() {}
   // Runs when the engine is free again - after its own replay of the field's text, which it makes in the same task
   // that ends the long action - through the same handlers, as if the events came now. Typed text (input events) is
-  // always typed by then: an Enter held after it lands after it; only text typed after a held key in the same busy
-  // window comes before that key (the field holds no order).
+  // always typed by then: an Enter held after it lands after it; text typed after a held key in the same busy window
+  // stays after it (F-046: each event is replayed with the field's value of the first key held at or after it).
   function replayHeld() {
     heldTimer = 0;
     if (replaying) return;
@@ -290,6 +332,7 @@
     while (t && held.length) {
       if (busy(t)) { heldTimer = setTimeout(replayHeld, 30); return; } // still busy, or a replayed key made it busy
       var it = held.shift();
+      virt = fieldFor(t, it);
       try {
         if (it.input) {
           t.onInput({ type: it.input, preventDefault: noop, stopPropagation: noop });
@@ -305,7 +348,7 @@
           t.onKeyUp(k('keyup'));
         }
         X.stats.replayed++;
-      } catch (e) { fail('replay', e); }
+      } catch (e) { fail('replay', e); } finally { virt = null; }
     }
   }
 
