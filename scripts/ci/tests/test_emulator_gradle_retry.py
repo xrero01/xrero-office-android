@@ -33,7 +33,8 @@ class EmulatorGradleRetry(unittest.TestCase):
     def assert_all_retried(self, name):
         scripts = emulator_scripts(name)
         self.assertTrue(scripts, f'{name}: no emulator step')
-        calls = [m.group('line').strip() for s in scripts for m in GRADLE_CALL.finditer(s)]
+        calls = [seg.strip() for s in scripts for m in GRADLE_CALL.finditer(s) for seg in m.group('line').split(';')
+                 if re.search(r'\./gradlew\b|gradle-retry\.sh', seg)]
         self.assertTrue(calls, f'{name}: no Gradle call in the emulator step')
         for c in calls:
             self.assertRegex(c, r'^bash scripts/ui/gradle-retry\.sh ', f'{name}: a bare Gradle call on the emulator: {c}')
@@ -43,6 +44,18 @@ class EmulatorGradleRetry(unittest.TestCase):
 
     def test_scan_emulator_gradle_is_retried(self):
         self.assert_all_retried('scan.yml')
+
+    def test_editor_chrome_emulator_gradle_is_retried(self):
+        # main push run 49212521480 (95b1cba): the emulator step's bare ./gradlew died on 'Plugin [id:
+        # org.jetbrains.kotlin.plugin.compose ...] was not found' right after the step before it passed through the mirror
+        self.assert_all_retried('editor-chrome.yml')
+
+    def test_no_workflow_has_a_bare_gradle_call_on_an_emulator(self):
+        for wf in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
+            for s in emulator_scripts(wf.name):
+                for seg in re.split(r'[;\n]', s):
+                    if re.search(r'\./gradlew\b|gradle-retry\.sh', seg):
+                        self.assertRegex(seg.strip(), r'^bash scripts/ui/gradle-retry\.sh ', f'{wf.name}: {seg.strip()}')
 
 
 if __name__ == '__main__':

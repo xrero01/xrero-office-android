@@ -11,10 +11,13 @@
 #  - attempts 2-4 add scripts/perf/central-mirror.gradle when it exists (Maven Central through Google's mirror of it,
 #    then Maven Central itself): waiting alone did not help in runs 47580586928 / 47583326999, the mirror rescued
 #    perf run 47586653466. Losses this replaces: 47628218973, 47632433472, 47633723292, 47586005408, 47669673057.
+#  - 'Could not find <group>:<name>:<version>.' is a network failure too: Maven Central answered 404 for a pom that is
+#    there (org.robolectric:robolectric:4.18.1 in runs 49195437204 / 49200498605, HTTP 200 when re-checked); a version
+#    that really does not exist fails all four attempts the same way.
 # Any other failure (a test, lint, a compile error) fails at once with Gradle's exit code.
 set -u
 PROPS="-Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000"
-NET='status code (429|403|50[0-9])|Too Many Requests|could not resolve plugin artifact|was not found in any of the following sources|Could not (GET|HEAD) .https://|Read timed out|connect timed out|Connection reset|Remote host terminated the handshake'
+NET='status code (429|403|50[0-9])|Too Many Requests|could not resolve plugin artifact|was not found in any of the following sources|Could not find [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[0-9][A-Za-z0-9_.-]*\.|Could not (GET|HEAD) .https://|Read timed out|connect timed out|Connection reset|Remote host terminated the handshake'
 REAL='There were failing tests|tests completed, [0-9]+ failed|Lint found [0-9]+ errors?|Lint found errors|^e: |: error: |Compilation failed'
 LOG="${RUNNER_TEMP:-/tmp}/gradle-retry.$$.log"
 # GRADLE_RETRY_KEEP_LOG=<file> (set by expect=fail proofs only): when this script ends, the output of its LAST attempt

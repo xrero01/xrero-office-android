@@ -21,6 +21,7 @@ case "$(sed -n "${n}p" fake-plan.txt)" in
   net) echo "> Could not resolve com.example:lib:1.0."; echo "   > Received status code 429 from server: Too Many Requests"; exit 1 ;;
   real) echo "> There were failing tests. See the report at: file:///x/index.html"; exit 1 ;;
   netreal) echo "Received status code 429 from server"; echo "3 tests completed, 1 failed"; exit 1 ;;
+  notfound) echo "   > Could not find org.robolectric:robolectric:4.18.1."; echo "     Searched in the following locations:"; exit 1 ;;
   *) echo "e: file:///x/A.kt:1:1 Unresolved reference: foo"; exit 1 ;;
 esac
 '''
@@ -53,6 +54,12 @@ class GradleRetry(unittest.TestCase):
         self.assertIn('-Dorg.gradle.internal.repository.max.retries=8', args[0])
         self.assertNotIn('central-mirror.gradle', args[0])
         self.assertIn('--init-script', args[1])
+        self.assertIn('central-mirror.gradle', args[1])
+
+    def test_a_dependency_maven_central_could_not_find_is_retried_through_the_mirror(self):
+        # runs 49195437204 / 49200498605: 'Could not find org.robolectric:robolectric:4.18.1.' (the pom is there)
+        rc, calls, args, _o = self.run_plan(['notfound', 'ok'])
+        self.assertEqual((rc, calls), (0, 2))
         self.assertIn('central-mirror.gradle', args[1])
 
     def test_real_failure_is_not_retried(self):
