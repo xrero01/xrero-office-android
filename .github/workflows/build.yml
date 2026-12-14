@@ -447,7 +447,7 @@ jobs:
           - { api: 36, profile: pixel_6, suite: app, strict: "1", name: "API 36 phone (engine + UI + wiring)" }
           - { api: 29, profile: pixel_6, suite: app, strict: "0", name: "API 29 phone (engine + UI + wiring)" }
           # the tablet runs the engine suites without the lifecycle / kill runs (F-002: proven on the phone profile)
-          - { api: 36, profile: pixel_tablet, suite: app, strict: "1", engines: "gate cold spike rtl rtl-tables clipboard", name: "API 36 tablet (engine + UI + wiring)" }
+          - { api: 36, profile: pixel_tablet, suite: app, strict: "1", engines: "gate cold spike rtl rtl-tables rtl-sheet clipboard", name: "API 36 tablet (engine + UI + wiring)" }
           - { api: 36, profile: pixel_6, suite: keyboard, strict: "1", name: "API 36 keyboard corpus (layer on = gate)" }
           - { api: 33, profile: pixel_6, suite: keyboard, strict: "1", name: "API 33 keyboard corpus (layer on = gate)" }
           # google_apis API 33 image = Android System WebView 109.0.5414.123, inside the 105-109 range that refuses
