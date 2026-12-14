@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.xrero.office.bridge.WebViewSupport
 import com.xrero.office.editor.Blanks
+import com.xrero.office.editor.EditorEngine
 import com.xrero.office.editor.OfficeKind
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +34,11 @@ import java.io.File
  *     the script checks that line, since the run itself necessarily ends with "Process crashed".
  *  2. one run of a new process: [b1_kill1sTextIsBack] ... [b4_swipe3sTextIsBack] - the editor opened on each document
  *     again shows the typed sentence, and after a save the file holds it.
+ *
+ * F-002 part 2b (round 7): the same "kill 1 s after Home" for a SPREADSHEET and a PRESENTATION file
+ * ([a5_kill1sAfterHomeSpreadsheet] / [b5_kill1sSpreadsheetIsBack], [a6_kill1sAfterHomePresentation] /
+ * [b6_kill1sPresentationIsBack]): until round 7 only a Word file got the unsaved-edits snapshot, so these lost every
+ * edit the ON_STOP save had not written yet.
  */
 @RunWith(AndroidJUnit4::class)
 class LifecycleKillTest {
@@ -42,6 +48,7 @@ class LifecycleKillTest {
     @Before
     fun webViewCanRunTheEditor() {
         assumeTrue("editor needs ${WebViewSupport.MIN_MAJOR}+: ${support.describe()}", support.usable)
+        EditorEngine.debugWriteDelayMs = 0
     }
 
     // ------------------------------------------------------------------------------ phase 1: each ends in SIGKILL
@@ -60,6 +67,60 @@ class LifecycleKillTest {
 
     @Test
     fun a4_swipe3sInOverview() = typeLeaveKill(SWIPE_3000) { d, t0 -> swipeAt(d, t0, 3000) }
+
+    @Test
+    fun a5_kill1sAfterHomeSpreadsheet() = editLeaveKill(KILL_1S_CELL)
+
+    @Test
+    fun a6_kill1sAfterHomePresentation() = editLeaveKill(KILL_1S_SLIDE)
+
+    /**
+     * A blank spreadsheet / presentation, one edit (the spreadsheet: another app's text pasted into A1; the
+     * presentation: the text entered into the empty title, the engine's own input), Home at t0, SIGKILL 1.0 s later.
+     * A real spreadsheet's or presentation's save takes seconds; a blank's can land inside 1 s on a fast emulator, so
+     * the save's write is held [HELD_WRITE_MS] (debug builds only): the case stays the one users meet - edits the save
+     * has not written yet when the process ends.
+     */
+    private fun editLeaveKill(case: Case) {
+        Results.name = "lifecycle-${case.tag}"
+        val f = Kit.blank(case.kind, "en", case.file)
+        val d = Kit.open(f, "en")                 // never closed: the process ends under it
+        d.waitReady()
+        Thread.sleep(1_500)
+        edit(d, case)
+        Kit.waitFor("the edit is in the ${case.noun}", 20_000, 300) { shown(d, case) == TEXT }
+        Results.put("editBeforeLeaving", shown(d, case))
+        EditorEngine.debugWriteDelayMs = HELD_WRITE_MS
+        Kill.prepare(case, f, d)
+        val t0 = SystemClock.elapsedRealtime()
+        Kit.shell("input keyevent ${case.key}")
+        waitUntil(t0 + 1000)
+        Kill.at(t0, d)
+    }
+
+    /** the edit of a spreadsheet / presentation case: [TEXT] into A1 / the title */
+    private fun edit(d: Doc, case: Case) {
+        when (case.kind) {
+            OfficeKind.CELL -> {
+                Life.clip(TEXT)
+                d.js("__xrApi.asc_findCell('A1');return 'ok';")
+                d.main { it.engine!!.paste() }
+            }
+            OfficeKind.SLIDE -> {
+                val cps = JSONArray(TEXT.codePoints().toArray().toList()).toString()
+                d.js("var a=window.__xrApi;return String(a.asc_enterText($cps));")
+            }
+            else -> throw AssertionError("no edit for ${case.kind}")
+        }
+    }
+
+    /** what the editor shows of the edit: A1 of the spreadsheet, the current slide's text of the presentation */
+    private fun shown(d: Doc, case: Case): String = (
+        when (case.kind) {
+            OfficeKind.CELL -> d.js("var ws=__xrApi.wbModel.getActiveWs();return String(ws.getRange2('A1').getValue()||'');")
+            else -> d.js(SLIDE_TEXT)
+        } ?: ""
+        ).toString().trim()
 
     /**
      * A blank, the sentence typed through the test keyboard, then the leave of [case] (Home or Overview) at t0 - taken
@@ -114,6 +175,65 @@ class LifecycleKillTest {
     @Test
     fun b4_swipe3sTextIsBack() = textIsBack(SWIPE_3000)
 
+    @Test
+    fun b5_kill1sSpreadsheetIsBack() = editIsBack(KILL_1S_CELL)
+
+    @Test
+    fun b6_kill1sPresentationIsBack() = editIsBack(KILL_1S_SLIDE)
+
+    /** phase 2 of [editLeaveKill]: the reopened editor shows the edit, a save puts it into the file, no snapshot left */
+    private fun editIsBack(case: Case) {
+        val f = File(Blanks.documents(Kit.app), "${case.file}.${case.kind.extension}")
+        assertTrue("phase 1 made $f", f.isFile)
+        Results.name = "lifecycle-${case.tag}-after"
+        val inFile = fileHolds(f)
+        f.copyTo(File(Kit.out, "${case.file}-after-kill.${case.kind.extension}"), overwrite = true)
+        Results.put("fileAfterTheKillHoldsTheEdit", inFile)
+        Results.put("snapshotsBeforeOpen", Kill.snapshots())
+        var onScreen = ""
+        var saved = false
+        var lines = emptyList<String>()
+        var leftAfterSave = emptyList<String>()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            runCatching { Kit.waitFor("the edit on screen", 8_000, 300) { shown(d, case) == TEXT } }
+            onScreen = shown(d, case)
+            Kit.screenshot("${case.tag}-reopened")
+            lines = d.log()
+            Results.put("editorAfterTheKill", onScreen)
+            Results.put("openLines", JSONArray(lines.filter { it.contains("snapshot") || it.contains("unsaved") || it.contains("open") || it.contains("restor") }))
+            if (onScreen == TEXT) {
+                d.save()
+                saved = fileHolds(f)
+                leftAfterSave = Kill.snapshotsOf(f)
+                Results.put("snapshotsAfterSave", Kill.snapshots())
+                d.keepFile("${case.file}-after-save.${case.kind.extension}")
+            }
+        }
+        Results.put("fileAfterSaveHoldsTheEdit", saved)
+        assertEquals(
+            "${case.what}: the editor opened on the ${case.noun} again shows the edit (file after the kill holds it: $inFile; " +
+                "editor: ${lines.filter { it.contains("snapshot") || it.contains("unsaved") || it.contains("restor") }.takeLast(6)})",
+            TEXT, onScreen,
+        )
+        assertTrue("${case.what}: the file after the reopened editor saved holds the edit", saved)
+        assertTrue("${case.what}: no snapshot of the ${case.noun} is left once a save put the edit into the file: $leftAfterSave",
+            leftAfterSave.isEmpty())
+    }
+
+    /** the saved xlsx / pptx holds [TEXT] (its sheet / shared-string / slide parts, tags removed) */
+    private fun fileHolds(f: File): Boolean = try {
+        java.util.zip.ZipFile(f).use { z ->
+            z.entries().toList().map { it.name }.filter {
+                it == "xl/sharedStrings.xml" || it.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) ||
+                    it.matches(Regex("ppt/slides/slide\\d+\\.xml"))
+            }.joinToString(" ") { n -> z.getInputStream(z.getEntry(n)).use { it.readBytes().toString(Charsets.UTF_8) } }
+                .replace(Regex("<[^>]*>"), "").contains(TEXT)
+        }
+    } catch (e: Exception) {
+        false
+    }
+
     private fun textIsBack(case: Case) {
         val f = File(Blanks.documents(Kit.app), "${case.file}.docx")
         assertTrue("phase 1 made $f", f.isFile)
@@ -154,7 +274,14 @@ class LifecycleKillTest {
     }
 
     /** one process-death case: its document, the key that leaves the editor, what the assertion calls it */
-    class Case(val tag: String, val file: String, val key: String, val what: String)
+    class Case(
+        val tag: String,
+        val file: String,
+        val key: String,
+        val what: String,
+        val kind: OfficeKind = OfficeKind.WORD,
+        val noun: String = "document",
+    )
 
     companion object {
         const val TEXT = "Typed before leaving and kept after the process ended"
@@ -162,6 +289,18 @@ class LifecycleKillTest {
         val SWIPE_300 = Case("swipe-300", "xr-swipe-300", "KEYCODE_APP_SWITCH", "Recents swipe 0.3 s after Overview opened")
         val SWIPE_1000 = Case("swipe-1000", "xr-swipe-1000", "KEYCODE_APP_SWITCH", "Recents swipe 1 s after Overview opened")
         val SWIPE_3000 = Case("swipe-3000", "xr-swipe-3000", "KEYCODE_APP_SWITCH", "Recents swipe 3 s after Overview opened")
+        val KILL_1S_CELL = Case("kill-1s-cell", "xr-kill-1s-cell", "KEYCODE_HOME", "spreadsheet: SIGKILL 1.0 s after Home",
+            OfficeKind.CELL, "spreadsheet")
+        val KILL_1S_SLIDE = Case("kill-1s-slide", "xr-kill-1s-slide", "KEYCODE_HOME", "presentation: SIGKILL 1.0 s after Home",
+            OfficeKind.SLIDE, "presentation")
+
+        /** the save's write held this long in the spreadsheet / presentation cases (debug hook): it cannot land before the kill */
+        const val HELD_WRITE_MS = 4_000L
+
+        /** the current slide's text (every shape with text) */
+        const val SLIDE_TEXT = "var ld=__xrApi.WordControl.m_oLogicDocument,s=ld.GetCurrentSlide(),o=[];" +
+            "if(s&&s.cSld)s.cSld.spTree.forEach(function(sp){try{var c=sp.getDocContent&&sp.getDocContent();" +
+            "if(c&&c.GetText)o.push(String(c.GetText()));}catch(e){}});return o.join('\\n');"
     }
 }
 

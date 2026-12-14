@@ -20,7 +20,8 @@
 #                                   Back during a save, typing through rotate / fold, a keyboard's keys with no tap
 #                                   first (F-011); #h (Gboard, F-011) in its own run
 #   8. LifecycleKillTest          - the process SIGKILLed at a planned moment by the test itself (1.0 s after Home;
-#                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened), one run each, then one
+#                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened; a spreadsheet and a
+#                                   presentation killed 1.0 s after Home), one run each, then one
 #                                   run of a new process: the reopened editor shows the text, a save puts it in the file
 # XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl rtl-tables clipboard lifecycle kill";
 # "typing" = only the two typing-safety tests of EngineSpikeTest (build.yml's API 33 / WebView 109 clipboard job runs
@@ -237,10 +238,13 @@ else
     kill_run swipe-300 a2_swipe300msInOverview
     kill_run swipe-1000 a3_swipe1sInOverview
     kill_run swipe-3000 a4_swipe3sInOverview
+    # F-002 part 2b (round 7): a spreadsheet and a presentation file, SIGKILL 1.0 s after Home
+    kill_run kill-1s-cell a5_kill1sAfterHomeSpreadsheet
+    kill_run kill-1s-slide a6_kill1sAfterHomePresentation
     adb shell am force-stop $PKG
     adb shell pidof $PKG || echo "   app process ended after phase 1"
     K=com.xrero.office.engine.LifecycleKillTest
-    run kill-after -e class "$K#b1_kill1sTextIsBack,$K#b2_swipe300msTextIsBack,$K#b3_swipe1sTextIsBack,$K#b4_swipe3sTextIsBack"
+    run kill-after -e class "$K#b1_kill1sTextIsBack,$K#b2_swipe300msTextIsBack,$K#b3_swipe1sTextIsBack,$K#b4_swipe3sTextIsBack,$K#b5_kill1sSpreadsheetIsBack,$K#b6_kill1sPresentationIsBack"
   fi
 fi
 
