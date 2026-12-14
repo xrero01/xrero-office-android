@@ -558,12 +558,25 @@ class ClipboardTest {
         /** F-041: the page's long task at the finger's touch-down in the busy-page long presses (k_, l_) */
         const val BUSY_MS = 800
 
-        /** Word: the middle of the selection's first line, in the app page's CSS px (the editor area + the frame) */
+        /**
+         * Word: a point ON the text of the selection's first line, in the app page's CSS px (the editor area + the frame).
+         * The selection's line box is taller than its letters (Normal's line spacing sits above them): on the API 36
+         * tablet its middle was ~20 CSS px (38 screen px) above the letters' middle (runs 49145293818, 49178052359: xr-host.js 'edit menu: no
+         * selection - had=false onText=false' at that point; the screenshot shows the press above "Copy and paste 42"),
+         * which is blank paper for the edit menu's word rule - not a finger on the word. So the line box is scanned
+         * from top to bottom with the engine's own hit test (the one editMenu's onText uses) and the middle of the
+         * rows that are ON the text is pressed; the box's middle only when no row is (recorded as textRows 0).
+         */
         const val SELECTION_POINT = "var a=__xrApi,b=a.asc_GetSelectionBounds();" +
             "var e=document.getElementById('editor_sdk').getBoundingClientRect();" +
             "var f=window.frameElement?window.frameElement.getBoundingClientRect():{left:0,top:0};" +
-            "var x=(b[0][0]+b[2][0])/2,y=(b[0][1]+b[1][1])/2;" +
-            "return JSON.stringify({x:f.left+e.left+x,y:f.top+e.top+y,dpr:window.devicePixelRatio,bounds:b});"
+            "var x=(b[0][0]+b[2][0])/2,y0=Math.min(b[0][1],b[1][1]),y1=Math.max(b[0][1],b[1][1]),y=(y0+y1)/2,on=[];" +
+            "try{var ld=a.WordControl.m_oLogicDocument,dd=a.WordControl.m_oDrawingDocument;" +
+            "for(var yy=Math.ceil(y0);yy<=y1;yy++){var q=dd.ConvertCoordsFromCursor2(e.left+x,e.top+yy);" +
+            "if(q&&q.Page>=0&&ld.IsInText(q.X,q.Y,q.Page))on.push(yy);}}catch(err){}" +
+            "if(on.length)y=(on[0]+on[on.length-1])/2;" +
+            "return JSON.stringify({x:f.left+e.left+x,y:f.top+e.top+y,dpr:window.devicePixelRatio,bounds:b," +
+            "textRows:on.length,textY:on.length?[on[0],on[on.length-1]]:null});"
     }
 }
 
