@@ -14,6 +14,8 @@
 #                                   Word, Excel, PowerPoint, PDF text, EN + AR; selection toolbar, ribbon, long press
 #   6. RtlTablesTest              - F-005: the Arabic templates' right-to-left tables (w:bidiVisual) survive open ->
 #                                   save -> reopen -> save (scripts/patch_rtl_tables.py in the packaged editors)
+#   6b. RtlSheetTapTest           - F-042: in an Arabic (right-to-left) sheet a second tap on the selected cell keeps
+#                                   that cell (handles on its corners, typed text in it); English = the control
 #   7. LifecycleTest              - F-002: a snapshot of the unsaved edits when the screen loses the front (no save
 #                                   there), the full save at ON_STOP, surviving the activity being re-created or
 #                                   finished under it, a composing word, back from Overview at once, leaving again /
@@ -22,7 +24,7 @@
 #   8. LifecycleKillTest          - the process SIGKILLed at a planned moment by the test itself (1.0 s after Home;
 #                                   a Recents swipe 0.3 / 1 / 3 s after Overview opened), one run each, then one
 #                                   run of a new process: the reopened editor shows the text, a save puts it in the file
-# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl rtl-tables clipboard lifecycle kill";
+# XR_ENGINE_SUITES (space separated) picks the runs, default "gate cold spike rtl rtl-tables rtl-sheet clipboard lifecycle kill";
 # "typing" = only the two typing-safety tests of EngineSpikeTest (build.yml's API 33 / WebView 109 clipboard job runs
 # "gate typing clipboard"; its tablet job leaves out lifecycle and kill).
 # then pulls engine-out/ (saved documents, editor logs, numbers, screenshots) for scripts/engine/check_engine.py.
@@ -158,7 +160,7 @@ if [ -n "${ENGINE_ONLY:-}" ]; then
   adb shell am force-stop $PKG
   run only -e class "$ENGINE_ONLY"
 else
-  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl rtl-tables clipboard lifecycle kill} "
+  SUITES=" ${XR_ENGINE_SUITES:-gate cold spike rtl rtl-tables rtl-sheet clipboard lifecycle kill} "
   echo "engine runs:$SUITES" | tee "$OUT/suites.txt"
   has() { case "$SUITES" in *" $1 "*) return 0;; esac; return 1; }
   if has gate; then run gate -e class com.xrero.office.engine.WebViewGateTest; fi
@@ -179,6 +181,10 @@ else
   if has rtl-tables; then
     adb shell am force-stop $PKG
     run rtl-tables -e class com.xrero.office.engine.RtlTablesTest
+  fi
+  if has rtl-sheet; then
+    adb shell am force-stop $PKG
+    run rtl-sheet -e class com.xrero.office.engine.RtlSheetTapTest
   fi
   if has typing; then
     adb shell am force-stop $PKG
