@@ -45,8 +45,9 @@ import kotlin.concurrent.thread
  * Lifecycle findings F-002 / F-011 (stress run 47579804359 and the recheck of fix/lifecycle 0e74781), on the CI
  * emulator, through the real editor and the test keyboard (ScriptIme):
  *  (a) Home: a snapshot of the unsaved edits (the editor's own bytes, no conversion) is on disk while the screen is
- *      still started - before ON_STOP -, and the full save runs at ON_STOP only (a full save blocks the editor's input
- *      while it runs); after it the file holds the text and the snapshot is gone. a2: the same in Arabic;
+ *      still started - before ON_STOP -, and the full save runs once the editor left (ON_PAUSE, never at top-resumed
+ *      lost); after it the file holds the text and the snapshot is gone. a2: the same in Arabic; a4 (F-002 part 2b):
+ *      the save starts at ON_PAUSE, not ON_STOP, and the page serializes the document at most once before it;
  *  (b) Overview (Recents) opens: the editor stays resumed and can be seen and returned to - a snapshot is written,
  *      and NO save of the page starts there;
  *  (c) the activity is re-created while its save runs (Don't keep activities, a language switch): the page stays
@@ -218,13 +219,15 @@ class LifecycleTest {
                 snapAt >= 0 && asked != null,
             )
             assertTrue("the snapshot holds the typed words '$text': $snaps", holds)
+            // F-002 part 2b: the full save starts at ON_PAUSE (a paused editor takes no input), never at top-resumed
+            // lost, where the screen can still be seen and typed on (b); ON_STOP only queues one more if needed (a4)
             val first = lines.firstOrNull { it.startsWith("background save (") }
             assertTrue(
-                "the full save (it blocks the editor's input while it runs) starts at ON_STOP, never while the screen " +
-                    "can still be seen: $saveLines",
-                first != null && first.contains("(stop)"),
+                "the full save (it blocks the editor's input while it runs) starts when the editor leaves (ON_PAUSE or " +
+                    "ON_STOP), never at top-resumed lost: $saveLines",
+                first != null && (first.contains("(pause)") || first.contains("(stop)")),
             )
-            assertTrue("the ON_STOP save wrote the file: $saveLines", saved)
+            assertTrue("the background save wrote the file: $saveLines", saved)
             assertEquals("the file after Home", text, Life.docxText(f))
             assertTrue("no snapshot is left once the file holds the text: $left", left.isEmpty())
         }

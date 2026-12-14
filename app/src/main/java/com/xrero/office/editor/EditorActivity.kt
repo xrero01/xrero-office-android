@@ -103,12 +103,14 @@ import java.util.concurrent.Executors
  * a notice says so). The manifest declares configChanges for everything that would recreate the
  * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
  * reload loses undo and the selection; plan 2.3). F-002 - the process may be ended within milliseconds of the screen
- * leaving the front: when it loses the front (top-resumed lost: Overview / Recents, another window) and at ON_PAUSE
- * the unsaved edits are kept on disk as a snapshot of the editor's own bytes (EditorEngine.snapshot: no conversion,
- * the editor's input never blocked - the user may still see the editor and come straight back), and the next editor
- * of the document reopens them after a process death; the document itself is saved at ON_STOP, on Back, and before
- * the page reopens in the other language. A save that still runs when Android destroys the activity keeps the page
- * until it wrote the file, and a save asked for meanwhile runs after it (EditorEngine.destroy).
+ * leaving the front: when it loses the front (top-resumed lost: Overview / Recents, another window; at ON_PAUSE when
+ * that did not come first) the unsaved edits are kept on disk as a snapshot of the editor's own bytes
+ * (EditorEngine.snapshot: no conversion, the editor's input never blocked - the user may still see the editor and come
+ * straight back), and the next editor of the document reopens them after a process death; the document itself is
+ * saved from ON_PAUSE (F-002 part 2b: ON_STOP came too late for a process ended ~1 s after Home; ON_STOP still asks,
+ * after it, if the document changed meanwhile), on Back, and before the page reopens in the other language. A save
+ * that still runs when Android destroys the activity keeps the page until it wrote the file, and a save asked for
+ * meanwhile runs after it (EditorEngine.destroy).
  */
 class EditorActivity : ComponentActivity() {
 
@@ -133,6 +135,9 @@ class EditorActivity : ComponentActivity() {
 
     /** Back / Close is leaving (the chrome saved first): the pause / stop of that finish snapshot and save nothing more */
     private var exiting = false
+
+    /** the snapshot of this leave was asked at top-resumed lost (ON_PAUSE does not serialize the document again) */
+    private var leaveSnapshotAsked = false
 
     /** a notice for the first screen (the document came back read-only after the process was ended) */
     private var pendingNotice: String? = null
@@ -328,13 +333,30 @@ class EditorActivity : ComponentActivity() {
      */
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (!isTopResumedActivity) snapshot("top resumed lost")
+        if (isTopResumedActivity) {
+            leaveSnapshotAsked = false
+        } else {
+            snapshot("top resumed lost")
+            leaveSnapshotAsked = true
+        }
     }
 
-    /** ON_PAUSE: Home, another app, the lock screen. ~1 s earlier than ON_STOP (F-002: "kill 1 s after Home"). */
+    /**
+     * ON_PAUSE: Home, another app, the lock screen - 0.35 - 0.7 s before ON_STOP (F-002 part 2b: engine run
+     * 49258713718 +362 ms, stress 49146802420 +699 ms), and a process ended about 1 s after Home had not started its
+     * ON_STOP save ("file while away: 0/40 typed words"). The save starts HERE; ON_STOP's call then only queues one
+     * more if the document changed meanwhile. A paused editor takes no input, and a key typed after a quick return
+     * while the save runs is held and replayed by the page (xr-android-input.js fix 4). The snapshot asked ~60 ms
+     * earlier at top-resumed lost is not asked again: a second serialization of the whole document put the save
+     * behind it (stress logcat: two "sent 245938", 400 ms apart). Not while the photo picker of this editor is open
+     * (the page waits for that picture) and not for a configuration change (the activity is not leaving).
+     */
     override fun onPause() {
         main.removeCallbacks(keyboardPoll)
-        if (!isChangingConfigurations) snapshot("pause")
+        if (!isChangingConfigurations) {
+            if (!leaveSnapshotAsked) snapshot("pause")
+            if (pickDone == null) saveInBackground("pause")
+        }
         super.onPause()
     }
 
@@ -346,13 +368,14 @@ class EditorActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        leaveSnapshotAsked = false
         keyboardSeen = false
         main.postDelayed(keyboardPoll, KEYBOARD_POLL_MS)
     }
 
     /**
-     * The screen left the front but may still be seen (Overview, a window beside it, Home on its way to ON_STOP): the
-     * unsaved edits go to disk as a snapshot - never a save here, a save blocks the editor's input while it runs.
+     * The screen left the front but may still be seen (Overview, a window beside it): the unsaved edits go to disk as
+     * a snapshot - never a save at top-resumed lost, the user may type on at once (the save starts at ON_PAUSE).
      */
     private fun snapshot(why: String) {
         if (exiting) return
