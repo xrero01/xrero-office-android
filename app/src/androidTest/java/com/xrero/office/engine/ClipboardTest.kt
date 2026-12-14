@@ -290,8 +290,10 @@ class ClipboardTest {
      * with no word. The selection's line box is taller than its letters; on the API 36 tablet its middle - where
      * [longPress] pressed before 42c3934 - is ~20 CSS px above them (runs 49145293818, 49178052359: xr-host.js 'edit
      * menu: no selection - had=false onText=false'), and the edit menu's word rule (xr-host.js onText = the engine's
-     * IsInText) calls that blank paper. Kept as a KNOWN check: XFAIL while F-041 is open, XPASS fails the test (the fix
-     * then closes the ledger row and makes this a normal check). The press lands in the middle of the line box's rows
+     * IsInText) calls that blank paper when no selection is under the finger (the Select All selection was gone by the
+     * time the menu opened in those runs: 'had=false'). The selection is removed before the press. Kept as a KNOWN
+     * check: XFAIL while F-041 is open, XPASS fails the test (the fix then closes the ledger row and makes this a
+     * normal check). The press lands in the middle of the line box's rows
      * above its first row on the text ([BAND_POINT]); a band under 8 CSS px is not pressed (recorded as such).
      */
     private fun lineSpacingPress(d: Doc, s: Steps, case: String, menus: MutableList<String>) {
@@ -300,6 +302,15 @@ class ClipboardTest {
         Results.put("$case.band", p)
         if (p.optInt("band", 0) < 8) {
             Results.put("$case.lineSpacingPress.skipped", "line spacing band above the letters ${p.optInt("band", 0)} CSS px")
+            return
+        }
+        // no selection under the finger: a press on a selection keeps it (xr-host.js show(): had=true), which is not
+        // the F-041 case - proof 49191215956 pressed on the Select All selection here and passed for that reason
+        val still = d.js("var ld=__xrApi.WordControl.m_oLogicDocument;ld.RemoveSelection();ld.UpdateSelection();" +
+            "ld.UpdateInterface();return String(ld.IsSelectionUse()&&!ld.IsSelectionEmpty());").toString()
+        Results.put("$case.lineSpacingPress.selectedBefore", still)
+        if (still != "false") {
+            Results.put("$case.lineSpacingPress.skipped", "the selection could not be removed before the press ($still)")
             return
         }
         val (x, y) = screenPoint(d, p.optDouble("x"), p.optDouble("y"), p.optDouble("dpr", 1.0))
