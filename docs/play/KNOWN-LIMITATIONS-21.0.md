@@ -6,10 +6,10 @@ two in step (a row that is fixed in main leaves this list, with the commit, in t
 
 Checked against `main` d80fa65 plus the repair branches `integrate/repair-r4-1` and `integrate/repair-r4-2` (13 Dec 2026),
 and again for repair round 3 (`integrate/repair-r4-3`, from main 8ff1db6, 13 Dec 2026) and repair rounds 5 and 5.2
-(`integrate/repair-r5`, on top of repair round 3, 14 Dec 2026). This file describes the build of the commit it is in.
-"Fixed in main" below is true only once main is fast-forwarded to that commit, which is done only after
-`scripts/ci/green.py` exits 0 on it. Until then main is 8ff1db6, where F-050, F-046, F-041 (both cases), F-024 and the
-out-of-memory save below are all still OPEN.
+(`integrate/repair-r5`, on top of repair round 3, 14 Dec 2026), and repair round 5.3 (`work/repair-r5-3`, from main
+87755e8, 14 Dec 2026). This file describes the build of the commit it is in. "Fixed in main" below is true only once main
+is fast-forwarded to that commit, which is done only after `scripts/ci/green.py` exits 0 on it. Main 87755e8 holds every
+repair up to round 5.2; F-060 (round 5.3, below) is fixed in main only once main is past 87755e8.
 
 ## English
 
@@ -37,9 +37,18 @@ Office copy), F-023 (build-PC paths in three unused font files of the app). Thes
 
 Fixed in main by repair round 5 (`integrate/repair-r5`): F-041 in part (a long press on a word while the page was busy
 - just after a document opened - was taken as a tap: no menu, nothing selected; now the word is selected and the menu
-opens), F-024 (release builds wrote document names to the system log), and a save too large for the phone's memory
-now fails like any other failed save (the app stays open, the edits stay in the editor) instead of closing the app
-(checked in a JVM test of the bridge, not yet on a device with a real out-of-memory save).
+opens), F-024 (release builds wrote document names to the system log), and F-059: when the editor hands a save too
+large for the phone's memory to the app, that step now fails like any other failed save (the app stays open, the edits
+stay in the editor) instead of closing the app. F-059 covers only that hand-over (checked in a JVM test of the bridge,
+not on a device with a real out-of-memory save).
+
+Fixed in main by repair round 5.3 (F-060): the writing of the file itself, after that hand-over. For a file opened from
+another app (Open with, Files, an attachment) the save used to read the whole original into memory first, and the open
+after an interrupted save read the file about three times over; running out of memory there closed the app (on every
+open of that file after an interrupted save). Now the original is streamed to the journal and back, never held whole in
+memory, and running out of memory in the save or at that open is a failed save / an open of the file as it is, with the
+app still open. Checked in JVM tests that throw an out-of-memory error from the file's read and write
+(SaveJournalOomTest), not on a device with a real out-of-memory save.
 
 Fixed in main by repair round 5.2 (`integrate/repair-r5`): F-046 (typing order: when the first Arabic letter of a
 document made the editor load its font, and the next word was typed before the font was there, that word - or its
@@ -83,16 +92,23 @@ d80fa65 (spike/rtl-table-layout, green build 49080946979) and is no longer a lim
 
 أُصلح في main بجولة الإصلاح 5 (`integrate/repair-r5`): جزء من F-041 (الضغط المطوّل على كلمة والصفحة مشغولة - بعد فتح المستند
 مباشرة - كان يُعامَل كنقرة فلا تظهر قائمة ولا يُحدَّد شيء؛ الآن تُحدَّد الكلمة وتظهر القائمة)، و F-024 (نسخ الإصدار كانت تكتب
-أسماء المستندات في سجل النظام)، والحفظ الأكبر من ذاكرة الهاتف يفشل الآن كأي حفظ فاشل (يبقى التطبيق مفتوحاً والتعديلات في المحرر) بدل إغلاق التطبيق
-(تم التحقق باختبار JVM للجسر، لا على جهاز بحفظ حقيقي نفدت فيه الذاكرة).
+أسماء المستندات في سجل النظام)، و F-059: عندما يسلّم المحرر للتطبيق حفظاً أكبر من ذاكرة الهاتف، تفشل هذه الخطوة الآن كأي حفظ فاشل
+(يبقى التطبيق مفتوحاً والتعديلات في المحرر) بدل إغلاق التطبيق. يغطي F-059 خطوة التسليم هذه فقط (تم التحقق باختبار JVM للجسر،
+لا على جهاز بحفظ حقيقي نفدت فيه الذاكرة).
+
+أُصلح في main بجولة الإصلاح 5.3 (F-060): كتابة الملف نفسه بعد التسليم. في ملف مفتوح من تطبيق آخر («فتح باستخدام» أو الملفات أو
+مرفق) كان الحفظ يقرأ الملف الأصلي كله في الذاكرة أولاً، وكان الفتح بعد حفظ مقطوع يقرأ الملف نحو ثلاث مرات؛ ونفاد الذاكرة هناك كان
+يغلق التطبيق (وفي كل فتح لذلك الملف بعد حفظ مقطوع). الآن يُنقل الأصل إلى السجل ويُعاد منه دون الاحتفاظ به كاملاً في الذاكرة، ونفاد
+الذاكرة في الحفظ أو في ذلك الفتح صار حفظاً فاشلاً أو فتحاً للملف كما هو، ويبقى التطبيق مفتوحاً. تم التحقق باختبارات JVM ترمي خطأ
+نفاد الذاكرة من قراءة الملف وكتابته (SaveJournalOomTest)، لا على جهاز بحفظ حقيقي نفدت فيه الذاكرة.
 
 أُصلح في main بجولة الإصلاح 5.2 (`integrate/repair-r5`): F-046 (ترتيب الكتابة: إذا حمّل المحرر خط أول حرف عربي في المستند
 وكُتبت الكلمة التالية قبل وصول الخط، كانت الكلمة أو أول حروفها تُحفظ قبل ضغطات Enter التي سبقتها؛ الآن تبقى بعدها). وصار F-050
 يُفحص أيضاً على جهاز عبر مزوّد تخزين حقيقي لتطبيق آخر (SaveJournalDeviceTest).
 
 ملاحظة: هذا الملف يصف البناء الموجود في الـ commit الذي يحويه. عبارة «أُصلح في main» تصحّ فقط بعد نقل main إلى ذلك الـ commit،
-ولا يُنقل إلا بعد نجاح `scripts/ci/green.py` عليه. وحتى ذلك الحين main هو 8ff1db6، وفيه F-050 و F-046 و F-041 و F-024 وحفظ نفاد
-الذاكرة ما زالت مفتوحة.
+ولا يُنقل إلا بعد نجاح `scripts/ci/green.py` عليه. main على 87755e8 يحوي كل الإصلاحات حتى الجولة 5.2؛ و F-060 (الجولة 5.3)
+يُعدّ مُصلحاً في main فقط بعد أن يتجاوز main الـ commit 87755e8.
 
 ليس قيداً بل مانع إصدار (لا يُطرح 21.0 وهو مفتوح): F-006 (صفحتا حذف الحساب وسياسة الخصوصية على الموقع لم تُنشرا بعد).
 أما F-047 (اختبار الذاكرة القليلة قرأ ملفاً كبيراً فارغاً بعد الرجوع) فكان خطأ في أداة الاختبار: التشغيل بعد الإصلاح حفظ

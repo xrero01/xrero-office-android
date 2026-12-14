@@ -568,10 +568,20 @@ class EditorEngine(
                 null
             } catch (e: Exception) {
                 e.message ?: e.toString()
+            } catch (_: OutOfMemoryError) {
+                // F-060: an Error, not an Exception - uncaught on this IO thread it ends the app mid-save. The save
+                // fails like any other (the page keeps the edits and shows the save error)
+                OUT_OF_MEMORY
             }
             // F-002: a snapshot older than what was just written goes; a newer one stays (same IO thread, in order)
             val note = if (err == null && store != null) {
-                try { store.afterSave(capture, file?.let { RecoveryStore.stampOf(it) }) } catch (e: Exception) { "recovery: $e" }
+                try {
+                    store.afterSave(capture, file?.let { RecoveryStore.stampOf(it) })
+                } catch (e: Exception) {
+                    "recovery: $e"
+                } catch (e: OutOfMemoryError) {
+                    "recovery: $e"
+                }
             } else {
                 null
             }
@@ -1353,6 +1363,8 @@ class EditorEngine(
         /** the label of the app's clips (ClipDescription; other apps and the system clipboard UI may show it) */
         private const val CLIP_LABEL = "Xrero Office"
         const val WATCHDOG_MS = 40_000L
+        /** F-060: the save error when the IO thread ran out of memory (the same words as HostBridge's). */
+        const val OUT_OF_MEMORY = "out of memory: the document is too large to save on this device"
         /** how long a closing editor keeps the page for a save that is still asked for or running */
         const val DESTROY_GRACE_MS = 30_000L
         /** a save with no end (no answer, no 'save-end', no write) is given up after this */

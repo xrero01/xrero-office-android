@@ -73,6 +73,43 @@ object XreroDocuments {
     }
 
     /**
+     * [create] from the bytes of the file [src], streamed (F-060: the edits of an interrupted save, which may be too
+     * large to hold in memory at open). [src] is left as it is.
+     */
+    fun createFrom(context: Context, name: String, format: OfficeFormat, src: File, fallbackBase: String): File {
+        val clean = FileNames.withExtension(FileNames.clean(name, fallbackBase), format)
+        synchronized(this) {
+            val f = freeFile(context, clean)
+            copyAtomically(src, f)
+            Log.i(TAG, "created .${f.extension} (${f.length()} B)")   // F-024: never the name in a release log
+            notifyChanged(context)
+            return f
+        }
+    }
+
+    /** [writeAtomically] of the bytes of [src], streamed; compared by size and SHA-256 after the rename. */
+    private fun copyAtomically(src: File, target: File) {
+        val parent = target.parentFile ?: throw IOException("no parent for $target")
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create $parent")
+        val tmp = File(parent, ".${target.name}.xr-tmp")
+        try {
+            src.inputStream().use { input ->
+                FileOutputStream(tmp).use { out ->
+                    input.copyTo(out, 64 * 1024)
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            if (!tmp.renameTo(target)) throw IOException("rename failed for ${target.name}")
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+        val (wantSize, wantHash) = src.inputStream().use { VerifiedWrite.digest(it) }
+        val (size, hash) = target.inputStream().use { VerifiedWrite.digest(it) }
+        if (size != wantSize || !hash.contentEquals(wantHash)) throw VerifiedWrite.Mismatch(wantSize.toInt(), size)
+    }
+
+    /**
      * Writes `bytes` to `target` without ever leaving a half-written file: a hidden temp file in the same folder,
      * fsync, rename over the target, then read back and compared (throws [VerifiedWrite.Mismatch]).
      */

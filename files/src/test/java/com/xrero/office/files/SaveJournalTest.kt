@@ -10,8 +10,11 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -58,7 +61,7 @@ class SaveJournalTest {
         return out.toByteArray()
     }
 
-    private val valid: (ByteArray) -> Boolean = { SaveJournal.looksWhole("docx", it) }
+    private val valid: (File) -> Boolean = { SaveJournal.looksWhole("docx", it) }
 
     @Test
     fun aWriteThatThrowsAfterTheTruncate_leavesTheOriginalBytes() {
@@ -91,7 +94,7 @@ class SaveJournalTest {
         assertNotNull("F-050: no journal of the interrupted save", r)
         assertTrue(r!!.restored)
         assertArrayEquals("F-050: the original must be written back", original, provider.content)
-        assertArrayEquals("F-050: the edits must come back to be kept as a copy", edited, r.edits)
+        assertArrayEquals("F-050: the edits must come back to be kept as a copy", edited, r.edits!!.readBytes())
         assertNull(SaveJournal(dir).recover(key, provider, valid))   // once
     }
 
@@ -130,5 +133,83 @@ class SaveJournalTest {
         assertFalse(SaveJournal.looksWhole("xlsx", ByteArray(0)))
         assertTrue(SaveJournal.looksWhole("pdf", "%PDF-1.7\n...\n%%EOF\n".toByteArray()))
         assertFalse(SaveJournal.looksWhole("pdf", "%PDF-1.7\n...".toByteArray()))
+        // F-060: the same rules on a file (only its head and last 64 KB are read)
+        fun file(b: ByteArray) = tmp.newFile().apply { writeBytes(b) }
+        assertTrue(SaveJournal.looksWhole("docx", file(d)))
+        assertFalse(SaveJournal.looksWhole("docx", file(d.copyOf(d.size - 10))))
+        assertFalse(SaveJournal.looksWhole("xlsx", file(ByteArray(0))))
+        assertTrue(SaveJournal.looksWhole("pdf", file("%PDF-1.7\n...\n%%EOF\n".toByteArray())))
+        assertFalse(SaveJournal.looksWhole("pdf", file("%PDF-1.7\n...".toByteArray())))
+        val big = docx("big " + "z".repeat(200_000))
+        assertTrue(SaveJournal.looksWhole("docx", file(big)))
+        assertFalse(SaveJournal.looksWhole("docx", file(big.copyOf(big.size / 2))))
+    }
+
+    /** F-060: a provider whose whole-file read must never be used: the journal streams it in and writes back from a file. */
+    private class Streaming(var content: ByteArray) : SaveJournal.Target {
+        var failAfter: Int? = null
+        var writes = 0
+        var fileWrites = 0
+
+        override fun read(): ByteArray = throw AssertionError("F-060: the user's file was read whole into memory")
+
+        override fun open(): InputStream = ByteArrayInputStream(content.copyOf())
+
+        override fun write(bytes: ByteArray) {
+            writes++
+            content = ByteArray(0)
+            val stop = failAfter
+            if (stop != null) {
+                content = bytes.copyOf(stop)
+                throw IOException("EPIPE in the middle of the write")
+            }
+            content = bytes.copyOf()
+        }
+
+        override fun writeFile(file: File) {
+            fileWrites++
+            content = file.readBytes()
+        }
+    }
+
+    @Test
+    fun theOriginalIsStreamed_andWrittenBackFromTheJournalFile() {
+        val original = docx("original " + "x".repeat(4000))
+        val edited = docx("edited " + "y".repeat(5000))
+        val target = Streaming(original).apply { failAfter = 100 }
+        try {
+            SaveJournal(tmp.newFolder("xr-journal")).save(key, target, edited)
+            fail("the failed write must be reported")
+        } catch (e: SaveJournal.Failed) {
+            assertTrue(e.restored)
+        }
+        assertEquals("one write of the new bytes", 1, target.writes)
+        assertEquals("the original written back from orig.bin", 1, target.fileWrites)
+        assertArrayEquals(original, target.content)
+    }
+
+    @Test
+    fun theNextOpen_comparesAndRestoresByStreaming() {
+        val original = docx("original " + "x".repeat(4000))
+        val edited = docx("edited " + "y".repeat(5000))
+        val dir = tmp.newFolder("xr-journal")
+        val target = FakeProvider(original).apply { failAfter = 300; failRestore = true }
+        try { SaveJournal(dir).save(key, target, edited) } catch (_: IOException) { /* the app ended here */ }
+        val reopened = Streaming(target.content)                 // empty: the restore was cut too
+        val r = SaveJournal(dir).recover(key, reopened, valid)
+        assertNotNull(r)
+        assertTrue(r!!.restored)
+        assertEquals(1, reopened.fileWrites)
+        assertArrayEquals(original, reopened.content)
+        assertArrayEquals(edited, r.edits!!.readBytes())
+        assertFalse("the journal is done", SaveJournal(dir).has(key))
+        assertNull(SaveJournal(dir).recover(key, reopened, valid))
+        // a finished save: the file equals new.bin - nothing to do, no edits
+        val done = FakeProvider(original).apply { failAfter = 0; failRestore = true }
+        try { SaveJournal(dir).save(key, done, edited) } catch (_: IOException) { }
+        val r2 = SaveJournal(dir).recover(key, Streaming(edited), valid)
+        assertNotNull(r2)
+        assertFalse(r2!!.restored)
+        assertNull(r2.edits)
     }
 }

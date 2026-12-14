@@ -114,6 +114,9 @@ class DocumentSession(context: Context, initial: FileRef) {
         } catch (e: Exception) {
             Log.w(TAG, "copy on first edit failed: $e")
             null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "copy on first edit failed: $e")
+            null
         }
     }
 
@@ -147,13 +150,19 @@ class DocumentSession(context: Context, initial: FileRef) {
         } catch (e: Exception) {
             Log.e(TAG, "save failed: $e")
             SaveResult.Failed(e)
+        } catch (e: OutOfMemoryError) {
+            // F-060: an Error, not an Exception: on the editor's IO thread it would end the app. The editor keeps the
+            // edits and says the save failed, as for any other failed save.
+            Log.e(TAG, "save failed: $e")
+            SaveResult.Failed(e)
         }
     }
 
     /**
      * F-050: a save of this file that the app did not live to finish (journal left in filesDir/xr-journal). The
      * original is written back when the file is empty, not a whole document or cut short; the edits of that save are
-     * kept as a new Xrero Office copy (listed in Recent; the user is told on the first edit). Never throws.
+     * kept as a new Xrero Office copy (listed in Recent; the user is told on the first edit). Never throws, also not
+     * an OutOfMemoryError (F-060: the files are streamed, never held in memory).
      */
     @Synchronized
     private fun recoverInterruptedSave(r: FileRef) {
@@ -163,7 +172,8 @@ class DocumentSession(context: Context, initial: FileRef) {
             val rec = j.recover(r.key, target(app, r.uri!!)) { SaveJournal.looksWhole(r.format.ext, it) } ?: return
             Log.w(TAG, "interrupted save of ${r.place} found: ${rec.reason}")
             val edits = rec.edits ?: return
-            val file = XreroDocuments.create(app, r.name, r.format, edits, XreroFiles.defaultBase(app, r.kind))
+            val file = XreroDocuments.createFrom(app, r.name, r.format, edits, XreroFiles.defaultBase(app, r.kind))
+            edits.delete()
             val key = XreroDocuments.keyFor(app, file) ?: return
             val copy = FileRef(key = key, name = file.name, format = r.format, origin = Origin.OWN, file = file)
             RecentFiles.get(app).add(copy, behindFirst = true)
@@ -171,6 +181,8 @@ class DocumentSession(context: Context, initial: FileRef) {
             recovered = CopyNotice(copy, CopyNotice.Reason.SAVE_FAILED)
         } catch (e: Exception) {
             Log.w(TAG, "interrupted-save recovery failed: $e")
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "interrupted-save recovery failed: $e")   // F-060: the open goes on with the file as it is
         }
     }
 
@@ -216,12 +228,19 @@ class DocumentSession(context: Context, initial: FileRef) {
         /** F-050: journals of saves over other apps' files (filesDir/xr-journal). */
         fun journal(context: Context) = SaveJournal(java.io.File(context.applicationContext.filesDir, "xr-journal"))
 
-        /** The user's file behind [uri] as a [SaveJournal.Target]: read, and the verified truncating write. */
+        /**
+         * The user's file behind [uri] as a [SaveJournal.Target]: read, and the verified truncating write. F-060: the
+         * journal streams it ([SaveJournal.Target.open], [SaveJournal.Target.writeFile]), never reading it whole.
+         */
         fun target(context: Context, uri: Uri) = object : SaveJournal.Target {
-            override fun read(): ByteArray = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            override fun read(): ByteArray = open().use { it.readBytes() }
+
+            override fun open(): InputStream = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("no stream for ${uri.authority}")
 
             override fun write(bytes: ByteArray) = writeVerified(context, uri, bytes)
+
+            override fun writeFile(file: java.io.File) = writeVerifiedFrom(context, uri, file)
         }
 
         /**
@@ -230,6 +249,36 @@ class DocumentSession(context: Context, initial: FileRef) {
          */
         @WorkerThread
         fun writeVerified(context: Context, uri: Uri, bytes: ByteArray) {
+            val cr = context.contentResolver
+            val pfd = openTruncating(context, uri)
+            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
+                out.write(bytes)
+                out.flush()
+                try { pfd.fileDescriptor.sync() } catch (_: Exception) { /* a pipe: the read-back decides */ }
+            }
+            VerifiedWrite.verify(bytes) { cr.openInputStream(uri) }
+        }
+
+        /**
+         * F-060: [writeVerified] of the bytes of [src], streamed (the original written back by [SaveJournal]): the
+         * read-back is compared by size and SHA-256, never held in memory.
+         */
+        @WorkerThread
+        fun writeVerifiedFrom(context: Context, uri: Uri, src: java.io.File) {
+            val cr = context.contentResolver
+            val pfd = openTruncating(context, uri)
+            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
+                FileInputStream(src).use { it.copyTo(out, 64 * 1024) }
+                out.flush()
+                try { pfd.fileDescriptor.sync() } catch (_: Exception) { /* a pipe: the read-back decides */ }
+            }
+            val (wantSize, wantHash) = FileInputStream(src).use { VerifiedWrite.digest(it) }
+            val (size, hash) = (cr.openInputStream(uri) ?: throw IOException("no input stream for verify")).use { VerifiedWrite.digest(it) }
+            if (size != wantSize || !hash.contentEquals(wantHash)) throw VerifiedWrite.Mismatch(wantSize.toInt(), size)
+        }
+
+        /** "rwt", else "wt": a plain "w" never truncates, so a shorter document would keep the old tail. */
+        private fun openTruncating(context: Context, uri: Uri): ParcelFileDescriptor {
             val cr = context.contentResolver
             var opened: ParcelFileDescriptor? = null
             var lastError: Exception? = null
@@ -245,13 +294,7 @@ class DocumentSession(context: Context, initial: FileRef) {
                     lastError = e
                 }
             }
-            val pfd = opened ?: throw IOException("provider refused writing", lastError)
-            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
-                out.write(bytes)
-                out.flush()
-                try { pfd.fileDescriptor.sync() } catch (_: Exception) { /* a pipe: the read-back decides */ }
-            }
-            VerifiedWrite.verify(bytes) { cr.openInputStream(uri) }
+            return opened ?: throw IOException("provider refused writing", lastError)
         }
     }
 }
