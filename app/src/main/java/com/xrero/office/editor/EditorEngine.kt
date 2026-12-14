@@ -943,12 +943,10 @@ class EditorEngine(
     }
 
     /**
-     * ON_PAUSE, then ON_STOP (plan 2.2; iOS saves when the scene goes to the background): the document is written to
-     * its file if it changed. ON_PAUSE starts it (F-002 part 2b: ON_STOP came 0.35 - 0.7 s after Home, too late for a
-     * process ended ~1 s after it); ON_STOP's call then queues one more only if the document changed meanwhile. Not
-     * when the screen merely loses the front (Overview, a window beside it) - the user may still see the editor and
-     * type on at once ([snapshot] covers that moment). A save already running when the app leaves again is followed
-     * by one more, so an edit made in between reaches the file too.
+     * ON_STOP (plan 2.2; iOS saves on willResignActive): the document is written to its file if it changed. Not when
+     * the screen merely loses the front - a full save blocks the editor's input while it runs, and there the user may
+     * still see the editor and come straight back ([snapshot] covers that moment). A save already running when the app
+     * leaves again is followed by one more, so an edit made in between reaches the file too.
      */
     fun saveInBackground(why: String) {
         if (!ready || web == null || tooLarge.value || destroyed) return

@@ -45,9 +45,9 @@ import kotlin.concurrent.thread
  * Lifecycle findings F-002 / F-011 (stress run 47579804359 and the recheck of fix/lifecycle 0e74781), on the CI
  * emulator, through the real editor and the test keyboard (ScriptIme):
  *  (a) Home: a snapshot of the unsaved edits (the editor's own bytes, no conversion) is on disk while the screen is
- *      still started - before ON_STOP -, and the full save runs once the editor left (ON_PAUSE, never at top-resumed
- *      lost); after it the file holds the text and the snapshot is gone. a2: the same in Arabic; a4 (F-002 part 2b):
- *      the save starts at ON_PAUSE, not ON_STOP, and the page serializes the document at most once before it;
+ *      still started - before ON_STOP -, and the full save runs at ON_STOP only (a full save blocks the editor's input
+ *      while it runs); after it the file holds the text and the snapshot is gone. a2: the same in Arabic; a4 (F-002
+ *      part 2b): before that save starts the page serializes the document at most once;
  *  (b) Overview (Recents) opens: the editor stays resumed and can be seen and returned to - a snapshot is written,
  *      and NO save of the page starts there;
  *  (c) the activity is re-created while its save runs (Don't keep activities, a language switch): the page stays
@@ -122,42 +122,37 @@ class LifecycleTest {
 
     /**
      * F-002 part 2b (stress 49146802420, API 36, 3-background-kill-1s: "file while away: 0/40 typed words", "save
-     * lines: none"; the words came back only through the crash-recovery snapshot). Leaving with Home, the save must
-     * start at ON_PAUSE: ON_STOP comes 0.35 - 0.7 s later (engine run 49258713718: +362 ms; stress logcat: +699 ms) and
-     * a process ended about 1 s after Home had not started writing the file. Before that save the page serializes its
-     * document at most once: the snapshot asked at top-resumed lost is not asked again at ON_PAUSE ~60 ms later (stress
-     * logcat: two "snapshot ...: sent 245938" 400 ms apart, the ON_STOP save queued behind both).
+     * lines: none"; the words came back only through the crash-recovery snapshot). Leaving with Home, the page
+     * serialized the whole document TWICE before the ON_STOP save could start: the snapshot of top-resumed lost and the
+     * same snapshot again at ON_PAUSE ~60 ms later (stress logcat: "sent 245938" at 10.223 and at 10.629, "save start"
+     * 10.642, process killed 10.954 before the save's write). Before the save starts, at most one serialization.
+     * (The save itself stays at ON_STOP: started at ON_PAUSE it ran in Overview too, where the API 36 phone emulator
+     * pauses the editor, and a paste right after the return was lost - build 49275141053, i / i2.)
      */
     @Test
-    fun a4_homeTheSaveStartsAtThePause() {
-        val text = "Saved from the pause"
-        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-home-pause")
+    fun a4_homeSerializesTheDocumentOnceBeforeTheSave() {
+        val text = "Saved after one snapshot"
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-home-once")
         Ime.select()
         Kit.open(f, "en").use { d ->
             d.waitReady()
             Life.focusEditor(d)
-            Life.commit(d, "life-home-pause", text)
+            Life.commit(d, "life-home-once", text)
             Life.waitFirstParagraph(d, text)
             val from = d.log().size
             Kit.shell("input keyevent KEYCODE_HOME")
             val saved = runCatching { d.waitLog(Regex("^saved to the document:"), from, 60_000) }.isSuccess
             val lines = d.log().drop(from)
             val tagged = lines.filter { it.contains("sav") || it.contains("snapshot") }
-            Results.put("homePause.lines", JSONArray(tagged))
-            d.keepFile("xr-life-home-pause.docx")
+            Results.put("homeOnce.lines", JSONArray(tagged))
+            d.keepFile("xr-life-home-once.docx")
             Life.back(d)
-            val first = lines.firstOrNull { it.startsWith("background save (") }
-            assertTrue(
-                "leaving with Home: the save starts at ON_PAUSE, not only at ON_STOP: first background save '$first'; " +
-                    "lines: $tagged",
-                first != null && first.contains("(pause)"),
-            )
             val start = lines.indexOfFirst { it.startsWith("save start") }
             val serialized = lines.take(if (start < 0) lines.size else start)
-                .count { Regex("^snapshot \\([^)]*\\): sent \\d+").containsMatchIn(it) }
+                .count { Regex("^snapshot \\([^)]*\\): (sent|unchanged)").containsMatchIn(it) }
             assertTrue(
-                "before the save starts the page serializes its document at most once (a second snapshot delays the " +
-                    "save): $serialized; lines: $tagged",
+                "leaving with Home: before the save starts the page serializes its document at most once (a second " +
+                    "snapshot puts the save behind it): $serialized; lines: $tagged",
                 serialized <= 1,
             )
             assertTrue("the save wrote the file: $tagged", saved)
@@ -219,15 +214,13 @@ class LifecycleTest {
                 snapAt >= 0 && asked != null,
             )
             assertTrue("the snapshot holds the typed words '$text': $snaps", holds)
-            // F-002 part 2b: the full save starts at ON_PAUSE (a paused editor takes no input), never at top-resumed
-            // lost, where the screen can still be seen and typed on (b); ON_STOP only queues one more if needed (a4)
             val first = lines.firstOrNull { it.startsWith("background save (") }
             assertTrue(
-                "the full save (it blocks the editor's input while it runs) starts when the editor leaves (ON_PAUSE or " +
-                    "ON_STOP), never at top-resumed lost: $saveLines",
-                first != null && (first.contains("(pause)") || first.contains("(stop)")),
+                "the full save (it blocks the editor's input while it runs) starts at ON_STOP, never while the screen " +
+                    "can still be seen: $saveLines",
+                first != null && first.contains("(stop)"),
             )
-            assertTrue("the background save wrote the file: $saveLines", saved)
+            assertTrue("the ON_STOP save wrote the file: $saveLines", saved)
             assertEquals("the file after Home", text, Life.docxText(f))
             assertTrue("no snapshot is left once the file holds the text: $left", left.isEmpty())
         }
