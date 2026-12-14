@@ -234,6 +234,14 @@ class ClipboardTest {
                 val chrome = e.eventSink
                 e.eventSink = { ev -> if (ev.cmd == "editmenu") menus += ev.param; chrome?.invoke(ev) }
             }
+            // the finger goes down on a quiet device: the busy case's ONLY stall at touch-down is its own BUSY_MS task
+            // (run 49314000759, API 36 tablet: the emulator was ~10x slower than in the passing runs - load 27 s vs 3.5 s,
+            // style gallery 8.7 s vs 0.2 s - and the app's UI thread drew 0.9-2.4 s frames before, during and after the
+            // press; the press then reached neither the engine nor xr-host.js's late long press, and the next tap did
+            // not move the caret either). The page's own pointer events of the press are recorded ([POINTER_LOG]), so a
+            // failure says what the page saw (a pointercancel, no up, the down's delay).
+            waitQuiet(d, case)
+            d.js(POINTER_LOG)
             if (busyMs > 0) {
                 // one long task on the page's thread at the finger's touch-down (a capture listener on the window: after
                 // xr-host.js's own, which only note the event's time; before the engine's handlers on the page)
@@ -243,6 +251,9 @@ class ClipboardTest {
             }
             Touch.longPress(x, y, 1_300)
             if (busyMs > 0) Results.put("$case.busyRan", d.js("return String(window.__xrBusyDone);").toString())
+            Thread.sleep(300)
+            val pointers = (d.js("return JSON.stringify(window.__xrPtr||[]);") ?: "").toString()
+            Results.put("$case.pointers", pointers)
             val labels = labels(d, com.xrero.office.editor.chrome.R.string.xrc_copy)
             var button: Rect? = null
             waitSoft(8_000) { button = Touch.findNative(labels); button != null }
@@ -250,7 +261,7 @@ class ClipboardTest {
             Results.put("$case.editmenu", JSONArray(menus))
             val menu = menus.lastOrNull { it.isNotEmpty() }?.let { JSONObject(it) }
             s.check("editMenuEvent", menu != null && menu.optBoolean("sel"), "editmenu events ${q(menus.joinToString(" / "))}" +
-                if (busyMs > 0) " (longpress-busy: page busy $busyMs ms at touch-down)" else "")
+                (if (busyMs > 0) " (longpress-busy: page busy $busyMs ms at touch-down)" else "") + "; page pointers $pointers")
             s.check("toolbarShown", button != null, "long press at $x,$y (${p}); native '${labels.joinToString("|")}' button: $button; " +
                 "log ${q(d.log().takeLast(6).joinToString(" / "))}")
             val b = button
@@ -430,6 +441,36 @@ class ClipboardTest {
         Thread.sleep(300)
     }
 
+    /**
+     * Waits (up to [QUIET_MAX_MS]) until the device is quiet: the app's UI thread answers a posted task within
+     * [QUIET_UI_MS] and the page has had no long task (PerformanceObserver 'longtask') for [QUIET_PAGE_MS], twice in a
+     * row. A device that never gets quiet is recorded ("<case>.quiet" = "not quiet ...") and the test goes on: the
+     * press still happens and is still checked - this only removes the starved emulator's extra stalls when it does
+     * settle, it never skips or passes a check.
+     */
+    private fun waitQuiet(d: Doc, case: String) {
+        d.js("if(!window.__xrLT){var o=window.__xrLT={last:performance.now(),n:0};try{new PerformanceObserver(function(l){" +
+            "l.getEntries().forEach(function(e){o.n++;o.last=Math.max(o.last,e.startTime+e.duration);});})" +
+            ".observe({entryTypes:['longtask']});}catch(x){o.err=String(x);}}return 'ok';")
+        val t0 = SystemClock.elapsedRealtime()
+        var streak = 0
+        var last = ""
+        while (SystemClock.elapsedRealtime() - t0 < QUIET_MAX_MS) {
+            val u0 = SystemClock.elapsedRealtime()
+            d.main { }
+            val ui = SystemClock.elapsedRealtime() - u0
+            val page = (d.js("return String(Math.round(performance.now()-window.__xrLT.last));") ?: "0").toString().toLongOrNull() ?: 0L
+            last = "ui ${ui} ms, page ${page} ms since its last long task"
+            streak = if (ui <= QUIET_UI_MS && page >= QUIET_PAGE_MS) streak + 1 else 0
+            if (streak >= 2) break
+            Thread.sleep(500)
+        }
+        val waited = SystemClock.elapsedRealtime() - t0
+        val lt = (d.js("return JSON.stringify(window.__xrLT);") ?: "").toString()
+        Results.put("$case.quiet", (if (streak >= 2) "quiet" else "not quiet") + " after $waited ms ($last; longtasks $lt)")
+        Log.i(Kit.TAG, "clipboard $case quiet: ${if (streak >= 2) "yes" else "NO"} after $waited ms ($last)")
+    }
+
     private fun selectAll(d: Doc) {
         d.js("__xrApi.asc_EditSelectAll();return 'ok';")
         Thread.sleep(600)
@@ -598,6 +639,14 @@ class ClipboardTest {
 
         /** F-041: the page's long task at the finger's touch-down in the busy-page long presses (k_, l_) */
         const val BUSY_MS = 800
+        const val QUIET_MAX_MS = 90_000L
+        const val QUIET_UI_MS = 150L
+        const val QUIET_PAGE_MS = 2_000L
+        /** the page's touch pointer events of one press (type, event time, handled at), capture listeners on the window */
+        const val POINTER_LOG = "window.__xrPtr=[];if(!window.__xrPtrOn){window.__xrPtrOn=1;" +
+            "['pointerdown','pointerup','pointercancel','contextmenu'].forEach(function(n){window.addEventListener(n,function(e){" +
+            "if(e.pointerType&&e.pointerType!=='touch')return;if(window.__xrPtr.length<20)window.__xrPtr.push([n,Math.round(e.timeStamp)," +
+            "Math.round(performance.now())]);},{capture:true,passive:true});});}return 'ok';"
 
         /**
          * Word: a point ON the text of the selection's first line, in the app page's CSS px (the editor area + the frame).
