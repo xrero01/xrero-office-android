@@ -84,6 +84,10 @@ class LifecycleKillTest {
     private fun editLeaveKill(case: Case) {
         Results.name = "lifecycle-${case.tag}"
         val f = Kit.blank(case.kind, "en", case.file)
+        // the instrumentation's UiAutomation connects at its first use and stalls the app's main thread for ~1.5 s
+        // while it does (engine run 49351602936: the Home key's ON_PAUSE came 135 ms before the planned kill). The Word
+        // cases connect it at the start (Ime.select); so do these, so that "1 s after Home" is 1 s after Home
+        Kit.shell("echo uiautomation")
         val d = Kit.open(f, "en")                 // never closed: the process ends under it
         d.waitReady()
         Thread.sleep(1_500)
