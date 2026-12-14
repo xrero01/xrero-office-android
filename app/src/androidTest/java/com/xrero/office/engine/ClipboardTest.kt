@@ -663,11 +663,17 @@ object Touch {
         inject(finger(MotionEvent.ACTION_UP, t, SystemClock.uptimeMillis(), x, y))
     }
 
+    /**
+     * A 60 ms tap by the finger's own clock: the up event carries down + 60 ms. The down is injected synchronously (it
+     * returns when the app has handled it), so when the app's thread stalls, an up stamped "now" was a long press as
+     * the system and the page see it (build 49200498605, API 36 tablet, j_ tapStaysTap: 'edit menu: a 1003 ms long
+     * press reached the engine as a tap' - the up came 1003 ms after the down, and the edit menu was right to open).
+     */
     fun tap(x: Float, y: Float) {
         val t = SystemClock.uptimeMillis()
         inject(finger(MotionEvent.ACTION_DOWN, t, t, x, y))
         SystemClock.sleep(60)
-        inject(finger(MotionEvent.ACTION_UP, t, SystemClock.uptimeMillis(), x, y))
+        inject(finger(MotionEvent.ACTION_UP, t, t + 60, x, y))
     }
 
     /**
