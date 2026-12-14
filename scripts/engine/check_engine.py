@@ -57,7 +57,10 @@ CLIP_OUTSIDE = "Outside 42 خارج"
 # sdkjs' PDF copy gives the glyphs in drawing (visual) order and drops the alef of lam-alef ligatures - ledger F-031
 # (docs/qa/FINDINGS-LEDGER.md), shared sdkjs, the same on iOS.
 CLIP_REQUIRED = {"pdf_en": ["menuCopyReading"], "pdf_ar": ["menuCopyReading"]}
-KNOWN = {"pdf_ar.menuCopyReading": "F-031", "pdf_ar.ribbonCopyReading": "F-031"}
+# F-041 (still open): a long press in the line spacing above the letters gives the edit menu with no word
+# (ClipboardTest.lineSpacingPress, the word cases; not pressed - not recorded - where that band is under 8 CSS px)
+KNOWN = {"pdf_ar.menuCopyReading": "F-031", "pdf_ar.ribbonCopyReading": "F-031",
+         "longpress_en.lineSpacingPress": "F-041", "longpress_ar.lineSpacingPress": "F-041"}
 # the first line of tests/report_en.pdf / tests/ar_letter.pdf in reading order (ClipboardTest.PDF_READING)
 CLIP_PDF_READING = {"en": "Quarterly Performance Report", "ar": "السادة أولياء الأمور الكرام"}
 
