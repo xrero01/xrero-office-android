@@ -103,13 +103,12 @@ import java.util.concurrent.Executors
  * a notice says so). The manifest declares configChanges for everything that would recreate the
  * activity except the language, so rotating, folding, resizing or switching dark mode never reloads the editor (a
  * reload loses undo and the selection; plan 2.3). F-002 - the process may be ended within milliseconds of the screen
- * leaving the front: when it loses the front (top-resumed lost: Overview / Recents, another window; at ON_PAUSE only
- * when that did not come first) the unsaved edits are kept on disk as a snapshot of the editor's own bytes
- * (EditorEngine.snapshot: no conversion, the editor's input never blocked - the user may still see the editor and come
- * straight back), and the next editor of the document reopens them after a process death; the document itself is
- * saved at ON_STOP, on Back, and before the page reopens in the other language. A save that still runs when Android
- * destroys the activity keeps the page until it wrote the file, and a save asked for meanwhile runs after it
- * (EditorEngine.destroy).
+ * leaving the front: when it loses the front (top-resumed lost: Overview / Recents, another window) and at ON_PAUSE
+ * the unsaved edits are kept on disk as a snapshot of the editor's own bytes (EditorEngine.snapshot: no conversion,
+ * the editor's input never blocked - the user may still see the editor and come straight back), and the next editor
+ * of the document reopens them after a process death; the document itself is saved at ON_STOP, on Back, and before
+ * the page reopens in the other language. A save that still runs when Android destroys the activity keeps the page
+ * until it wrote the file, and a save asked for meanwhile runs after it (EditorEngine.destroy).
  */
 class EditorActivity : ComponentActivity() {
 
@@ -134,9 +133,6 @@ class EditorActivity : ComponentActivity() {
 
     /** Back / Close is leaving (the chrome saved first): the pause / stop of that finish snapshot and save nothing more */
     private var exiting = false
-
-    /** the snapshot of this leave was asked at top-resumed lost (ON_PAUSE does not serialize the document again) */
-    private var leaveSnapshotAsked = false
 
     /** a notice for the first screen (the document came back read-only after the process was ended) */
     private var pendingNotice: String? = null
@@ -332,25 +328,13 @@ class EditorActivity : ComponentActivity() {
      */
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (isTopResumedActivity) {
-            leaveSnapshotAsked = false
-        } else {
-            snapshot("top resumed lost")
-            leaveSnapshotAsked = true
-        }
+        if (!isTopResumedActivity) snapshot("top resumed lost")
     }
 
-    /**
-     * ON_PAUSE: Home, another app, the lock screen - and Overview on some devices (the API 36 phone emulator of the
-     * build: LifecycleTest i / i2). A snapshot only when top-resumed lost did not ask one in this leave: asked again
-     * ~60 ms later it serialized the whole document a second time and the ON_STOP save waited behind both (F-002
-     * part 2b, stress 49146802420 logcat: "sent 245938" at 10.223 and again at 10.629, "save start" 10.642, the process
-     * killed at 10.954 before the save's write). No save here: the user may come straight back from Overview and
-     * type or paste, and a paste during a save is lost (build 49275141053, i / i2, with a save started here).
-     */
+    /** ON_PAUSE: Home, another app, the lock screen. ~1 s earlier than ON_STOP (F-002: "kill 1 s after Home"). */
     override fun onPause() {
         main.removeCallbacks(keyboardPoll)
-        if (!isChangingConfigurations && !leaveSnapshotAsked) snapshot("pause")
+        if (!isChangingConfigurations) snapshot("pause")
         super.onPause()
     }
 
@@ -362,7 +346,6 @@ class EditorActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        leaveSnapshotAsked = false
         keyboardSeen = false
         main.postDelayed(keyboardPoll, KEYBOARD_POLL_MS)
     }
