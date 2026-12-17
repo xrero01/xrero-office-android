@@ -4,7 +4,7 @@
 Is this exact commit green? The one answer integrators, suite runners and agents should use instead of reading run
 lists by hand (docs/qa/CI-NOTIFICATIONS.md). Read-only: 1 call for the runs of the commit
 (repos/R/actions/runs?head_sha=<sha>&per_page=100) + 1 call per candidate run for the jobs of its LATEST attempt
-(repos/R/actions/runs/ID/attempts/N/jobs?per_page=100). The workflow files are read at <sha> with `git show`
+(repos/R/actions/runs/ID/attempts/N/jobs?per_page=30, up to 20 pages). The workflow files are read at <sha> with `git show`
 (the contents API when the commit is not in the local clone).
 
 Targets: build itself + every module (build.yml's modules job, env ALL, at that sha; for a commit from before the
@@ -225,11 +225,11 @@ def check(gh, sha, modules_arg=None, allow_gate_only=False):
     def jobs_of(r, attempt=None):
         key = (r['id'], attempt or r.get('run_attempt') or 1)
         if key not in jobs_cache:
-            base = f"repos/{gh.repo}/actions/runs/{r['id']}/attempts/{key[1]}/jobs?per_page=100"
+            base = f"repos/{gh.repo}/actions/runs/{r['id']}/attempts/{key[1]}/jobs?per_page=30"
             d = gh.api(base)
             js = list(d.get('jobs') or [])
             p = 1
-            while len(js) < int(d.get('total_count') or 0) and p < 5:
+            while len(js) < int(d.get('total_count') or 0) and p < 20:
                 p += 1
                 js += gh.api(base + f'&page={p}').get('jobs') or []
             jobs_cache[key] = js
