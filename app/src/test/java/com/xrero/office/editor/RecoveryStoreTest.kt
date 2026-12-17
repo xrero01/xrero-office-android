@@ -158,6 +158,37 @@ class RecoveryStoreTest {
         assertFalse(names.any { it.endsWith(".tmp") })
     }
 
+    /**
+     * F-002 part 2b (round 8, repair 1): the process ends (SIGKILL, ~1 s after Home) while the snapshot's files are being
+     * flushed to the storage. A killed process loses nothing it already handed to the kernel with write(); it loses
+     * only the steps it had not reached. Tablet run 50047357941 / diag run 50053306779: the page's bytes were in the
+     * app 0.9 s after Home, the flush (fsync) took 238 - 988 ms on the CI tablet while the app left the screen, and the
+     * kill at 1.0 s found doc-1.bin.tmp complete but no meta naming it: the typed text was lost. The snapshot must be
+     * complete and named by its meta BEFORE the first flush starts; the flush makes it durable afterwards.
+     */
+    @Test
+    fun aKillDuringTheFlushToStorageKeepsTheNewSnapshot() {
+        class Killed : RuntimeException("SIGKILL during the flush to storage")
+        val f = doc()
+        RecoveryStore(base(), keys(f)).write(1, "report.docx", bin1, emptyMap(), RecoveryStore.stampOf(f))
+        val real = RecoveryStore.flushToStorage
+        RecoveryStore.flushToStorage = { throw Killed() }
+        try {
+            RecoveryStore(base(), keys(f)).write(2, "report.docx", bin2, emptyMap(), RecoveryStore.stampOf(f))
+        } catch (e: Killed) {
+            // the process ended here
+        } finally {
+            RecoveryStore.flushToStorage = real
+        }
+        val notes = ArrayList<String>()
+        val found = RecoveryStore(base(), keys(f)).find(RecoveryStore.stampOf(f), true, now, notes)
+        assertNotNull("a snapshot after the kill: $notes", found)
+        assertArrayEquals(
+            "a kill during the flush to storage keeps the NEW snapshot (the text typed last), not the one before it",
+            bin2, found!!.bin.readBytes(),
+        )
+    }
+
     @Test
     fun anUnfinishedOrIncompleteSnapshotIsNeverReopened() {
         val f = doc()

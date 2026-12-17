@@ -213,13 +213,17 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
         private fun id(key: String): String =
             MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(40)
 
+        /** the flush of a written file to the storage (fsync); replaced by unit tests to end the "process" there */
+        @Volatile
+        internal var flushToStorage: (FileOutputStream) -> Unit = { it.fd.sync() }
+
         /** [bytes] into [f] through a temporary file, flushed to the storage, then renamed over it */
         private fun writeFully(f: File, bytes: ByteArray) {
             val tmp = File(f.parentFile, f.name + ".tmp")
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
                 out.flush()
-                out.fd.sync()
+                flushToStorage(out)
             }
             if (!tmp.renameTo(f)) {
                 f.delete()
