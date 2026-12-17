@@ -55,7 +55,15 @@ class LifecycleKillTest {
 
     @Test
     fun a1_kill1sAfterHome() = typeLeaveKill(KILL_1S) { d, t0 ->
-        waitUntil(t0 + 1000)
+        // DIAGNOSTIC (diag/f-002-r8, never merged): the full timeline of the first 4 s after Home
+        waitUntil(t0 + 4000)
+        Diag.stop()
+        Log.i(Kit.TAG, "xrdiag-home t0Wall=${Diag.homeWall}")
+        val rec = runCatching { d.js("return JSON.stringify(window.__xrDiagRec||[]);", 20_000) }.getOrElse { "js: $it" }
+        Log.i(Kit.TAG, "xrdiag-page $rec")
+        Log.i(Kit.TAG, "xrdiag-ui ${Diag.uiLags}")
+        Results.put("diagPage", rec.toString())
+        Results.put("diagUi", Diag.uiLags.toString())
         Kill.at(t0, d)
     }
 
@@ -145,7 +153,9 @@ class LifecycleKillTest {
         Life.commit(d, case.tag, TEXT)
         Life.waitFirstParagraph(d, TEXT)
         Kill.prepare(case, f, d)
+        if (case === KILL_1S) Diag.start(d)
         val t0 = SystemClock.elapsedRealtime()
+        Diag.homeWall = System.currentTimeMillis()
         Kit.shell("input keyevent ${case.key}")
         end(d, t0)
     }
@@ -423,4 +433,46 @@ object Kill {
         }
         return -1
     }
+}
+
+/** DIAGNOSTIC (diag/f-002-r8, never merged): page-side and app-main-thread timeline around Home. */
+object Diag {
+    @Volatile var homeWall = 0L
+    @Volatile private var on = false
+    val uiLags = StringBuilder()
+    private const val REC = "var W=window;if(W.__xrDiagRec)return 'again';var R=W.__xrDiagRec=[];" +
+        "function E(s){var n=Date.now();R.push(n+' '+s);try{console.error('xrdiag '+n+' '+s);}catch(e){}}" +
+        "['visibilitychange','pagehide','pageshow','freeze','resume'].forEach(function(n){document.addEventListener(n,function(){E('ev '+n+' '+document.visibilityState);},true);});" +
+        "['blur','focus','resize','focusout','compositionend'].forEach(function(n){W.addEventListener(n,function(ev){var t=ev&&ev.target;E('ev '+n+(t&&t.id?' #'+t.id:''));},true);});" +
+        "try{var P=W.parent;['blur','resize'].forEach(function(n){P.addEventListener(n,function(){E('parent '+n);},true);});" +
+        "P.document.addEventListener('visibilitychange',function(){E('parent vis '+P.document.visibilityState);},true);}catch(e){}" +
+        "var last=Date.now();(function hb(){var n=Date.now();if(n-last>100)E('gap '+(n-last)+' since '+last);last=n;setTimeout(hb,20);})();" +
+        "function wrap(o,k,l){if(!o||typeof o[k]!=='function')return;var f=o[k];o[k]=function(){var s=Date.now();try{return f.apply(this,arguments);}finally{var d=Date.now()-s;if(d>=20)E(l+' '+d+'ms from '+s);}};}" +
+        "var a=W.__xrApi;wrap(a,'asc_nativeGetFile3','getFile3');" +
+        "var wc=a&&a.WordControl;wrap(wc,'OnResize','OnResize');wrap(wc,'OnPaint','OnPaint');wrap(wc,'OnScroll','OnScroll');" +
+        "var ld=wc&&wc.m_oLogicDocument;wrap(ld,'Recalculate','Recalculate');wrap(ld,'Document_UpdateInterfaceState','UpdIface');" +
+        "wrap(ld,'Document_UpdateSelectionState','UpdSel');wrap(wc&&wc.m_oDrawingDocument,'OnEndRecalculate','OnEndRecalc');" +
+        "var s=W.__xrSnapshot;if(s)W.__xrSnapshot=function(){var st=Date.now();E('snap enter');var r=s.apply(this,arguments);E('snap exit '+(Date.now()-st)+'ms '+r);return r;};" +
+        "var sv=W.DesktopOfflineAppDocumentStartSave;if(sv)W.DesktopOfflineAppDocumentStartSave=function(){var st=Date.now();E('save enter');try{return sv.apply(this,arguments);}finally{E('save exit '+(Date.now()-st)+'ms');}};" +
+        "E('installed');return 'ok';"
+
+    fun start(d: Doc) {
+        Log.i(Kit.TAG, "xrdiag-install ${d.js(REC)}")
+        on = true
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            while (on) {
+                val a = SystemClock.elapsedRealtime()
+                val w = System.currentTimeMillis()
+                val latch = java.util.concurrent.CountDownLatch(1)
+                h.post { latch.countDown() }
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                val lag = SystemClock.elapsedRealtime() - a
+                if (lag > 80) synchronized(uiLags) { uiLags.append("$w+$lag ") }
+                Thread.sleep(20)
+            }
+        }.start()
+    }
+
+    fun stop() { on = false }
 }

@@ -234,7 +234,7 @@ else
         BAD=1
       fi
     }
-    kill_run kill-1s a1_kill1sAfterHome
+    for i in 1 2 3 4 5; do kill_run kill-1s a1_kill1sAfterHome; cp "$OUT/instrument-kill-1s.plannedkill.txt" "$OUT/diag-$i.txt" 2>/dev/null; adb logcat -d -s XrEngineTest:I XrEditor:I > "$OUT/diag-logcat-$i.txt" 2>/dev/null; done
     kill_run swipe-300 a2_swipe300msInOverview
     kill_run swipe-1000 a3_swipe1sInOverview
     kill_run swipe-3000 a4_swipe3sInOverview

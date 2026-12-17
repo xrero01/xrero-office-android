@@ -179,7 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [36, 29]
+        api: [36]
     steps:
       - uses: actions/checkout@v7
 
@@ -200,6 +200,8 @@ jobs:
           df -h /
 
       - name: Engine spike on the emulator
+        env:
+          XR_ENGINE_SUITES: kill
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
