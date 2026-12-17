@@ -328,13 +328,24 @@ class EditorActivity : ComponentActivity() {
      */
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (!isTopResumedActivity) snapshot("top resumed lost")
+        if (isTopResumedActivity) {
+            leaveSnapshotAsked = false
+        } else {
+            snapshot("top resumed lost")
+            leaveSnapshotAsked = true
+        }
     }
 
-    /** ON_PAUSE: Home, another app, the lock screen. ~1 s earlier than ON_STOP (F-002: "kill 1 s after Home"). */
+    /**
+     * ON_PAUSE: Home, another app, the lock screen. ~1 s earlier than ON_STOP (F-002: "kill 1 s after Home"). No second
+     * snapshot when top-resumed lost already asked one in this leave (nothing can be typed in between: typing into the
+     * editor again makes it the top resumed activity first): asked again 30-140 ms later it serialized the whole
+     * document a second time on the page's main thread (113 - 1490 ms, engine run 50022748181) and the first one's
+     * bytes, the ON_STOP save and the process's last second waited behind it (F-002 part 2b).
+     */
     override fun onPause() {
         main.removeCallbacks(keyboardPoll)
-        if (!isChangingConfigurations) snapshot("pause")
+        if (!isChangingConfigurations && !leaveSnapshotAsked) snapshot("pause")
         super.onPause()
     }
 
@@ -346,6 +357,7 @@ class EditorActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        leaveSnapshotAsked = false
         keyboardSeen = false
         main.postDelayed(keyboardPoll, KEYBOARD_POLL_MS)
     }
@@ -563,6 +575,9 @@ class EditorActivity : ComponentActivity() {
     /** the keyboard's language when it was last looked at (while the keyboard is up) */
     private var keyboardTag: String? = null
     private var keyboardSeen = false
+
+    /** F-002 part 2b: top-resumed lost asked the snapshot of this leave; ON_PAUSE does not ask it again */
+    private var leaveSnapshotAsked = false
 
     /**
      * Android tells apps nothing when the keyboard's language changes (Gboard's globe key, Samsung's space-bar swipe):

@@ -378,7 +378,9 @@ class EditorEngine(
         main.postDelayed(watchdog, WATCHDOG_MS)
         loadStarted = SystemClock.elapsedRealtime()
         PerfTrace.pageLoad()
-        warm.host.adopt(this, JSONObject().put("title", document.name).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken"))
+        // snap: this document gets unsaved-edits snapshots - the page serializes it once before 'ready' (F-002 part 2b)
+        warm.host.adopt(this, JSONObject().put("title", document.name).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
+            .put("snap", recovery != null))
     }
 
     /**
@@ -509,6 +511,7 @@ class EditorEngine(
     /** window.XreroHost for every frame: the config line + web-android/xr-bridge-android.js */
     private fun bridgeScript(): String {
         val cfg = hostConfig(lang, document.name, loadedTheme, binary).put("open", "${AssetRoutes.ORIGIN}/xr-io/open/$openToken")
+        if (recovery != null) cfg.put("snap", true)   // F-002 part 2b: the page serializes it once before 'ready'
         val r = restore
         if (r != null && recoverToken.isNotEmpty()) {
             // F-002: the page opens the snapshot's own bytes (and its pictures) instead of the file

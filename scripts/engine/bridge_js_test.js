@@ -978,7 +978,7 @@ async function editorFrameTests() {
     const before = t.sent.length;
     const r1 = W.__xrSnapshot();
     const env = t.sent[t.sent.length - 1];
-    ok(/^sent 14$/.test(r1) && t.sent.length === before + 1 && env instanceof ArrayBuffer, 'snapshot: one ArrayBuffer message (' + r1 + ')');
+    ok(/^sent 14 \(serialization 1, \d+ ms\)$/.test(r1) && t.sent.length === before + 1 && env instanceof ArrayBuffer, 'snapshot: one ArrayBuffer message (' + r1 + ')');
     const u = new Uint8Array(env), n = new DataView(env).getUint32(4, false);
     const head = JSON.parse(Buffer.from(u.subarray(8, 8 + n)).toString('utf8'));
     ok(head.cmd === 'snapshot' && head.size === 14 && head.name === cfg.title, 'snapshot header ' + JSON.stringify(head));

@@ -323,9 +323,13 @@
   if (EDITOR) mark('frame');
 
   // the document's bytes (H.openFile): fetched from the app's route; [openP] = fetched ahead of the ask (F-014 below)
-  var openP = null;
+  var openP = null, openBytes = 0;
   function fetchOpen() {
-    return fetchBytes(cfg.open).then(function (b) { mark('fetched'); return { name: String(cfg.title || ''), data: b }; });
+    return fetchBytes(cfg.open).then(function (b) {
+      mark('fetched');
+      openBytes = (b && (b.byteLength || b.length)) || 0;
+      return { name: String(cfg.title || ''), data: b };
+    });
   }
 
   // F-014 (round 2): a pre-warmed editor (app: EditorWarmup). Behind Home the app loads this page before any document
@@ -345,6 +349,7 @@
       handedOver = true;
       cfg.title = String(a.title);
       cfg.open = String(a.open);
+      if (a.snap === true) cfg.snap = true;           // F-002 part 2b: this document gets snapshots
       if (window.XreroHost) window.XreroHost.title = cfg.title;
       mark('adopted');
       log('warm: the document came ' + marks.adopted + ' ms after the page started' +
@@ -656,6 +661,7 @@
                : 'shown: NOT confirmed after ' + Math.round(clock() - t0) + ' ms (skeleton ' + s.skeleton + ', mask ' +
                  s.mask + ', pages ' + s.pages + '): ready reported anyway');
         try { log('perf ' + JSON.stringify(profile(s))); } catch (e) {}
+        warmSerializer();                               // F-002 part 2b: before the editor takes input
         post({ cmd: 'ui', c: 'ready', p: p });
         stylesAfterShown();
         // and what the page still does in the 3 s after it (typing waits behind main-thread tasks)
@@ -792,8 +798,31 @@
     } catch (e) {}
     return true;
   }
+  // F-002 part 2b (engine runs 49342150864 / 50022748181): the page's FIRST serialization of its document is the slow
+  // one - 350-660 ms on the CI emulator against 63-196 ms for the next ones on the same document (sdkjs's writer code
+  // runs for the first time) - and it used to be the snapshot asked when the app LEAVES the screen, so the unsaved
+  // edits reached the disk 0.75 - 1.9 s after Home: after a process ended ~1 s after it. So the first serialization is
+  // done here, once, when the document is on screen and BEFORE the page reports 'ready' (the editor takes no input
+  // before 'ready': typing never waits behind it), only for a document the app keeps snapshots of (cfg.snap) and not
+  // for a large one (its first serialization would hold the page for seconds; such a document keeps today's cost).
+  var serials = 0, WARM_MAX_BYTES = 2 * 1024 * 1024;
+  function serialize(a) {
+    var t = clock(), file = a.asc_nativeGetFile3();
+    serials++;
+    return { file: file, ms: Math.round(clock() - t), n: serials };
+  }
+  function warmSerializer() {
+    var a = window.__xrApi;
+    if (cfg.snap !== true || serials > 0 || !a || typeof a.asc_nativeGetFile3 !== 'function') return;
+    if (openBytes > WARM_MAX_BYTES) { log('snapshot: serializer not warmed (document ' + openBytes + ' bytes)'); return; }
+    try {
+      var r = serialize(a);
+      log('snapshot: serializer warmed in ' + r.ms + ' ms (serialization ' + r.n + ')');
+    } catch (e) { log('snapshot: serializer warm-up failed: ' + (e && e.message || e)); }
+  }
+  var lastSerial = null;
   function editorBytes(a) {
-    var file = a.asc_nativeGetFile3(), d = file.data, bin;
+    var sr = lastSerial = serialize(a), file = sr.file, d = file.data, bin;
     if (typeof d === 'string') {
       var raw = atob(d);
       bin = new Uint8Array(raw.length);
@@ -829,7 +858,8 @@
     }, function () {
       if (lastSnap === mine) lastSnap = null;   // not kept (disk full, the app is closing): sent again next time
     });
-    return 'sent ' + bin.length;
+    // the app logs this answer: which serialization of the page it was, and how long it held the page (F-002 part 2b)
+    return 'sent ' + bin.length + ' (serialization ' + lastSerial.n + ', ' + lastSerial.ms + ' ms)';
   };
 
   // ---- F-002: reopening the unsaved edits (cfg.restore = {bin, media}, set by the app when it found a snapshot of
