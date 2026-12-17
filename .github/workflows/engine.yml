@@ -170,7 +170,7 @@ jobs:
           retention-days: 7
 
   emulator:
-    name: Engine spike API ${{ matrix.api }}
+    name: Engine spike API ${{ matrix.api }} ${{ matrix.profile }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -179,7 +179,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [36, 29]
+        api: [36]
+        profile: [pixel_6, pixel_tablet]
     steps:
       - uses: actions/checkout@v7
 
@@ -200,12 +201,15 @@ jobs:
           df -h /
 
       - name: Engine spike on the emulator
+        env:
+          XR_ENGINE_SUITES: kill
+          XR_KILL1S_REPEAT: "10"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
           ram-size: 4096M
           heap-size: 512M
           disk-size: 8000M
@@ -226,7 +230,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: engine-out-api${{ matrix.api }}
+          name: engine-out-api${{ matrix.api }}-${{ matrix.profile }}
           path: out/api${{ matrix.api }}
           retention-days: 14
 

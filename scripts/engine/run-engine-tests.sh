@@ -240,6 +240,16 @@ else
         BAD=1
       fi
     }
+    if [ -n "${XR_KILL1S_REPEAT:-}" ]; then
+      # DIAG (diag/f-002-r8-kill10, never merged): a1 + b1 only, XR_KILL1S_REPEAT times
+      K=com.xrero.office.engine.LifecycleKillTest
+      for i in $(seq 1 "$XR_KILL1S_REPEAT"); do
+        kill_run kill-1s a1_kill1sAfterHome
+        adb shell am force-stop $PKG
+        run kill-after-$i -e class "$K#b1_kill1sTextIsBack"
+        echo "DIAGKILL round $i: $(grep -cE '^OK \(1 test\)' "$OUT/instrument-kill-after-$i.txt" 2>/dev/null) pass; $(adb shell cat /sdcard/Android/data/$PKG/files/engine-out/engine-results-lifecycle-kill-1s.json 2>/dev/null | tr -d '\r\n' | grep -oE '"linesBeforeTheKill": *\[[^]]*\]')"
+      done
+    else
     kill_run kill-1s a1_kill1sAfterHome
     kill_run swipe-300 a2_swipe300msInOverview
     kill_run swipe-1000 a3_swipe1sInOverview
@@ -251,6 +261,7 @@ else
     adb shell pidof $PKG || echo "   app process ended after phase 1"
     K=com.xrero.office.engine.LifecycleKillTest
     run kill-after -e class "$K#b1_kill1sTextIsBack,$K#b2_swipe300msTextIsBack,$K#b3_swipe1sTextIsBack,$K#b4_swipe3sTextIsBack,$K#b5_kill1sSpreadsheetIsBack,$K#b6_kill1sPresentationIsBack"
+    fi
   fi
 fi
 
