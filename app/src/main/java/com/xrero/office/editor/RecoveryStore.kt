@@ -19,7 +19,8 @@ import java.security.MessageDigest
  *   filesDir/xr-recovery/<id>/doc-<n>.bin    the editor's bytes (a new name each time: the old one stays valid until
  *                                            the meta names the new one)
  *                         media/<m-...>      the document's pictures (the routes' /media/ map), written once
- *                         meta.json          written LAST (tmp + rename): {v, keys, name, savedAt, seq, bin,
+ *                         meta.json          written LAST (tmp + rename; every file is flushed to the storage only
+ *                                            after it - a kill in the flush keeps the new snapshot): {v, keys, name, savedAt, seq, bin,
  *                                            binSize, media:[{name, file}], stamp:[length, lastModified] | null}
  *
  * The keys name the document the way an editor is opened again after the process died ("file:<absolute path>" from
@@ -113,7 +114,15 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
         val old = readMeta(home)
         val seq = (old?.optInt("seq", 0) ?: 0) + 1
         val binName = "doc-$seq.bin"
-        writeFully(File(home, binName), bin)
+        // F-002 part 2b (round 8, repair 1): every file is written and renamed into place FIRST, the meta last, and only
+        // then flushed to the storage. A process killed after the meta's rename keeps the new snapshot: write() hands
+        // the bytes to the kernel, which keeps them when the process ends. The flush (fsync, 238 - 988 ms on the CI
+        // tablet while the app leaves the screen, diag run 50053306779) only guards against a power cut; done first,
+        // as before, a kill ~1 s after Home came in the middle of it and found no meta naming the new bytes (tablet
+        // run 50047357941: doc-1.bin.tmp complete, typed text lost). After a power cut in between, find() checks the
+        // bytes' size against the meta and drops an incomplete snapshot; the document opens from its file.
+        val written = ArrayList<File>()
+        written += writeFully(File(home, binName), bin)
         val mediaDir = File(home, MEDIA)
         val list = JSONArray()
         val kept = HashSet<String>()
@@ -122,7 +131,7 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
             val f = File(mediaDir, file)
             if (!f.isFile || f.length() != v.size.toLong()) {
                 mediaDir.mkdirs()
-                writeFully(f, v)
+                written += writeFully(f, v)
             }
             kept += file
             list.put(JSONObject().put("name", k).put("file", file))
@@ -137,7 +146,8 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
             .put("binSize", bin.size.toLong())
             .put("media", list)
             .put("stamp", stamp?.let { JSONArray().put(it.length).put(it.modified) } ?: JSONObject.NULL)
-        writeFully(File(home, META), meta.toString().toByteArray(Charsets.UTF_8))
+        written += writeFully(File(home, META), meta.toString().toByteArray(Charsets.UTF_8))
+        for (f in written) FileOutputStream(f, true).use { flushToStorage(it) }
         // only now the previous bytes and pictures no longer named go: the meta on disk always names complete files
         home.listFiles()?.forEach { if (it.isFile && it.name.startsWith("doc-") && it.name != binName) it.delete() }
         mediaDir.listFiles()?.forEach { if (it.name !in kept) it.delete() }
@@ -157,7 +167,8 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
         }
         val meta = readMeta(home) ?: return null
         meta.put("stamp", stamp?.let { JSONArray().put(it.length).put(it.modified) } ?: JSONObject.NULL)
-        writeFully(File(home, META), meta.toString().toByteArray(Charsets.UTF_8))
+        val m = writeFully(File(home, META), meta.toString().toByteArray(Charsets.UTF_8))
+        FileOutputStream(m, true).use { flushToStorage(it) }
         return "recovery: snapshot kept (edits made after the save began), stamped with the file as written"
     }
 
@@ -217,18 +228,21 @@ internal class RecoveryStore(base: File, private val keys: List<String>) {
         @Volatile
         internal var flushToStorage: (FileOutputStream) -> Unit = { it.fd.sync() }
 
-        /** [bytes] into [f] through a temporary file, flushed to the storage, then renamed over it */
-        private fun writeFully(f: File, bytes: ByteArray) {
+        /**
+         * [bytes] into [f] through a temporary file renamed over it; returns [f]. Not flushed to the storage here:
+         * [write] flushes every file once all of them are in place (see there).
+         */
+        private fun writeFully(f: File, bytes: ByteArray): File {
             val tmp = File(f.parentFile, f.name + ".tmp")
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
                 out.flush()
-                flushToStorage(out)
             }
             if (!tmp.renameTo(f)) {
                 f.delete()
                 if (!tmp.renameTo(f)) throw IOException("cannot rename ${tmp.name}")
             }
+            return f
         }
     }
 }
