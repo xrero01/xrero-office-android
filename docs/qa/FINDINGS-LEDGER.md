@@ -104,6 +104,17 @@ Recorded verbatim, as written by the PM on 14 Dec 2026:
 
 > PM DECISION (recorded by the PM on 14 Dec 2026, authority delegated by the owner «خد القرار المناسب والامثل»): F-002 part 2b / F-032 part 2 (kill within ~1 s of leaving the app loses unsaved edits) and F-042 (Arabic spreadsheet second tap may land in the neighbouring cell) are ACCEPTED FOR INTERNAL TESTING ONLY, disclosed in KNOWN-LIMITATIONS EN+AR; both must be fixed (or re-decided) before the closed test. F-006 (website pages) is CLOSED: privacy section 4 + /office/delete-account EN/AR went live on xrero.com 14 Dec 2026 06:36 UTC.
 
+### OWNER DECISION (17 Dec 2026)
+
+Recorded on 17 Dec 2026 from the owner's own answer in chat ("Ship the 9/10 version"), after round 8 (branch
+fix/f-002-r8) was checked twice and not approved as fixed: F-002 part 2b / F-032 part 2 ships NARROWED, NOT FIXED
+(text kept 9 of 10 times on the API 36 phone and 9 of 10 on the tablet, repeat run 50057493860; flush-ordering part
+proven by expect=fail run 50057274975) in versionCode 2100002, ACCEPTED FOR INTERNAL AND CLOSED TESTING, disclosed in
+KNOWN-LIMITATIONS EN+AR. This replaces the 14 Dec "fixed (or re-decided) before the closed test" gate for this row
+only. A real fix needs a different design (a snapshot that exists before leave without holding the page's main
+thread; the idle snapshot was rejected for typing safety, 49103853931). F-055 (store graphics) is not changed by
+this decision.
+
 ### Release verdict (14 Dec 2026, main 31a473f + this docs commit)
 
 **READY FOR INTERNAL TESTING (not closed testing): open items accepted for internal testing only by the PM decision
