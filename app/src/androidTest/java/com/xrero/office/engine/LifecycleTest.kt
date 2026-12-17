@@ -170,6 +170,52 @@ class LifecycleTest {
         }
     }
 
+    private val RAW_SERIALIZE = "var t=performance.now();window.__xrApi.asc_nativeGetFile3();return Math.round(performance.now()-t);"
+
+    /** DIAG (branch diag/f-002-r8-cost, never merged): serialization cost per round of typing, foreground vs leave */
+    @Test
+    fun z9_diagSerializationCost() {
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-diag-cost")
+        Ime.select()
+        val rows = JSONArray()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            rows.put("ready: " + d.log().filter { it.contains("serializ") })
+            Life.focusEditor(d)
+            for (r in 1..8) {
+                val leave = r % 2 == 0
+                val w = "Round$r"
+                Life.commit(d, "diag-cost-$r", " $w typed words")
+                Kit.waitFor("round $r in the document", 20_000, 300) {
+                    Life.paras(d.jsJson(Doc.WORD_PROBE)).firstOrNull()?.endsWith("$w typed words") == true
+                }
+                Thread.sleep(1_500)
+                if (!leave) {
+                    val t = SystemClock.uptimeMillis()
+                    val ans = d.js("return window.__xrSnapshot();")
+                    rows.put("r$r FOREGROUND: $ans (call ${SystemClock.uptimeMillis() - t} ms); same content again " + d.js(RAW_SERIALIZE) + " ms")
+                } else {
+                    val from = d.log().size
+                    val t = SystemClock.uptimeMillis()
+                    Kit.shell("input keyevent KEYCODE_HOME")
+                    runCatching { d.waitLog(Regex("^snapshot \\("), from, 20_000) }
+                    val at = SystemClock.uptimeMillis() - t
+                    runCatching { d.waitLog(Regex("^snapshot kept"), from, 10_000) }
+                    val kept = SystemClock.uptimeMillis() - t
+                    Thread.sleep(2_000)
+                    rows.put("r$r LEAVE: answer ~$at ms after Home, kept ~$kept ms; " +
+                        d.log().drop(from).filter { it.contains("snapshot") || it.contains("sav") })
+                    Life.back(d)
+                    Life.focusEditorQuietly(d)
+                    // the same content serialized in the foreground right after coming back
+                    rows.put("r$r BACK-FOREGROUND same content: " + d.js(RAW_SERIALIZE) + " ms, again " + d.js(RAW_SERIALIZE) + " ms")
+                }
+            }
+        }
+        for (i in 0 until rows.length()) Log.i("XrEngineTest", "DIAGCOST " + rows.optString(i))
+        Results.put("diagCost", rows)
+    }
+
     private fun homeSnapshot(key: String, lang: String, name: String, text: String, warm: Boolean = false) {
         val f = Kit.blank(OfficeKind.WORD, lang, name)
         Ime.select()
