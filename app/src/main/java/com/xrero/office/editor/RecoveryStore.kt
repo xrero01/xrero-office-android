@@ -20,8 +20,8 @@ import java.security.MessageDigest
  *                                            the meta names the new one)
  *                         media/<m-...>      the document's pictures (the routes' /media/ map), written once
  *                         meta.json          written LAST (tmp + rename; every file is flushed to the storage only
- *                                            after it - a kill in the flush keeps the new snapshot): {v, keys, name, savedAt, seq, bin,
- *                                            binSize, media:[{name, file}], stamp:[length, lastModified] | null}
+ *                                            after it - a kill in the flush keeps the new snapshot): {v, keys, name,
+ *                                            savedAt, seq, bin, binSize, media:[{name, file}], stamp:[length, lastModified] | null}
  *
  * The keys name the document the way an editor is opened again after the process died ("file:<absolute path>" from
  * the intent's file, "uri:<content uri>"); the stamp is the file's length + time when the snapshot was taken (or when
