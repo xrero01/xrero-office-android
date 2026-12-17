@@ -46,7 +46,8 @@ import kotlin.concurrent.thread
  * emulator, through the real editor and the test keyboard (ScriptIme):
  *  (a) Home: a snapshot of the unsaved edits (the editor's own bytes, no conversion) is on disk while the screen is
  *      still started - before ON_STOP -, and the full save runs at ON_STOP only (a full save blocks the editor's input
- *      while it runs); after it the file holds the text and the snapshot is gone. a2: the same in Arabic;
+ *      while it runs); after it the file holds the text and the snapshot is gone. a2: the same in Arabic; a4 (F-002
+ *      part 2b): the page serializes the document once for that snapshot, and not for the first time;
  *  (b) Overview (Recents) opens: the editor stays resumed and can be seen and returned to - a snapshot is written,
  *      and NO save of the page starts there;
  *  (c) the activity is re-created while its save runs (Don't keep activities, a language switch): the page stays
@@ -120,6 +121,54 @@ class LifecycleTest {
      */
     @Test
     fun a3_homeSnapshotInAPreWarmedEditor() = homeSnapshot("a3", "en", "xr-life-home-warm", "Kept from the warm page", warm = true)
+
+    /**
+     * F-002 part 2b (engine run 49342150864: text lost at a SIGKILL 1.0 s after Home; timeline run 50022748181, 5 x
+     * Home after typing): the unsaved edits reached the disk only 0.75 - 1.9 s after Home because the page serialized
+     * the whole document TWICE after it - the snapshot of top-resumed lost and the same snapshot again at ON_PAUSE
+     * 30-140 ms later (113 - 1490 ms) - and the first of them was the page's FIRST serialization of the document
+     * (sdkjs's writer run for the first time: 350 - 660 ms, against 63 - 196 ms for the next ones). Leaving with Home,
+     * the page serializes the document once for the snapshot, and that serialization is not its first (the page did
+     * it before 'ready', when the editor took no input yet).
+     */
+    @Test
+    fun a4_homeOneWarmSerializationForTheSnapshot() {
+        val text = "Kept by one warm snapshot"
+        val f = Kit.blank(OfficeKind.WORD, "en", "xr-life-home-once")
+        Ime.select()
+        Kit.open(f, "en").use { d ->
+            d.waitReady()
+            val atReady = d.log()
+            val warmed = atReady.firstOrNull { it.startsWith("snapshot: serializer warmed") }
+            Results.put("once.warmedBeforeReady", warmed ?: JSONObject.NULL)
+            Life.focusEditor(d)
+            Life.commit(d, "life-home-once", text)
+            Life.waitFirstParagraph(d, text)
+            val from = d.log().size
+            Kit.shell("input keyevent KEYCODE_HOME")
+            val saved = runCatching { d.waitLog(Regex("^saved to the document:"), from, 60_000) }.isSuccess
+            Thread.sleep(1_500)                  // a late second snapshot answer would be in the log by now
+            val lines = d.log().drop(from)
+            val tagged = lines.filter { it.contains("sav") || it.contains("snapshot") || it.contains("serializ") }
+            Results.put("once.lines", JSONArray(tagged))
+            d.keepFile("xr-life-home-once.docx")
+            Life.back(d)
+            val asked = lines.count { Regex("^snapshot \\((top resumed lost|pause)\\): ").containsMatchIn(it) }
+            val leaveSerial = lines.firstNotNullOfOrNull { Regex("^snapshot \\([^)]*\\): sent \\d+ \\(serialization (\\d+), (\\d+) ms\\)").find(it) }
+            val n = leaveSerial?.groupValues?.get(1)?.toInt() ?: -1
+            Results.put("once.snapshotsAsked", asked)
+            Results.put("once.leaveSerialization", n)
+            Results.put("once.leaveSerializationMs", leaveSerial?.groupValues?.get(2)?.toInt() ?: -1)
+            assertTrue(
+                "leave-time serialization: leaving with Home the page serializes the document ONCE for the snapshot " +
+                    "(asked $asked times) and that is not its first serialization (it was serialization $n; -1 = the " +
+                    "page did not say; warmed before ready: $warmed); lines: $tagged",
+                asked == 1 && n >= 2,
+            )
+            assertTrue("the ON_STOP save wrote the file: $tagged", saved)
+            assertEquals("the file after Home", text, Life.docxText(f))
+        }
+    }
 
     private fun homeSnapshot(key: String, lang: String, name: String, text: String, warm: Boolean = false) {
         val f = Kit.blank(OfficeKind.WORD, lang, name)
