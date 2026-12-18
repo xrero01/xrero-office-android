@@ -104,7 +104,17 @@ run passed. The keys must cover `requires_controls` and exist in `controls.json`
 the same run; GitHub's record of it must be this repository's control-test workflow (`ui.yml` or
 `qa-gates-selftest.yml`; a `store-graphics.yml` run executes no control test) concluded `success`; and
 `--matrix-report` (that run's `tools/qa/matrix_report.py` JSON, artifact `control-matrix-report`) is required, with
-every `requires_controls` key `PASS`. All `verified_by` fields are empty today: nothing has been verified yet.
+every `requires_controls` key `PASS`.
+
+The run that verifies them: `gh workflow run qa-gates-selftest.yml --ref <branch> -f claims=true` (job `claims`).
+`tools/qa/claims_plan.py` lists the claim keys (the `requires_controls` of this file) and the profiles each must
+pass on; the steps are `qa-tests` `ClaimSteps` (each control acted on as a user does, its visible result, save +
+reopen and its regression probe, EN and AR), registered only with the instrumentation argument `xr_claims=1`; every
+saved document is checked on the host by `tools/qa/claims_host_check.py` (the `host` evidence
+`matrix_report.py` needs). Job `claims-report` builds ONE `control-matrix-report` of all profiles and fails unless
+every claim key is `PASS`. 05 does not list `templates.lang_en` / `templates.lang_ar`: the gallery's EN | ع choice is
+not kept after the app starts again (their matrix rows ask for that), and the caption's claim, each template in
+English and Arabic, is what the five `templates.tpl_*` controls test (each opened in EN and in AR).
 
 **What this proves, and what it does not.** `check_graphics.py --release` checks that its inputs agree with each
 other and with GitHub's own record of the runs. On its own it cannot tell a forged folder from a real one: a person who

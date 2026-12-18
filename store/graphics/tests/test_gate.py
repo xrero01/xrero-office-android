@@ -219,6 +219,19 @@ class GateTest(unittest.TestCase):
                              "01-arabic-document: in_app_text must be")
         self.assertEqual(upstream._unescape(r'"It\'s \u2068a\u2069\n"'), "It's \u2068a\u2069\n")
 
+    def test_live_account_footer_passes(self):
+        """the positive case next to the pinned one above: today's xr_acct_footer, as the app's strings.xml has it
+        (EN and AR), goes through check_in_app_text with no claim-row hit (it names the password hash and points to
+        the Privacy Policy instead of saying the account is only name + email)"""
+        strings = upstream.app_strings()
+        if strings is None:
+            self.skipTest("app strings.xml not available (XR_UI_ROOT)")
+        screen = {"id": "xx-account", "in_app_text": {"strings": ["xr_acct_footer"], "other": ""}}
+        errs, warns = G.check_in_app_text([screen], True, strings)
+        self.assertEqual((errs, warns), ([], []))
+        for lang in common.LANGS:
+            self.assertEqual(G.claim_hits(strings[lang]["xr_acct_footer"], lang), [], lang)
+
     def test_caption_wording(self):
         c = {s["id"]: s for s in common.load_copy()["screens"]}
         self.assertNotIn("real", c["02-spreadsheet"]["en"]["headline"].lower())

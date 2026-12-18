@@ -72,8 +72,12 @@ class StoreShotsTest {
         val d = openSample("sales_$lang.xlsx", if (ar) "مبيعات النصف الأول.xlsx" else "H1 sales 2026.xlsx")
         toEditing(d)
         settle(3_000)
-        // the three branch totals: the active cell's =SUM(B4:B9) in the formula bar, their sum in the Sum capsule
-        note("select", d.js("__xrApi.asc_findCell('B10:D10');return 'ok';"))
+        // EN: the three branch totals - the active cell's =SUM(B4:B9) in the formula bar, their sum in the Sum capsule.
+        // AR: the monthly figures B4:D9 (the active cell's number in the formula bar, their total in the Sum capsule):
+        // the right-to-left formula bar draws a formula's '=' at its end (review of run 50258503996), so the Arabic
+        // shot shows no formula in it
+        val range = if (ar) "B4:D9" else "B10:D10"
+        note("select", d.js("__xrApi.asc_findCell('$range');return 'ok';"))
         settle(4_000)
         note("sum capsule", node("xr-sum")?.let { label(it) } ?: "not shown")
         shot("02-spreadsheet")
@@ -97,8 +101,10 @@ class StoreShotsTest {
         if (node("xr-pdf-mode-fill") != null) click("xr-pdf-mode-fill")
         settle(1_500)
         // a landscape tablet fits the page's width, so the lower fields and the signature box are below the view
-        // (run 50249002851): the editor's own Fit to page when the page's foot is not in view
-        note("fit", d.js(PDF_FIT))
+        // (run 50249002851). Fit to page made the form small (36 %, review of run 50258503996): the viewer's own zoom
+        // and page position frame the form part of the page (the reference line to the signature box) so it fills
+        // the view; Fit to page stays the fallback when that frame does not show every field and the signature box
+        note("frame", d.js(PDF_FRAME))
         settle(2_000)
         step("fill-mode")
         val values = if (ar) listOf(
@@ -518,9 +524,24 @@ class StoreShotsTest {
 
         const val PDF_POINT = PAGE_MAP + "return JSON.stringify(at(%X%,%Y%));"
 
-        /** the editor's Fit to page when the page's foot is out of view */
-        const val PDF_FIT = PAGE_MAP + "var b=at(297,842);if(b.inView)return 'fits';" +
-            "if(a.zoomFitToPage){a.zoomFitToPage();return 'zoomFitToPage';}return 'no zoomFitToPage';"
+        /**
+         * When the page's foot is out of view (a landscape tablet): the viewer's zoom (setZoom) and page position
+         * (navigateToPage) so the page band from y = 125 to 675 pt (reference line, the five fields, the signature
+         * box) fills the view's height; checked afterwards (the name field and the signature box's centre in view),
+         * else the editor's own Fit to page.
+         */
+        const val PDF_FRAME = "var a=window.Asc&&Asc.editor;if(!a||!a.getDocumentRenderer)return 'no pdf editor';" +
+            "var v=a.getDocumentRenderer(),rp=(AscCommon.AscBrowser&&AscCommon.AscBrowser.retinaPixelRatio)||1;" +
+            "function m(){var det=v.getPageLikeDetector(0),cv=v.canvas.getBoundingClientRect(),W=v.file.pages[0].W;" +
+            "return {sc:(det.w/rp)/W,top:det.y/rp,h:cv.height};}" +
+            "function seen(y){var k=m(),p=k.top+y*k.sc;return p>=0&&p<=k.h;}" +
+            "function fit(why){if(a.zoomFitToPage){a.zoomFitToPage();return 'zoomFitToPage ('+why+')';}return 'no zoomFitToPage ('+why+')';}" +
+            "if(seen(842))return 'fits';if(!v.setZoom||!v.navigateToPage)return fit('no setZoom');" +
+            "var Y1=125,Y2=675,k0=m(),log=[];try{v.setZoom(v.zoom*(k0.h/(Y2-Y1))/k0.sc);" +
+            "var y=Y1*m().sc;for(var i=0;i<4;i++){v.navigateToPage(0,y);var k=m(),off=k.top+Y1*k.sc;log.push(Math.round(off));" +
+            "if(Math.abs(off)<6)break;y=y+off;}}catch(e){return fit('error '+e);}" +
+            "if(!(seen(198)&&seen(448)&&seen(640)))return fit('frame missed: '+log.join(','));" +
+            "return 'framed zoom '+Math.round(v.zoom*100)+'% offsets '+log.join(',');"
 
         /** the selected picture (the inserted signature): its centre in page points and as WebView fractions */
         private const val SEL = "var c=a.getPDFDoc().GetController(),s=(c&&c.selectedObjects)||[],o=s[s.length-1];" +

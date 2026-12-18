@@ -82,8 +82,8 @@
       "capture": "Template gallery (Home > Templates), the EN or AR previews of the 5 templates",
       "requires": "M3 template gallery PASS: each of the 5 templates opens in EN and AR",
       "requires_controls": ["templates.tpl_official_letter", "templates.tpl_tax_invoice", "templates.tpl_cv",
-                            "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget", "templates.lang_en",
-                            "templates.lang_ar"],
+                            "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget"
+  ],
       "verified_by": "",
       "in_app_text": {"strings": ["xr_home_templates", "xr_tpl_all", "xr_tpl_lang_en_short", "xr_tpl_lang_ar_short", "xr_tpl_note"], "other": "the category and template names and the template previews (web/templates/gallery.json, EN or AR)"},
       "en": {"headline": "Start from a\u00a0template", "accent": "template", "subline": "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget"},

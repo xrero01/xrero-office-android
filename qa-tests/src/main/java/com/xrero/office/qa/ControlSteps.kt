@@ -1,5 +1,8 @@
 package com.xrero.office.qa
 
+import androidx.test.platform.app.InstrumentationRegistry
+import com.xrero.office.qa.steps.ClaimSteps
+
 /**
  * Registry of the hand-written step implementations, one [ControlSpec] per control key of docs/qa/controls.json.
  *
@@ -13,6 +16,9 @@ object ControlSteps {
     init {
         // Screens register here as they are built (plan milestones M2-M7), for example:
         // AccountWallSteps.all().forEach(::add)
+        // The controls behind the Play listing's claims (store/graphics/copy.json requires_controls): only in the
+        // claims job (instrumentation argument xr_claims=1), so the per-push selftest run stays all UNTESTED.
+        if (InstrumentationRegistry.getArguments().getString("xr_claims") == "1") ClaimSteps.all().forEach(::add)
     }
 
     fun add(spec: ControlSpec) {

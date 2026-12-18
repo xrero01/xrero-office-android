@@ -12,9 +12,24 @@ name: qa-gates-selftest
 #                   label, and the same folder under two labels is rejected
 # Runs inside build.yml: build.yml calls it (workflow_call) on every push to main and integrate/** - no path filter, one run per push.
 # On demand: gh workflow run qa-gates-selftest.yml --ref <branch> (or build.yml -f modules=qa-gates-selftest).
+#   claims          (on demand only: -f claims=true) the controls behind the Play listing's claims - the
+#                   requires_controls of store/graphics/copy.json, steps in qa-tests ClaimSteps - on every profile each
+#                   needs (tools/qa/claims_plan.py), with the host save/reopen check of every saved document
+#                   (tools/qa/claims_host_check.py); then ONE control-matrix report of all profiles (artifact
+#                   control-matrix-report, the --matrix-report of store/graphics/check_graphics.py --release). The run
+#                   succeeds only when every claim control is PASS. androidtest and aab-real-format do not run then.
+#                   gh workflow run qa-gates-selftest.yml --ref <branch> -f claims=true
 # No secrets, no signing with real keys, nothing uploaded anywhere except the run's own artifacts.
 on:
   workflow_dispatch:
+    inputs:
+      claims:
+        description: "run the claim controls (store/graphics/copy.json requires_controls) on their profiles instead of androidtest"
+        type: boolean
+        default: false
+      claim_profiles:
+        description: "profiles for the claims run (empty = every profile a claim control needs)"
+        default: ""
   workflow_call:
 
 permissions:
@@ -77,6 +92,7 @@ jobs:
 
   aab-real-format:
     name: check_aab.py against real aapt2 / d8 / bundletool / jarsigner output
+    if: ${{ !inputs.claims }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: selftest
@@ -166,6 +182,7 @@ jobs:
 
   androidtest:
     name: Control-matrix tests compile and run on an emulator
+    if: ${{ !inputs.claims }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     needs: selftest
@@ -278,14 +295,199 @@ jobs:
           EOF
           head -24 out/qa/matrix-report.md >> "$GITHUB_STEP_SUMMARY"
 
+      # named apart from the claims run's control-matrix-report (the only artifact of that name: the --matrix-report
+      # that store/graphics fetch_release_inputs.py takes from a verified_by run); this one is all UNTESTED by design
       - name: Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: control-matrix-selftest
+          path: |
+            out/qa/
+            qa-tests/build/outputs/androidTest-results/
+            qa-tests/build/reports/androidTests/
+          if-no-files-found: warn
+          retention-days: 14
+
+  claims-plan:
+    name: Claims - which claim controls run on which profile
+    if: ${{ inputs.claims }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: selftest
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: p
+        env:
+          PROFILES: ${{ inputs.claim_profiles }}
+        run: |
+          set -euo pipefail
+          python3 tools/qa/claims_plan.py --keys
+          M=$(python3 tools/qa/claims_plan.py --matrix --profiles "$PROFILES")
+          echo "$M" | python3 -m json.tool
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+
+  claims:
+    name: Claims on ${{ matrix.profile }} (${{ matrix.count }} controls, EN + AR)
+    needs: claims-plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.claims-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0, cmdline-tools 19.0 (knows pixel_8 / pixel_fold), PyMuPDF
+        run: |
+          set -eu
+          T="$ANDROID_HOME/cmdline-tools"
+          yes | "$T/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "cmdline-tools;19.0" > /dev/null || true
+          test -x "$T/19.0/bin/avdmanager"
+          rm -rf "$T/latest"
+          cp -a "$T/19.0" "$T/latest"
+          "$T/latest/bin/avdmanager" list device -c | grep -qx "${{ matrix.device }}"
+          python3 -m pip install --quiet --break-system-packages pymupdf
+
+      # the committed tests of an unbuilt screen are @Ignore'd: for this run only, the claim controls' screens are
+      # generated as built (the test names do not change; the committed controls.json and tests stay as they are)
+      - name: Generated tests of the claim controls (claims run only)
+        run: |
+          set -euo pipefail
+          python3 tools/qa/claims_plan.py --built-controls "$RUNNER_TEMP/controls-claims.json"
+          python3 tools/qa/gen_android_tests.py --controls "$RUNNER_TEMP/controls-claims.json"
+          git status --short qa-tests
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Download the editors package, check its size and SHA-256, assemble the web folder (the app's own script)
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          ls editors/src/main/assets/web/templates/en editors/src/main/assets/web/templates/ar
+
+      - name: Build the app and the test APK
+        run: bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :app:assembleDebug :qa-tests:assembleDebug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - name: Claim controls on the ${{ matrix.profile }} emulator (AVD ${{ matrix.avd }})
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          avd-name: ${{ matrix.avd }}
+          profile: ${{ matrix.device }}
+          cores: 3
+          ram-size: 4096M
+          disk-size: 8000M
+          disable-animations: true
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: bash scripts/qa/run-claims.sh "${{ matrix.profile }}" "${{ matrix.classes }}" "out/claims/${{ matrix.profile }}"
+
+      - name: Keep the results
+        if: ${{ always() }}
+        run: |
+          D="out/claims/${{ matrix.profile }}"
+          mkdir -p "$D"
+          cp -r qa-tests/build/outputs/androidTest-results/connected "$D/junit" 2>/dev/null || true
+          cp -r qa-tests/build/reports/androidTests "$D/reports" 2>/dev/null || true
+          find "$D" -depth -name '*[?:*<>|"]*' | while read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | tr '?:*<>|"' '_______')"; done
+          cat "$D/evidence.jsonl" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: claims-${{ matrix.profile }}
+          path: out/claims/${{ matrix.profile }}
+          if-no-files-found: warn
+          retention-days: 14
+
+  claims-report:
+    name: Claims - one control-matrix report of every profile (every claim control must PASS)
+    if: ${{ always() && inputs.claims && needs.claims-plan.result == 'success' }}
+    needs: [claims-plan, claims]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: claims-*
+          path: out/claims
+
+      - name: Matrix report from the real JUnit XML of every profile + the host checks
+        run: |
+          set -euo pipefail
+          ARGS=()
+          for d in out/claims/claims-*; do
+            p="${d##*/claims-}"
+            [ -d "$d/junit" ] && ARGS+=(--junit "$p=$d/junit")
+            [ -s "$d/evidence.jsonl" ] && ARGS+=(--evidence "$d/evidence.jsonl")
+          done
+          echo "report inputs: ${ARGS[*]}"
+          python3 tools/qa/matrix_report.py "${ARGS[@]}" --out-md out/qa/matrix-report.md --out-json out/qa/matrix-report.json || true
+          python3 - <<'EOF'
+          import json, subprocess
+          keys = subprocess.check_output(['python3', 'tools/qa/claims_plan.py', '--keys'], text=True).split()
+          r = json.load(open('out/qa/matrix-report.json', encoding='utf-8'))
+          st = {c['key']: c for c in r['controls']}
+          bad = []
+          for k in keys:
+              c = st.get(k, {})
+              print('%-32s %-9s %s' % (k, c.get('status'), c.get('detail', '')[:300]))
+              if c.get('status') != 'PASS':
+                  bad.append(k)
+          with open('out/qa/claims.txt', 'w', encoding='utf-8') as fh:
+              fh.write('\n'.join('%s %s' % (k, st.get(k, {}).get('status')) for k in keys) + '\n')
+          assert not bad, 'claim controls not PASS: %s' % bad
+          print('every claim control PASS (%d)' % len(keys))
+          EOF
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          { echo '### Claim controls'; echo '```'; cat out/qa/claims.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           name: control-matrix-report
           path: |
             out/qa/
-            qa-tests/build/outputs/androidTest-results/
-            qa-tests/build/reports/androidTests/
+            out/claims/*/junit/
           if-no-files-found: warn
           retention-days: 14
