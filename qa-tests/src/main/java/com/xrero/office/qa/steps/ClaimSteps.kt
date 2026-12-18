@@ -279,8 +279,10 @@ object ClaimSteps {
         },
         regression = { ctx ->
             Q.node("xr-home-search-clear")?.let { Q.tap(it) } ?: setSearch("")
-            Q.sleep(1_500)
-            if (Q.recentEntries().size < 3) throw AssertionError("clearing the search did not bring the rows back")
+            // the filtered list had one row; cleared, the other files are back (as many as fit above the keyboard)
+            if (!Q.waitUntil(8_000) { Q.recentEntries().any { !Q.desc(it).contains("فاتورة") } }) {
+                throw AssertionError("clearing the search did not bring the rows back: ${Q.recentEntries().map { Q.desc(it) }}")
+            }
             if (Q.isRtl(Q.resumed()) != ar(ctx)) throw AssertionError("Home direction rtl=${Q.isRtl(Q.resumed())} in ${ctx.locale}")
             Q.waitNode("xr-home-browse")
             ctx.screenshot("regression")
@@ -480,7 +482,8 @@ object ClaimSteps {
         ed.text(Ed.select("A1:A3"))
         Q.sleep(1_500)
         val cap = Q.waitNode("xr-sum", timeoutMs = 10_000)
-        val d = Q.desc(cap)
+        // the capsule's words are its children's texts ("Sum", "600")
+        val d = Q.label(cap)
         Q.note(ctx, "capsule", d)
         if (!d.contains("600")) throw AssertionError("the Sum capsule says '$d', want 600 for A1:A3 = 100, 200, 300")
         val windowsBefore = Q.inst.uiAutomation.windows.size
