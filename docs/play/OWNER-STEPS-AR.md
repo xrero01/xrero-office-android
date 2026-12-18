@@ -179,7 +179,7 @@
 
 **صفحة المتجر بالإنجليزي والعربي:**
 
-71. استنى رسالة Claude: «store graphics READY» (صور حقيقية من النسخة، مفيش PLACEHOLDER، والفحص `check_graphics.py --release` عدّى). ← الرسالة عندك. (الصور اللي في المستودع دلوقتي عليها كلمة PLACEHOLDER بالأحمر: ممنوع ترفعها.)
+71. استنى رسالة Claude: «store graphics READY» (صور حقيقية من النسخة، مفيش PLACEHOLDER، والفحص `check_graphics.py --release` عدّى). ← الرسالة عندك. (**الرسالة وصلت 18 ديسمبر 2026:** صور حقيقية من نسخة الـ release، فحص `check_graphics.py --release` عدّى في تشغيل [50364012755](https://github.com/xrero01/xrero-office-android/actions/runs/50364012755) على main (الكوميت 04fe7de)، ومفيش ولا صورة PLACEHOLDER. ارفع من المجلد `C:\Users\Moustafa\Desktop\XreroOffice-Android-upload\store-graphics-2100002\out\` - نفس أسماء الملفات اللي في الخطوات 74 و76.)
 72. **Grow users** ← **Store presence** ← **Store listings** ← الصفحة الأساسية (Default store listing). ← الفورم الإنجليزي.
 73. من [listing-en.md](listing-en.md) انسخ التلات نصوص: App name (`Xrero Office`)، بعده Short description، بعده Full description. ما تنسخش «Optional bullet» بتاع Scan. ← النصوص في أماكنها.
 74. الصور من مجلد `store/graphics/out/` في المستودع: App icon = `icon-512.png` ← Feature graphic = `feature-graphic-en.png` ← Phone screenshots = الصور الست في `screens/phone/en/` ← 7-inch tablet = `screens/tablet7/en/` ← 10-inch tablet = `screens/tablet10/en/` ← **Save**. ← محفوظ من غير أخطاء.

@@ -597,8 +597,17 @@ class GateTest(unittest.TestCase):
             self.skipTest("committed outputs are stale (the committed-output gate fails on that)")
         return committed, man
 
+    def committed_placeholders_or_skip(self):
+        """store/graphics/out while it is still the PLACEHOLDER render. Since F-055 (real captures of store-shots run
+        50346337351, release check 50364012755) out/ holds no placeholder, so the two tests below that read placeholder
+        stamps from it have nothing to read; the stamp check itself stays covered by the synthetic fixtures."""
+        committed, man = self.committed_or_skip()
+        if not any(e.get("placeholder") for e in man.get("files", [])):
+            self.skipTest("committed outputs are real captures (no placeholder to test against)")
+        return committed, man
+
     def test_stripped_placeholder_is_still_a_placeholder(self):
-        committed, _ = self.committed_or_skip()
+        committed, _ = self.committed_placeholders_or_skip()
         f = Fixture(self.tmp, placeholder_from=committed).build()             # every screen: stamp, no tEXt flag
         errs, _ = f.gate()
         self.assertFailsWith(errs, "carries the red PLACEHOLDER stamp", "it is NOT a real screenshot")
@@ -606,7 +615,7 @@ class GateTest(unittest.TestCase):
         self.assertFailsWith(errs, "carries the red PLACEHOLDER stamp")
 
     def test_placeholders_pass_only_outside_release(self):
-        committed, man = self.committed_or_skip()
+        committed, man = self.committed_placeholders_or_skip()
         errs, warns, _ = G.run(committed, common.load_copy(), release=False, today=TODAY, controls=CONTROLS)
         self.assertEqual(errs, [])
         errs, _, _ = G.run(committed, common.load_copy(), release=True, today=TODAY, controls=CONTROLS)
