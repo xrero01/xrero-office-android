@@ -28,7 +28,23 @@ object ClaimSteps {
 
     private fun ar(ctx: ControlContext) = ctx.locale == "ar"
 
-    fun all(): List<ControlSpec> = listOf(
+    fun all(): List<ControlSpec> = specs().map { spec ->
+        ControlSpec(spec.key, guard("visible", spec.visible), guard("persist", spec.persist), guard("regression", spec.regression), spec.locales)
+    }
+
+    /** a failing part leaves a screenshot and the accessibility tree next to its notes (qa/<key>/) */
+    private fun guard(part: String, body: (ControlContext) -> Unit): (ControlContext) -> Unit = { ctx ->
+        try {
+            body(ctx)
+        } catch (t: Throwable) {
+            Q.note(ctx, "$part failed", t.toString())
+            Q.shot(ctx, "$part-failed")
+            Q.tree(ctx, "$part-failed-tree")
+            throw t
+        }
+    }
+
+    private fun specs(): List<ControlSpec> = listOf(
         newWord(), browse(), recentRow(), search(),
         template("templates.tpl_official_letter", "letter", "docx", "Official letter", "خطاب رسمي"),
         template("templates.tpl_tax_invoice", "invoice", "xlsx", "Tax invoice", "فاتورة ضريبية"),
@@ -53,7 +69,8 @@ object ClaimSteps {
             ed.tapPage(0.5f, fy)
             Q.sleep(1_500)
             Editors.type(s)
-            if (Q.waitUntil(8_000, 500) { word(ed).optString("text").contains(s.trim()) }) {
+            // case-insensitive: the editor's AutoCorrect capitalises the first letter of a paragraph ("abc" -> "Abc")
+            if (Q.waitUntil(8_000, 500) { word(ed).optString("text").contains(s.trim(), ignoreCase = true) }) {
                 Q.note(ctx, "typed", "'$s' on attempt $attempt")
                 return
             }
@@ -120,7 +137,7 @@ object ClaimSteps {
             closeAndSaved(ed, f, t0)
             val again = reopenFromRecent(ctx, f.name)
             val text = word(again).optString("text")
-            if (!text.contains("abc")) throw AssertionError("reopened ${f.name} lost the typed text: '$text'")
+            if (!text.contains("abc", ignoreCase = true)) throw AssertionError("reopened ${f.name} lost the typed text: '$text'")
             ctx.screenshot("reopened")
             Editors.close(again)
             Q.keepForHost(ctx, f.readBytes(), "docx", JSONObject().put("text", "abc").put("rtl", ar(ctx)))
@@ -154,12 +171,15 @@ object ClaimSteps {
             Q.sleep(1_500)
             var item = Other.findText(name, 8_000)
             if (item == null) {
-                Other.findDesc("Show roots", 2_000)?.click()
-                Other.findText("Downloads", 5_000)?.click()
+                Other.findDesc("Show roots", 2_000)?.let { Other.tap(it) }
+                Other.findText("Downloads", 5_000)?.let { Other.tap(it) }
                 item = Other.findText(name, 10_000)
             }
-            if (item == null) throw AssertionError("$name is not listed in the system picker")
-            item.click()
+            if (item == null) {
+                Q.shot(ctx, "picker")
+                throw AssertionError("$name is not listed in the system picker")
+            }
+            Other.tap(item)
             val ed = Editors.waitEditor(home)
             val title = Editors.title()
             Q.note(ctx, "title", title)
@@ -178,7 +198,7 @@ object ClaimSteps {
             Q.sleep(3_000)
             val again = reopenFromRecent(ctx, name)
             val text = word(again).optString("text")
-            if (!text.contains("qa5")) throw AssertionError("reopened $name lost the edit")
+            if (!text.contains("qa5", ignoreCase = true)) throw AssertionError("reopened $name lost the edit")
             ctx.screenshot("reopened")
             Editors.close(again)
             Q.keepForHost(ctx, Q.readUri(uri), "docx", JSONObject().put("text", "qa5"))
@@ -192,7 +212,7 @@ object ClaimSteps {
             Q.fresh(ctx)
             Q.home()
             val ed = reopenFromRecent(ctx, name)
-            if (!word(ed).optString("text").contains("qa5")) throw AssertionError("reopen after relaunch failed")
+            if (!word(ed).optString("text").contains("qa5", ignoreCase = true)) throw AssertionError("reopen after relaunch failed")
             ctx.screenshot("regression")
             Editors.close(ed)
         },
@@ -224,7 +244,7 @@ object ClaimSteps {
             val t0 = System.currentTimeMillis() - 1_000
             closeAndSaved(ed, f, t0)
             val again = reopenFromRecent(ctx, f.name)
-            if (!word(again).optString("text").contains("qa6")) throw AssertionError("reopened ${f.name} lost the edit")
+            if (!word(again).optString("text").contains("qa6", ignoreCase = true)) throw AssertionError("reopened ${f.name} lost the edit")
             ctx.screenshot("reopened")
             Editors.close(again)
             Q.keepForHost(ctx, f.readBytes(), "docx", JSONObject().put("text", "qa6"))
@@ -267,10 +287,8 @@ object ClaimSteps {
     )
 
     private fun setSearch(s: String) {
-        val field = Q.device.findObject(androidx.test.uiautomator.By.res("xr-home-search"))
-            ?: throw AssertionError("the search field is not shown")
-        val edit = field.findObject(androidx.test.uiautomator.By.clazz("android.widget.EditText")) ?: field
-        edit.text = s
+        val field = Q.waitNode("xr-home-search", timeoutMs = 8_000)
+        if (!Q.setText(field, s)) throw AssertionError("the search field took no text")
         Q.sleep(1_500)
     }
 
@@ -330,7 +348,7 @@ object ClaimSteps {
             Q.waitSaved(saved, since)
             Q.note(ctx, "saved", saved.name)
             val again = reopenFromRecent(ctx, saved.name)
-            val ok = if (ext == "docx") word(again).optString("text").contains("qa7") else again.obj(Ed.cell("H40")).optString("value") == "qa7"
+            val ok = if (ext == "docx") word(again).optString("text").contains("qa7", ignoreCase = true) else again.obj(Ed.cell("H40")).optString("value") == "qa7"
             if (!ok) throw AssertionError("reopened ${saved.name} lost the edit")
             ctx.screenshot("reopened")
             Editors.close(again)
@@ -344,7 +362,7 @@ object ClaimSteps {
             Q.tap("xr-templates-lang-${ctx.locale}")
             Q.waitNode("xr-tpl-$id", listOf(if (ar(ctx)) arName else en))
             ctx.screenshot("regression")
-            Q.device.pressBack()
+            Q.back()
         },
     )
 
@@ -370,7 +388,7 @@ object ClaimSteps {
             val i = (0 until p1.getJSONArray("paras").length()).first { p1.getJSONArray("paras").getString(it).contains("abc") }
             if (p1.getJSONArray("bidi").opt(i) != true && p1.opt("rtl") != true) throw AssertionError("the paragraph is not right to left: $p1")
             ctx.screenshot("visible")
-            Q.device.pressBack()
+            Q.back()
             Q.sleep(1_000)
             put(ctx, "ed", ed); put(ctx, "file", f)
         },
@@ -461,7 +479,7 @@ object ClaimSteps {
             val ed = Editors.open(f)
             sumOpen(ctx, ed)
             ctx.screenshot("visible")
-            Q.device.pressBack()
+            Q.back()
             Q.sleep(1_000)
             put(ctx, "ed", ed); put(ctx, "file", f)
         },
@@ -470,7 +488,7 @@ object ClaimSteps {
             val again = Editors.open(get(ctx, "file"))
             sumOpen(ctx, again)
             ctx.screenshot("reopened")
-            Q.device.pressBack()
+            Q.back()
             Q.sleep(1_000)
             put(ctx, "ed2", again)
         },
@@ -545,7 +563,7 @@ object ClaimSteps {
         val s1 = slideState()
         val ov = Q.waitNode("xr-present-overlay")
         val r: Rect = Q.bounds(ov)
-        Q.device.click(r.centerX(), r.centerY())
+        Q.tapAt(r.exactCenterX(), r.exactCenterY())
         Q.sleep(1_500)
         val s2 = slideState()
         Q.note(ctx, "slide", "$s1 -> $s2")
@@ -555,7 +573,7 @@ object ClaimSteps {
         val count = ed.obj(Ed.SHOW).optInt("count", 0)
         if (count < 2) throw AssertionError("the deck has $count slides")
         for (i in (n1 + 1) until count + 1) {
-            Q.device.click(r.centerX(), r.centerY())
+            Q.tapAt(r.exactCenterX(), r.exactCenterY())
             Q.sleep(1_200)
         }
         val show = ed.obj(Ed.SHOW)
@@ -722,7 +740,7 @@ object ClaimSteps {
                 Q.tap("xr-pdf-signature", listOf(Q.uiString(ctx.locale, "Signature", "توقيع")))
                 Q.waitNode("xr-pdf-sig-mine", listOf(Q.uiString(ctx.locale, "Insert my signature", "إدراج توقيعي")))
                 ctx.screenshot("my-signature-offered")
-                Q.device.pressBack()
+                Q.back()
                 Q.sleep(800)
             }
             put(ctx, "ed2", again)

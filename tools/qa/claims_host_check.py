@@ -11,7 +11,8 @@ tools/qa/matrix_report.py --evidence:
 
 A control passes only when it has a saved file for English AND Arabic and every check of every file passes.
 
-  docx  text      the text is in one paragraph of word/document.xml
+  docx  text      the text is in one paragraph of word/document.xml (case-insensitive: the editor's AutoCorrect
+                  capitalises a paragraph's first letter)
         rtl       (true) that paragraph is right to left: w:bidi on its own pPr, else its style chain, else the
                   document defaults
         bidi_para (true) the same, from the paragraph's own properties or its style chain only (an explicit choice)
@@ -74,7 +75,7 @@ def check_docx(path, exp):
     want = exp.get("text")
     para = None
     if want:
-        para = next((p for p in doc.iter(W + "p") if want.strip() in para_text(p)), None)
+        para = next((p for p in doc.iter(W + "p") if want.strip().lower() in para_text(p).lower()), None)
         if para is None:
             probs.append("text %r not in the document" % want)
     if para is not None and exp.get("rtl"):
@@ -118,7 +119,7 @@ def check_xlsx(path, exp):
                 texts.append("".join(t.text or "" for t in c.iter(S + "t")))
             elif v is not None and v.text:
                 texts.append(v.text)
-    if exp.get("text") and not any(exp["text"] in t for t in texts):
+    if exp.get("text") and not any(exp["text"].lower() in t.lower() for t in texts):
         probs.append("text %r in no cell" % exp["text"])
     for ref, f in (exp.get("formula") or {}).items():
         cell = next((c for c in first.iter(S + "c") if c.get("r") == ref), None)

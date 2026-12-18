@@ -51,8 +51,9 @@ object Q {
     val app: Context get() = inst.targetContext
     val device: UiDevice get() = UiDevice.getInstance(inst)
 
+    /** a shell command through the instrumentation's UiAutomation (the same connection the node reads use) */
     fun shell(cmd: String): String = try {
-        device.executeShellCommand(cmd)
+        shellBytes(cmd).toString(Charsets.UTF_8)
     } catch (e: Exception) {
         "shell error: $e"
     }
@@ -158,19 +159,23 @@ object Q {
     fun files(ext: String): Set<String> =
         documents().walkTopDown().filter { it.isFile && it.extension.equals(ext, true) }.map { it.absolutePath }.toSet()
 
-    /** lists [file] first in Recent (the app's RecentFiles.add of XreroFiles.ownRef), as opening it would */
+    /**
+     * Lists the app's own [file] first in Home's Recent, as opening it does: Home's list is LocalHomeFiles
+     * (xr-home-recents.json), whose touch(OpenableFile) every open calls.
+     */
     fun addRecent(file: File) {
         onMain {
-            val xf = Class.forName("$APP_PACKAGE.files.XreroFiles")
-            val xfi = xf.getField("INSTANCE").get(null)
-            val ref = xf.getMethod("ownRef", Context::class.java, File::class.java).invoke(xfi, app, file)
-                ?: throw AssertionError("no file ref for $file")
-            val rf = Class.forName("$APP_PACKAGE.files.RecentFiles")
-            val comp = rf.getField("Companion").get(null)
-            val recents = comp.javaClass.getMethod("get", Context::class.java).invoke(comp, app)
-            val add = rf.methods.first { it.name == "add" && it.parameterTypes.size == 2 }
-            add.invoke(recents, ref, false)
+            val kinds = Class.forName("$APP_PACKAGE.home.FileKind")
+            val kind = kinds.enumConstants!!.first { it.javaClass.getMethod("getExt").invoke(it) == file.extension.lowercase() }
+            val of = Class.forName("$APP_PACKAGE.home.OpenableFile")
+                .getConstructor(Uri::class.java, String::class.java, kinds)
+                .newInstance(Uri.fromFile(file), file.name, kind)
+            val lhf = Class.forName("$APP_PACKAGE.home.LocalHomeFiles")
+            val comp = lhf.getField("Companion").get(null)
+            val files = comp.javaClass.getMethod("get", Context::class.java).invoke(comp, app)
+            lhf.getMethod("touch", of.javaClass).invoke(files, of)
         }
+        sleep(300)
     }
 
     /** a file in the shared Downloads collection (MediaStore, owned by the app), [name] replaced if there */
@@ -276,11 +281,73 @@ object Q {
 
     fun bounds(n: AccessibilityNodeInfo): Rect = Rect().also { n.getBoundsInScreen(it) }
 
-    /** a real tap (UiAutomation input) on the centre of [n] */
+    /** a real tap on the centre of [n] (a touch the instrumentation sends into the app's own window) */
     fun tap(n: AccessibilityNodeInfo) {
         val b = bounds(n)
-        device.click(b.centerX(), b.centerY())
+        tapAt(b.exactCenterX(), b.exactCenterY())
+    }
+
+    fun tapAt(x: Float, y: Float) {
+        val t = SystemClock.uptimeMillis()
+        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0))
+        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0))
         inst.waitForIdleSync()
+    }
+
+    /** Back into the app's focused window */
+    fun back() {
+        try {
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        } catch (e: Exception) {
+            Log.w(TAG, "back: $e")
+        }
+        inst.waitForIdleSync()
+    }
+
+    /** sets the text of an editable field (the accessibility Set text action, as TalkBack's paste would) */
+    fun setText(n: AccessibilityNodeInfo, s: String): Boolean {
+        fun editable(x: AccessibilityNodeInfo?, d: Int): AccessibilityNodeInfo? {
+            if (x == null || d > 6) return null
+            if (x.isEditable) return x
+            for (i in 0 until x.childCount) editable(x.getChild(i), d + 1)?.let { return it }
+            return null
+        }
+        val e = editable(n, 0) ?: n
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s)
+        }
+        return e.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** a screenshot of the whole screen into qa/<key>/<locale>-<name>.png (failure diagnostics) */
+    fun shot(ctx: ControlContext, name: String) {
+        try {
+            val bmp = inst.uiAutomation.takeScreenshot() ?: return
+            File(File(qaDir(), ctx.key).apply { mkdirs() }, "${ctx.locale}-$name.png").outputStream().use {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "shot: $e")
+        }
+    }
+
+    /** the accessibility tree of every window (WebView pages skipped) into qa/<key>/<locale>-<name>.txt */
+    fun tree(ctx: ControlContext, name: String) {
+        val sb = StringBuilder("resumed ${resumedName()}\n")
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 60) return
+            sb.append("  ".repeat(depth)).append(n.className).append(" id=").append(n.viewIdResourceName)
+                .append(" text=").append(n.text).append(" desc=").append(n.contentDescription).append(' ')
+                .append(bounds(n).toShortString()).append('\n')
+            if (n.className?.toString() == WebView::class.java.name) return
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        try {
+            for (r in roots()) walk(r, 0)
+            File(File(qaDir(), ctx.key).apply { mkdirs() }, "${ctx.locale}-$name.txt").writeText(sb.toString())
+        } catch (e: Exception) {
+            Log.w(TAG, "tree: $e")
+        }
     }
 
     fun tap(tag: String?, labels: List<String> = emptyList(), timeoutMs: Long = 15_000): Unit = tap(waitNode(tag, labels, timeoutMs))
@@ -382,15 +449,13 @@ class Ed(val activity: Activity) {
     /** a real tap on the page at fractions of the WebView */
     fun tapPage(fx: Float, fy: Float) {
         val r = webRect() ?: throw AssertionError("no WebView on screen")
-        Q.device.click((r.left + r.width() * fx).toInt(), (r.top + r.height() * fy).toInt())
-        Q.inst.waitForIdleSync()
+        Q.tapAt(r.left + r.width() * fx, r.top + r.height() * fy)
     }
 
     /** a real tap at page px of the top document (getBoundingClientRect) */
     fun tapCss(x: Double, y: Double, dpr: Double) {
         val r = webRect() ?: throw AssertionError("no WebView on screen")
-        Q.device.click((r.left + x * dpr).toInt(), (r.top + y * dpr).toInt())
-        Q.inst.waitForIdleSync()
+        Q.tapAt((r.left + x * dpr).toFloat(), (r.top + y * dpr).toFloat())
     }
 
     /** marks the page: still there later = the editor was not reloaded (REG-NORELOAD) */
@@ -466,7 +531,7 @@ object Editors {
         val end = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < end && !ed.gone()) {
             if (presses < 4) {
-                Q.device.pressBack()
+                Q.back()
                 presses++
             }
             Q.waitUntil(if (presses <= 1) 2_500 else 20_000, 250) { ed.gone() }
@@ -496,4 +561,20 @@ object Other {
     fun pkg(): String = Q.device.currentPackageName ?: ""
     fun findText(text: String, timeoutMs: Long) = Q.device.wait(Until.findObject(By.text(text)), timeoutMs)
     fun findDesc(desc: String, timeoutMs: Long) = Q.device.wait(Until.findObject(By.desc(desc)), timeoutMs)
+
+    /** a tap in another app's window (UiAutomation input injection: the instrumentation may not send there) */
+    fun tap(o: androidx.test.uiautomator.UiObject2) {
+        val b = o.visibleBounds
+        val x = b.exactCenterX()
+        val y = b.exactCenterY()
+        val ua = Q.inst.uiAutomation
+        val t = SystemClock.uptimeMillis()
+        val down = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        val up = android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        ua.injectInputEvent(down, true)
+        ua.injectInputEvent(up, true)
+        Q.sleep(500)
+    }
 }
