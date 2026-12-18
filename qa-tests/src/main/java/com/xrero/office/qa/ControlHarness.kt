@@ -32,7 +32,14 @@ class ControlHarness : TestRule {
      * Works with any activity of the app (the app is launched by intent, not by a class reference). The v2 rule
      * queues coroutines on a StandardTestDispatcher: step implementations wait with waitForIdle / waitUntil.
      */
-    val compose: ComposeTestRule = createEmptyComposeRule()
+    val compose: ComposeTestRule = if (InstrumentationRegistry.getArguments().getString("xr_claims") == "1") {
+        // the claim steps drive the app as a user does (taps, the accessibility tree), not through this rule: the
+        // app's effects run at once (an editor bar's event collector must not miss the page's one "ready")
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        createEmptyComposeRule(kotlinx.coroutines.test.UnconfinedTestDispatcher())
+    } else {
+        createEmptyComposeRule()
+    }
 
     val instrumentation: Instrumentation get() = InstrumentationRegistry.getInstrumentation()
     val device: UiDevice get() = UiDevice.getInstance(instrumentation)

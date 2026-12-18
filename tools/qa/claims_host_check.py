@@ -135,9 +135,17 @@ def check_xlsx(path, exp):
 
 
 def pdf_marks(path):
+    """(images, annotations): image XObjects anywhere in the file - the editor draws a placed picture as a rectangle
+    filled with an image pattern, so the page's own image list does not show it - and the pages' annotations."""
     import pymupdf
     d = pymupdf.open(path)
-    images = sum(len(p.get_images(full=True)) for p in d)
+    images = 0
+    for x in range(1, d.xref_length()):
+        try:
+            if re.search(r"/Subtype\s*/Image\b", d.xref_object(x, compressed=True)):
+                images += 1
+        except Exception:
+            continue
     annots = sum(len(list(p.annots() or [])) for p in d)
     return images, annots
 

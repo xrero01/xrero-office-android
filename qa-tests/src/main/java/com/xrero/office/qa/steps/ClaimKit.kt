@@ -270,6 +270,20 @@ object Q {
 
     // ------------------------------------------------------------------------------------------------ native nodes
 
+    /**
+     * Drops the instrumentation's cached accessibility nodes: Compose announces its changes from a coroutine that,
+     * under the test rule, may run late, so a cached tree can show rows / buttons that are gone or miss new ones.
+     * API 34+ clearCache(); before, setting the service info again clears the same cache.
+     */
+    private fun freshen() {
+        val ua = inst.uiAutomation
+        try {
+            if (Build.VERSION.SDK_INT >= 34) ua.clearCache() else ua.serviceInfo?.let { ua.serviceInfo = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "freshen: $e")
+        }
+    }
+
     private fun roots(): List<AccessibilityNodeInfo> {
         val ua = inst.uiAutomation
         val info = ua.serviceInfo
@@ -278,6 +292,7 @@ object Q {
             info.flags = info.flags or want
             ua.serviceInfo = info
         }
+        freshen()
         val r = ArrayList<AccessibilityNodeInfo>()
         try {
             ua.windows.mapNotNullTo(r) { it.root }
@@ -326,8 +341,14 @@ object Q {
 
     fun tapAt(x: Float, y: Float) {
         val t = SystemClock.uptimeMillis()
-        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0))
-        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0))
+        try {
+            inst.sendPointerSync(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0))
+            inst.sendPointerSync(android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0))
+        } catch (e: IllegalArgumentException) {
+            // the window under the point is not the app's (a system window over it): the system's own injection
+            Log.w(TAG, "tap ($x, $y) through UiAutomation: $e")
+            device.click(x.toInt(), y.toInt())
+        }
         inst.waitForIdleSync()
         sleep(200)
     }

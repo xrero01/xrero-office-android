@@ -15,6 +15,8 @@ adb shell mkdir -p /data/local/tmp/xr-qa
 for f in qa-tests/fixtures/* store/shots/samples/*; do adb push "$f" /data/local/tmp/xr-qa/ >/dev/null; done
 adb shell ls -l /data/local/tmp/xr-qa
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+# the one-time "viewing full screen" notice of immersive mode would sit over the slide show
+adb shell settings put secure immersive_mode_confirmations confirmed || true
 adb logcat -c || true
 bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace :qa-tests:connectedDebugAndroidTest \
   "-Pandroid.testInstrumentationRunnerArguments.class=$CLASSES" \

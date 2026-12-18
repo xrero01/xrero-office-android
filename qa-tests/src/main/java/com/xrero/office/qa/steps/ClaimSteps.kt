@@ -404,7 +404,7 @@ object ClaimSteps {
             Q.sleep(1_500)
             val p1 = word(ed)
             Q.note(ctx, "after", p1)
-            val i = (0 until p1.getJSONArray("paras").length()).first { p1.getJSONArray("paras").getString(it).contains("abc") }
+            val i = (0 until p1.getJSONArray("paras").length()).first { p1.getJSONArray("paras").getString(it).contains("abc", ignoreCase = true) }
             if (p1.getJSONArray("bidi").opt(i) != true && p1.opt("rtl") != true) throw AssertionError("the paragraph is not right to left: $p1")
             ctx.screenshot("visible")
             Q.back()
@@ -417,7 +417,7 @@ object ClaimSteps {
             closeAndSaved(ed, f, f.lastModified())
             val again = Editors.open(f)
             val p = word(again)
-            val i = (0 until p.getJSONArray("paras").length()).firstOrNull { p.getJSONArray("paras").getString(it).contains("abc") }
+            val i = (0 until p.getJSONArray("paras").length()).firstOrNull { p.getJSONArray("paras").getString(it).contains("abc", ignoreCase = true) }
                 ?: throw AssertionError("reopened: the paragraph is gone: $p")
             if (p.getJSONArray("bidi").opt(i) != true) throw AssertionError("reopened: the paragraph is not right to left: $p")
             ctx.screenshot("reopened")
