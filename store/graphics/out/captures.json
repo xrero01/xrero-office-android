@@ -1,0 +1,198 @@
+{
+ "schema": "xrero-store-captures/1",
+ "ci": true,
+ "repo": "xrero01/xrero-office-android",
+ "commit": "34ea50a101313448429408ba38aaf96aa0f3f5cc",
+ "run_id": 50346337351,
+ "run_attempt": 1,
+ "run_url": "https://github.com/xrero01/xrero-office-android/actions/runs/50346337351",
+ "workflow": ".github/workflows/store-shots.yml",
+ "job": "record",
+ "artifact": "store-raw",
+ "build_type": "release",
+ "version_code": 2100002,
+ "version_name": "21.0-ci",
+ "captured_at": "2026-12-18T17:26:24Z",
+ "files": [
+  {
+   "path": "phone/en/01-arabic-document.png",
+   "sha256": "73c36120c060c2b383d3404a1b1e804cea17d80b6cb4e5e878dfde2e198a7ac6",
+   "bytes": 129597
+  },
+  {
+   "path": "phone/en/02-spreadsheet.png",
+   "sha256": "bc8c40fe0620a3c85711d216210e945e2bd28775b1f34edd742a78300437292f",
+   "bytes": 190194
+  },
+  {
+   "path": "phone/en/03-presentation.png",
+   "sha256": "152520f36aac5203a167e869175a68f4bc68d00117866e969c2705bbfa88f070",
+   "bytes": 111556
+  },
+  {
+   "path": "phone/en/04-pdf-forms.png",
+   "sha256": "918e97886c136440b11ff18c811fac7743810954c3e75c67fcb5b1ba292e1cba",
+   "bytes": 110324
+  },
+  {
+   "path": "phone/en/05-templates.png",
+   "sha256": "92e5eb03d59edabf996d139d7b151a71a1bad680fa4723fbbcb4499734f93790",
+   "bytes": 113433
+  },
+  {
+   "path": "phone/en/06-dark-home.png",
+   "sha256": "eee72d38a5297a30163d673f2a80539f943c63c9caa484e3815e25668c0ef5af",
+   "bytes": 206337
+  },
+  {
+   "path": "phone/ar/01-arabic-document.png",
+   "sha256": "1a1bd652768298fe7f57aec0987d5d3309fc55bc4af4427aefdc1b9783cacf03",
+   "bytes": 134016
+  },
+  {
+   "path": "phone/ar/02-spreadsheet.png",
+   "sha256": "3b77971cb27b01dd20f4a1a2eaa32c4c0d8d623b00797011ee40af966f61cf3b",
+   "bytes": 177254
+  },
+  {
+   "path": "phone/ar/03-presentation.png",
+   "sha256": "143e9214719a7785d8c50acac48bc8cb5a33ffe30f2bb283fa9b61aaff72be14",
+   "bytes": 112685
+  },
+  {
+   "path": "phone/ar/04-pdf-forms.png",
+   "sha256": "c77443890099c2e1ff1014d4d62e0df11150e86eceb4a11b89d682551b5985db",
+   "bytes": 106418
+  },
+  {
+   "path": "phone/ar/05-templates.png",
+   "sha256": "571325f1096d8930d14ae91bd24f4b0f4a791e245df0c9188c2f166ac26d8a4d",
+   "bytes": 125357
+  },
+  {
+   "path": "phone/ar/06-dark-home.png",
+   "sha256": "cd74386db85f21b96704229424f51310c1fc81e1d0ed2604943d91adf9441bdf",
+   "bytes": 200850
+  },
+  {
+   "path": "tablet7/en/01-arabic-document.png",
+   "sha256": "9131698d5bdcf178b8c27229cbf3181d6bb4ed5d95935f911d2b578d625069fc",
+   "bytes": 144602
+  },
+  {
+   "path": "tablet7/en/02-spreadsheet.png",
+   "sha256": "10732a5f948373300039d53a25f6c2fde249a37aa447acbc5862c8f074529868",
+   "bytes": 195160
+  },
+  {
+   "path": "tablet7/en/03-presentation.png",
+   "sha256": "0b76e90b917b09f0d36238cb2f85041ea5786916807f1f5427b4f39ab902fead",
+   "bytes": 97252
+  },
+  {
+   "path": "tablet7/en/04-pdf-forms.png",
+   "sha256": "ee3598a0ba9b1696ed8ae42c2660a2d86dac7129d7c885d5e70369613d067046",
+   "bytes": 138511
+  },
+  {
+   "path": "tablet7/en/05-templates.png",
+   "sha256": "f813805843144677198595aa11f87fdc1a482142d5eb79b2a45d4d79011b2d82",
+   "bytes": 100881
+  },
+  {
+   "path": "tablet7/en/06-dark-home.png",
+   "sha256": "4fbdea23eb266bafc4eec53e7e43e907fc52fd726e627425abf5fe74d23ef9e8",
+   "bytes": 178450
+  },
+  {
+   "path": "tablet7/ar/01-arabic-document.png",
+   "sha256": "78c731f1492b8ff708cd77a42909e9b6936f442046cf98582b0916a9351b054d",
+   "bytes": 158735
+  },
+  {
+   "path": "tablet7/ar/02-spreadsheet.png",
+   "sha256": "eb6a4cf4033ea2f05ef6134b9d04675dd3d42f3e7db3913e0ecb0c1a14eb2754",
+   "bytes": 185433
+  },
+  {
+   "path": "tablet7/ar/03-presentation.png",
+   "sha256": "52b9f1e45af0a9c9c34f742bd18b12cc0bddb702381a36b35d65b458b0ede75c",
+   "bytes": 104247
+  },
+  {
+   "path": "tablet7/ar/04-pdf-forms.png",
+   "sha256": "e440e1ddd8783704222a12d2e362df047b2535771b94a07ba5812b42e62ad401",
+   "bytes": 137020
+  },
+  {
+   "path": "tablet7/ar/05-templates.png",
+   "sha256": "d5094f8868c0caf4ccdf99bbe3fb2308ef4bc326e7c7e5b61fd20fa9b7923dc3",
+   "bytes": 102102
+  },
+  {
+   "path": "tablet7/ar/06-dark-home.png",
+   "sha256": "e4c1b3f8cb687f26b6f67060dd29540ecaa0beae9feeb8605c4f7c2e43daff3b",
+   "bytes": 168187
+  },
+  {
+   "path": "tablet10/en/01-arabic-document.png",
+   "sha256": "a7db84000d6e879144ec8644b760d225f60c9eabc479b2421cd05c78e92b6683",
+   "bytes": 156434
+  },
+  {
+   "path": "tablet10/en/02-spreadsheet.png",
+   "sha256": "9139710593d210ae21a04799e6d73825adc1936354d4f99f4dd6a42bf7183c66",
+   "bytes": 196533
+  },
+  {
+   "path": "tablet10/en/03-presentation.png",
+   "sha256": "9734ace0eecd1aa54adf95eef5afb81dd0cd8c275bc8d05d20d1ae6f88702bef",
+   "bytes": 148911
+  },
+  {
+   "path": "tablet10/en/04-pdf-forms.png",
+   "sha256": "ba572311d31b2338b2f3d557a2b47387afacaeb1d382952c1117e7b8d29c128d",
+   "bytes": 120076
+  },
+  {
+   "path": "tablet10/en/05-templates.png",
+   "sha256": "37ff44eed9b5bc2ae6f9fe076805e55e851caf42a30e9aa6160228969d19b81c",
+   "bytes": 164191
+  },
+  {
+   "path": "tablet10/en/06-dark-home.png",
+   "sha256": "949de0b87b228edafa9d19aa216e9bcfcc18943d022dfc2e54dcd7c66adbfc7a",
+   "bytes": 184067
+  },
+  {
+   "path": "tablet10/ar/01-arabic-document.png",
+   "sha256": "bc83a83a9583dc3512916f4c4146b8aca8cb459b0c7f517777feb051bda0c7fd",
+   "bytes": 161650
+  },
+  {
+   "path": "tablet10/ar/02-spreadsheet.png",
+   "sha256": "cd755fb32b43ef37ffd15444a18227b70ec624752971dae6688d3ceff4fe353f",
+   "bytes": 194182
+  },
+  {
+   "path": "tablet10/ar/03-presentation.png",
+   "sha256": "b2be593645b3f067f70eda54765382115fba8d534cbab5447a7d62328cb990c8",
+   "bytes": 153072
+  },
+  {
+   "path": "tablet10/ar/04-pdf-forms.png",
+   "sha256": "a3337f861310cea5f35604a50af54cf545725fe7e9a6987cb3613fc94ca87098",
+   "bytes": 121797
+  },
+  {
+   "path": "tablet10/ar/05-templates.png",
+   "sha256": "32cc7a8dcf3b0d57a685ee46b25ae419e29e44bf9de74a4f24b7555ffb81e7a3",
+   "bytes": 165995
+  },
+  {
+   "path": "tablet10/ar/06-dark-home.png",
+   "sha256": "763931ddd6f6a315e7e7adcfe4e5de3e2dccf94a0716869f9374c62e407db630",
+   "bytes": 191499
+  }
+ ]
+}
