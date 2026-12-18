@@ -421,7 +421,13 @@ object Q {
             val n = (if (tag.isNotEmpty()) node(tag) else null) ?: labels.firstNotNullOfOrNull { l -> nodes(null, listOf(l)).firstOrNull() }
             if (n != null) {
                 val b = bounds(n)
-                if (b.height() >= minHeightPx && b.bottom < screenH - 40) return n
+                if (b.height() >= minHeightPx && b.bottom < screenH - 40) {
+                    // a scroll may still be settling: tap only where the node stays
+                    sleep(700)
+                    val again = (if (tag.isNotEmpty()) node(tag) else null) ?: n
+                    if (bounds(again) == b) return again
+                    continue
+                }
             }
             val scroller = scrollables().maxByOrNull { bounds(it).height() }
                 ?: break
@@ -615,14 +621,20 @@ object Editors {
         // an opened file may start in reading view (on a large screen also a new one): the bar's Edit button (the
         // app's own control) switches to editing; it can appear a moment after the page is ready
         for (attempt in 1..3) {
-            if (!Q.waitUntil(if (attempt == 1) 4_000 else 2_000, 300) { Q.node("xr-bar-edit") != null }) break
+            if (!Q.waitUntil(if (attempt == 1) 4_000 else 2_000, 300) { reading() }) break
             Q.tap("xr-bar-edit")
-            Q.waitUntil(8_000, 300) { Q.node("xr-bar-edit") == null }
+            Q.waitUntil(8_000, 300) { !reading() }
             ed = settle(ed)
         }
-        if (Q.node("xr-bar-edit") != null) throw AssertionError("the editor stays in reading view after Edit")
+        if (reading()) throw AssertionError("the editor stays in reading view after Edit")
         return ed
     }
+
+    /** reading view: the bar's xr-bar-edit says Edit (on a large screen the same button says Done while editing) */
+    fun reading(): Boolean = Q.node("xr-bar-edit")?.let { n ->
+        val t = Q.label(n)
+        t.contains("Edit") || t.contains("تحرير")
+    } ?: false
 
     /** the bar's status line says the document is still opening */
     fun opening(): Boolean = Q.node("xr-bar-status")?.let { n ->
