@@ -9,9 +9,10 @@ needs for promotion eligibility):
     phone     1080 x 1920 (portrait raw) or 1920 x 1080 (landscape raw)   Play: sides 320-3840, >= 1080 for promotion
     tablet7   1440 x 2560 or 2560 x 1440                                 Play: sides 320-3840
     tablet10  1620 x 2880 or 2880 x 1620                                 Play: sides 1080-7680
-Portrait canvases stack the caption above the device; landscape canvases put the caption beside it. Arabic pages
-are dir="rtl" (Latin runs such as ".docx" are isolated). The whole raw screen is shown (never cropped). A raw that
-is a placeholder (tEXt xrero-placeholder=1) gives an output with the same flag and a red PLACEHOLDER stamp.
+The caption is at the top (headline + subline), the real screen below it, large, in a thin device outline that may
+bleed off the bottom edge (BLEED: the lowest few per cent of the screen, the gesture-handle area, can be cut; nothing
+else is cropped). Arabic pages are dir="rtl" (Latin runs such as ".docx" are isolated). A raw that is a placeholder
+(tEXt xrero-placeholder=1) gives an output with the same flag and a red PLACEHOLDER stamp.
 
 Usage: python compose_screens.py --raw DIR [--out DIR] [--devices phone,tablet7,tablet10] [--langs en,ar]
 """
@@ -19,98 +20,89 @@ import argparse, pathlib
 
 from PIL import Image
 
-from common import (HERE, OUT_DEFAULT, CANVAS, DEVICES, LANGS, KIND, PLACEHOLDER_KEY, STAMP, TEAL_TEXT, TEAL_DARK,
-                    ON_SURFACE, ON_SURFACE_VARIANT, font_css, is_placeholder, load_copy, render, rich, esc, sha256)
+from common import (HERE, OUT_DEFAULT, CANVAS, DEVICES, LANGS, PLACEHOLDER_KEY, STAMP, ACCENT, INK, PASTELS, accented,
+                    font_css, is_placeholder, load_copy, render, rich, sha256)
 
 
-def frame_geometry(device, rw, rh, box_w, box_h):
-    """outer device size that fits box_w x box_h with the raw screen at its own aspect ratio"""
-    tablet = device != "phone"
-    k = 0.024 if tablet else 0.028                    # bezel as a share of the screen's short side
-    short = min(rw, rh)
-
-    def outer(scale):
-        b = k * short * scale
-        return rw * scale + 2 * b, rh * scale + 2 * b, b
-
-    lo, hi = 0.01, 10.0
-    for _ in range(60):                               # largest scale that fits the box
-        mid = (lo + hi) / 2
-        w, h, _b = outer(mid)
-        lo, hi = (mid, hi) if (w <= box_w and h <= box_h) else (lo, mid)
-    w, h, b = outer(lo)
-    return round(w), round(h), round(b), lo
+# Layout (18 Dec owner direction: the Microsoft 365 listing's language, Xrero's own colours and fonts): a soft pastel
+# gradient per screen, the headline at the top in a serif display face (Arabic: Noto Naskh Arabic) with ONE accent word
+# (copy.json `accent`: italic + teal in English, teal in Arabic), a short muted subline, and the real screen LARGE in a
+# thin dark device outline with rounded corners and a soft shadow, allowed to bleed off the bottom edge. Nothing else:
+# no badges, no eyebrow pill, no claims beyond the caption. All sizes in u = short side / 1080.
+BEZEL = {"phone": 0.022, "tablet7": 0.016, "tablet10": 0.012}        # outline width as a share of the device width
+RADIUS = {"phone": 0.115, "tablet7": 0.05, "tablet10": 0.035}       # outer corner radius as a share of the width
+BLEED = {"phone": 0.07, "tablet7": 0.06, "tablet10": 0.07}          # share of the device height below the bottom edge
+MAX_W = {"portrait": 0.80, "landscape": 0.76}                       # widest device, as a share of the canvas width
 
 
-def page(device, lang, screen, raw_path, placeholder):
+def layout_js(device, rw, rh, W, H, gap):
+    """the device outline is placed by the page itself once the fonts are in: right below the caption's real last
+    line ([gap] px), as large as fits with BLEED of it below the bottom edge (at most MAX_W of the width)"""
+    orient = "landscape" if rw > rh else "portrait"
+    return f"""<script>
+document.fonts.ready.then(() => {{
+  const W = {W}, H = {H}, RW = {rw}, RH = {rh}, K = {BEZEL[device]}, R = {RADIUS[device]}, B = {BLEED[device]};
+  const top = document.querySelector('.sub').getBoundingClientRect().bottom + {gap};
+  const height = w => (w - 2 * K * w) * RH / RW + 2 * K * w;
+  let w = {MAX_W[orient]} * W;
+  while (w > 200 && height(w) * (1 - B) > H - top) w -= 1;
+  const h = height(w), b = K * w, r = R * w, d = document.querySelector('.dev'), i = d.querySelector('img');
+  Object.assign(d.style, {{left: (W - w) / 2 + 'px', top: top + 'px', width: w + 'px', height: h + 'px',
+                          padding: b + 'px', borderRadius: r + 'px'}});
+  Object.assign(i.style, {{width: (w - 2 * b) + 'px', height: (h - 2 * b) + 'px', borderRadius: Math.max(r - b, 4) + 'px'}});
+  d.dataset.box = [w, h].map(Math.round).join('x');
+}});
+</script>"""
+
+
+def page(device, lang, screen, raw_path, placeholder, index=0):
     rw, rh = Image.open(raw_path).size
     orient = "landscape" if rw > rh else "portrait"
     W, H = CANVAS[(device, orient)]
     side = orient == "landscape"
     u = min(W, H) / 1080
     rtl = lang == "ar"
-    dark = screen["theme"] == "dark"
     cap = screen[lang]
-    kind = KIND[screen["kind"]]
-    ink, sub = ("#F1F6F7", "#C0C8CA") if dark else (ON_SURFACE, ON_SURFACE_VARIANT)
-    eb_ink, eb_bg = (TEAL_DARK, "rgba(92,184,201,.14)") if dark else (TEAL_TEXT, "rgba(31,122,140,.10)")
-    hl_lh, sl_lh = (100, 60) if rtl else (84, 54)
-    pad = 80 * u
-    if side:
-        cap_w = 0.34 * W
-        dev_box = (W - cap_w - 3 * pad, H - 2 * pad)
+    c0, c1, c2 = PASTELS[index % len(PASTELS)]
+    # the caption band: headline (2 lines portrait, 1 line landscape) + subline (2 / 1 lines)
+    if rtl:
+        hl_size, hl_lh = 74 * u, 118 * u
     else:
-        band = (80 + 64 + 30 + 2 * hl_lh + 18 + 2 * sl_lh + 56) * u   # caption band at its largest (2 + 2 lines)
-        dev_box = (W - 2 * pad, H - band - 64 * u)
-    dw, dh, bez, scale = frame_geometry(device, rw, rh, *dev_box)
-    rad_out = (0.11 if device == "phone" else 0.045) * min(dw, dh)
-    if side:
-        dev_left = (pad if rtl else W - pad - dw)
-        dev_top = (H - dh) / 2
-        cap_css = (f"top:{pad}px;bottom:{pad}px;{'right' if rtl else 'left'}:{pad}px;width:{cap_w}px;"
-                   f"align-items:flex-start;text-align:start")
-        sub_lines = 3
-    else:
-        dev_left = (W - dw) / 2
-        dev_top = H - 64 * u - dh
-        cap_css = f"top:0;left:{pad}px;right:{pad}px;height:{dev_top - 40 * u}px;align-items:center;text-align:center"
-        sub_lines = 2
-    glow_x = ("85%" if rtl else "15%")
-    bg = (f"radial-gradient({1000*u}px {800*u}px at 50% 0%,rgba(92,184,201,.22),rgba(92,184,201,0) 70%),"
-          f"linear-gradient(180deg,#13292F 0%,#0B1416 100%)" if dark else
-          f"radial-gradient({1000*u}px {760*u}px at {glow_x} -4%,{kind}2E,{kind}00 70%),"
-          f"radial-gradient({1200*u}px {800*u}px at 50% 108%,#D3EBEF,rgba(211,235,239,0) 70%),"
-          f"linear-gradient(180deg,#F6FAFB 0%,#E6F0F2 100%)")
-    shadow = f"0 {40*u}px {110*u}px rgba(0,{20 if dark else 45},{26 if dark else 56},{.6 if dark else .30})"
-    hole = (f'<i class="cam" style="width:{0.032*dw}px;height:{0.032*dw}px;top:{bez + 0.022*dw}px"></i>'
-            if device == "phone" and orient == "portrait" else "")
+        hl_size, hl_lh = 88 * u, 100 * u
+    sl_size, sl_lh = 34 * u, (54 if rtl else 48) * u
+    hl_lines, sl_lines = (1, 1) if side else (2, 2)
+    pad_top = (64 if side else 92) * u
+    band = pad_top + hl_lines * hl_lh + 20 * u + sl_lines * sl_lh + (44 if side else 64) * u
+    cap_w = (0.78 if side else 0.86) * W
+    hl_font = "XNaskh,XCairo,serif" if rtl else "XSerif,serif"
+    em_css = (f"font-style:normal;color:{ACCENT}" if rtl else f"font-style:italic;color:{ACCENT}")
     stamp = (f'<div class="stamp">PLACEHOLDER</div>' if placeholder else "")
     st = STAMP                                        # the same geometry check_graphics.py scans for
     css = f"""{font_css()}
 html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden}}
-body{{position:relative;font-family:XCairo,sans-serif;background:{bg};color:{ink}}}
-.cap{{position:absolute;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;padding-top:{40*u}px}}
-.eb{{display:inline-flex;align-items:center;gap:{14*u}px;font-weight:700;font-size:{30*u}px;line-height:{40*u}px;
-  color:{eb_ink};background:{eb_bg};padding:{10*u}px {28*u}px {12*u}px;border-radius:999px;
-  letter-spacing:{0 if rtl else 1.5*u}px;{'' if rtl else 'text-transform:uppercase;'}}}
-.eb i{{display:block;width:{16*u}px;height:{16*u}px;border-radius:50%;background:{kind}}}
-h1{{margin:{30*u}px 0 0;font-weight:700;font-size:{70*u}px;line-height:{hl_lh*u}px;letter-spacing:{0 if rtl else -.6*u}px;text-wrap:balance}}
-.sub{{margin-top:{18*u}px;font-size:{38*u}px;line-height:{sl_lh*u}px;color:{sub};text-wrap:balance}}
-.dev{{position:absolute;left:{dev_left}px;top:{dev_top}px;width:{dw}px;height:{dh}px;box-sizing:border-box;padding:{bez}px;
-  border-radius:{rad_out}px;background:#0C1416;box-shadow:{shadow},0 0 0 {max(1.5, 2*u)}px rgba(255,255,255,{.10 if dark else .55}) inset}}
-.dev img{{display:block;width:{dw - 2*bez}px;height:{dh - 2*bez}px;border-radius:{max(rad_out - bez, 4)}px}}
-.cam{{position:absolute;left:50%;transform:translateX(-50%);border-radius:50%;background:#0C1416;display:block}}
+body{{position:relative;font-family:XCairo,sans-serif;color:{INK};
+  background:radial-gradient({1.1*W}px {0.55*H}px at {'85%' if rtl else '15%'} 0%,rgba(255,255,255,.75),rgba(255,255,255,0) 70%),
+             linear-gradient(165deg,{c0} 0%,{c1} 55%,{c2} 100%)}}
+.cap{{position:absolute;top:0;left:{(W - cap_w) / 2}px;width:{cap_w}px;height:{band}px;box-sizing:border-box;
+  padding-top:{pad_top}px;text-align:center}}
+h1{{margin:0;font-family:{hl_font};font-weight:{700 if rtl else 400};font-size:{hl_size}px;line-height:{hl_lh}px;
+  letter-spacing:{0 if rtl else -0.8 * u}px;text-wrap:balance}}
+h1 em{{{em_css}}}
+.sub{{margin-top:{20*u}px;font-size:{sl_size}px;line-height:{sl_lh}px;color:#4A5C62;text-wrap:balance}}
+.dev{{position:absolute;box-sizing:border-box;background:#101C1F;
+  box-shadow:0 {46*u}px {110*u}px rgba(19,38,43,.24),0 {10*u}px {26*u}px rgba(19,38,43,.12),
+             0 0 0 {max(1.0, 1.5*u)}px rgba(255,255,255,.35) inset}}
+.dev img{{display:block}}
 .stamp{{position:absolute;top:{st['inset']*u}px;{'left' if rtl else 'right'}:{st['inset']*u}px;font-weight:700;
   font-size:{st['font']*u}px;line-height:{st['line']*u}px;color:#BA1A1A;background:#fff;border:{st['border']*u}px solid #BA1A1A;
   border-radius:{10*u}px;padding:{st['pad_v']*u}px {st['pad_h']*u}px;direction:ltr}}
 """
-    body = f"""<div class="cap" style="{cap_css}" data-box>
-  <span class="eb" data-fit="eyebrow"><i></i>{rich(cap['eyebrow'], rtl)}</span>
-  <h1 data-fit="headline" data-name="headline" data-max-lines="2">{rich(cap['headline'], rtl)}</h1>
-  <div class="sub" data-fit="subline" data-name="subline" data-max-lines="{sub_lines}">{rich(cap['subline'], rtl)}</div>
+    body = f"""<div class="cap" data-box>
+  <h1 data-fit="headline" data-name="headline" data-max-lines="{hl_lines}">{accented(cap['headline'], cap.get('accent', ''), rtl)}</h1>
+  <div class="sub" data-fit="subline" data-name="subline" data-max-lines="{sl_lines}">{rich(cap['subline'], rtl)}</div>
 </div>
-<div class="dev"><img src="{pathlib.Path(raw_path).resolve().as_uri()}" alt="">{hole}</div>
-{stamp}"""
+<div class="dev"><img src="{pathlib.Path(raw_path).resolve().as_uri()}" alt=""></div>
+{stamp}{layout_js(device, rw, rh, W, H, (40 if side else 72) * u)}"""
     html = (f'<!doctype html><html lang="{lang}" dir="{"rtl" if rtl else "ltr"}"><head><meta charset="utf-8">'
             f'<style>{css}</style></head><body>{body}</body></html>')
     return html, (W, H), orient
@@ -121,12 +113,12 @@ def compose(raw_dir, out_dir, work, devices=DEVICES, langs=LANGS):
     entries = []
     for device in devices:
         for lang in langs:
-            for screen in load_copy()["screens"]:
+            for index, screen in enumerate(load_copy()["screens"]):
                 raw = raw_dir / device / lang / f"{screen['id']}.png"
                 if not raw.exists():
                     raise SystemExit(f"missing raw screenshot: {raw}")
                 ph = is_placeholder(raw)
-                html, size, orient = page(device, lang, screen, raw, ph)
+                html, size, orient = page(device, lang, screen, raw, ph, index)
                 dst = out_dir / "screens" / device / lang / f"{screen['id']}.png"
                 rep = render(html, dst, size, work, mode="RGB", lang=lang,
                              text={PLACEHOLDER_KEY: "1" if ph else "0", "Source": f"{raw.name} sha256 {sha256(raw)}"})

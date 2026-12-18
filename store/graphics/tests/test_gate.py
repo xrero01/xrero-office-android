@@ -186,7 +186,7 @@ class GateTest(unittest.TestCase):
         self.assertNotIn("xr_acct_footer", s["in_app_text"]["strings"])
         self.assertTrue(set(s["requires_controls"]) <= {"home.recent_row", "home.search"})
         for lang in common.LANGS:
-            for k in ("eyebrow", "headline", "subline"):
+            for k in ("headline", "subline"):
                 self.assertEqual([h for h in G.word_hits(s[lang][k], lang) if h[0] == "G-DATASAFETY"], [])
         strings = upstream.app_strings()
         if strings is None:
@@ -205,7 +205,12 @@ class GateTest(unittest.TestCase):
         copy = json.loads(common.COPY.read_text(encoding="utf-8"))
         s06 = next(s for s in copy["screens"] if s["id"].startswith("06-"))
         s06["in_app_text"]["strings"].append("xr_acct_footer")
-        errs, _ = G.check_copy(copy, False, G.control_keys(CONTROLS))
+        # the round-1 footer text (88b8ab2); the app has since reworded it (it now names the password hash), so the
+        # test pins the text that must fail instead of reading today's strings.xml for this one name
+        old = {"en": "Your documents stay on this device. The account is only your name and email on xrero.com.",
+               "ar": "مستنداتك تبقى على هذا الجهاز. الحساب هو اسمك وبريدك الإلكتروني فقط على xrero.com."}
+        pinned = {lang: dict(strings[lang], xr_acct_footer=old[lang]) for lang in common.LANGS}
+        errs, _ = G.check_copy(copy, False, G.control_keys(CONTROLS), pinned)
         self.assertFailsWith(errs, ".en.in_app xr_acct_footer: [G-DATASAFETY]", ".ar.in_app xr_acct_footer: [G-DATASAFETY]")
         s06["in_app_text"]["strings"][-1] = "xr_no_such_string"
         del copy["screens"][0]["in_app_text"]

@@ -6,13 +6,13 @@
    "type": "feature_graphic",
    "locale": "en-US",
    "path": "feature-graphic-en.png",
-   "caption": "Xrero Office\nDocuments, spreadsheets, presentations and PDF\nArabic-first, right to left\n.docx .xlsx .pptx .pdf\nخطاب رسمي\nالسادة الكرام،\nتحية طيبة وبعد،\nAa"
+   "caption": "Xrero Office\nDocuments, spreadsheets, presentations and PDF\nArabic-first, right to left"
   },
   {
    "type": "feature_graphic",
    "locale": "ar",
    "path": "feature-graphic-ar.png",
-   "caption": "إكسريرو أوفيس\nمستندات وجداول وعروض تقديمية وملفات PDF\nمصمَّم للعربية أولًا، من اليمين إلى اليسار\n.docx .xlsx .pptx .pdf\nخطاب رسمي\nالسادة الكرام،\nتحية طيبة وبعد،\nAa"
+   "caption": "إكسريرو أوفيس\nمستندات وجداول وعروض تقديمية وملفات PDF\nمصمَّم للعربية أولًا، من اليمين إلى اليسار"
   },
   {
    "type": "icon",
@@ -24,325 +24,325 @@
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/01-arabic-document.png",
-   "caption": "Documents\nWrite in Arabic, right to left\nOpen, edit and save .docx documents",
+   "caption": "Write in Arabic, right to left\nOpen, edit and save .docx documents",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e9368b487b49830049fbc8efb5119ae35d38a7353c7304fbfc5378e7bc2ebe28"
+   "raw_sha256": "b30aeff0ae40456006af53cfe9ca70f130f669721892f4da15defebddc5e6926"
   },
   {
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/02-spreadsheet.png",
-   "caption": "Spreadsheets\nSpreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
+   "caption": "Spreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "71b03be504509279ef10bb61909bd907d605babf4710190b0739c18c2690f60b"
+   "raw_sha256": "9f159181c3a03e0ade11325c6e6381530dcbfb24739188836eacca05171402b8"
   },
   {
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/03-presentation.png",
-   "caption": "Presentations\nEdit slides, then present\nOpen .pptx files and present them full screen",
+   "caption": "Edit slides, then present\nOpen .pptx files and present them full screen",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "3bc80a87c582794c59cd20ba0a3e6073521722e00ae75da836ee1b8dc6665c04"
+   "raw_sha256": "ef5eb0ee272cffc2a0364f731d8be3a08f703339590f961e61d4a77119e07985"
   },
   {
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/04-pdf-forms.png",
-   "caption": "PDF\nFill in PDF forms and sign\nType in form fields and add your drawn signature",
+   "caption": "Fill in PDF forms and sign\nType in form fields and add your drawn signature",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e7fa11360ba65e5aa6fcf86131fcd6e86b6ad5c31f22b31adb1cc97e0c6b5789"
+   "raw_sha256": "e937bf4aeb4fb757dfb8fb53721bf0de25290c9ce9e439aa882f274b2a09481e"
   },
   {
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/05-templates.png",
-   "caption": "Templates\nStart from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
+   "caption": "Start from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "56f11846617df39150f440c0f633840c65f55f83b5909b20f160a6bd76589afa"
+   "raw_sha256": "78d3efd04e1957ea160b76a4ce396fb1f9c0fde8635d81f047f87bbf6b2011ab"
   },
   {
    "type": "phone_screenshot",
    "locale": "en-US",
    "path": "screens/phone/en/06-dark-home.png",
-   "caption": "Recent files\nYour documents stay on this device\nSearch recent files by name and open them",
+   "caption": "Your documents stay on this device\nSearch recent files by name and open them",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "96ebf1bb5660bedb0e760bb214703c9dc2bd9982457742fc3c867e973335b9bb"
+   "raw_sha256": "a2ae96c87ef5279e9ab9ac682369d9c71712f585ff7c314aff7f3af092603339"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
+   "caption": "اكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e553038d251f06ba52092055547ee11caa146ae24b3211f923ea7bee34ab4678"
+   "raw_sha256": "45e1359d32b0d793a99955da0f4c3232583b318f54923fc0505b492877c310bb"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
+   "caption": "جداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e6a355b128f8edd127c967934a2435823dc62ec9ac7e61711b9d7aa498ca4ac1"
+   "raw_sha256": "2d759ac384f2671e2fa5263239c72d3c0524a370717ff8d55f6c22324b5d9dd6"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
+   "caption": "عدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "9ac3fca582f7447dea7b7a520b51650104198bb1fdbe3c839991a7c79c1ef799"
+   "raw_sha256": "7df512e2e22e0f96526cf6f89c1237c41d0082097228ddf4f6f9db887d43f867"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/04-pdf-forms.png",
-   "caption": "ملفات PDF\nاملأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
+   "caption": "املأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "f72ac5bca4da78de19d73504e728286393b4efdf8fcf7f24589c8d98f16b5cb6"
+   "raw_sha256": "a47c40ca331427907efbe94c6bc7a979e6a655d54775a2863d5a9bceb5de2be5"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/05-templates.png",
-   "caption": "القوالب\nابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
+   "caption": "ابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "0fa39e12ffb56d89cd6ac4e8b7badddc7e00f7b45c2dc21965db03dfad243a78"
+   "raw_sha256": "3c40158f21fa1c4841072bb436f6a775909318783084602ba34609cda5255c2e"
   },
   {
    "type": "phone_screenshot",
    "locale": "ar",
    "path": "screens/phone/ar/06-dark-home.png",
-   "caption": "الملفات الأخيرة\nمستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
+   "caption": "مستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "87a535928df795c9858383e1c47d92f1eaf95d496b614a55c94740b062262816"
+   "raw_sha256": "fa1ab1e64543323b948f1cc934329b9578df4509299c6d73652c8d52128440e5"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/01-arabic-document.png",
-   "caption": "Documents\nWrite in Arabic, right to left\nOpen, edit and save .docx documents",
+   "caption": "Write in Arabic, right to left\nOpen, edit and save .docx documents",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "d8169ce319a01319e45cd29c16b5c2ed43fdee7e9e3163070ba1df1bf924f14a"
+   "raw_sha256": "e1f9182472344afbdab0c18210ba6cc308f86426fad7b3328b317804d5416bf7"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/02-spreadsheet.png",
-   "caption": "Spreadsheets\nSpreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
+   "caption": "Spreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "cbc4423cd8a43f394d5afd6993d205560f007693ef950eb3777d0271d5d84d72"
+   "raw_sha256": "ad225b238268fca8a9ca869b3d37e5a203491afc5b65f9cc1ca4c06746aa42b2"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/03-presentation.png",
-   "caption": "Presentations\nEdit slides, then present\nOpen .pptx files and present them full screen",
+   "caption": "Edit slides, then present\nOpen .pptx files and present them full screen",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "b9a150e484cb751ff826326b0495353fc132b3bba10930422c41589f4c9ed2d6"
+   "raw_sha256": "dc54a0a61f6bf2d4c0772d119969cf1759f66a26662833f5f8d44bcd62da5538"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/04-pdf-forms.png",
-   "caption": "PDF\nFill in PDF forms and sign\nType in form fields and add your drawn signature",
+   "caption": "Fill in PDF forms and sign\nType in form fields and add your drawn signature",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "6a564aaa610ea463fc3cc2a5c59da12d4aed5e593f6060fc24be07ab4b27f764"
+   "raw_sha256": "ef7c37ae79ca52949f6c1ffb24fcf3cdeb708d4edc450a7707b49c8c894af4c0"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/05-templates.png",
-   "caption": "Templates\nStart from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
+   "caption": "Start from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "c7304b01ee81ce4d63db759e29bd117a6420706ddd85682a58228c4b9ed2044c"
+   "raw_sha256": "58ba6f7175cd3f6e0cf4910e2675bbe0e8e00c296ecf16edc14cee6b181d2abe"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "en-US",
    "path": "screens/tablet7/en/06-dark-home.png",
-   "caption": "Recent files\nYour documents stay on this device\nSearch recent files by name and open them",
+   "caption": "Your documents stay on this device\nSearch recent files by name and open them",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "2d45fbba1d839798affb4d25036e0431dc8ffd285eebbbe4b5915f713c6fe686"
+   "raw_sha256": "96ff2d08b69267b2785e17ae98093f9211846298ffbb1c4bd93325858029d253"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
+   "caption": "اكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e16e0b80071938cd3ddcd3ceb0173c3c501073cac263ad9da6e99db5803c2d93"
+   "raw_sha256": "75376347e33f18ab3310e09b80a6ad7d73fdc324b2de58dcbc6653fd90564115"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
+   "caption": "جداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "4ab1e733b41226222c1305fda1e588b47406375344f988a7c90e6dcaebb811a6"
+   "raw_sha256": "ff8a8dbbdb31c84cdb77cba1b42888aa7d9dc97625e997af9546c5ad24815283"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
+   "caption": "عدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "0672bcd55a5049c9b885a350f1747a13c75eb512f7aca0e13ed0c56f292d1271"
+   "raw_sha256": "50f920f0e5ba529b98e4058114c1dae37ef2da7632e11a8cea0e47e1fa6eec33"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/04-pdf-forms.png",
-   "caption": "ملفات PDF\nاملأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
+   "caption": "املأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "86647a082feb1b86ac49ecd22a2dad94054fa79cdea36abb507566cb88d64cf1"
+   "raw_sha256": "a57c89388cec3f6b61007bd38d9d6cbcd8746181dec3dc56fb56b924f639592a"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/05-templates.png",
-   "caption": "القوالب\nابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
+   "caption": "ابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "4e70ae03d7c183c79fb5ca43958e6ce061c97168adad6945a570356fc505438f"
+   "raw_sha256": "c229c1a7b20395319ce39f5da7737b6ebcbd1747757de682074c90062fc34c09"
   },
   {
    "type": "tablet7_screenshot",
    "locale": "ar",
    "path": "screens/tablet7/ar/06-dark-home.png",
-   "caption": "الملفات الأخيرة\nمستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
+   "caption": "مستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "2634e1dd66d78419e829e0cfb2624db1068468fdc0bf27a7594bea745ee1fc75"
+   "raw_sha256": "94b7b4c0cdbad1b26ed3e12c7b719b16165faa07f240657d848e42f167748dc0"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/01-arabic-document.png",
-   "caption": "Documents\nWrite in Arabic, right to left\nOpen, edit and save .docx documents",
+   "caption": "Write in Arabic, right to left\nOpen, edit and save .docx documents",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "7886ddb76da89b9c3f39f64f0dca6586234288e40ba9482aac386228ae6727bf"
+   "raw_sha256": "a1cae2e92c1401076d9a5eedfd7c995ba0d4ce43b0858c8e5bc03fe488c6bfbb"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/02-spreadsheet.png",
-   "caption": "Spreadsheets\nSpreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
+   "caption": "Spreadsheets with formulas\nEdit cells, formulas and sheets in .xlsx files",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "bf89ccf8f298e9fbc5d528fa1ae3168cc7b1b627051287a3ad7324459c495552"
+   "raw_sha256": "256bdce4628cc9f35902cdd5988079b0a4074d20370b2a51ba9b0a85cbd67268"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/03-presentation.png",
-   "caption": "Presentations\nEdit slides, then present\nOpen .pptx files and present them full screen",
+   "caption": "Edit slides, then present\nOpen .pptx files and present them full screen",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "8ff740eb116ca552c9413bdcbe1bb0bcf493fb8ff9a5928973d09b124c859142"
+   "raw_sha256": "2ff26b15786bc13ce529095e11e9d4b35d067ab6e8289c9cf9b1fb6de3409db4"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/04-pdf-forms.png",
-   "caption": "PDF\nFill in PDF forms and sign\nType in form fields and add your drawn signature",
+   "caption": "Fill in PDF forms and sign\nType in form fields and add your drawn signature",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "61f062092d1c2b3312561c710dd91fcfef71dffb7f72c7d86d2973bb9ee6b5c8"
+   "raw_sha256": "c9a3814b4ee2db9068ef8d7eb5586fea4ed3ad40cfe4b27b5c77d38779aff5f0"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/05-templates.png",
-   "caption": "Templates\nStart from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
+   "caption": "Start from a template\n5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "d3812e1295673802c64a41cab5e09cbeea29e9a836c2671667906b1932c28c08"
+   "raw_sha256": "183331514020b77da2e9f07fa1f3953866af85d40a3d83b91d3c6c482bb3c229"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "en-US",
    "path": "screens/tablet10/en/06-dark-home.png",
-   "caption": "Recent files\nYour documents stay on this device\nSearch recent files by name and open them",
+   "caption": "Your documents stay on this device\nSearch recent files by name and open them",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e958ecb68d21e9c8ea44e7f6c4119bc2c89ba4bb74f9d4a5d42a24dc9de77c2e"
+   "raw_sha256": "a7015ad30678ccc1d9787bdd72200d3c81e28eaf27a11b4a861df39b69c8e4a6"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/01-arabic-document.png",
-   "caption": "المستندات\nاكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
+   "caption": "اكتب بالعربية من اليمين إلى اليسار\nافتح مستندات ‎.docx وعدّلها واحفظها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "61dda5dd1dbb2b8da9a99c996d90360384e46365d95463520e684f170892431e"
+   "raw_sha256": "4e501ebc7e1e73661130b43875a70989756bcbfa3dcf7b5f605ca2b2a727dd05"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/02-spreadsheet.png",
-   "caption": "الجداول\nجداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
+   "caption": "جداول ومعادلات\nعدّل الخلايا والمعادلات والأوراق في ملفات ‎.xlsx",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "e32515834232d3b916a28070149633de18bc7869a9c2221505ac764fb67e32da"
+   "raw_sha256": "03a101528ec55ad8a77850a9d5b95c30d255423a30eb7b3a04d706bd0edfb693"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/03-presentation.png",
-   "caption": "العروض التقديمية\nعدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
+   "caption": "عدّل الشرائح ثم اعرضها\nافتح ملفات ‎.pptx واعرضها بملء الشاشة",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "87c277575bec82fda163f66ebdec2f658dbba5c52df8580456431f04c430a971"
+   "raw_sha256": "ac1bb30283fbe70ca8a370fa2c47f25b7fbb046c2879f9adf5efee8d0f2807fd"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/04-pdf-forms.png",
-   "caption": "ملفات PDF\nاملأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
+   "caption": "املأ نماذج PDF ووقّعها\nاكتب في حقول النموذج وأضف توقيعك بخط يدك",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "6c39267609bae1386756704fb749e993fff65ebdb15aae15510cfc7218c8eff2"
+   "raw_sha256": "19b21c97efdfc2fd779831bfc03f84de585988b82f164b6163f5868d4bc67b76"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/05-templates.png",
-   "caption": "القوالب\nابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
+   "caption": "ابدأ من قالب جاهز\n5 قوالب بالعربية والإنجليزية: خطاب وفاتورة ضريبية وسيرة ذاتية ومحضر اجتماع وميزانية",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "a1852ed5882956a64bfd53c60fd07879523fc7363231dd996ae077d3f1aee556"
+   "raw_sha256": "81dddd9f214bcbe3f85f1c5c84c4d4644dacb71339772c031a3ecbfdf935c4e2"
   },
   {
    "type": "tablet10_screenshot",
    "locale": "ar",
    "path": "screens/tablet10/ar/06-dark-home.png",
-   "caption": "الملفات الأخيرة\nمستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
+   "caption": "مستنداتك تبقى على جهازك\nابحث في ملفاتك الأخيرة بالاسم وافتحها",
    "build": "placeholder",
    "captured_at": null,
-   "raw_sha256": "efd3178221c33eefd8bd2684fd27a3a49795087f58bfa95a9386067b9c530d81"
+   "raw_sha256": "fc5440b5ec7ad798ec1a64341c5b39f8a879af5ea8cc7a35f6ac88a9bb162162"
   }
  ],
  "claims": [

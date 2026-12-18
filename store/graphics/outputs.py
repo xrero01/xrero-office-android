@@ -50,11 +50,10 @@ def caption(copy, entry):
     if entry["type"] == "icon":
         return ""
     if entry["type"] == "feature":
-        fg, ill = copy["feature_graphic"][entry["lang"]], copy["illustration"]
-        return "\n".join([fg["brand"], fg["headline"], fg["subline"], " ".join(fg["chips"]), *ill["ar"].values(),
-                          ill["button"]])
+        fg = copy["feature_graphic"][entry["lang"]]
+        return "\n".join([fg["brand"], fg["headline"], fg["subline"]])
     s = next(s for s in copy["screens"] if s["id"] == entry["screen"])[entry["lang"]]
-    return "\n".join([s["eyebrow"], s["headline"], s["subline"]])
+    return "\n".join([s["headline"], s["subline"]])
 
 
 def shot_build(prov, entry):

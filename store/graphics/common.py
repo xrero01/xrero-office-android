@@ -125,11 +125,40 @@ def rich(s, rtl):
     return "".join(out)
 
 
+# the display faces of the screenshot / feature-graphic headlines (18 Dec restyle): an elegant serif for English with
+# its italic for the one accent word, Noto Naskh Arabic for Arabic (the accent word coloured, never slanted). All SIL
+# OFL 1.1, the same files as the editor's fonts-gen (fonts/OFL-*.txt).
+SERIF = ("Caladea-Regular.ttf", "Caladea-Italic.ttf")
+NASKH = ("NotoNaskhArabic-Regular.ttf", "NotoNaskhArabic-Bold.ttf")
+
+
 def font_css():
     reg = (FONTS / "Cairo-Regular.ttf").as_uri()
     bold = (FONTS / "Cairo-Bold.ttf").as_uri()
+    ser, ser_i = ((FONTS / f).as_uri() for f in SERIF)
+    nas, nas_b = ((FONTS / f).as_uri() for f in NASKH)
     return (f"@font-face{{font-family:XCairo;src:url('{reg}') format('truetype');font-weight:400;font-display:block}}"
-            f"@font-face{{font-family:XCairo;src:url('{bold}') format('truetype');font-weight:700;font-display:block}}")
+            f"@font-face{{font-family:XCairo;src:url('{bold}') format('truetype');font-weight:700;font-display:block}}"
+            f"@font-face{{font-family:XSerif;src:url('{ser}') format('truetype');font-weight:400;font-style:normal;font-display:block}}"
+            f"@font-face{{font-family:XSerif;src:url('{ser_i}') format('truetype');font-weight:400;font-style:italic;font-display:block}}"
+            f"@font-face{{font-family:XNaskh;src:url('{nas}') format('truetype');font-weight:400;font-display:block}}"
+            f"@font-face{{font-family:XNaskh;src:url('{nas_b}') format('truetype');font-weight:700;font-display:block}}")
+
+
+# the soft pastel backgrounds (mint -> sky -> lavender), one calm gradient per screen in copy.json order, Xrero teal
+# #0585A1 as the only accent
+ACCENT = "#0585A1"
+INK = "#13262B"
+PASTELS = [("#E5F5F0", "#DCEEF8", "#E9E6F8"), ("#E3F4EC", "#DDF0F5", "#E4ECF9"), ("#E1EEF9", "#E9E6F8", "#F1E9F6"),
+           ("#ECE7F8", "#E2ECF9", "#DFF3F1"), ("#DDEFF7", "#E4F5EE", "#EEF1F9"), ("#E6E3F6", "#DCEAF6", "#DDF2EE")]
+
+
+def accented(text, accent, rtl):
+    """the headline as HTML with its one accent word (copy.json `accent`, a substring) in <em>; Latin runs isolated"""
+    if accent and accent in text:
+        i = text.index(accent)
+        return rich(text[:i], rtl) + "<em>" + rich(accent, rtl) + "</em>" + rich(text[i + len(accent):], rtl)
+    return rich(text, rtl)
 
 
 # The measuring script every page carries. Elements with data-max-lines="N" must not wrap to more than N lines;

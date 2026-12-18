@@ -110,7 +110,6 @@ def main():
 
     sys.argv = [sys.argv[0], "--out", str(out), "--work", str(work)]
     build_icon.main()
-    fg_lines = feature_graphic.main()
     if a.raw:
         raw = pathlib.Path(a.raw).resolve()
     else:
@@ -119,6 +118,7 @@ def main():
             shutil.rmtree(raw)
         made = make_placeholders.make(raw, work)
         print(f"{len(made)} PLACEHOLDER raw screenshots (no real captures given)")
+    fg_lines = feature_graphic.main(str(raw))       # the feature graphic shows the phone raw of screen 01
     entries = compose_screens.compose(raw, out, work)
     provenance = capture_provenance(raw if a.raw else None, entries, out)
     manifest = finish(out, entries, provenance, fg_lines, chrome_version())

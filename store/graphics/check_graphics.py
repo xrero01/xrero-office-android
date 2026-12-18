@@ -244,19 +244,31 @@ def visible_strings(copy):
         fg = copy["feature_graphic"][lang]
         for k in ("brand", "headline", "subline"):
             out.append((f"feature_graphic.{lang}.{k}", lang, fg[k]))
-        for i, ch in enumerate(fg["chips"]):
-            out.append((f"feature_graphic.{lang}.chips[{i}]", "en", ch))   # file extensions: Latin by design
-    for k, v in copy["illustration"]["ar"].items():
-        out.append((f"illustration.ar.{k}", "ar", v))
-    out.append(("illustration.button", "en", copy["illustration"]["button"]))
     for s in copy["screens"]:
         for lang in LANGS:
-            for k in ("eyebrow", "headline", "subline"):
+            for k in ("headline", "subline"):
                 out.append((f"screens[{s['id']}].{lang}.{k}", lang, s[lang][k]))
     return out
 
 
-LIMITS = {"headline": 48, "subline": 90, "eyebrow": 24, "brand": 24}
+def accent_problems(copy):
+    """each headline's `accent` (the one word drawn in the accent colour, italic in English) must be a whole word or
+    term of that headline, at most 2 words, and never empty"""
+    probs = []
+    heads = [(f"feature_graphic.{lang}", copy["feature_graphic"][lang]) for lang in LANGS]
+    heads += [(f"screens[{s['id']}].{lang}", s[lang]) for s in copy["screens"] for lang in LANGS]
+    for where, c in heads:
+        acc, head = c.get("accent", ""), c.get("headline", "")
+        if not acc:
+            probs.append(f"{where}.accent: empty (one word of the headline is drawn in the accent colour)")
+        elif not re.search(r"(?<![\w\u0600-\u06FF])" + re.escape(acc) + r"(?![\w\u0600-\u06FF])", head):
+            probs.append(f"{where}.accent {acc!r} is not a whole word of the headline {head!r}")
+        elif len(re.split(r"[ \u00a0]+", acc)) > 2:
+            probs.append(f"{where}.accent {acc!r}: one word (at most a two-word term)")
+    return probs
+
+
+LIMITS = {"headline": 48, "subline": 90, "brand": 24}
 
 
 def control_keys(path):
@@ -346,6 +358,7 @@ def check_copy(copy, release, keys, app_strings=None):
     e, w = check_in_app_text(screens, release, app_strings)
     errs += e
     warns += w
+    errs += accent_problems(copy)
     for where, lang, text in visible_strings(copy):
         if not text or not text.strip():
             errs.append(f"{where}: empty")
