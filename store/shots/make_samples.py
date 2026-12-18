@@ -182,7 +182,8 @@ def sales(lang):
     ws.column_dimensions["A"].width = 10
     for c in "BCDE":
         ws.column_dimensions[c].width = 10
-    note = ws.cell(row=12, column=1, value="أعلى نمو: الشارقة (+43%)" if ar else "Fastest growth: Sharjah (+43%)")
+    # no "+43%" in the Arabic note: the sheet drew it "(%43+)" in a right-to-left cell (run 50252040763)
+    note = ws.cell(row=12, column=1, value="أعلى نمو: الشارقة" if ar else "Fastest growth: Sharjah (+43%)")
     note.font = Font(name=font, size=12, bold=True, color="C88A12")
     wb.save(OUT / f"sales_{lang}.xlsx")
 
