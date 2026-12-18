@@ -99,9 +99,10 @@ for LANG in en ar; do
   adb logcat -c || true
   for M in $METHODS; do
     device_ready
-    # the status-bar clock follows the device's time screen by screen, so it is never earlier than the Recent rows'
-    # times on Home (review of run 50273816092: 2:23 in the bar, 2:25 on a row)
-    adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm "$(adb shell date +%H%M | tr -d '\r')" >/dev/null
+    # demo mode again before every screen: the clock follows the device's time, so it is never earlier than the
+    # Recent rows' times on Home (review of run 50273816092: 2:23 in the bar, 2:25 on a row), and a System UI that
+    # dropped demo mode gets it back (run 50341755195, tablet10 06: the emulator's own satellite + charging icons)
+    demo >/dev/null
     echo "== $M ($LANG)"
     timeout 900 adb shell am instrument -w -r -e class "$CLASS#$M" -e xr_lang "$LANG" $RUNNER \
       > "$OUT/diag/$LANG/instrument-$M.txt" 2>&1

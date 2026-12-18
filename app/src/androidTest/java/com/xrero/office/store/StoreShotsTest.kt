@@ -159,6 +159,9 @@ class StoreShotsTest {
             settle(1_500)
             val home = home()
             settle(5_000)
+            // the night switch can reset System UI's demo mode (run 50341755195, tablet10 06): set again (capture.sh's)
+            demoBar()
+            settle(1_500)
             note("recent rows", nodes("xr-recent-row").size)
             shot("06-dark-home")
             Kit.inst.runOnMainSync { home.finish() }
@@ -285,6 +288,35 @@ class StoreShotsTest {
         d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
         settle(2_000)
         note("side panel after tap", tryJs(d, SIDE_PANEL))
+        // the tap hands the editor the focus and the system keyboard comes up (run 50341755195, tablet10 01-03): the
+        // editor's input is left and the keyboard hidden, as a user's Back would, until no keyboard is shown
+        for (attempt in 1..3) {
+            note("blur", tryJs(d, BLUR))
+            hideKeyboard(d)
+            settle(1_500)
+            val shown = imeShown()
+            note("keyboard shown ($attempt)", shown)
+            if (!shown) break
+        }
+    }
+
+    /** System UI demo mode, the same commands as capture.sh's demo(): a clean status bar at the device's time */
+    private fun demoBar() {
+        val hhmm = Kit.shell("date +%H%M").trim()
+        val b = "am broadcast -a com.android.systemui.demo -e command"
+        for (c in listOf("enter", "clock -e hhmm $hhmm", "battery -e level 100 -e plugged false -e powersave false",
+            "network -e wifi show -e level 4 -e fully true", "network -e mobile show -e datatype none -e level 4 -e fully true",
+            "notifications -e visible false",
+            "status -e volume hide -e bluetooth hide -e location hide -e alarm hide -e mute hide -e speakerphone hide")) {
+            Kit.shell("$b $c")
+        }
+        note("demo bar", hhmm)
+    }
+
+    /** whether the system says a soft keyboard is on screen (dumpsys input_method) */
+    private fun imeShown(): Boolean {
+        val dump = try { Kit.shell("dumpsys input_method") } catch (e: Throwable) { return false }
+        return Regex("mInputShown=true|isInputViewShown=true").containsMatchIn(dump)
     }
 
     /** a diagnostic / cosmetic editor call that must never fail the capture: its value, or the error as text */
@@ -609,6 +641,10 @@ class StoreShotsTest {
         const val PARA_ALIGN = "var a=window.Asc&&Asc.editor,d=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
             "if(!d||!d.Content)return 'no document';var o=[];for(var i=0;i<Math.min(4,d.Content.length);i++){var p=d.Content[i];" +
             "try{var pr=p.Get_CompiledPr2(false).ParaPr;o.push('jc '+pr.Jc+' bidi '+pr.Bidi);}catch(e){o.push('?');}}return o.join('; ');"
+
+        /** the editor frame's focused element (its hidden text input) loses the focus */
+        const val BLUR = "var e=document.activeElement,t=e?(e.tagName+'#'+(e.id||'')):'none';if(e&&e.blur)e.blur();" +
+            "return 'blurred '+t+' now '+(document.activeElement?document.activeElement.tagName:'none');"
 
         /** ends the editor's blinking text cursor (its own TargetEnd, as on losing focus) */
         const val HIDE_CARET = "var a=window.Asc&&Asc.editor,dd=a&&a.WordControl&&a.WordControl.m_oDrawingDocument;" +
