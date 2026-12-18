@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -95,6 +96,10 @@ class StoreShotsTest {
         settle(3_000)
         if (node("xr-pdf-mode-fill") != null) click("xr-pdf-mode-fill")
         settle(1_500)
+        // a landscape tablet fits the page's width, so the lower fields and the signature box are below the view
+        // (run 50249002851): the editor's own Fit to page when the page's foot is not in view
+        note("fit", d.js(PDF_FIT))
+        settle(2_000)
         step("fill-mode")
         val values = if (ar) listOf(
             "name" to "عمر الحداد", "company" to "مؤسسة الريان للمقاولات", "phone" to "050 123 4567",
@@ -261,12 +266,32 @@ class StoreShotsTest {
         click("xr-sig-insert")
         settle(2_500)
         step("signature-inserted")
-        // placing: the signature goes where the page is tapped - the form's signature box
+        // the editor puts the picture in the middle of the page, selected; it is dragged into the form's signature box
+        // with a real touch, the way a user moves it (run 50249002851: a tap did not move it)
         val box = if (ar) floatArrayOf(415.28f, 610f) else floatArrayOf(180f, 610f)
-        val p = JSONObject(d.js(PDF_POINT.replace("%X%", box[0].toString()).replace("%Y%", box[1].toString()))?.toString() ?: "{}")
-        note("signature point", p.toString())
-        if (p.has("fx")) d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
-        settle(2_500)
+        hideKeyboard(d)
+        val from = JSONObject(d.js(PDF_SELECTED)?.toString() ?: "{}")
+        val to = JSONObject(d.js(PDF_POINT.replace("%X%", box[0].toString()).replace("%Y%", box[1].toString()))?.toString() ?: "{}")
+        note("signature from", from.toString())
+        note("signature to", to.toString())
+        if (from.has("fx") && to.optBoolean("inView")) {
+            drag(d, from.getDouble("fx").toFloat(), from.getDouble("fy").toFloat(), to.getDouble("fx").toFloat(), to.getDouble("fy").toFloat())
+            settle(1_500)
+            val now = JSONObject(d.js(PDF_SELECTED)?.toString() ?: "{}")
+            note("signature after drag", now.toString())
+            val moved = now.has("px") && Math.abs(now.getDouble("px") - box[0]) < 40 && Math.abs(now.getDouble("py") - box[1]) < 40
+            if (!moved) {
+                // the editor's own move of the selected picture (one undo step), as its Image settings would
+                note("signature moved by the editor", d.js(PDF_MOVE.replace("%X%", box[0].toString()).replace("%Y%", box[1].toString())))
+                settle(1_500)
+            }
+        }
+        // deselect: a tap on the grey below the page, then no keyboard
+        val off = JSONObject(d.js(PDF_POINT.replace("%X%", "297").replace("%Y%", "870"))?.toString() ?: "{}")
+        if (off.optBoolean("inView")) d.tap(off.getDouble("fx").toFloat(), off.getDouble("fy").toFloat())
+        settle(1_200)
+        hideKeyboard(d)
+        settle(1_500)
         step("signature-placed")
     }
 
@@ -275,16 +300,20 @@ class StoreShotsTest {
         val w = r.width().toFloat()
         val h = r.height().toFloat()
         val x0 = r.left + 0.12f * w
-        val y0 = r.top + 0.52f * h
-        val name = (0..90).map { i ->
-            val t = i / 90f
-            val x = x0 + t * 0.70f * w + 0.035f * w * sin(t * 2 * PI.toFloat() * 6.5f)
-            val y = y0 - 0.20f * h * sin(t * 2 * PI.toFloat() * 3.25f) * (1f - 0.35f * t) - 0.06f * h * sin(t * 2 * PI.toFloat() * 13f)
+        val y0 = r.top + 0.50f * h
+        val two = 2 * PI.toFloat()
+        // a cursive run of loops (x steps back on each loop, like joined letters) with a falling height, then a
+        // smooth underline; dense points so the curve has no corners (run 50249002851 drew zigzags)
+        val name = (0..260).map { i ->
+            val t = i / 260f
+            val amp = 0.22f * h * (1f - 0.45f * t) * (if (t < 0.12f) 1.35f else 1f)
+            val x = x0 + t * 0.70f * w - 0.045f * w * sin(t * two * 5f)
+            val y = y0 - amp * cos(t * two * 5f) + 0.08f * h * t
             x to y
         }
-        val under = (0..30).map { i ->
-            val t = i / 30f
-            (x0 + 0.05f * w + t * 0.72f * w) to (r.top + 0.74f * h - 0.05f * h * sin(t * PI.toFloat()))
+        val under = (0..80).map { i ->
+            val t = i / 80f
+            (x0 - 0.02f * w + t * 0.78f * w) to (r.top + 0.78f * h - 0.06f * h * sin(t * PI.toFloat()) + 0.02f * h * t)
         }
         return listOf(name, under)
     }
@@ -295,12 +324,35 @@ class StoreShotsTest {
         val (x, y) = points.first()
         Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t, MotionEvent.ACTION_DOWN, x, y, 0))
         for ((px, py) in points.drop(1)) {
-            t += 12
+            t += 6
             Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t, MotionEvent.ACTION_MOVE, px, py, 0))
         }
         val (lx, ly) = points.last()
         Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t + 12, MotionEvent.ACTION_UP, lx, ly, 0))
         Thread.sleep(300)
+    }
+
+    /** a real touch drag on the editor page, from (fx, fy) to (tx, ty) as fractions of the WebView */
+    private fun drag(d: Doc, fx: Float, fy: Float, tx: Float, ty: Float) {
+        val pts = d.main { a ->
+            val w = a.engine!!.web ?: throw AssertionError("no WebView")
+            val loc = IntArray(2)
+            w.getLocationOnScreen(loc)
+            floatArrayOf(loc[0] + w.width * fx, loc[1] + w.height * fy, loc[0] + w.width * tx, loc[1] + w.height * ty)
+        }
+        note("drag", pts.joinToString(","))
+        val t0 = SystemClock.uptimeMillis()
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, pts[0], pts[1], 0))
+        Thread.sleep(150)
+        var t = SystemClock.uptimeMillis()
+        for (i in 1..30) {
+            t += 16
+            val k = i / 30f
+            Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t, MotionEvent.ACTION_MOVE, pts[0] + (pts[2] - pts[0]) * k, pts[1] + (pts[3] - pts[1]) * k, 0))
+        }
+        Thread.sleep(150)
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t0, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, pts[2], pts[3], 0))
+        Kit.inst.waitForIdleSync()
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
@@ -458,5 +510,20 @@ class StoreShotsTest {
             "o.fx=p.fx;o.fy=p.fy;o.inView=p.inView;o.value=String(f.GetValue());return JSON.stringify(o);"
 
         const val PDF_POINT = PAGE_MAP + "return JSON.stringify(at(%X%,%Y%));"
+
+        /** the editor's Fit to page when the page's foot is out of view */
+        const val PDF_FIT = PAGE_MAP + "var b=at(297,842);if(b.inView)return 'fits';" +
+            "if(a.zoomFitToPage){a.zoomFitToPage();return 'zoomFitToPage';}return 'no zoomFitToPage';"
+
+        /** the selected picture (the inserted signature): its centre in page points and as WebView fractions */
+        private const val SEL = "var c=a.getPDFDoc().GetController(),s=(c&&c.selectedObjects)||[],o=s[s.length-1];" +
+            "if(!o||!o.spPr||!o.spPr.xfrm)return JSON.stringify({err:'no selection'});var x=o.spPr.xfrm,k=72/25.4;"
+        const val PDF_SELECTED = PAGE_MAP + SEL +
+            "var px=(x.offX+x.extX/2)*k,py=(x.offY+x.extY/2)*k,p=at(px,py);p.px=px;p.py=py;return JSON.stringify(p);"
+
+        /** moves the selected picture's centre to page point (%X%, %Y%) as one undo step (the editor's own calls) */
+        const val PDF_MOVE = PAGE_MAP + SEL + "var d=a.getPDFDoc();try{d.StartAction(AscDFH.historydescription_Presentation_SetImageProps);" +
+            "x.setOffX(%X%/k-x.extX/2);x.setOffY(%Y%/k-x.extY/2);if(o.recalculate)o.recalculate();d.Recalculate();d.FinalizeAction(true);" +
+            "return 'moved';}catch(e){try{d.FinalizeAction(true);}catch(e2){}return 'error '+e;}"
     }
 }
