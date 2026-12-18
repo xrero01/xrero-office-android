@@ -109,7 +109,13 @@ class StoreShotsTest {
             "date" to "18/12/2026", "service" to "Install 12 laptops and 3 printers at the Abu Dhabi office",
         )
         Ime.select()
+        settle(1_500)
         for ((field, text) in values) typeInField(d, field, text)
+        // a second pass for a field that did not take focus the first time (run 50252040763: the first field)
+        for ((field, text) in values) {
+            val v = JSONObject(d.js(PDF_FIELD.replace("%NAME%", JSONObject.quote(field)))?.toString() ?: "{}").optString("value")
+            if (v.isEmpty()) typeInField(d, field, text)
+        }
         hideKeyboard(d)
         Kit.shell("ime reset")
         settle(1_500)
@@ -224,9 +230,9 @@ class StoreShotsTest {
         note("field $field", p.toString())
         if (!p.has("fx") || !p.optBoolean("inView")) return
         var on = false
-        for (attempt in 1..3) {
+        for (attempt in 1..4) {
             d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
-            on = poll(6_000) {
+            on = poll(8_000) {
                 val q = JSONObject(d.js(PDF_FIELD.replace("%NAME%", JSONObject.quote(field)))?.toString() ?: "{}")
                 q.optString("active") == field && try { Ime.ping().optBoolean("connection") } catch (e: AssertionError) { false }
             }
@@ -300,20 +306,21 @@ class StoreShotsTest {
         val w = r.width().toFloat()
         val h = r.height().toFloat()
         val x0 = r.left + 0.12f * w
-        val y0 = r.top + 0.50f * h
+        val y0 = r.top + 0.52f * h
         val two = 2 * PI.toFloat()
-        // a cursive run of loops (x steps back on each loop, like joined letters) with a falling height, then a
-        // smooth underline; dense points so the curve has no corners (run 50249002851 drew zigzags)
-        val name = (0..260).map { i ->
-            val t = i / 260f
-            val amp = 0.22f * h * (1f - 0.45f * t) * (if (t < 0.12f) 1.35f else 1f)
-            val x = x0 + t * 0.70f * w - 0.045f * w * sin(t * two * 5f)
-            val y = y0 - amp * cos(t * two * 5f) + 0.08f * h * t
-            x to y
+        // a slanted cursive run: a tall first letter, then joined loops of varying height, and a long underline
+        // (previewed off-device before use; dense points, so no corners)
+        val name = (0..320).map { i ->
+            val t = i / 320f
+            var amp = 0.20f * h * (1f - 0.40f * t) * (1f + 0.45f * sin(t * two * 1.7f + 0.6f))
+            if (t < 0.14f) amp *= 1.5f
+            val yo = -amp * (0.5f - 0.5f * cos(t * two * 6f))
+            val x = x0 + t * 0.70f * w - 0.03f * w * sin(t * two * 6f) - 0.35f * yo
+            x to (y0 + yo + 0.05f * h * t)
         }
-        val under = (0..80).map { i ->
-            val t = i / 80f
-            (x0 - 0.02f * w + t * 0.78f * w) to (r.top + 0.78f * h - 0.06f * h * sin(t * PI.toFloat()) + 0.02f * h * t)
+        val under = (0..100).map { k ->
+            val t = k / 100f
+            (x0 - 0.03f * w + t * 0.80f * w) to (r.top + 0.74f * h - 0.08f * h * sin(t * PI.toFloat()) - 0.04f * h * t)
         }
         return listOf(name, under)
     }

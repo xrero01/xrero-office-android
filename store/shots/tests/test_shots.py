@@ -108,6 +108,15 @@ class Samples(unittest.TestCase):
                 self.assertIn(f"<f>SUM({col}4:{col}9)</f>", sheet)
             self.assertEqual('rightToLeft="1"' in sheet, lang == "ar", lang)
 
+    def test_arabic_form_fields_start_right(self):
+        import pymupdf
+        with pymupdf.open(self.S / "form_ar.pdf") as doc:
+            q = {w.field_name: doc.xref_get_key(w.xref, "Q")[1] for w in doc[0].widgets()}
+        self.assertEqual(q["name"], "2")
+        self.assertEqual(q["service"], "2")
+        with pymupdf.open(self.S / "form_en.pdf") as doc:
+            self.assertTrue(all(doc.xref_get_key(w.xref, "Q")[1] in ("null", "0") for w in doc[0].widgets()))
+
     def test_deck_has_slides(self):
         for lang in LANGS:
             with zipfile.ZipFile(self.S / f"deck_{lang}.pptx") as z:

@@ -281,7 +281,11 @@ def form(lang):
         w.fill_color = None
         if name == "service":
             w.field_flags = pymupdf.PDF_TX_FIELD_IS_MULTILINE
-        page.add_widget(w)
+        made = page.add_widget(w)
+        if ar and name not in ("phone", "date"):
+            # Arabic answers start at the right edge (quadding 2), as an Arabic form is filled; phone and date stay
+            # left-to-right numbers (run 50252040763 showed every Arabic value at the left edge)
+            doc.xref_set_key(made.xref, "Q", "2")
     s = mirror(SIGN_BOX, ar)
     box((s[0], s[1] - 20, s[2], s[1] - 2), t["sign"], 11, "#0B4F5E", True)
     page.draw_rect(pymupdf.Rect(*s), color=(0.78, 0.84, 0.86), width=0.8, dashes="[3 3] 0", radius=0.06)
