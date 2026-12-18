@@ -99,6 +99,12 @@ class Samples(unittest.TestCase):
         self.assertIn("<w:bidi/>", doc)
         self.assertIn("وتفضلوا بقبول فائق الاحترام", doc)
         self.assertNotRegex(doc, "[٠-٩]")              # Western digits only
+        # every bidi paragraph starts at the right: jc "left" (logical start), never "right" (= the left edge)
+        paras = re.findall(r"<w:p>.*?</w:p>|<w:p .*?</w:p>", doc, re.S)
+        bidi = [q for q in paras if "<w:bidi/>" in q]
+        self.assertGreaterEqual(len(bidi), 10)
+        for q in bidi:
+            self.assertNotIn('w:val="right"', re.search(r"<w:pPr>.*?</w:pPr>", q, re.S).group(0))
 
     def test_sales_sheet_has_sum_formulas(self):
         for lang in LANGS:

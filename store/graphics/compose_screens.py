@@ -11,13 +11,17 @@ needs for promotion eligibility):
     tablet10  1620 x 2880 or 2880 x 1620                                 Play: sides 1080-7680
 The caption is at the top (headline + subline), the real screen below it, large, in a thin device outline that may
 bleed off the bottom edge (BLEED: the lowest few per cent of the screen, the gesture-handle area, can be cut; nothing
-else is cropped). Arabic pages are dir="rtl" (Latin runs such as ".docx" are isolated). A raw that is a placeholder
+else is cropped). Exception, copy.json `frame: "panel"` (screen 05, the template gallery, a dialog over a dimmed Home):
+only the dialog itself is shown, cut out of the raw along its own edges (panel_box: the bright dialog against the
+dark scrim), as a floating card with rounded corners and the same soft shadow, no device outline - the dimmed Home,
+its scrim and the system bars around the dialog are left out; the dialog's pixels are the raw's (scaled like any screen). Arabic pages are dir="rtl" (Latin runs such as ".docx" are isolated). A raw that is a placeholder
 (tEXt xrero-placeholder=1) gives an output with the same flag and a red PLACEHOLDER stamp.
 
 Usage: python compose_screens.py --raw DIR [--out DIR] [--devices phone,tablet7,tablet10] [--langs en,ar]
 """
 import argparse, pathlib
 
+import numpy as np
 from PIL import Image
 
 from common import (HERE, OUT_DEFAULT, CANVAS, DEVICES, LANGS, PLACEHOLDER_KEY, STAMP, ACCENT, INK, PASTELS, accented,
@@ -35,16 +39,51 @@ BLEED = {"phone": 0.07, "tablet7": 0.06, "tablet10": 0.07}          # share of t
 MAX_W = {"portrait": 0.80, "landscape": 0.76}                       # widest device, as a share of the canvas width
 
 
-def layout_js(device, rw, rh, W, H, gap):
+def panel_box(raw_path):
+    """(x0, y0, x1, y1) of the dialog in a raw that shows it over a scrim: the rows, then the columns, that are mostly
+    bright (luminance > 175) - the dimmed screen around it, the status bar's white glyphs on the scrim included, is not.
+    Raises SystemExit when no such box is found (then the raw is not a dialog over a scrim)."""
+    a = np.asarray(Image.open(raw_path).convert("L")).astype(np.int16) > 175
+    h, w = a.shape
+
+    def run(frac, need):
+        idx = np.flatnonzero(frac > need)
+        if idx.size == 0:
+            return None
+        # the longest stretch of consecutive qualifying indices
+        cuts = np.flatnonzero(np.diff(idx) > 1)
+        starts = np.r_[idx[0], idx[cuts + 1]]
+        ends = np.r_[idx[cuts], idx[-1]]
+        k = int(np.argmax(ends - starts))
+        return int(starts[k]), int(ends[k]) + 1
+
+    rows = run(a.mean(axis=1), 0.35)
+    cols = run(a[rows[0]:rows[1]].mean(axis=0), 0.6) if rows else None
+    if not rows or not cols or (rows[1] - rows[0]) < 0.4 * h or (cols[1] - cols[0]) < 0.4 * w:
+        raise SystemExit(f"{raw_path}: frame panel, but no dialog over a scrim found (rows {rows}, columns {cols})")
+    return cols[0], rows[0], cols[1], rows[1]
+
+
+def panel_raw(raw_path, work):
+    """the dialog of [raw_path] cut out (panel_box) into the work folder; returns (path, its size)"""
+    box = panel_box(raw_path)
+    p = pathlib.Path(raw_path)
+    dst = pathlib.Path(work) / "panels" / p.parent.parent.name / p.parent.name / p.name
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    Image.open(raw_path).convert("RGB").crop(box).save(dst)
+    return dst, Image.open(dst).size
+
+
+def layout_js(device, rw, rh, W, H, gap, bezel=None, radius=None, max_w=None):
     """the device outline is placed by the page itself once the fonts are in: right below the caption's real last
     line ([gap] px), as large as fits with BLEED of it below the bottom edge (at most MAX_W of the width)"""
     orient = "landscape" if rw > rh else "portrait"
     return f"""<script>
 document.fonts.ready.then(() => {{
-  const W = {W}, H = {H}, RW = {rw}, RH = {rh}, K = {BEZEL[device]}, R = {RADIUS[device]}, B = {BLEED[device]};
+  const W = {W}, H = {H}, RW = {rw}, RH = {rh}, K = {BEZEL[device] if bezel is None else bezel}, R = {RADIUS[device] if radius is None else radius}, B = {BLEED[device]};
   const top = document.querySelector('.sub').getBoundingClientRect().bottom + {gap};
   const height = w => (w - 2 * K * w) * RH / RW + 2 * K * w;
-  let w = {MAX_W[orient]} * W;
+  let w = {MAX_W[orient] if max_w is None else max_w} * W;
   while (w > 200 && height(w) * (1 - B) > H - top) w -= 1;
   const h = height(w), b = K * w, r = R * w, d = document.querySelector('.dev'), i = d.querySelector('img');
   Object.assign(d.style, {{left: (W - w) / 2 + 'px', top: top + 'px', width: w + 'px', height: h + 'px',
@@ -55,9 +94,12 @@ document.fonts.ready.then(() => {{
 </script>"""
 
 
-def page(device, lang, screen, raw_path, placeholder, index=0):
+def page(device, lang, screen, raw_path, placeholder, index=0, work=None):
     rw, rh = Image.open(raw_path).size
-    orient = "landscape" if rw > rh else "portrait"
+    orient = "landscape" if rw > rh else "portrait"      # the device's orientation (the canvas), also for a panel
+    panel = screen.get("frame") == "panel" and not placeholder
+    if panel:
+        raw_path, (rw, rh) = panel_raw(raw_path, work or (HERE / "build"))
     W, H = CANVAS[(device, orient)]
     side = orient == "landscape"
     u = min(W, H) / 1080
@@ -93,6 +135,7 @@ h1 em{{{em_css}}}
   box-shadow:0 {46*u}px {110*u}px rgba(19,38,43,.24),0 {10*u}px {26*u}px rgba(19,38,43,.12),
              0 0 0 {max(1.0, 1.5*u)}px rgba(255,255,255,.35) inset}}
 .dev img{{display:block}}
+{'.dev{background:transparent;box-shadow:0 %.1fpx %.1fpx rgba(19,38,43,.22),0 %.1fpx %.1fpx rgba(19,38,43,.12)}' % (40*u, 100*u, 8*u, 22*u) if panel else ''}
 .stamp{{position:absolute;top:{st['inset']*u}px;{'left' if rtl else 'right'}:{st['inset']*u}px;font-weight:700;
   font-size:{st['font']*u}px;line-height:{st['line']*u}px;color:#BA1A1A;background:#fff;border:{st['border']*u}px solid #BA1A1A;
   border-radius:{10*u}px;padding:{st['pad_v']*u}px {st['pad_h']*u}px;direction:ltr}}
@@ -102,7 +145,7 @@ h1 em{{{em_css}}}
   <div class="sub" data-fit="subline" data-name="subline" data-max-lines="{sl_lines}">{rich(cap['subline'], rtl)}</div>
 </div>
 <div class="dev"><img src="{pathlib.Path(raw_path).resolve().as_uri()}" alt=""></div>
-{stamp}{layout_js(device, rw, rh, W, H, (40 if side else 72) * u)}"""
+{stamp}{layout_js(device, rw, rh, W, H, (40 if side else 72) * u, *((0, 0.05, 0.90 if orient == 'portrait' else MAX_W[orient]) if panel else ()))}"""
     html = (f'<!doctype html><html lang="{lang}" dir="{"rtl" if rtl else "ltr"}"><head><meta charset="utf-8">'
             f'<style>{css}</style></head><body>{body}</body></html>')
     return html, (W, H), orient
@@ -118,7 +161,7 @@ def compose(raw_dir, out_dir, work, devices=DEVICES, langs=LANGS):
                 if not raw.exists():
                     raise SystemExit(f"missing raw screenshot: {raw}")
                 ph = is_placeholder(raw)
-                html, size, orient = page(device, lang, screen, raw, ph, index)
+                html, size, orient = page(device, lang, screen, raw, ph, index, work)
                 dst = out_dir / "screens" / device / lang / f"{screen['id']}.png"
                 rep = render(html, dst, size, work, mode="RGB", lang=lang,
                              text={PLACEHOLDER_KEY: "1" if ph else "0", "Source": f"{raw.name} sha256 {sha256(raw)}"})

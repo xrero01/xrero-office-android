@@ -10,7 +10,8 @@
     "accent: the one word of each headline drawn in the accent colour (italic in English); a whole word of the headline.",
     "in_app_text: the app strings visible in each capture (string resource names, resolved from the app's strings.xml",
     "EN + AR and checked by the claim rows) and any other visible text (described for the reviewer).",
-    "\\u00a0 is a no-break space: it keeps a fixed term or a preposition and its noun on one line."
+    "\\u00a0 is a no-break space: it keeps a fixed term or a preposition and its noun on one line.",
+    "frame: \"panel\" = the capture is a dialog over a dimmed screen; compose_screens.py shows only the dialog (cut along its edges) as a card."
   ],
   "feature_graphic": {
     "en": {
@@ -43,13 +44,13 @@
       "id": "02-spreadsheet",
       "kind": "spreadsheet",
       "theme": "light",
-      "capture": "Spreadsheet editor: the sample sales sheet (sales_<lang>.xlsx) with the three branch totals B10:D10 selected: =SUM(B4:B9) in the formula bar, their sum in the Sum capsule",
+      "capture": "Spreadsheet editor: the sample sales sheet (sales_<lang>.xlsx) with the three branch totals B10:D10 selected: =SUM(B4:B9) in the formula bar, their sum in the Sum capsule. AR: the monthly figures B4:D9 selected (a number in the formula bar, their total in the Sum capsule) - the right-to-left formula bar draws a formula's '=' at its end (app defect, reported), so the Arabic caption says automatic calculations, not formulas",
       "requires": "M5 Sheets controls PASS (formula bar, Sum capsule, sheet tabs) + check_saved on the .xlsx",
       "requires_controls": ["sheet_bar.formula_bar", "sheet_bar.sum"],
       "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 sheet_bar.formula_bar,sheet_bar.sum",
       "in_app_text": {"strings": [], "other": "the sample sales sheet (cells, numbers, the SUM formula in the formula bar, the Sum capsule value) and its file name. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"headline": "Spreadsheets with formulas", "accent": "formulas", "subline": "Edit cells, formulas and sheets in .xlsx files"},
-      "ar": {"headline": "جداول ومعادلات", "accent": "ومعادلات", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات \u200e.xlsx"}
+      "ar": {"headline": "جداول بحسابات تلقائية", "accent": "تلقائية", "subline": "عدّل الخلايا والأرقام والأوراق في ملفات \u200e.xlsx"}
     },
     {
       "id": "03-presentation",
@@ -77,6 +78,7 @@
     },
     {
       "id": "05-templates",
+      "frame": "panel",
       "kind": "document",
       "theme": "light",
       "capture": "Template gallery (Home > Templates), the EN or AR previews of the 5 templates",

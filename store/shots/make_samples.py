@@ -83,7 +83,9 @@ def _run(p, text, size, bold, color, font, rtl):
 def _para(d, text, size=12, bold=False, color=None, space=6, rtl=True, align=None, font="Cairo"):
     Document, WD, OxmlElement, qn, Pt, RGBColor, Cm = _docx()
     p = d.add_paragraph()
-    p.alignment = align if align is not None else (WD.RIGHT if rtl else WD.LEFT)
+    # a bidi paragraph's w:jc is logical: "left" = its start = the RIGHT edge for Arabic, "right" = its end (the left
+    # edge). The editor drew jc="right" flush left (review of capture run 50273816092), so RTL text gets jc="left"
+    p.alignment = align if align is not None else WD.LEFT
     if rtl:
         p._p.get_or_add_pPr().append(OxmlElement("w:bidi"))
     if text:
@@ -173,6 +175,9 @@ def sales(lang):
             for c in range(1, 6):
                 ws.cell(row=r, column=c).fill = band
     ws.cell(row=10, column=1, value="المجموع" if ar else "Total").font = Font(name=font, bold=True)
+    if ar:      # the Arabic month names touched the row-header border at the cell's start (review of run 50273816092)
+        for r in range(4, 11):
+            ws.cell(row=r, column=1).alignment = Alignment(horizontal="center")
     for c in range(2, 6):
         col = chr(64 + c)
         cell = ws.cell(row=10, column=c, value="=SUM(%s4:%s9)" % (col, col))

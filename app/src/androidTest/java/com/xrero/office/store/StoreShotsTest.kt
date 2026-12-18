@@ -64,6 +64,12 @@ class StoreShotsTest {
         val d = openSample("letter_ar.docx", if (ar) "خطاب عرض سعر.docx" else "Quotation letter.docx")
         toEditing(d)
         settle(6_000)
+        note("letter alignment", tryJs(d, PARA_ALIGN))
+        closeSidePanel(d)
+        // no blinking caret in the title (review of run 50273816092): the editor's own end of the text cursor, as when
+        // it loses focus
+        note("caret", tryJs(d, HIDE_CARET))
+        settle(800)
         shot("01-arabic-document")
     }
 
@@ -79,15 +85,17 @@ class StoreShotsTest {
         val range = if (ar) "B4:D9" else "B10:D10"
         note("select", d.js("__xrApi.asc_findCell('$range');return 'ok';"))
         settle(4_000)
+        closeSidePanel(d)
         note("sum capsule", node("xr-sum")?.let { label(it) } ?: "not shown")
         shot("02-spreadsheet")
     }
 
     @Test
     fun s3_presentation() = screen("03-presentation") {
-        val d = openSample("deck_$lang.pptx", if (ar) "خطة النمو 2027.pptx" else "Growth plan 2027.pptx")
+        val d = openSample("deck_$lang.pptx", if (ar) "خطة النمو 2027.pptx" else "Growth plan.pptx")
         toEditing(d)
         settle(6_000)
+        closeSidePanel(d)
         note("present button", node("xr-bar-present") != null)
         note("slide strip", node("xr-slide-strip") != null)
         shot("03-presentation")
@@ -95,7 +103,7 @@ class StoreShotsTest {
 
     @Test
     fun s4_pdf_forms() = screen("04-pdf-forms") {
-        val d = openSample("form_$lang.pdf", if (ar) "نموذج طلب خدمة.pdf" else "Service request form.pdf")
+        val d = openSample("form_$lang.pdf", if (ar) "نموذج طلب خدمة.pdf" else "Service form.pdf")
         toEditing(d)
         settle(3_000)
         if (node("xr-pdf-mode-fill") != null) click("xr-pdf-mode-fill")
@@ -265,6 +273,27 @@ class StoreShotsTest {
         Thread.sleep(800)
     }
 
+    /**
+     * Large screens open the editor's settings panel at the right (paragraph / cell settings): a tap on its active
+     * button in the right rail folds it away, as a user does (review of run 50273816092: tablet10 01 / 02 cluttered).
+     * Nothing to do where there is no such panel (phones).
+     */
+    private fun closeSidePanel(d: Doc) {
+        val p = try { JSONObject(d.js(SIDE_PANEL)?.toString() ?: "{}") } catch (e: Throwable) { JSONObject().put("err", e.toString()) }
+        note("side panel", p.toString())
+        if (!p.has("fx")) return
+        d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
+        settle(2_000)
+        note("side panel after tap", tryJs(d, SIDE_PANEL))
+    }
+
+    /** a diagnostic / cosmetic editor call that must never fail the capture: its value, or the error as text */
+    private fun tryJs(d: Doc, body: String): String = try {
+        d.js(body)?.toString() ?: "null"
+    } catch (e: Throwable) {
+        "error $e"
+    }
+
     /** Fill & Sign > Signature > Draw: a handwritten-style signature drawn on the canvas, then Insert on the page */
     private fun signature(d: Doc) {
         click("xr-pdf-signature")
@@ -298,9 +327,17 @@ class StoreShotsTest {
                 settle(1_500)
             }
         }
-        // deselect: a tap on the grey below the page, then no keyboard
-        val off = JSONObject(d.js(PDF_POINT.replace("%X%", "297").replace("%Y%", "870"))?.toString() ?: "{}")
-        if (off.optBoolean("inView")) d.tap(off.getDouble("fx").toFloat(), off.getDouble("fy").toFloat())
+        // deselect: a tap on the grey below the page, or (a tablet: the page foot is out of view, review of run
+        // 50273816092) on the blank band between the last field and the signature label; then no keyboard
+        for (y in listOf("870", "505")) {
+            val off = JSONObject(d.js(PDF_POINT.replace("%X%", "297").replace("%Y%", y))?.toString() ?: "{}")
+            if (!off.optBoolean("inView")) continue
+            d.tap(off.getDouble("fx").toFloat(), off.getDouble("fy").toFloat())
+            settle(1_200)
+            val sel = JSONObject(d.js(PDF_SELECTED)?.toString() ?: "{}")
+            note("deselect at y $y", if (sel.has("err")) "nothing selected" else "still selected")
+            if (sel.has("err")) break
+        }
         settle(1_200)
         hideKeyboard(d)
         settle(1_500)
@@ -525,23 +562,27 @@ class StoreShotsTest {
         const val PDF_POINT = PAGE_MAP + "return JSON.stringify(at(%X%,%Y%));"
 
         /**
-         * When the page's foot is out of view (a landscape tablet): the viewer's zoom (setZoom) and page position
-         * (navigateToPage) so the page band from y = 125 to 675 pt (reference line, the five fields, the signature
-         * box) fills the view's height; checked afterwards (the name field and the signature box's centre in view),
-         * else the editor's own Fit to page.
+         * When the page's foot is out of view (a tablet): the viewer's zoom (setZoom) and page position
+         * (navigateToPage) so the form fills the view - the band from y = 170 pt (the first label) to 668 pt (the
+         * signature box's foot) as tall as the view, but never wider than the view (a portrait tablet: the page's
+         * width fitted, then as much of the page above the band as fits; review of run 50273816092: tablet7 cut the
+         * right-to-left form's start); checked afterwards (the page not cut at the sides, the name field and the
+         * signature box's centre in view), else the editor's own Fit to page.
          */
         const val PDF_FRAME = "var a=window.Asc&&Asc.editor;if(!a||!a.getDocumentRenderer)return 'no pdf editor';" +
             "var v=a.getDocumentRenderer(),rp=(AscCommon.AscBrowser&&AscCommon.AscBrowser.retinaPixelRatio)||1;" +
             "function m(){var det=v.getPageLikeDetector(0),cv=v.canvas.getBoundingClientRect(),W=v.file.pages[0].W;" +
-            "return {sc:(det.w/rp)/W,top:det.y/rp,h:cv.height};}" +
+            "return {sc:(det.w/rp)/W,top:det.y/rp,left:det.x/rp,pw:det.w/rp,h:cv.height,w:cv.width,W:W};}" +
             "function seen(y){var k=m(),p=k.top+y*k.sc;return p>=0&&p<=k.h;}" +
             "function fit(why){if(a.zoomFitToPage){a.zoomFitToPage();return 'zoomFitToPage ('+why+')';}return 'no zoomFitToPage ('+why+')';}" +
             "if(seen(842))return 'fits';if(!v.setZoom||!v.navigateToPage)return fit('no setZoom');" +
-            "var Y1=125,Y2=675,k0=m(),log=[];try{v.setZoom(v.zoom*(k0.h/(Y2-Y1))/k0.sc);" +
-            "var y=Y1*m().sc;for(var i=0;i<4;i++){v.navigateToPage(0,y);var k=m(),off=k.top+Y1*k.sc;log.push(Math.round(off));" +
+            "var Y1=170,Y2=668,k0=m(),log=[];var zh=k0.h/(Y2-Y1),zw=0.96*k0.w/k0.W,z=Math.min(zh,zw);" +
+            "try{v.setZoom(v.zoom*z/k0.sc);var k1=m();var T=zw<zh?Math.max(0,Y2-k1.h/k1.sc):Y1;" +
+            "var y=T*k1.sc;for(var i=0;i<4;i++){v.navigateToPage(0,y);var k=m(),off=k.top+T*k.sc;log.push(Math.round(off));" +
             "if(Math.abs(off)<6)break;y=y+off;}}catch(e){return fit('error '+e);}" +
+            "var kf=m();if(kf.left<-4||kf.left+kf.pw>kf.w+4)return fit('cut at the sides: '+Math.round(kf.left)+','+Math.round(kf.left+kf.pw)+' of '+Math.round(kf.w));" +
             "if(!(seen(198)&&seen(448)&&seen(640)))return fit('frame missed: '+log.join(','));" +
-            "return 'framed zoom '+Math.round(v.zoom*100)+'% offsets '+log.join(',');"
+            "return 'framed zoom '+Math.round(v.zoom*100)+'% from y '+Math.round(T)+' offsets '+log.join(',');"
 
         /** the selected picture (the inserted signature): its centre in page points and as WebView fractions */
         private const val SEL = "var c=a.getPDFDoc().GetController(),s=(c&&c.selectedObjects)||[],o=s[s.length-1];" +
@@ -553,5 +594,25 @@ class StoreShotsTest {
         const val PDF_MOVE = PAGE_MAP + SEL + "var d=a.getPDFDoc();try{d.StartAction(AscDFH.historydescription_Presentation_SetImageProps);" +
             "x.setOffX(%X%/k-x.extX/2);x.setOffY(%Y%/k-x.extY/2);if(o.recalculate)o.recalculate();d.Recalculate();d.FinalizeAction(true);" +
             "return 'moved';}catch(e){try{d.FinalizeAction(true);}catch(e2){}return 'error '+e;}"
+
+        /** the right-hand settings panel and the active button of its rail (WebView fractions) */
+        const val SIDE_PANEL = "var fe=window.frameElement,fr=fe?fe.getBoundingClientRect():{left:0,top:0};" +
+            "var tw=window.top.innerWidth,th=window.top.innerHeight,on=/(^|\\s)active(\\s|$)/;" +
+            "var pan=document.getElementById('right-menu'),pw=pan?Math.round(pan.getBoundingClientRect().width):0;" +
+            "var bs=[].slice.call(document.querySelectorAll('#right-menu .btn-category,#right-menu button[id^=\"id-right-menu\"]'));" +
+            "var act=bs.filter(function(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0&&on.test(b.className);});" +
+            "var o={panel:pw,buttons:bs.map(function(b){return b.id+(on.test(b.className)?'*':'');}).join(' ')};" +
+            "if(act.length){var r=act[0].getBoundingClientRect();o.fx=(fr.left+r.left+r.width/2)/tw;o.fy=(fr.top+r.top+r.height/2)/th;}" +
+            "return JSON.stringify(o);"
+
+        /** the letter's paragraph alignment as the editor holds it (diagnostics: the sample is meant to start right) */
+        const val PARA_ALIGN = "var a=window.Asc&&Asc.editor,d=a&&a.WordControl&&a.WordControl.m_oLogicDocument;" +
+            "if(!d||!d.Content)return 'no document';var o=[];for(var i=0;i<Math.min(4,d.Content.length);i++){var p=d.Content[i];" +
+            "try{var pr=p.Get_CompiledPr2(false).ParaPr;o.push('jc '+pr.Jc+' bidi '+pr.Bidi);}catch(e){o.push('?');}}return o.join('; ');"
+
+        /** ends the editor's blinking text cursor (its own TargetEnd, as on losing focus) */
+        const val HIDE_CARET = "var a=window.Asc&&Asc.editor,dd=a&&a.WordControl&&a.WordControl.m_oDrawingDocument;" +
+            "if(!dd||!dd.TargetEnd)return 'no TargetEnd';dd.TargetEnd();var c=document.getElementById('id_target_cursor');" +
+            "return 'caret ended'+(c?' ('+getComputedStyle(c).display+')':'');"
     }
 }
