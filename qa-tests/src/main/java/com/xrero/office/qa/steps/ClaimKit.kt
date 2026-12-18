@@ -63,7 +63,34 @@ object Q {
         return android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
     }
 
-    fun sleep(ms: Long) = SystemClock.sleep(ms)
+    /**
+     * The harness's compose rule (v2: the app's composition effects - LaunchedEffect collectors, recomposition after
+     * a state change - run on the rule's test dispatcher and advance only when the test lets its clock move).
+     */
+    @Volatile
+    var compose: androidx.compose.ui.test.junit4.ComposeTestRule? = null
+
+    /** lets the app's compositions run one frame (no-op on the main thread or without a rule) */
+    fun pump() {
+        val c = compose ?: return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return
+        try {
+            c.mainClock.advanceTimeByFrame()
+        } catch (t: Throwable) {
+            Log.w(TAG, "pump: $t")
+        }
+    }
+
+    /** waits [ms] while the app's compositions keep running */
+    fun sleep(ms: Long) {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (true) {
+            pump()
+            val left = end - SystemClock.elapsedRealtime()
+            if (left <= 0) break
+            SystemClock.sleep(minOf(left, 32L))
+        }
+    }
 
     fun waitUntil(timeoutMs: Long, every: Long = 300, cond: () -> Boolean): Boolean {
         val end = SystemClock.elapsedRealtime() + timeoutMs
@@ -108,14 +135,24 @@ object Q {
      * stored choice (AppLanguage: SharedPreferences xr_language / choice), applied to the next activity.
      */
     fun setLanguage(locale: String) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            shell("cmd locale set-app-locales $APP_PACKAGE --locales $locale")
-        }
         app.getSharedPreferences("xr_language", Context.MODE_PRIVATE).edit().putString("choice", locale).commit()
+        if (Build.VERSION.SDK_INT < 33) return
+        val now = shell("cmd locale get-app-locales $APP_PACKAGE")
+        if (now.contains("[$locale]")) return
+        shell("cmd locale set-app-locales $APP_PACKAGE --locales $locale")
+        // the change reaches the process asynchronously: an activity started before it lands is recreated under the
+        // test (a new editor whose bar never hears "ready"); wait until the process has the new language
+        waitUntil(15_000, 250) {
+            shell("cmd locale get-app-locales $APP_PACKAGE").contains("[$locale]") &&
+                onMain { app.resources.configuration.locales[0].language } == locale
+        }
+        sleep(2_000)
     }
 
     /** a clean start in [ctx]'s language: no activity of the app is open */
     fun fresh(ctx: ControlContext) {
+        // a system file picker left in front (a failed pick) would cover Home
+        for (p in listOf("com.google.android.documentsui", "com.android.documentsui")) shell("am force-stop $p")
         finishAll()
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant $APP_PACKAGE android.permission.POST_NOTIFICATIONS")
         setLanguage(ctx.locale)
@@ -292,6 +329,7 @@ object Q {
         inst.sendPointerSync(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0))
         inst.sendPointerSync(android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0))
         inst.waitForIdleSync()
+        sleep(200)
     }
 
     /** Back into the app's focused window */
@@ -516,12 +554,40 @@ object Editors {
         if (!Q.waitUntil(timeoutMs) { Q.resumedName() == Q.EDITOR && Q.resumed() !== before }) {
             throw AssertionError("no editor came to the front (resumed ${Q.resumedName()})")
         }
-        val ed = Ed(Q.resumed()!!)
-        Q.waitUntil(240_000, 500) { ed.ready() || ed.started() == false || ed.gone() }
-        if (!ed.ready()) throw AssertionError("the editor is not ready (started=${ed.started()}, gone=${ed.gone()})\n" + ed.log().takeLast(15).joinToString("\n"))
-        Q.sleep(2_500)
+        var ed = settle(Ed(Q.resumed()!!))
         // an opened file may start in reading view: the bar's Edit button (the app's own control) switches to editing
-        Q.node("xr-bar-edit")?.let { Q.tap(it); Q.sleep(2_500) }
+        Q.node("xr-bar-edit")?.let {
+            Q.tap(it)
+            Q.sleep(2_500)
+            ed = settle(ed)
+        }
+        return ed
+    }
+
+    /** the bar's status line says the document is still opening */
+    fun opening(): Boolean = Q.node("xr-bar-status")?.let { n ->
+        val t = Q.label(n)
+        t.contains("Opening") || t.contains("جارٍ الفتح")
+    } ?: false
+
+    /**
+     * Waits until the engine has the document AND the bar knows it (its buttons work only then); follows the editor
+     * if the activity was created again meanwhile.
+     */
+    fun settle(first: Ed, timeoutMs: Long = 240_000): Ed {
+        var ed = first
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            val r = Q.resumed()
+            if (r != null && r.javaClass.name == Q.EDITOR && r !== ed.activity) ed = Ed(r)
+            if (ed.started() == false) break
+            if (ed.ready() && !opening()) break
+            Q.sleep(500)
+        }
+        if (!ed.ready() || opening()) {
+            throw AssertionError("the editor is not ready (started=${ed.started()}, gone=${ed.gone()}, bar opening=${opening()})\n" + ed.log().takeLast(15).joinToString("\n"))
+        }
+        Q.sleep(1_500)
         return ed
     }
 
@@ -564,6 +630,14 @@ object Other {
 
     /** a tap in another app's window (UiAutomation input injection: the instrumentation may not send there) */
     fun tap(o: androidx.test.uiautomator.UiObject2) {
+        // the list row (the clickable ancestor of the file name), clicked the UiAutomator way
+        var c: androidx.test.uiautomator.UiObject2? = o
+        while (c != null && !c.isClickable) c = c.parent
+        if (c != null) {
+            c.click()
+            Q.sleep(1_500)
+            return
+        }
         val b = o.visibleBounds
         val x = b.exactCenterX()
         val y = b.exactCenterY()

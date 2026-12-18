@@ -34,6 +34,7 @@ object ClaimSteps {
 
     /** a failing part leaves a screenshot and the accessibility tree next to its notes (qa/<key>/) */
     private fun guard(part: String, body: (ControlContext) -> Unit): (ControlContext) -> Unit = { ctx ->
+        Q.compose = ctx.compose
         try {
             body(ctx)
         } catch (t: Throwable) {
@@ -287,9 +288,27 @@ object ClaimSteps {
     )
 
     private fun setSearch(s: String) {
-        val field = Q.waitNode("xr-home-search", timeoutMs = 8_000)
-        if (!Q.setText(field, s)) throw AssertionError("the search field took no text")
+        for (attempt in 1..3) {
+            val field = Q.waitNode("xr-home-search", timeoutMs = 8_000)
+            Q.tap(field)
+            Q.sleep(500)
+            Q.setText(Q.waitNode("xr-home-search", timeoutMs = 4_000), s)
+            if (Q.waitUntil(4_000, 250) { Q.node("xr-home-search")?.let { fieldText(it) } == s }) break
+        }
         Q.sleep(1_500)
+    }
+
+    /** the typed text of the search field (not its placeholder) */
+    private fun fieldText(n: android.view.accessibility.AccessibilityNodeInfo): String {
+        fun edit(x: android.view.accessibility.AccessibilityNodeInfo?, d: Int): android.view.accessibility.AccessibilityNodeInfo? {
+            if (x == null || d > 6) return null
+            if (x.isEditable) return x
+            for (i in 0 until x.childCount) edit(x.getChild(i), d + 1)?.let { return it }
+            return null
+        }
+        val e = edit(n, 0) ?: n
+        if (android.os.Build.VERSION.SDK_INT >= 26 && e.isShowingHintText) return ""
+        return e.text?.toString() ?: ""
     }
 
     private fun checkSearch(ctx: ControlContext, q: String, want: Int) {
