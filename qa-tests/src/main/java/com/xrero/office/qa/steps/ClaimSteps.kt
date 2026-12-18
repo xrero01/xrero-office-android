@@ -329,7 +329,7 @@ object ClaimSteps {
         Q.waitNode("xr-templates", timeoutMs = 20_000)
         Q.tap("xr-templates-lang-$lang")
         Q.sleep(1_200)
-        Q.tap("xr-tpl-$id", listOf(name))
+        Q.tap(Q.scrollTo("xr-tpl-$id", listOf(name), minHeightPx = 300))
         val ed = Editors.waitEditor(home)
         val title = Editors.title()
         Q.note(ctx, "title ($lang)", title)
@@ -486,9 +486,9 @@ object ClaimSteps {
         val d = Q.label(cap)
         Q.note(ctx, "capsule", d)
         if (!d.contains("600")) throw AssertionError("the Sum capsule says '$d', want 600 for A1:A3 = 100, 200, 300")
-        val windowsBefore = Q.inst.uiAutomation.windows.size
         Q.tap(cap)
-        if (!Q.waitUntil(8_000) { Q.inst.uiAutomation.windows.size > windowsBefore && Q.nodes(null, listOf("600"), startsWith = false).size + Q.nodes(null, listOf("600.00", "600.0")).size >= 1 }) {
+        // the sheet takes the capsule's place and lists the selection's Sum (600) among its values
+        if (!Q.waitUntil(8_000) { Q.node("xr-sum") == null && Q.nodes(null, listOf("600", "600.00", "600.0")).isNotEmpty() }) {
             throw AssertionError("the Sum sheet did not open")
         }
     }
@@ -541,7 +541,8 @@ object ClaimSteps {
     private fun endShow(ctx: ControlContext, ed: Ed) {
         Q.tap("xr-present-end", listOf(Q.uiString(ctx.locale, "End show", "إنهاء العرض")))
         if (!Q.waitUntil(10_000) { Q.node("xr-present-overlay") == null }) throw AssertionError("the slide show did not end")
-        Q.waitNode("xr-slide-strip", timeoutMs = 10_000)
+        // back in the editor: its bar with Present again (the slide strip is a compact-screen control only)
+        Q.waitNode("xr-bar-present", timeoutMs = 10_000)
         Q.sleep(1_000)
         val bars = Q.statusBarsVisible(ed.activity)
         Q.note(ctx, "status bars after the show", bars)

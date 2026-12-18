@@ -411,6 +411,38 @@ object Q {
 
     fun tap(tag: String?, labels: List<String> = emptyList(), timeoutMs: Long = 15_000): Unit = tap(waitNode(tag, labels, timeoutMs))
 
+    /**
+     * [tag] fully on screen: while it is missing or cut off at the bottom, the scrollable list around it scrolls
+     * forward (the accessibility Scroll forward action, as a screen reader does). Returns the node.
+     */
+    fun scrollTo(tag: String, labels: List<String> = emptyList(), minHeightPx: Int = 120): AccessibilityNodeInfo {
+        val screenH = inst.targetContext.resources.displayMetrics.heightPixels
+        for (attempt in 1..8) {
+            val n = (if (tag.isNotEmpty()) node(tag) else null) ?: labels.firstNotNullOfOrNull { l -> nodes(null, listOf(l)).firstOrNull() }
+            if (n != null) {
+                val b = bounds(n)
+                if (b.height() >= minHeightPx && b.bottom < screenH - 40) return n
+            }
+            val scroller = scrollables().maxByOrNull { bounds(it).height() }
+                ?: break
+            scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            sleep(900)
+        }
+        return waitNode(tag, labels, 5_000)
+    }
+
+    private fun scrollables(): List<AccessibilityNodeInfo> {
+        val hits = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 80) return
+            if (n.isScrollable && n.className?.toString() != WebView::class.java.name) hits += n
+            if (n.className?.toString() == WebView::class.java.name) return
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        for (r in roots()) walk(r, 0)
+        return hits
+    }
+
     fun desc(n: AccessibilityNodeInfo): String = (n.contentDescription ?: n.text ?: "").toString()
 
     /** the text of [n] and its children (a Compose Text inside a tagged row) */
@@ -427,8 +459,12 @@ object Q {
     }
 
     /** the first Recent entry of Home (list row or grid item) */
-    fun recentEntries(): List<AccessibilityNodeInfo> =
-        nodes("xr-recent-row").ifEmpty { nodes("xr-recent-grid-item") }.sortedBy { bounds(it).top * 10_000 + bounds(it).left }
+    fun recentEntries(): List<AccessibilityNodeInfo> {
+        val rtl = isRtl(resumed())
+        // reading order: rows top to bottom, a grid's items from the start side (the right in Arabic)
+        return nodes("xr-recent-row").ifEmpty { nodes("xr-recent-grid-item") }
+            .sortedBy { bounds(it).top * 10_000 + (if (rtl) 9_999 - bounds(it).right.coerceAtMost(9_999) else bounds(it).left) }
+    }
 
     /** the system status bar is shown over [a] (API 30+ WindowInsets; null below API 30) */
     fun statusBarsVisible(a: Activity): Boolean? = if (Build.VERSION.SDK_INT < 30) null else onMain {
@@ -576,12 +612,15 @@ object Editors {
             throw AssertionError("no editor came to the front (resumed ${Q.resumedName()})")
         }
         var ed = settle(Ed(Q.resumed()!!))
-        // an opened file may start in reading view: the bar's Edit button (the app's own control) switches to editing
-        Q.node("xr-bar-edit")?.let {
-            Q.tap(it)
-            Q.sleep(2_500)
+        // an opened file may start in reading view (on a large screen also a new one): the bar's Edit button (the
+        // app's own control) switches to editing; it can appear a moment after the page is ready
+        for (attempt in 1..3) {
+            if (!Q.waitUntil(if (attempt == 1) 4_000 else 2_000, 300) { Q.node("xr-bar-edit") != null }) break
+            Q.tap("xr-bar-edit")
+            Q.waitUntil(8_000, 300) { Q.node("xr-bar-edit") == null }
             ed = settle(ed)
         }
+        if (Q.node("xr-bar-edit") != null) throw AssertionError("the editor stays in reading view after Edit")
         return ed
     }
 
