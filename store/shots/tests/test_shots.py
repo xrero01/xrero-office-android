@@ -103,8 +103,9 @@ class Samples(unittest.TestCase):
     def test_sales_sheet_has_sum_formulas(self):
         for lang in LANGS:
             sheet = xml(self.S / f"sales_{lang}.xlsx", "xl/worksheets/sheet1.xml")
-            self.assertIn("<f>SUM(B4:G4)</f>", sheet)
-            self.assertIn("<f>SUM(H4:H6)</f>", sheet)
+            self.assertIn("<f>SUM(B4:D4)</f>", sheet)        # each month's total
+            for col in "BCD":                                   # the branch totals the capture selects (B10:D10)
+                self.assertIn(f"<f>SUM({col}4:{col}9)</f>", sheet)
             self.assertEqual('rightToLeft="1"' in sheet, lang == "ar", lang)
 
     def test_deck_has_slides(self):

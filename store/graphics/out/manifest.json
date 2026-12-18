@@ -1,8 +1,8 @@
 {
  "about": "Google Play store graphics for Xrero Office for Android (com.xrero.office). Built by store/graphics/build.py; checked by store/graphics/check_graphics.py.",
- "generated_utc": "2026-12-18T07:17:24Z",
+ "generated_utc": "2026-12-18T07:32:41Z",
  "chrome": "windows (not queried: chrome.exe --version would open a browser window)",
- "inputs_sha256": "9cf8276251bd74ebb396e69fa75461b4e7e88d48ab94a2814d5d7f7015b13d5e",
+ "inputs_sha256": "c15c807bfeb16dba9582cff7e607eea72df5eda35a793728d8d86a105f9b415b",
  "placeholders": 36,
  "provenance": {
   "placeholder": true
@@ -100,7 +100,7 @@
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "9f159181c3a03e0ade11325c6e6381530dcbfb24739188836eacca05171402b8",
+   "raw_sha256": "bd30ad0c36de686dcfe61c2496e82fe1836571a56259bda9b6c7abbb2512931f",
    "lines": {
     "headline": [
      "Spreadsheets",
@@ -110,8 +110,8 @@
      "Edit cells, formulas and sheets in .xlsx files"
     ]
    },
-   "bytes": 418607,
-   "sha256": "f0241357e5a91e4950973777b2fe6ad2dc9b3ec1830b52422014668f81896bd4"
+   "bytes": 419418,
+   "sha256": "9f2cbae21b6c45796c13d065bb4eb81184c8ee1f481a50d16cd2ca87a0f8d817"
   },
   {
    "path": "screens/phone/en/03-presentation.png",
@@ -241,7 +241,7 @@
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "2d759ac384f2671e2fa5263239c72d3c0524a370717ff8d55f6c22324b5d9dd6",
+   "raw_sha256": "e78465a18fa6ce71df6a51a6f07fb2618d0efed01397c7210dd8c9ac25cc838d",
    "lines": {
     "headline": [
      "جداول ومعادلات"
@@ -250,8 +250,8 @@
      "عدّل الخلايا والمعادلات والأوراق في ملفات ‎ .xlsx"
     ]
    },
-   "bytes": 402065,
-   "sha256": "5edf068838b6f5e5fc9564a12561b0ef74e3d22dfbe97e78c553648715cbe27c"
+   "bytes": 402677,
+   "sha256": "019a2ec028d55c2e0170bb353b3026736f01b8d849a96e9cacee81247135e058"
   },
   {
    "path": "screens/phone/ar/03-presentation.png",
@@ -381,7 +381,7 @@
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "ad225b238268fca8a9ca869b3d37e5a203491afc5b65f9cc1ca4c06746aa42b2",
+   "raw_sha256": "c0cc14e874164b4b4e7cd59770487820c487903930e514bae865cf99d20720cc",
    "lines": {
     "headline": [
      "Spreadsheets",
@@ -391,8 +391,8 @@
      "Edit cells, formulas and sheets in .xlsx files"
     ]
    },
-   "bytes": 683867,
-   "sha256": "859015bc6dd535de5674f798c6bf7028a1f6cd46f9564b571718e8fe1ccf3db6"
+   "bytes": 685780,
+   "sha256": "f0dced65c8fc19167e972053b9003e9238f203180c494cb54d76870ae3e87f79"
   },
   {
    "path": "screens/tablet7/en/03-presentation.png",
@@ -522,7 +522,7 @@
    ],
    "orientation": "portrait",
    "placeholder": true,
-   "raw_sha256": "ff8a8dbbdb31c84cdb77cba1b42888aa7d9dc97625e997af9546c5ad24815283",
+   "raw_sha256": "1f867fe07fc1b42e5ab7bce635bc61cb8dfc8bce4582c0887746dff30b98123b",
    "lines": {
     "headline": [
      "جداول ومعادلات"
@@ -531,8 +531,8 @@
      "عدّل الخلايا والمعادلات والأوراق في ملفات ‎ .xlsx"
     ]
    },
-   "bytes": 650860,
-   "sha256": "89823b9548f0af40da32153f51ad558526f8f86743daea22ffbfe2f9d682f03c"
+   "bytes": 652442,
+   "sha256": "066d01c52dfe3540752fb5e9d512f76e7cdb1c3561c8f33d5322ea924412bb14"
   },
   {
    "path": "screens/tablet7/ar/03-presentation.png",
@@ -661,7 +661,7 @@
    ],
    "orientation": "landscape",
    "placeholder": true,
-   "raw_sha256": "256bdce4628cc9f35902cdd5988079b0a4074d20370b2a51ba9b0a85cbd67268",
+   "raw_sha256": "0f448b7e10116877ab9c33995762c970e5bacca83e6aa89bd8cd7d4850ac8ded",
    "lines": {
     "headline": [
      "Spreadsheets with formulas"
@@ -670,8 +670,8 @@
      "Edit cells, formulas and sheets in .xlsx files"
     ]
    },
-   "bytes": 772553,
-   "sha256": "576da0fb97abab255587812b25b69240351ec5a80a38752d73c153d6bc5d9f2c"
+   "bytes": 774231,
+   "sha256": "e6be6a306f61add709001bc974702d284ec7500f0cd36933cc941339674cbd0e"
   },
   {
    "path": "screens/tablet10/en/03-presentation.png",
@@ -799,7 +799,7 @@
    ],
    "orientation": "landscape",
    "placeholder": true,
-   "raw_sha256": "03a101528ec55ad8a77850a9d5b95c30d255423a30eb7b3a04d706bd0edfb693",
+   "raw_sha256": "9338ee57aa834c0f7b855488e58c84db25ca99c78124f1e9eb83cba4223846d0",
    "lines": {
     "headline": [
      "جداول ومعادلات"
@@ -808,8 +808,8 @@
      "عدّل الخلايا والمعادلات والأوراق في ملفات ‎ .xlsx"
     ]
    },
-   "bytes": 764184,
-   "sha256": "733f6fd9f978f9da83df6244fbed9daf703364be9115c023df3b57692412d812"
+   "bytes": 765383,
+   "sha256": "b64d6c897719ad159d188c1cffd582ca5bc50370bd64d38214ee694676ef517e"
   },
   {
    "path": "screens/tablet10/ar/03-presentation.png",

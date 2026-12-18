@@ -93,26 +93,27 @@ def _para(d, text, size=12, bold=False, color=None, space=6, rtl=True, align=Non
 
 
 def letter_ar():
+    """large type on purpose: the store screenshot shows the page fitted to a phone's width (run 50246064542 drew the
+    12 pt original too small to read)"""
     Document, WD, OxmlElement, qn, Pt, RGBColor, Cm = _docx()
     d = Document()
     for s in d.sections:
-        s.left_margin = s.right_margin = Cm(2.2)
-        s.top_margin = Cm(1.8)
-    _para(d, "شركة الأفق للتجارة", 20, True, DEEP, 0)
-    _para(d, "دبي، الإمارات العربية المتحدة", 10.5, False, TEAL, 14)
-    _para(d, "التاريخ: 18 ديسمبر 2026", 11, False, GREY, 2)
-    _para(d, "المرجع: AU-2026-112", 11, False, GREY, 14)
-    _para(d, "السادة / مؤسسة الريان للمقاولات المحترمين،", 12.5, True, None, 4)
-    _para(d, "تحية طيبة وبعد،", 12.5, False, None, 10)
-    _para(d, "الموضوع: عرض سعر لتوريد أجهزة مكتبية", 13, True, TEAL, 10)
+        s.left_margin = s.right_margin = Cm(1.4)
+        s.top_margin = Cm(1.3)
+    _para(d, "شركة الأفق للتجارة", 30, True, DEEP, 0)
+    _para(d, "دبي، الإمارات العربية المتحدة", 16, False, TEAL, 12)
+    _para(d, "التاريخ: 18 ديسمبر 2026", 16, False, GREY, 2)
+    _para(d, "المرجع: AU-2026-112", 16, False, GREY, 12)
+    _para(d, "السادة / مؤسسة الريان للمقاولات المحترمين،", 18, True, None, 4)
+    _para(d, "تحية طيبة وبعد،", 18, False, None, 8)
+    _para(d, "الموضوع: عرض سعر لتوريد أجهزة مكتبية", 19, True, TEAL, 8)
     _para(d, "يسرّنا أن نقدّم لكم عرض السعر المرفق لتوريد أجهزة الحاسوب والطابعات لمكاتبكم الجديدة في أبوظبي، "
-             "وفق المواصفات التي تم الاتفاق عليها في اجتماعنا الأخير.", 12, False, None, 8)
-    _para(d, "يشمل العرض التوريد والتركيب والصيانة لمدة عام كامل، ويسري لمدة ثلاثين يوماً من تاريخه. "
-             "ويسعدنا تزويدكم بأي معلومات إضافية تحتاجونها.", 12, False, None, 8)
-    _para(d, "نتطلّع إلى التعاون معكم، ونشكر لكم ثقتكم الدائمة.", 12, False, None, 16)
-    _para(d, "وتفضلوا بقبول فائق الاحترام،", 12.5, False, None, 6)
-    _para(d, "سارة الحمادي", 12.5, True, DEEP, 0)
-    _para(d, "مديرة المبيعات", 11, False, GREY, 0)
+             "وفق المواصفات التي تم الاتفاق عليها في اجتماعنا الأخير.", 18, False, None, 8)
+    _para(d, "يشمل العرض التوريد والتركيب والصيانة لمدة عام كامل، ويسري لمدة ثلاثين يوماً من تاريخه.", 18, False, None, 8)
+    _para(d, "نتطلّع إلى التعاون معكم، ونشكر لكم ثقتكم الدائمة.", 18, False, None, 14)
+    _para(d, "وتفضلوا بقبول فائق الاحترام،", 18, False, None, 6)
+    _para(d, "سارة الحمادي", 18, True, DEEP, 0)
+    _para(d, "مديرة المبيعات", 16, False, GREY, 0)
     d.save(OUT / "letter_ar.docx")
 
 
@@ -135,6 +136,8 @@ def report(lang):
 
 
 def sales(lang):
+    """months down, the three branches across (A-E fits a phone's width from column A, run 50246064542 scrolled to H):
+    row 10 = the branch totals =SUM(B4:B9) ... that the capture selects (B10:D10), column E = each month's total"""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     ar = lang == "ar"
@@ -148,49 +151,38 @@ def sales(lang):
     data = [[312, 298, 341, 365, 388, 402], [254, 262, 271, 290, 301, 318], [98, 104, 112, 121, 133, 140]]
     ws["A1"] = "مبيعات النصف الأول 2026 (ألف درهم)" if ar else "H1 2026 sales (AED thousands)"
     ws["A1"].font = Font(name=font, size=15, bold=True, color="0B4F5E")
-    head = ["الفرع" if ar else "Branch"] + months + ["الإجمالي" if ar else "Total"]
+    head = ["الشهر" if ar else "Month"] + branches + ["الإجمالي" if ar else "Total"]
     thin = Side(style="thin", color="C9D6DA")
+    band = PatternFill("solid", fgColor="EAF5F8")
     for c, h in enumerate(head, start=1):
         cell = ws.cell(row=3, column=c, value=h)
         cell.font = Font(name=font, bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="0585A1")
         cell.alignment = Alignment(horizontal="center")
-        cell.border = Border(bottom=thin)
-    for r, (b, vals) in enumerate(zip(branches, data), start=4):
-        ws.cell(row=r, column=1, value=b).font = Font(name=font, bold=True)
-        for c, v in enumerate(vals, start=2):
-            cell = ws.cell(row=r, column=c, value=v)
+    for i, m in enumerate(months):
+        r = 4 + i
+        ws.cell(row=r, column=1, value=m).font = Font(name=font, bold=True)
+        for j in range(3):
+            cell = ws.cell(row=r, column=2 + j, value=data[j][i])
             cell.font = Font(name=font)
             cell.alignment = Alignment(horizontal="center")
-        tot = ws.cell(row=r, column=8, value="=SUM(B%d:G%d)" % (r, r))
+        tot = ws.cell(row=r, column=5, value="=SUM(B%d:D%d)" % (r, r))
         tot.font = Font(name=font, bold=True, color="0B4F5E")
         tot.alignment = Alignment(horizontal="center")
-        if r % 2 == 1:
-            for c in range(1, 9):
-                ws.cell(row=r, column=c).fill = PatternFill("solid", fgColor="EAF5F8")
-    ws.cell(row=7, column=1, value="المجموع" if ar else "Total").font = Font(name=font, bold=True)
-    for c in range(2, 9):
+        if i % 2 == 1:
+            for c in range(1, 6):
+                ws.cell(row=r, column=c).fill = band
+    ws.cell(row=10, column=1, value="المجموع" if ar else "Total").font = Font(name=font, bold=True)
+    for c in range(2, 6):
         col = chr(64 + c)
-        cell = ws.cell(row=7, column=c, value="=SUM(%s4:%s6)" % (col, col))
-        cell.font = Font(name=font, bold=True)
+        cell = ws.cell(row=10, column=c, value="=SUM(%s4:%s9)" % (col, col))
+        cell.font = Font(name=font, bold=True, color="0B4F5E")
         cell.alignment = Alignment(horizontal="center")
         cell.border = Border(top=thin)
-    ws.column_dimensions["A"].width = 13
-    for c in "BCDEFGH":
-        ws.column_dimensions[c].width = 9
-    g = ws.cell(row=3, column=9, value="النمو" if ar else "Growth")
-    g.font = Font(name=font, bold=True, color="FFFFFF")
-    g.fill = PatternFill("solid", fgColor="0585A1")
-    g.alignment = Alignment(horizontal="center")
-    for r in range(4, 8):
-        c = ws.cell(row=r, column=9, value="=(G%d-B%d)/B%d" % (r, r, r))
-        c.number_format = "0%"
-        c.font = Font(name=font, bold=True, color="1B8A4B")
-        c.alignment = Alignment(horizontal="center")
-        if r % 2 == 1 and r < 7:
-            c.fill = PatternFill("solid", fgColor="EAF5F8")
-    ws.column_dimensions["I"].width = 9
-    note = ws.cell(row=9, column=1, value="أعلى نمو: الشارقة" if ar else "Fastest growth: Sharjah")
+    ws.column_dimensions["A"].width = 10
+    for c in "BCDE":
+        ws.column_dimensions[c].width = 10
+    note = ws.cell(row=12, column=1, value="أعلى نمو: الشارقة (+43%)" if ar else "Fastest growth: Sharjah (+43%)")
     note.font = Font(name=font, size=12, bold=True, color="C88A12")
     wb.save(OUT / f"sales_{lang}.xlsx")
 

@@ -43,7 +43,7 @@
       "id": "02-spreadsheet",
       "kind": "spreadsheet",
       "theme": "light",
-      "capture": "Spreadsheet editor: the sample sales sheet (sales_<lang>.xlsx) with the three branch totals H4:H6 selected: =SUM(B4:G4) in the formula bar, their sum in the Sum capsule",
+      "capture": "Spreadsheet editor: the sample sales sheet (sales_<lang>.xlsx) with the three branch totals B10:D10 selected: =SUM(B4:B9) in the formula bar, their sum in the Sum capsule",
       "requires": "M5 Sheets controls PASS (formula bar, Sum capsule, sheet tabs) + check_saved on the .xlsx",
       "requires_controls": ["sheet_bar.formula_bar", "sheet_bar.sum"],
       "verified_by": "",

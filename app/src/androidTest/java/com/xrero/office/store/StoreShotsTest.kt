@@ -71,8 +71,8 @@ class StoreShotsTest {
         val d = openSample("sales_$lang.xlsx", if (ar) "مبيعات النصف الأول.xlsx" else "H1 sales 2026.xlsx")
         toEditing(d)
         settle(3_000)
-        // the three branch totals: the active cell's =SUM(B4:G4) in the formula bar, their sum in the Sum capsule
-        note("select", d.js("__xrApi.asc_findCell('H4:H6');return 'ok';"))
+        // the three branch totals: the active cell's =SUM(B4:B9) in the formula bar, their sum in the Sum capsule
+        note("select", d.js("__xrApi.asc_findCell('B10:D10');return 'ok';"))
         settle(4_000)
         note("sum capsule", node("xr-sum")?.let { label(it) } ?: "not shown")
         shot("02-spreadsheet")
@@ -373,9 +373,13 @@ class StoreShotsTest {
 
     private fun nodes(tag: String): List<AccessibilityNodeInfo> {
         val hits = ArrayList<AccessibilityNodeInfo>()
+        // the signature sheet is a ModalBottomSheet: its own window, where the test tags are not exposed as resource
+        // ids (run 50246064542), so its controls are also found by their label (editor-chrome strings, EN / AR)
+        val alt = SHEET_LABELS[tag]?.let { if (ar) it.second else it.first }
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 90) return
-            if (n.viewIdResourceName == tag) hits += n
+            if (n.viewIdResourceName == tag ||
+                (alt != null && (n.contentDescription?.toString() == alt || n.text?.toString() == alt))) hits += n
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         for (root in roots()) walk(root, 0)
@@ -430,6 +434,12 @@ class StoreShotsTest {
     }
 
     companion object {
+        /** tag -> (EN, AR) label of the signature sheet's controls (xrc_sig_canvas, xrc_sig_insert) */
+        private val SHEET_LABELS = mapOf(
+            "xr-sig-canvas" to ("Draw your signature here" to "ارسم توقيعك هنا"),
+            "xr-sig-insert" to ("Insert signature" to "إدراج التوقيع"),
+        )
+
         private const val TAG = "XrStoreShots"
 
         /** where the page point (PDF points, top-left origin) is, as fractions of the WebView (Doc.tap) */
