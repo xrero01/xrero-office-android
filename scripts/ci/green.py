@@ -14,6 +14,8 @@ run (push or dispatch) - has ALL its expected legs (job names with the matrix ex
 that sha), every leg concluded success in the latest attempt, none of the target's jobs concluded failure (job-level
 continue-on-error), its expect-verdict job is absent or skipped and the run title does not say EXPECTED-FAIL.
 Pull-request runs are never evidence (they test a merge commit, not <sha>).
+Jobs run only on request (`if:` on inputs.claims, the claims jobs of qa-gates-selftest) are not legs; a failed one
+on the run still makes the target RED.
 Not green: RED (a leg failed / is missing), NOT-CALLED (the call job was skipped), PARTIAL (webview-gate run with
 [gate-only]: its scan / chromium / verdict jobs skipped; accepted with --allow-gate-only), NO-EVIDENCE (no run, no
 jobs). The evidence (run id, attempt, event, every job id and name relied on) is printed.
@@ -113,13 +115,21 @@ class GitHub:
         return [e['name'] for e in d]
 
 
+ON_DEMAND = 'inputs.claims'
+
+
 def expected_legs(wf, prefix, allow_gate_only=False, gate_only=False):
     """[(name, job_id, may_skip)] - every leg of the workflow (call jobs and expect-verdict left out)."""
     legs = []
     for jid, job in (wf.get('jobs') or {}).items():
         if wflib.is_call(job) or jid == VERDICT_JOB:
             continue
-        gate_job = '[gate-only]' in str(job.get('if', ''))
+        cond = str(job.get('if', ''))
+        # an on-demand job (qa-gates-selftest's claims jobs: workflow_dispatch input claims=true) is not a leg of a
+        # normal run; when it does run and fails, it is still a failed job of the target (RED below)
+        if ON_DEMAND in cond and '!' + ON_DEMAND not in cond:
+            continue
+        gate_job = '[gate-only]' in cond
         for name, _c in wflib.leg_names(jid, job, prefix):
             legs.append((name, jid, gate_job and gate_only))
     return legs

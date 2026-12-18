@@ -331,6 +331,7 @@ jobs:
 
   claims:
     name: Claims on ${{ matrix.profile }} (${{ matrix.count }} controls, EN + AR)
+    if: ${{ inputs.claims }}
     needs: claims-plan
     runs-on: ubuntu-24.04
     timeout-minutes: 170

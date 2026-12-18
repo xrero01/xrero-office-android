@@ -88,6 +88,23 @@ class Green(unittest.TestCase):
         for m in MODULES:
             self.assertEqual(len(rep['targets'][m]['jobs']), len(legs(f'.github/workflows/{m}.yml', f'{m} / ')), m)
 
+    def test_on_demand_claims_jobs_are_not_legs(self):
+        # qa-gates-selftest's claims jobs run only on a claims=true dispatch: skipped in a normal run, still green
+        claims = ['qa-gates-selftest / Claims - which claim controls run on which profile',
+                  'qa-gates-selftest / Claims on ${{ matrix.profile }} (${{ matrix.count }} controls, EN + AR)']
+        self.assertFalse(any(n.startswith('qa-gates-selftest / Claims') for n in
+                             legs('.github/workflows/qa-gates-selftest.yml', 'qa-gates-selftest / ')))
+        extra = [{'id': 9000 + i, 'name': n, 'status': 'completed', 'conclusion': 'skipped'} for i, n in enumerate(claims)]
+        gh = FakeGitHub([run(1, '.github/workflows/build.yml')], {1: umbrella_jobs() + extra})
+        ok, rep = green.check(gh, SHA)
+        self.assertTrue(ok, rep)
+        # one that ran and failed is a failed job of the target
+        extra[1]['conclusion'] = 'failure'
+        gh = FakeGitHub([run(1, '.github/workflows/build.yml')], {1: umbrella_jobs() + extra})
+        ok, rep = green.check(gh, SHA)
+        self.assertFalse(ok)
+        self.assertEqual(rep['targets']['qa-gates-selftest']['status'], 'RED')
+
     def test_a_failed_leg_is_red_and_only_that_module(self):
         bad = 'engine / Engine spike API 29'
         gh = FakeGitHub([run(1, '.github/workflows/build.yml')], {1: umbrella_jobs(fail=bad)})
