@@ -40,9 +40,6 @@ jobs:
     name: ciRelease APK set + its test APK (StoreShotsTest)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
     outputs:
       version_code: ${{ steps.version.outputs.code }}
       version_name: ${{ steps.version.outputs.name }}
