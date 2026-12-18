@@ -18,10 +18,23 @@ Graphics for the Play listing of Xrero Office for Android (`com.xrero.office`), 
 
 The files to upload to Play come from the artifact `store-graphics-release` of the release job (below), never from a local folder.
 
-## The screenshots are PLACEHOLDERS for now
+## Look (owner direction, 18 Dec)
 
-The real raw screenshots come from the release-config build on the emulators (plan 7.4 `store-shots.yml`, not
-written yet). Until then `make_placeholders.py` draws striped placeholders that say **PLACEHOLDER / Not a real
+One family for the 6 screenshots and the feature graphic, in the calm language of the big office-suite listings with
+Xrero's own colours and fonts (nothing of another brand is used):
+
+- a soft pastel gradient per screen (mint, sky, lavender; `common.PASTELS`), Xrero teal `#0585A1` the only accent;
+- the headline at the top: English in Caladea (serif) with ONE word (`accent` in `copy.json`) in italic teal, Arabic in
+  Noto Naskh Arabic Bold, right-aligned in its own page, the accent word in teal (never slanted); a short subline in Cairo;
+- the real screen LARGE in a thin dark device outline with rounded corners and a soft shadow, bleeding a few per cent
+  off the bottom edge (only the gesture-handle area can be cut). No badges, no ranking or price words;
+- the feature graphic: the same gradient, the brand (icon + name), headline + subline, and the real phone screen 01.
+
+Fonts (all SIL OFL 1.1, licence texts in `fonts/`): Cairo, Caladea, Noto Naskh Arabic, Amiri (kept for trials).
+
+## Screenshots: PLACEHOLDERS until a capture run is given
+
+`build.py` without `--raw` uses placeholders; with `--raw` it uses the raws of a `store-shots.yml` run (below). Without real raws `make_placeholders.py` draws striped placeholders that say **PLACEHOLDER / Not a real
 screenshot** and what must be captured. A placeholder is recognised two ways, so stripping metadata does not hide it:
 
 - the tEXt chunk `xrero-placeholder=1` (raw and composed PNG);
@@ -37,6 +50,16 @@ so the pipeline can be checked before real captures exist.
 The rule: a screenshot may be uploaded only if it was composed from raws captured by a CI job of this repository at a
 named commit, from the release-config build, at most 7 days ago, and every raw is on that job's hash list; and every
 caption claim is backed by a control-matrix run in which its control keys PASS.
+
+Capture workflow [`store-shots.yml`](../../.github/workflows/store-shots.yml) (run by hand: Actions > store-shots):
+it builds the `ciRelease` variant (the release build with the release R8 rules, signed with the debug key only so the
+capture test can drive it; version name `<release>-ci`), the capture-only instrumentation test
+`app/src/androidTest/.../store/StoreShotsTest.kt` and runs [`scripts/store/capture.sh`](../../scripts/store/capture.sh)
+on a Pixel 6 (phone), a Pixel Tablet at 1200 x 1920 (7") and a Pixel Tablet (10"), API 36, demo-mode status bar,
+EN and AR (app locale). The sample files the screens show are made by
+[`store/shots/make_samples.py`](../shots/make_samples.py) (committed in `store/shots/samples`). The test writes one
+PNG per screen; `collect_raws.py` checks and arranges them and `record_captures.py` records them with
+`--build-type release` (the R8/resources configuration of release; the debug key is the only difference).
 
 1. **Capture job** (`store-shots.yml`, or a screenshot-test / control-matrix job in `ui.yml` or
    `qa-gates-selftest.yml`) saves raws as `<raw>/<device>/<lang>/<screen id>.png` (`device` = `phone`, `tablet7`,
