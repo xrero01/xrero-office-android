@@ -10,10 +10,19 @@ name: store-shots
 #            writes captures.json in THIS run (store/graphics/record_captures.py: repository, commit, run, attempt,
 #            workflow, build type "release" = the release-config build, versionCode, SHA-256 of every raw) and uploads
 #            the artifact store-raw. Then: store-graphics.yml with capture_run = this run's id (the release job).
-# Heavy (three emulators): started by hand only - gh workflow run store-shots.yml --ref <branch>. No secrets, no
-# signing key (the runner's debug key), nothing leaves the run except its artifacts.
+# Heavy (three emulators): started by hand - gh workflow run store-shots.yml --ref <branch> (a dispatch needs the file on
+# main). Until it is merged, a push to feat/store-shots that changes the capture itself starts it (one push = one run;
+# check_triggers.py warns about it): REMOVE that push trigger when merging. No secrets, no signing key (the runner's
+# debug key), nothing leaves the run except its artifacts.
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/store-shots]
+    paths:
+      - ".github/workflows/store-shots.yml"
+      - "scripts/store/**"
+      - "store/shots/**"
+      - "app/src/androidTest/java/com/xrero/office/store/**"
 
 permissions:
   contents: read
