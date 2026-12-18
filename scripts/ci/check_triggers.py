@@ -42,6 +42,7 @@ DISPATCH_ONLY = {
     'web-roundtrip.yml': 'golden corpus round trip in Chromium',
     'release.yml': 'builds and (pre-)releases the bundle; started by hand from main only',
     'perf-fix.yml': "fix/perf's own before/after proof (PRE-FIX vs HEAD of that branch); dispatch only since it reached main",
+    'store-shots.yml': 'the Play store screenshots: the ciRelease build on three emulators (phone, 7" and 10" tablet)',
 }
 PR_PATHS_ALLOW = {'store-graphics.yml', 'rtl-tables.yml'}
 BUILD_PUSH = {'branches': ['main', 'integrate/**']}

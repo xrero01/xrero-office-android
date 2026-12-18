@@ -1,0 +1,452 @@
+package com.xrero.office.store
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.util.Log
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import com.xrero.office.MainActivity
+import com.xrero.office.editor.Blanks
+import com.xrero.office.editor.EditorActivity
+import com.xrero.office.engine.Doc
+import com.xrero.office.engine.Ime
+import com.xrero.office.engine.Kit
+import com.xrero.office.files.OpenRequest
+import com.xrero.office.files.XreroFiles
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * CAPTURE ONLY (never part of a test suite): the raw Play store screenshots, taken by .github/workflows/store-shots.yml
+ * on the ciRelease build (the release build type: R8, resource shrinking, release keep rules + the CI keeps, not
+ * debuggable; with the CI test session, application id com.xrero.office.ci) - plan 7.4 / 11.2, store/graphics/README.md.
+ *
+ * scripts/store/capture.sh runs each method in its own `am instrument` call (a cold app process), per interface
+ * language (-e xr_lang en|ar; the app language itself is set with `cmd locale set-app-locales` before the run), on each
+ * device of the workflow's matrix. Every method shows REAL app screens with the demo documents of store/shots/samples
+ * (pushed to /data/local/tmp/xr-store), opened the way a user opens them (the files layer, so they are listed in
+ * Recent), and saves exactly one PNG: <external files>/store-shots/<screen id>.png (the ids of copy.json). Nothing here
+ * changes the app: it taps the app's own controls (Compose test tags) and the page, and types with the test keyboard.
+ * The diagnostics (step screenshots, the editor log, notes) go to store-shots/diag.
+ *
+ * No class of the build.yml / engine suites names this package, so it never runs there.
+ */
+@RunWith(AndroidJUnit4::class)
+class StoreShotsTest {
+
+    private val args = InstrumentationRegistry.getArguments()
+    private val lang: String = args.getString("xr_lang", "en")
+    private val ar get() = lang == "ar"
+    private val out: File get() = File(Kit.app.getExternalFilesDir(null), "store-shots").apply { mkdirs() }
+    private val diag: File get() = File(out, "diag").apply { mkdirs() }
+    private val notes = JSONArray()
+
+    // ------------------------------------------------------------------------------------------------- the screens
+
+    @Test
+    fun s1_document() = screen("01-arabic-document") {
+        val d = openSample("letter_ar.docx", if (ar) "خطاب عرض سعر.docx" else "Quotation letter.docx")
+        toEditing(d)
+        settle(6_000)
+        shot("01-arabic-document")
+    }
+
+    @Test
+    fun s2_spreadsheet() = screen("02-spreadsheet") {
+        val d = openSample("sales_$lang.xlsx", if (ar) "مبيعات النصف الأول.xlsx" else "H1 sales 2026.xlsx")
+        toEditing(d)
+        settle(3_000)
+        // the three branch totals: the active cell's =SUM(B4:G4) in the formula bar, their sum in the Sum capsule
+        note("select", d.js("__xrApi.asc_findCell('H4:H6');return 'ok';"))
+        settle(4_000)
+        note("sum capsule", node("xr-sum")?.let { label(it) } ?: "not shown")
+        shot("02-spreadsheet")
+    }
+
+    @Test
+    fun s3_presentation() = screen("03-presentation") {
+        val d = openSample("deck_$lang.pptx", if (ar) "خطة النمو 2027.pptx" else "Growth plan 2027.pptx")
+        toEditing(d)
+        settle(6_000)
+        note("present button", node("xr-bar-present") != null)
+        note("slide strip", node("xr-slide-strip") != null)
+        shot("03-presentation")
+    }
+
+    @Test
+    fun s4_pdf_forms() = screen("04-pdf-forms") {
+        val d = openSample("form_$lang.pdf", if (ar) "نموذج طلب خدمة.pdf" else "Service request form.pdf")
+        toEditing(d)
+        settle(3_000)
+        if (node("xr-pdf-mode-fill") != null) click("xr-pdf-mode-fill")
+        settle(1_500)
+        step("fill-mode")
+        val values = if (ar) listOf(
+            "name" to "عمر الحداد", "company" to "مؤسسة الريان للمقاولات", "phone" to "050 123 4567",
+            "date" to "18/12/2026", "service" to "تركيب 12 حاسوباً و3 طابعات في مكتب أبوظبي",
+        ) else listOf(
+            "name" to "Omar Haddad", "company" to "Al Rayan Contracting", "phone" to "050 123 4567",
+            "date" to "18/12/2026", "service" to "Install 12 laptops and 3 printers at the Abu Dhabi office",
+        )
+        Ime.select()
+        for ((field, text) in values) typeInField(d, field, text)
+        hideKeyboard(d)
+        Kit.shell("ime reset")
+        settle(1_500)
+        step("typed")
+        signature(d)
+        settle(3_000)
+        shot("04-pdf-forms")
+    }
+
+    @Test
+    fun s5_templates() = screen("05-templates") {
+        val home = home()
+        settle(2_500)
+        click("xr-home-templates")
+        waitNode("xr-templates", 20_000)
+        val tab = if (ar) "xr-templates-lang-ar" else "xr-templates-lang-en"
+        if (node(tab) != null) click(tab)
+        settle(5_000)
+        shot("05-templates")
+        Kit.inst.runOnMainSync { home.finish() }
+    }
+
+    @Test
+    fun s6_dark_home() = screen("06-dark-home") {
+        Kit.shell("cmd uimode night yes")
+        try {
+            settle(1_500)
+            val home = home()
+            settle(5_000)
+            note("recent rows", nodes("xr-recent-row").size)
+            shot("06-dark-home")
+            Kit.inst.runOnMainSync { home.finish() }
+        } finally {
+            Kit.shell("cmd uimode night no")
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------- the flows
+
+    /** runs one screen; its notes and (on failure) a diagnostic screenshot + the accessibility tree go to diag/ */
+    private fun screen(id: String, body: () -> Unit) {
+        note("screen", id)
+        note("lang", lang)
+        note("display", Kit.shell("wm size").trim().replace('\n', ' ') + " / " + Kit.shell("wm density").trim().replace('\n', ' '))
+        try {
+            body()
+        } catch (t: Throwable) {
+            note("failed", t.toString())
+            step("failed")
+            File(diag, "$id-$lang-tree.txt").writeText(tree())
+            throw t
+        } finally {
+            File(diag, "$id-$lang-notes.json").writeText(notes.toString(1))
+        }
+    }
+
+    /** Home, signed in with the CI test session (no xrero.com account), the way the app starts */
+    private fun home(): MainActivity {
+        val i = Intent(Kit.app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("XR_TEST_SESSION", true)
+        val h = Kit.inst.startActivitySync(i) as MainActivity
+        Kit.waitFor("Home in front", 30_000, 250) { resumed().any { it is MainActivity } }
+        return h
+    }
+
+    /**
+     * The sample [asset] (pushed by capture.sh) copied into the app's own folder as [name], opened through the files
+     * layer from Home, the way a Recent row opens it (so it is listed in Recent for screen 6). Falls back to the
+     * editor's own intent when the files layer did not bring an editor up.
+     */
+    private fun openSample(asset: String, name: String): Doc {
+        val bytes = Kit.shellBytes("cat /data/local/tmp/xr-store/$asset")
+        check(bytes.size > 1000) { "sample $asset missing on the device (${bytes.size} bytes)" }
+        val file = File(Blanks.documents(Kit.app), name).apply { writeBytes(bytes) }
+        val h = home()
+        settle(1_500)
+        var asked = false
+        Kit.inst.runOnMainSync { asked = XreroFiles.openOwn(h, file, OpenRequest.Source.RECENT) }
+        note("files layer", asked)
+        var ed: EditorActivity? = null
+        val t0 = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - t0 < 30_000 && ed == null) {
+            ed = resumed().filterIsInstance<EditorActivity>().firstOrNull()
+            if (ed == null) Thread.sleep(300)
+        }
+        val doc = if (ed != null) {
+            note("opened", "files layer")
+            Doc(ed, file)
+        } else {
+            note("opened", "editor intent (the files layer brought no editor in 30 s)")
+            Kit.open(file, lang)
+        }
+        doc.waitReady()
+        return doc
+    }
+
+    /** opened files may start in reading view: the bar's Edit button switches to editing (the app's own control) */
+    private fun toEditing(d: Doc) {
+        settle(2_000)
+        if (node("xr-bar-edit") != null) {
+            click("xr-bar-edit")
+            note("edit", "tapped xr-bar-edit")
+            settle(3_000)
+        }
+        step("editing")
+        d.keepLog("${d.file.nameWithoutExtension}-$lang")
+    }
+
+    /** a PDF form field: tap it on the page (a real touch), wait for the test keyboard's connection, type [text] */
+    private fun typeInField(d: Doc, field: String, text: String) {
+        val p = JSONObject(d.js(PDF_FIELD.replace("%NAME%", JSONObject.quote(field)))?.toString() ?: "{}")
+        note("field $field", p.toString())
+        if (!p.has("fx") || !p.optBoolean("inView")) return
+        var on = false
+        for (attempt in 1..3) {
+            d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
+            on = poll(6_000) {
+                val q = JSONObject(d.js(PDF_FIELD.replace("%NAME%", JSONObject.quote(field)))?.toString() ?: "{}")
+                q.optString("active") == field && try { Ime.ping().optBoolean("connection") } catch (e: AssertionError) { false }
+            }
+            if (on) break
+        }
+        note("field $field editing", on)
+        if (!on) return
+        val steps = JSONArray()
+        val words = text.split(" ")
+        for ((i, w) in words.withIndex()) {
+            steps.put(JSONArray().put("commitText").put(if (i < words.size - 1) "$w " else w).put(1))
+        }
+        Ime.run(steps, 60)
+        Thread.sleep(600)
+        val q = JSONObject(d.js(PDF_FIELD.replace("%NAME%", JSONObject.quote(field)))?.toString() ?: "{}")
+        note("field $field value", q.optString("value"))
+    }
+
+    private fun hideKeyboard(d: Doc) {
+        d.main { a ->
+            val imm = a.getSystemService(InputMethodManager::class.java)
+            imm.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+        }
+        Thread.sleep(800)
+    }
+
+    /** Fill & Sign > Signature > Draw: a handwritten-style signature drawn on the canvas, then Insert on the page */
+    private fun signature(d: Doc) {
+        click("xr-pdf-signature")
+        val canvas = waitNode("xr-sig-canvas", 15_000)
+        val r = Rect()
+        canvas.getBoundsInScreen(r)
+        note("signature canvas", r.toShortString())
+        for (stroke in signatureStrokes(r)) draw(stroke)
+        settle(800)
+        step("signature-drawn")
+        click("xr-sig-insert")
+        settle(2_500)
+        step("signature-inserted")
+        // placing: the signature goes where the page is tapped - the form's signature box
+        val box = if (ar) floatArrayOf(415.28f, 610f) else floatArrayOf(180f, 610f)
+        val p = JSONObject(d.js(PDF_POINT.replace("%X%", box[0].toString()).replace("%Y%", box[1].toString()))?.toString() ?: "{}")
+        note("signature point", p.toString())
+        if (p.has("fx")) d.tap(p.getDouble("fx").toFloat(), p.getDouble("fy").toFloat())
+        settle(2_500)
+        step("signature-placed")
+    }
+
+    /** two strokes in the canvas [r]: a looping name and an underline flourish (screen pixels) */
+    private fun signatureStrokes(r: Rect): List<List<Pair<Float, Float>>> {
+        val w = r.width().toFloat()
+        val h = r.height().toFloat()
+        val x0 = r.left + 0.12f * w
+        val y0 = r.top + 0.52f * h
+        val name = (0..90).map { i ->
+            val t = i / 90f
+            val x = x0 + t * 0.70f * w + 0.035f * w * sin(t * 2 * PI.toFloat() * 6.5f)
+            val y = y0 - 0.20f * h * sin(t * 2 * PI.toFloat() * 3.25f) * (1f - 0.35f * t) - 0.06f * h * sin(t * 2 * PI.toFloat() * 13f)
+            x to y
+        }
+        val under = (0..30).map { i ->
+            val t = i / 30f
+            (x0 + 0.05f * w + t * 0.72f * w) to (r.top + 0.74f * h - 0.05f * h * sin(t * PI.toFloat()))
+        }
+        return listOf(name, under)
+    }
+
+    private fun draw(points: List<Pair<Float, Float>>) {
+        val t0 = SystemClock.uptimeMillis()
+        var t = t0
+        val (x, y) = points.first()
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t, MotionEvent.ACTION_DOWN, x, y, 0))
+        for ((px, py) in points.drop(1)) {
+            t += 12
+            Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t, MotionEvent.ACTION_MOVE, px, py, 0))
+        }
+        val (lx, ly) = points.last()
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t0, t + 12, MotionEvent.ACTION_UP, lx, ly, 0))
+        Thread.sleep(300)
+    }
+
+    // ------------------------------------------------------------------------------------------------- helpers
+
+    private fun resumed(): List<Activity> {
+        var r: List<Activity> = emptyList()
+        Kit.inst.runOnMainSync { r = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).toList() }
+        return r
+    }
+
+    private fun settle(ms: Long) {
+        Kit.inst.waitForIdleSync()
+        Thread.sleep(ms)
+    }
+
+    private fun poll(timeoutMs: Long, cond: () -> Boolean): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            try {
+                if (cond()) return true
+            } catch (e: Exception) {
+                Log.w(TAG, "poll: $e")
+            }
+            Thread.sleep(300)
+        }
+        return false
+    }
+
+    private fun note(key: String, value: Any?) {
+        notes.put(JSONObject().put("t", SystemClock.elapsedRealtime()).put(key, value?.toString() ?: "null"))
+        Log.i(TAG, "$key: $value")
+    }
+
+    /** the store raw: the whole display (status bar in demo mode, set by capture.sh) */
+    private fun shot(id: String) {
+        val bmp: Bitmap = Kit.inst.uiAutomation.takeScreenshot() ?: throw AssertionError("no screenshot")
+        FileOutputStream(File(out, "$id.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        note("shot", "$id ${bmp.width}x${bmp.height}")
+    }
+
+    private var stepNo = 0
+    private fun step(name: String) {
+        stepNo++
+        try {
+            val bmp: Bitmap = Kit.inst.uiAutomation.takeScreenshot() ?: return
+            val f = File(diag, "${notes.optJSONObject(0)?.optString("screen")}-$lang-%02d-$name.png".format(stepNo))
+            FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "step shot $name: $e")
+        }
+    }
+
+    private fun roots(): List<AccessibilityNodeInfo> {
+        val ua = Kit.inst.uiAutomation
+        val info = ua.serviceInfo
+        val want = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        if (info != null && (info.flags and want) != want) {
+            info.flags = info.flags or want
+            ua.serviceInfo = info
+        }
+        val r = ArrayList<AccessibilityNodeInfo>()
+        try {
+            ua.windows.mapNotNullTo(r) { it.root }
+        } catch (e: Exception) {
+            Log.w(TAG, "windows: $e")
+        }
+        ua.rootInActiveWindow?.let { r += it }
+        return r
+    }
+
+    private fun nodes(tag: String): List<AccessibilityNodeInfo> {
+        val hits = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 90) return
+            if (n.viewIdResourceName == tag) hits += n
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        for (root in roots()) walk(root, 0)
+        return hits.distinctBy { val b = Rect(); it.getBoundsInScreen(b); b.toShortString() }
+    }
+
+    private fun node(tag: String): AccessibilityNodeInfo? = nodes(tag).firstOrNull()
+
+    private fun waitNode(tag: String, timeoutMs: Long): AccessibilityNodeInfo {
+        var n: AccessibilityNodeInfo? = null
+        if (!poll(timeoutMs) { n = node(tag); n != null }) throw AssertionError("$tag not on screen in ${timeoutMs / 1000} s")
+        return n!!
+    }
+
+    /** a real tap on the centre of the control [tag] */
+    private fun click(tag: String) {
+        val n = waitNode(tag, 15_000)
+        val b = Rect()
+        n.getBoundsInScreen(b)
+        val t = SystemClock.uptimeMillis()
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, b.exactCenterX(), b.exactCenterY(), 0))
+        Kit.inst.sendPointerSync(MotionEvent.obtain(t, t + 80, MotionEvent.ACTION_UP, b.exactCenterX(), b.exactCenterY(), 0))
+        note("tap", "$tag ${b.toShortString()}")
+        Kit.inst.waitForIdleSync()
+    }
+
+    private fun label(n: AccessibilityNodeInfo): String {
+        val parts = ArrayList<String>()
+        fun walk(x: AccessibilityNodeInfo?, depth: Int) {
+            if (x == null || depth > 6) return
+            x.text?.let { parts += it.toString() }
+            x.contentDescription?.let { parts += it.toString() }
+            for (i in 0 until x.childCount) walk(x.getChild(i), depth + 1)
+        }
+        walk(n, 0)
+        return parts.joinToString(" | ")
+    }
+
+    private fun tree(): String {
+        val sb = StringBuilder()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 60) return
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            sb.append("  ".repeat(depth)).append(n.className).append(" id=").append(n.viewIdResourceName)
+                .append(" text=").append(n.text).append(" desc=").append(n.contentDescription).append(' ')
+                .append(b.toShortString()).append('\n')
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        for (root in roots()) walk(root, 0)
+        return sb.toString()
+    }
+
+    companion object {
+        private const val TAG = "XrStoreShots"
+
+        /** where the page point (PDF points, top-left origin) is, as fractions of the WebView (Doc.tap) */
+        private const val PAGE_MAP = "var a=window.Asc&&Asc.editor;if(!a||!a.getDocumentRenderer)return JSON.stringify({err:'no pdf editor'});" +
+            "var v=a.getDocumentRenderer(),pg=0;var det=v.getPageLikeDetector(pg),rp=(AscCommon.AscBrowser&&AscCommon.AscBrowser.retinaPixelRatio)||1;" +
+            "var cv=v.canvas.getBoundingClientRect(),W=v.file.pages[pg].W,sc=(det.w/rp)/W,pl=cv.left+det.x/rp,pt=cv.top+det.y/rp;" +
+            "var fe=window.frameElement,fr=fe?fe.getBoundingClientRect():{left:0,top:0};" +
+            "var tw=window.top.innerWidth,th=window.top.innerHeight;" +
+            "function at(x,y){var X=fr.left+pl+x*sc,Y=fr.top+pt+y*sc;return {fx:X/tw,fy:Y/th," +
+            "inView:X>=fr.left+cv.left&&X<=fr.left+cv.right&&Y>=fr.top+cv.top&&Y<=fr.top+cv.bottom};}"
+
+        /** a form field's centre (fractions of the WebView), the field being edited and its value */
+        const val PDF_FIELD = PAGE_MAP + "var name=%NAME%,doc=a.getPDFDoc(),o={};var act=doc.activeForm;" +
+            "o.active=act?act.GetFullName():'';var f=doc.widgets.filter(function(x){return x.GetFullName()===name;})[0];" +
+            "if(!f){o.err='no field '+name;return JSON.stringify(o);}var r=f.GetRect();var p=at((r[0]+r[2])/2,(r[1]+r[3])/2);" +
+            "o.fx=p.fx;o.fy=p.fy;o.inView=p.inView;o.value=String(f.GetValue());return JSON.stringify(o);"
+
+        const val PDF_POINT = PAGE_MAP + "return JSON.stringify(at(%X%,%Y%));"
+    }
+}

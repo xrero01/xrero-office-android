@@ -1,0 +1,228 @@
+name: store-shots
+# The REAL Play store screenshots (plan 7.4 / 11.2, store/graphics/README.md "Real captures and their provenance").
+#   build    the ciRelease bundle = the release build type (R8 full mode, resource shrinking, the release keep rules
+#            plus app/proguard-ci.pro, not debuggable, the editors asset pack) with the CI test session, debug-signed,
+#            application id com.xrero.office.ci; a bundletool --local-testing APK set; its test APK (StoreShotsTest)
+#   capture  one emulator per Play device type: phone (Pixel 6, API 36), tablet7 (Pixel Tablet image at 1200 x 1920,
+#            320 dpi), tablet10 (Pixel Tablet, 2560 x 1600); scripts/store/capture.sh opens the demo documents of
+#            store/shots/samples in the real app (EN + AR interface) and saves one raw per copy.json screen
+#   record   collects the 36 raws (3 devices x 2 languages x 6 screens; store/shots/collect_raws.py refuses a gap),
+#            writes captures.json in THIS run (store/graphics/record_captures.py: repository, commit, run, attempt,
+#            workflow, build type "release" = the release-config build, versionCode, SHA-256 of every raw) and uploads
+#            the artifact store-raw. Then: store-graphics.yml with capture_run = this run's id (the release job).
+# Heavy (three emulators): started by hand only - gh workflow run store-shots.yml --ref <branch>. No secrets, no
+# signing key (the runner's debug key), nothing leaves the run except its artifacts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-shots-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RETRY: -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=3000
+  BUNDLETOOL: "1.18.3"
+
+jobs:
+  build:
+    name: ciRelease APK set + its test APK (StoreShotsTest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
+      version_name: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Self-tests of the capture helpers (raw collector, demo documents)
+        run: |
+          python -m pip install --disable-pip-version-check --no-input "pillow==12.3.0" "numpy==2.5.2" "pymupdf==1.28.2"
+          python -m unittest discover -s store/shots/tests -v
+
+      - name: Version (version.properties)
+        id: version
+        run: |
+          echo "code=$(grep -E '^versionCode=' version.properties | cut -d= -f2 | tr -d '\r ')" >> "$GITHUB_OUTPUT"
+          echo "name=$(grep -E '^versionName=' version.properties | cut -d= -f2 | tr -d '\r ')-ci" >> "$GITHUB_OUTPUT"
+
+      - name: Editors package pin (scripts/editors.lock)
+        run: grep -E '^EDITORS_[A-Z0-9_]+=' scripts/editors.lock >> "$GITHUB_ENV"
+
+      - name: Cache the editors package (keyed by its SHA-256)
+        uses: actions/cache@v6
+        with:
+          path: dl/${{ env.EDITORS_ASSET }}
+          key: editors-${{ env.EDITORS_SHA256 }}
+
+      - name: Editors package (size + SHA-256 checked) into the asset pack
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          URL="https://github.com/$EDITORS_REPO/releases/download/$EDITORS_TAG"
+          [ -f "dl/$EDITORS_ASSET" ] || curl -fsSL --retry 5 --retry-all-errors -o "dl/$EDITORS_ASSET" "$URL/$EDITORS_ASSET"
+          test "$(stat -c %s "dl/$EDITORS_ASSET")" = "$EDITORS_SIZE"
+          echo "$EDITORS_SHA256  dl/$EDITORS_ASSET" | sha256sum -c -
+          bash scripts/assemble_web.sh "dl/$EDITORS_ASSET" editors/src/main/assets/web
+          cmp web-android/xr-bridge-android.js editors/src/main/assets/web/xr-bridge-android.js
+          cmp web/xr-host.js editors/src/main/assets/web/xr-host.js
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK platform 36 + build tools 36.0.0
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: ciRelease bundle + its test APK, bundletool --local-testing APK set (the runner's debug key)
+        run: |
+          set -euo pipefail
+          bash scripts/ui/gradle-retry.sh --no-daemon --stacktrace $RETRY -Pxr.testBuildType=ciRelease bundleCiRelease assembleCiReleaseAndroidTest
+          curl -fsSL --retry 5 --retry-all-errors -o bundletool.jar \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL/bundletool-all-$BUNDLETOOL.jar"
+          AAB=$(find app/build/outputs/bundle/ciRelease -name '*.aab' | head -1)
+          KS=""
+          for k in "${ANDROID_USER_HOME:-/none}/debug.keystore" "${XDG_CONFIG_HOME:-/none}/.android/debug.keystore" \
+                   "$HOME/.config/.android/debug.keystore" "$HOME/.android/debug.keystore"; do
+            if [ -f "$k" ]; then KS="$k"; break; fi
+          done
+          [ -n "$KS" ] || KS=$(find "$HOME" -name debug.keystore -type f 2>/dev/null | awk 'NR == 1' || true)
+          [ -n "$KS" ] || { echo "::error::no debug keystore found"; exit 1; }
+          java -jar bundletool.jar build-apks --local-testing --bundle="$AAB" --output=ci-release.apks \
+            --ks="$KS" --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
+          mkdir -p shots-apks
+          cp ci-release.apks bundletool.jar app/build/outputs/apk/androidTest/ciRelease/app-ciRelease-androidTest.apk shots-apks/
+          ls -la "$AAB" shots-apks
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shots-apks
+          path: shots-apks
+          if-no-files-found: error
+          # CI only (the test session is in this build): never uploaded anywhere else
+          retention-days: 1
+
+  capture:
+    name: Capture ${{ matrix.device }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: phone, profile: pixel_6 }
+          - { device: tablet7, profile: pixel_tablet }
+          - { device: tablet10, profile: pixel_tablet }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: shots-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup || true
+          df -h /
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Store screenshots on the ${{ matrix.device }} emulator (API 36)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8000M
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          disable-animations: true
+          script: bash scripts/store/capture.sh ${{ matrix.device }} apks out/${{ matrix.device }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: store-shots-${{ matrix.device }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 14
+
+  record:
+    name: Collect the raws, record captures.json, upload store-raw
+    needs: [build, capture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Pillow + numpy (pinned, as store-graphics.yml)
+        run: python -m pip install --disable-pip-version-check --no-input "pillow==12.3.0" "numpy==2.5.2"
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: store-shots-*
+          path: jobs
+
+      - name: Raws of every device x language x screen (refuses a gap or a placeholder)
+        run: python store/shots/collect_raws.py --jobs jobs --raw "$RUNNER_TEMP/raw" | tee "$RUNNER_TEMP/collect.txt"
+
+      - name: captures.json - recorded in this run (build type release = the release-config build)
+        env:
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          cd store/graphics
+          python record_captures.py --raw "$RUNNER_TEMP/raw" --build-type release --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME"
+          python -c "import json,sys; c=json.load(open(sys.argv[1])); print(c['run_url'], c['workflow'], c['commit'], len(c['files']), 'raws')" "$RUNNER_TEMP/raw/captures.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-raw
+          path: ${{ runner.temp }}/raw
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Job summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Store screenshots (raws)"
+            echo '```'
+            cat "$RUNNER_TEMP/collect.txt" 2>/dev/null || echo "(no collect)"
+            echo '```'
+            echo "Release check: run store-graphics.yml on main with capture_run = $GITHUB_RUN_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
