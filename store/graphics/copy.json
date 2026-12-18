@@ -34,7 +34,7 @@
       "capture": "Word editor (EN or AR interface), editing view: the sample Arabic business letter (store/shots/samples/letter_ar.docx), right to left; no keyboard",
       "requires": "M5 Word controls PASS + typing-safety gate (ASCII + Arabic) + check_saved on the .docx",
       "requires_controls": ["home.browse", "home.new_word", "word_format.rtl"],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 home.browse,home.new_word,word_format.rtl",
       "in_app_text": {"strings": [], "other": "the sample Arabic letter and its file name in the editor's top bar; the editor bar is icons"},
       "en": {"headline": "Write in Arabic, right to left", "accent": "Arabic", "subline": "Open, edit and save .docx documents"},
       "ar": {"headline": "اكتب بالعربية من\u00a0اليمين إلى اليسار", "accent": "بالعربية", "subline": "افتح مستندات \u200e.docx وعدّلها واحفظها"}
@@ -46,7 +46,7 @@
       "capture": "Spreadsheet editor: the sample sales sheet (sales_<lang>.xlsx) with the three branch totals B10:D10 selected: =SUM(B4:B9) in the formula bar, their sum in the Sum capsule",
       "requires": "M5 Sheets controls PASS (formula bar, Sum capsule, sheet tabs) + check_saved on the .xlsx",
       "requires_controls": ["sheet_bar.formula_bar", "sheet_bar.sum"],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 sheet_bar.formula_bar,sheet_bar.sum",
       "in_app_text": {"strings": [], "other": "the sample sales sheet (cells, numbers, the SUM formula in the formula bar, the Sum capsule value) and its file name. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"headline": "Spreadsheets with formulas", "accent": "formulas", "subline": "Edit cells, formulas and sheets in .xlsx files"},
       "ar": {"headline": "جداول ومعادلات", "accent": "ومعادلات", "subline": "عدّل الخلايا والمعادلات والأوراق في ملفات \u200e.xlsx"}
@@ -58,7 +58,7 @@
       "capture": "Slides editor: the sample deck (deck_<lang>.pptx) with the slide strip and the Present button",
       "requires": "M5 Slides strip + Present PASS + check_saved on the .pptx",
       "requires_controls": ["editor_bar.present", "present.advance", "present.end"],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 editor_bar.present,present.advance,present.end",
       "in_app_text": {"strings": [], "other": "the sample slide and the thumbnail strip, the file name; the Present button is an icon. Editor chrome strings: feat/editor-chrome (not merged yet)"},
       "en": {"headline": "Edit slides, then present", "accent": "present", "subline": "Open .pptx files and present them full screen"},
       "ar": {"headline": "عدّل الشرائح ثم اعرضها", "accent": "اعرضها", "subline": "افتح ملفات \u200e.pptx واعرضها بملء الشاشة"}
@@ -70,7 +70,7 @@
       "capture": "PDF editor, Fill & Sign mode: the sample service request form (form_<lang>.pdf), its fields typed with the keyboard and a signature drawn on the Draw canvas, inserted on the page",
       "requires": "M5 PDF Annotate / Fill & Sign PASS + Arabic form fill check_saved + PyMuPDF (XR-FIELD-AP)",
       "requires_controls": ["pdf_bar.mode_fill", "pdf_bar.signature", "pdf_signature.insert"],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 pdf_bar.mode_fill,pdf_bar.signature,pdf_signature.insert",
       "in_app_text": {"strings": [], "other": "the sample service request form (EN or AR: field labels and the typed values), the drawn signature, the file name and the Fill & Sign bar"},
       "en": {"headline": "Fill in PDF\u00a0forms and sign", "accent": "sign", "subline": "Type in form fields and add your drawn signature"},
       "ar": {"headline": "املأ نماذج\u00a0PDF ووقّعها", "accent": "ووقّعها", "subline": "اكتب في حقول النموذج وأضف توقيعك بخط يدك"}
@@ -84,7 +84,7 @@
       "requires_controls": ["templates.tpl_official_letter", "templates.tpl_tax_invoice", "templates.tpl_cv",
                             "templates.tpl_meeting_minutes", "templates.tpl_monthly_budget"
   ],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 templates.tpl_official_letter,templates.tpl_tax_invoice,templates.tpl_cv,templates.tpl_meeting_minutes,templates.tpl_monthly_budget",
       "in_app_text": {"strings": ["xr_home_templates", "xr_tpl_all", "xr_tpl_lang_en_short", "xr_tpl_lang_ar_short", "xr_tpl_note"], "other": "the category and template names and the template previews (web/templates/gallery.json, EN or AR)"},
       "en": {"headline": "Start from a\u00a0template", "accent": "template", "subline": "5 templates in English and Arabic: letter, tax invoice, CV, meeting minutes, budget"},
       "ar": {"headline": "ابدأ من\u00a0قالب جاهز", "accent": "جاهز", "subline": "5 قوالب بالعربية والإنجليزية: خطاب وفاتورة\u00a0ضريبية وسيرة\u00a0ذاتية ومحضر\u00a0اجتماع وميزانية"}
@@ -96,7 +96,7 @@
       "capture": "Dark theme (the phone's dark setting; the app has no theme picker): Home with the Recent list of the sample files, each row saying 'On this device'; no sheet, menu or dialog open (not the account sheet: see the README)",
       "requires": "M2/M3 Home: Recent rows + search PASS, M3 dark-theme Home baseline reviewed",
       "requires_controls": ["home.recent_row", "home.search"],
-      "verified_by": "",
+      "verified_by": "https://github.com/xrero01/xrero-office-android/actions/runs/50306673135 home.recent_row,home.search",
       "in_app_text": {"strings": ["xr_home_title", "xr_home_search", "xr_home_new", "xr_kind_document", "xr_kind_spreadsheet", "xr_kind_presentation", "xr_home_templates", "xr_home_templates_detail", "xr_home_open", "xr_home_browse", "xr_home_browse_detail", "xr_home_pdf", "xr_home_pdf_detail", "xr_home_recent", "xr_recent_place_device"], "other": "the sample file names in the Recent rows with their date and time (Western digits), the avatar initial and the file extensions under the New tiles"},
       "en": {"headline": "Your documents stay on this device", "accent": "stay", "subline": "Search recent files by\u00a0name and open them"},
       "ar": {"headline": "مستنداتك تبقى على جهازك", "accent": "جهازك", "subline": "ابحث في\u00a0ملفاتك\u00a0الأخيرة بالاسم وافتحها"}
